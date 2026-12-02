@@ -1,4 +1,5 @@
 use super::host::read_bounded_text;
+use super::{ResidentMemoryHeadroom, TcpAdmissionMemoryPressure};
 use std::{
     io,
     path::{Component, Path, PathBuf},
@@ -11,6 +12,13 @@ const CGROUP_VALUE_READ_LIMIT: u64 = 4096;
 pub(super) const CGROUP_V1_UNLIMITED_THRESHOLD: u64 = 1 << 60;
 
 #[derive(Debug, PartialEq, Eq)]
+pub(super) enum MemoryCgroupAvailability {
+    Mounted(ProcessMemoryCgroup),
+    HostOnly,
+    UnavailableAtRoot,
+}
+
+#[derive(Debug, PartialEq, Eq)]
 pub(super) struct ProcessMemoryCgroup {
     pub(super) path: PathBuf,
     pub(super) mount: PathBuf,
@@ -19,71 +27,104 @@ pub(super) struct ProcessMemoryCgroup {
 }
 
 impl ProcessMemoryCgroup {
-    pub(super) fn headroom(&self, host: u64) -> io::Result<u64> {
-        self.path
+    pub(super) fn sample_headroom(&self, sample: &mut ResidentMemoryHeadroom) {
+        for path in self
+            .path
             .ancestors()
             .take_while(|path| path.starts_with(&self.mount))
-            .try_fold(host, |headroom, path| {
-                Ok(cgroup_memory_headroom(path, self.limit_file)?
-                    .map_or(headroom, |available| available.min(headroom)))
-            })
+        {
+            match cgroup_memory_headroom(path, self.limit_file) {
+                Ok(Some((available, pressure))) => {
+                    sample.udp_available_bytes =
+                        sample.udp_available_bytes.map(|bytes| bytes.min(available));
+                    sample.tcp_pressure = sample.tcp_pressure.max(pressure);
+                }
+                Ok(None) => {}
+                Err(_) => sample.mark_incomplete(),
+            }
+        }
     }
 }
 
 pub(super) fn read_process_cgroup_memory_limit() -> io::Result<Option<(u64, &'static str)>> {
-    let Some(group) = process_cgroup_memory_path()? else {
+    let MemoryCgroupAvailability::Mounted(group) = process_cgroup_memory_path()? else {
         return Ok(None);
     };
     read_memory_limit(&group.path, group.limit_file)
         .map(|limit| limit.map(|bytes| (bytes, group.source)))
 }
 
-pub(super) fn process_cgroup_memory_path() -> io::Result<Option<ProcessMemoryCgroup>> {
-    let cgroup = read_bounded_text(Path::new(PROC_SELF_CGROUP), PROC_CONTROL_FILE_READ_LIMIT)?;
+pub(super) fn process_cgroup_memory_path() -> io::Result<MemoryCgroupAvailability> {
+    let cgroup = match read_bounded_text(Path::new(PROC_SELF_CGROUP), PROC_CONTROL_FILE_READ_LIMIT)
+    {
+        // Linux omits this file when built without cgroups.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(MemoryCgroupAvailability::UnavailableAtRoot);
+        }
+        result => result?,
+    };
+    if memory_cgroup_membership(&cgroup).is_none() {
+        return Ok(MemoryCgroupAvailability::HostOnly);
+    }
     let mountinfo =
         read_bounded_text(Path::new(PROC_SELF_MOUNTINFO), PROC_CONTROL_FILE_READ_LIMIT)?;
-    let resolved = resolve_memory_limit_path(&cgroup, &mountinfo);
-    if resolved.is_none()
-        && (parse_unified_cgroup_path(&cgroup).is_some()
-            || parse_v1_memory_cgroup_path(&cgroup).is_some())
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            "process memory cgroup mount is unavailable",
-        ));
-    }
-    Ok(resolved)
+    resolve_process_memory_cgroup(&cgroup, &mountinfo)
 }
 
-fn cgroup_memory_headroom(path: &Path, file_name: &str) -> io::Result<Option<u64>> {
-    let maximum = match read_memory_limit(path, file_name) {
-        Ok(limit) => limit,
-        // The v2 root and groups without the memory controller have no memory.max.
-        Err(error) if error.kind() == io::ErrorKind::NotFound && file_name == "memory.max" => {
-            return Ok(None);
-        }
-        Err(error) => return Err(error),
-    };
-    let (target, usage_file) = if file_name == "memory.max" {
-        let high = read_memory_limit(path, "memory.high")?;
+pub(super) fn resolve_process_memory_cgroup(
+    cgroup: &str,
+    mountinfo: &str,
+) -> io::Result<MemoryCgroupAvailability> {
+    if let Some(group) = resolve_memory_limit_path(cgroup, mountinfo) {
+        return Ok(MemoryCgroupAvailability::Mounted(group));
+    }
+    // A host can report root membership without mounting the controller.
+    // A non-root membership with no visible mount may hide an active limit.
+    match memory_cgroup_membership(cgroup) {
+        None => Ok(MemoryCgroupAvailability::HostOnly),
+        Some(("/", _)) => Ok(MemoryCgroupAvailability::UnavailableAtRoot),
+        Some(_) => Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "process memory cgroup mount is unavailable",
+        )),
+    }
+}
+
+fn cgroup_memory_headroom(
+    path: &Path,
+    file_name: &str,
+) -> io::Result<Option<(u64, TcpAdmissionMemoryPressure)>> {
+    let (maximum, high, usage_file) = if file_name == "memory.max" {
+        // The root and groups with the v2 memory controller disabled omit these files.
+        let optional_limit = |name| match read_memory_limit(path, name) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            result => result,
+        };
         (
-            maximum
-                .map(|max| max - max / 8)
-                .into_iter()
-                .chain(high)
-                .min(),
+            optional_limit(file_name)?,
+            optional_limit("memory.high")?,
             "memory.current",
         )
     } else {
-        (maximum.map(|max| max - max / 8), "memory.usage_in_bytes")
+        (
+            read_memory_limit(path, file_name)?,
+            None,
+            "memory.usage_in_bytes",
+        )
     };
-    let Some(target) = target else {
+    let Some(limit) = maximum.into_iter().chain(high).min() else {
+        // A missing group is different from a visible group without limits.
+        path.metadata()?;
         return Ok(None);
     };
     let used = read_bounded_text(&path.join(usage_file), CGROUP_VALUE_READ_LIMIT)?;
     let used = parse_memory_limit(used.trim(), usage_file)?
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "cgroup usage missing"))?;
-    Ok(Some(target.saturating_sub(used)))
+    let udp_target = maximum.map_or(limit, |max| limit.min(max - max / 8));
+    Ok(Some((
+        udp_target.saturating_sub(used),
+        TcpAdmissionMemoryPressure::from_available(limit.saturating_sub(used), limit),
+    )))
 }
 
 fn read_memory_limit(path: &Path, file_name: &str) -> io::Result<Option<u64>> {
@@ -109,37 +150,53 @@ pub(super) fn resolve_memory_limit_path(
     cgroup: &str,
     mountinfo: &str,
 ) -> Option<ProcessMemoryCgroup> {
-    if let Some(cgroup_path) = parse_unified_cgroup_path(cgroup)
-        && let Some((mount_root, mount_point)) = parse_cgroup_mount(mountinfo, "cgroup2", None)
+    let (cgroup_path, v1) = memory_cgroup_membership(cgroup)?;
+    let path = Path::new(cgroup_path);
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|component| component == Component::ParentDir)
     {
-        return Some(ProcessMemoryCgroup {
-            path: join_cgroup_mount(&mount_root, &mount_point, &cgroup_path),
-            mount: PathBuf::from(mount_point),
-            source: "cgroup-v2-memory.max",
-            limit_file: "memory.max",
-        });
+        return None;
     }
-    let cgroup_path = parse_v1_memory_cgroup_path(cgroup)?;
-    let (mount_root, mount_point) = parse_cgroup_mount(mountinfo, "cgroup", Some("memory"))?;
+    let (filesystem, controller, source, limit_file) = if v1 {
+        (
+            "cgroup",
+            Some("memory"),
+            "cgroup-v1-memory.limit_in_bytes",
+            "memory.limit_in_bytes",
+        )
+    } else {
+        ("cgroup2", None, "cgroup-v2-memory.max", "memory.max")
+    };
+    let (mount_root, mount_point) =
+        parse_cgroup_mount(mountinfo, filesystem, controller, cgroup_path)?;
     Some(ProcessMemoryCgroup {
-        path: join_cgroup_mount(&mount_root, &mount_point, &cgroup_path),
+        path: join_cgroup_mount(&mount_root, &mount_point, cgroup_path),
         mount: PathBuf::from(mount_point),
-        source: "cgroup-v1-memory.limit_in_bytes",
-        limit_file: "memory.limit_in_bytes",
+        source,
+        limit_file,
     })
 }
 
-fn parse_unified_cgroup_path(cgroup: &str) -> Option<String> {
+fn memory_cgroup_membership(cgroup: &str) -> Option<(&str, bool)> {
+    // In a hybrid setup only the v1 controller accounts for memory.
+    parse_v1_memory_cgroup_path(cgroup)
+        .map(|path| (path, true))
+        .or_else(|| parse_unified_cgroup_path(cgroup).map(|path| (path, false)))
+}
+
+fn parse_unified_cgroup_path(cgroup: &str) -> Option<&str> {
     cgroup.lines().find_map(|line| {
         let mut fields = line.splitn(3, ':');
         match (fields.next(), fields.next(), fields.next()) {
-            (Some("0"), Some(""), Some(path)) => Some(path.to_owned()),
+            (Some("0"), Some(""), Some(path)) => Some(path),
             _ => None,
         }
     })
 }
 
-fn parse_v1_memory_cgroup_path(cgroup: &str) -> Option<String> {
+fn parse_v1_memory_cgroup_path(cgroup: &str) -> Option<&str> {
     cgroup.lines().find_map(|line| {
         let mut fields = line.splitn(3, ':');
         let _hierarchy = fields.next()?;
@@ -148,7 +205,7 @@ fn parse_v1_memory_cgroup_path(cgroup: &str) -> Option<String> {
         controllers
             .split(',')
             .any(|controller| controller == "memory")
-            .then(|| path.to_owned())
+            .then_some(path)
     })
 }
 
@@ -156,8 +213,9 @@ fn parse_cgroup_mount(
     mountinfo: &str,
     filesystem: &str,
     controller: Option<&str>,
+    cgroup_path: &str,
 ) -> Option<(String, String)> {
-    mountinfo.lines().find_map(|line| {
+    let mounts = mountinfo.lines().filter_map(|line| {
         let (before, after) = line.split_once(" - ")?;
         let mut after_fields = after.split_whitespace();
         if after_fields.next()? != filesystem {
@@ -177,7 +235,25 @@ fn parse_cgroup_mount(
             decode_mountinfo_path(mount_root),
             decode_mountinfo_path(mount_point),
         ))
-    })
+    });
+    // Prefer the mount exposing the most ancestors. A cgroup namespace may
+    // report '/' even when its single mount is a subtree of the host hierarchy.
+    let mut namespaced_root = None;
+    let mut root_mounts = 0;
+    let covering = mounts
+        .filter_map(|(root, point)| {
+            if Path::new(cgroup_path).starts_with(&root) {
+                Some((root, point))
+            } else {
+                if cgroup_path == "/" {
+                    root_mounts += 1;
+                    namespaced_root = Some((root, point));
+                }
+                None
+            }
+        })
+        .min_by_key(|(root, _)| Path::new(root).components().count());
+    covering.or_else(|| namespaced_root.filter(|_| root_mounts == 1))
 }
 
 fn join_cgroup_mount(mount_root: &str, mount_point: &str, cgroup_path: &str) -> PathBuf {

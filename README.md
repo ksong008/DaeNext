@@ -237,6 +237,16 @@ participate in allocator activity checks. Runtime workers acknowledge cache flus
 epochs without waiting for their peers; missing acknowledgments produce a bounded
 partial result.
 
+Automatic TCP admission grows with demand and available file descriptors. It
+pauses new TCP flows when host `MemAvailable` or a visible cgroup ancestor's
+headroom falls to 20% of capacity, and resumes once all of them reach 25%.
+Between the two thresholds, the effective limit can shrink and stays in place
+if already paused. The thresholds are capped at 1 GiB and 1.25 GiB, respectively.
+For cgroup v2, headroom uses the lower finite `memory.high`/`memory.max` limit.
+On systems without a memory controller, the gate uses host memory only. A missing
+sample limits growth to the profile default and preserves an existing pause.
+Established flows continue through a pause; explicit TCP limits use fixed mode.
+
 Automatic UDP session admission uses 32/128/512 MiB resource budgets for the
 low-memory/balanced/high-performance profiles, with a 128 KiB reservation estimate
 per session (256/1024/4096 sessions). This estimate is not measured RSS; queued

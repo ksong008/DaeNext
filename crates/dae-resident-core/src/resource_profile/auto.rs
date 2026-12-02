@@ -9,22 +9,57 @@ use self::cgroup::*;
 mod host;
 use self::host::*;
 
-/// Samples process memory headroom using the cgroup path resolved at startup.
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+pub enum TcpAdmissionMemoryPressure {
+    Clear,
+    #[default]
+    Hold,
+    Pause,
+}
+
+impl TcpAdmissionMemoryPressure {
+    fn from_available(available: u64, capacity: u64) -> Self {
+        let pause_at = (capacity / 5).min(GIBIBYTE);
+        let resume_at = (capacity / 4).min(5 * GIBIBYTE / 4);
+        if available <= pause_at {
+            Self::Pause
+        } else if available >= resume_at {
+            Self::Clear
+        } else {
+            Self::Hold
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ResidentMemoryHeadroom {
-    cgroup: Option<ProcessMemoryCgroup>,
+    pub udp_available_bytes: Option<u64>,
+    pub tcp_pressure: TcpAdmissionMemoryPressure,
+    pub tcp_complete: bool,
 }
 
 impl ResidentMemoryHeadroom {
-    pub fn new() -> io::Result<Self> {
-        let cgroup = process_cgroup_memory_path()?;
-        Ok(Self { cgroup })
+    pub fn sample() -> Self {
+        read_host_memory_headroom()
+            .unwrap_or_default()
+            .with_cgroup(process_cgroup_memory_path())
     }
 
-    pub fn available_bytes(&self) -> io::Result<u64> {
-        let host = read_host_memory_headroom()?;
-        self.cgroup
-            .as_ref()
-            .map_or(Ok(host), |group| group.headroom(host))
+    fn with_cgroup(mut self, result: io::Result<MemoryCgroupAvailability>) -> Self {
+        match result {
+            Ok(MemoryCgroupAvailability::Mounted(group)) => group.sample_headroom(&mut self),
+            Ok(MemoryCgroupAvailability::HostOnly) => {}
+            // Preserve the existing UDP profile fallback when cgroup files are absent.
+            Ok(MemoryCgroupAvailability::UnavailableAtRoot) => self.udp_available_bytes = None,
+            Err(_) => self.mark_incomplete(),
+        }
+        self
+    }
+
+    fn mark_incomplete(&mut self) {
+        self.udp_available_bytes = None;
+        self.tcp_complete = false;
+        self.tcp_pressure = self.tcp_pressure.max(TcpAdmissionMemoryPressure::Hold);
     }
 }
 #[cfg(test)]

@@ -3,7 +3,8 @@ use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use dae_resident_core::{
-    ResidentMemoryHeadroom, ResidentUdpSessionAdmission, UDP_SESSION_RESERVATION_BYTES,
+    ResidentMemoryHeadroom, ResidentUdpSessionAdmission, TcpAdmissionMemoryPressure,
+    UDP_SESSION_RESERVATION_BYTES,
 };
 
 use crate::tcp::ResidentTcpAdmission;
@@ -12,7 +13,6 @@ use crate::tcp::ResidentTcpAdmission;
 // and transport setup. UDP can need an upstream and a separate reply socket.
 const TCP_FDS_PER_FLOW: usize = 4;
 const UDP_FDS_PER_SESSION: usize = 2;
-const TCP_BYTES_PER_FLOW: usize = 128 * 1024;
 const HEADROOM_SHARES: usize = 16;
 
 pub(crate) struct ResidentAdmissionCapacity {
@@ -22,7 +22,9 @@ pub(crate) struct ResidentAdmissionCapacity {
 pub(crate) struct ResidentAdmissionSample {
     tcp: Option<usize>,
     udp: Option<usize>,
-    complete: bool,
+    tcp_pressure: TcpAdmissionMemoryPressure,
+    tcp_complete: bool,
+    udp_complete: bool,
 }
 
 impl ResidentAdmissionCapacity {
@@ -46,28 +48,22 @@ impl ResidentAdmissionCapacity {
         let udp_rejected = udp.configured_limit().is_none() && rejected != last_rejected;
         let tcp_share = tcp_headroom_share(tcp_used, udp_used, tcp_waiting, udp_rejected);
         let fds = fd_headroom();
-        let memory = ResidentMemoryHeadroom::new()
-            .and_then(|probe| probe.available_bytes())
-            .ok()
+        let headroom = ResidentMemoryHeadroom::sample();
+        let memory = headroom
+            .udp_available_bytes
             .map(|bytes| usize::try_from(bytes).unwrap_or(usize::MAX));
         ResidentAdmissionSample {
-            tcp: admission_ceiling(
-                tcp_used,
-                fds,
-                memory,
-                TCP_FDS_PER_FLOW,
-                TCP_BYTES_PER_FLOW,
-                tcp_share,
-            ),
+            tcp: admission_ceiling(tcp_used, fds, None, TCP_FDS_PER_FLOW, tcp_share),
             udp: admission_ceiling(
                 udp_used,
                 fds,
-                memory,
+                memory.map(|bytes| (bytes, UDP_SESSION_RESERVATION_BYTES)),
                 UDP_FDS_PER_SESSION,
-                UDP_SESSION_RESERVATION_BYTES,
                 HEADROOM_SHARES - tcp_share,
             ),
-            complete: fds.is_some() && memory.is_some(),
+            tcp_pressure: headroom.tcp_pressure,
+            tcp_complete: fds.is_some() && headroom.tcp_complete,
+            udp_complete: fds.is_some() && memory.is_some(),
         }
     }
 }
@@ -77,7 +73,9 @@ impl ResidentAdmissionSample {
         Self {
             tcp: None,
             udp: None,
-            complete: false,
+            tcp_pressure: TcpAdmissionMemoryPressure::Hold,
+            tcp_complete: false,
+            udp_complete: false,
         }
     }
 
@@ -87,8 +85,8 @@ impl ResidentAdmissionSample {
         udp: &ResidentUdpSessionAdmission,
         pressure: bool,
     ) {
-        tcp.refresh_automatic_limit(if pressure { Some(0) } else { self.tcp }, self.complete);
-        udp.set_automatic_limit(self.udp, self.complete);
+        tcp.refresh_automatic_limit(self.tcp, self.tcp_complete, self.tcp_pressure);
+        udp.set_automatic_limit(self.udp, self.udp_complete);
         udp.set_memory_pressure(pressure);
     }
 }
@@ -121,16 +119,15 @@ fn tcp_headroom_share(
 fn admission_ceiling(
     used: usize,
     fds: Option<usize>,
-    memory: Option<usize>,
+    memory: Option<(usize, usize)>,
     fds_per_flow: usize,
-    bytes_per_flow: usize,
     share: usize,
 ) -> Option<usize> {
     let portion =
         |available: usize| ((available as u128 * share as u128) / HEADROOM_SHARES as u128) as usize;
     fds.map(|available| portion(available) / fds_per_flow)
         .into_iter()
-        .chain(memory.map(|available| portion(available) / bytes_per_flow))
+        .chain(memory.map(|(available, bytes_per_flow)| portion(available) / bytes_per_flow))
         .min()
         .map(|extra| {
             if extra == 0 {
@@ -170,16 +167,17 @@ mod tests {
 
     #[test]
     fn tcp_and_udp_use_disjoint_headroom_and_zero_stops_admission() {
+        assert_eq!(admission_ceiling(3, Some(80), None, 4, 12), Some(18));
         assert_eq!(
-            admission_ceiling(3, Some(80), Some(800), 4, 10, 12),
-            Some(18)
-        );
-        assert_eq!(
-            admission_ceiling(2, Some(80), Some(800), 2, 10, 4),
+            admission_ceiling(2, Some(80), Some((800, 10)), 2, 4),
             Some(12)
         );
-        assert_eq!(admission_ceiling(3, Some(0), Some(800), 4, 10, 12), Some(0));
-        assert_eq!(admission_ceiling(2, None, None, 2, 10, 4), None);
+        assert_eq!(admission_ceiling(3, Some(0), None, 4, 12), Some(0));
+        assert_eq!(admission_ceiling(2, None, None, 2, 4), None);
+        assert_eq!(
+            admission_ceiling(2, Some(80), Some((80, 10)), 2, 4),
+            Some(4)
+        );
     }
 
     #[test]
@@ -194,12 +192,17 @@ mod tests {
         assert_eq!(tcp_headroom_share(9, 1, false, false), 12);
         assert_eq!(tcp_headroom_share(0, 0, false, false), 8);
         for tcp_share in 1..HEADROOM_SHARES {
-            let tcp = admission_ceiling(0, Some(160), Some(1600), 4, 10, tcp_share).unwrap();
-            let udp =
-                admission_ceiling(0, Some(160), Some(1600), 2, 10, HEADROOM_SHARES - tcp_share)
-                    .unwrap();
+            let tcp = admission_ceiling(0, Some(160), None, 4, tcp_share).unwrap();
+            let udp = admission_ceiling(
+                0,
+                Some(160),
+                Some((1600, 10)),
+                2,
+                HEADROOM_SHARES - tcp_share,
+            )
+            .unwrap();
             assert!(tcp * 4 + udp * 2 <= 160);
-            assert!((tcp + udp) * 10 <= 1600);
+            assert!(udp * 10 <= 1600);
         }
     }
 
@@ -212,7 +215,7 @@ mod tests {
         let udp = ResidentUdpSessionAdmission::new(None);
         udp.set_resource_budget(2 * UDP_SESSION_RESERVATION_BYTES);
         tcp.set_policy(4, true);
-        tcp.refresh_automatic_limit(Some(100), true);
+        tcp.refresh_automatic_limit(Some(100), true, TcpAdmissionMemoryPressure::Clear);
         udp.set_automatic_limit(Some(100), true);
         ResidentAdmissionSample::unavailable().apply(&tcp, &udp, false);
         assert_eq!(tcp.snapshot()["limit"], 4);

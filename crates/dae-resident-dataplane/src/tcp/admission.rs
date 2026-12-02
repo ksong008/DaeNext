@@ -1,4 +1,5 @@
 use super::*;
+use dae_resident_core::TcpAdmissionMemoryPressure;
 use std::collections::VecDeque;
 use tokio::sync::oneshot;
 
@@ -15,6 +16,7 @@ struct Budget {
     configured_limit: usize,
     automatic: bool,
     automatic_ceiling: Option<usize>,
+    memory_paused: bool,
     closed: bool,
     next_waiter: u64,
     waiters: VecDeque<(u64, oneshot::Sender<ResidentTcpPermit>)>,
@@ -114,6 +116,7 @@ impl ResidentTcpAdmission {
                 configured_limit: limit.max(1),
                 automatic: false,
                 automatic_ceiling: None,
+                memory_paused: false,
                 closed: false,
                 next_waiter: 0,
                 waiters: VecDeque::new(),
@@ -187,12 +190,27 @@ impl ResidentTcpAdmission {
         notify_grants(&self.budget, grants);
     }
 
-    pub(crate) fn refresh_automatic_limit(&self, ceiling: Option<usize>, memory_known: bool) {
+    pub(crate) fn refresh_automatic_limit(
+        &self,
+        ceiling: Option<usize>,
+        sample_complete: bool,
+        pressure: TcpAdmissionMemoryPressure,
+    ) {
         let grants = {
             let mut state = self
                 .budget
                 .lock()
                 .unwrap_or_else(|error| error.into_inner());
+            match pressure {
+                TcpAdmissionMemoryPressure::Clear => state.memory_paused = false,
+                TcpAdmissionMemoryPressure::Hold => {}
+                TcpAdmissionMemoryPressure::Pause => state.memory_paused = true,
+            }
+            let ceiling = if state.memory_paused {
+                Some(0)
+            } else {
+                ceiling
+            };
             state.automatic_ceiling = ceiling;
             if !state.automatic {
                 return;
@@ -202,10 +220,12 @@ impl ResidentTcpAdmission {
             }
             let floor = state.configured_limit;
             let step = (state.limit / 4).max(floor / 4).max(1);
-            let maximum = if memory_known && ceiling.is_some() {
-                usize::MAX
-            } else {
+            let maximum = if !sample_complete || ceiling.is_none() {
                 floor
+            } else if pressure == TcpAdmissionMemoryPressure::Hold {
+                state.limit
+            } else {
+                usize::MAX
             };
             let proposed = if state.used >= state.limit {
                 state.used.saturating_add(step)
@@ -250,7 +270,7 @@ impl ResidentTcpAdmission {
             .budget
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        json!({ "used": state.used, "limit": state.limit, "configuredLimit": state.configured_limit, "sampledCeiling": state.automatic_ceiling, "mode": if state.automatic { "automatic" } else { "fixed" }, "waiters": state.waiters.len(), "closed": state.closed, "scope": "physical-runtime-client-sockets" })
+        json!({ "used": state.used, "limit": state.limit, "configuredLimit": state.configured_limit, "sampledCeiling": state.automatic_ceiling, "mode": if state.automatic { "automatic" } else { "fixed" }, "memoryPressure": state.automatic && state.memory_paused, "waiters": state.waiters.len(), "closed": state.closed, "scope": "physical-runtime-client-sockets" })
     }
 
     pub(crate) fn admitted(&self, permit: ResidentTcpPermit) -> ResidentTcpAdmissionGuard {

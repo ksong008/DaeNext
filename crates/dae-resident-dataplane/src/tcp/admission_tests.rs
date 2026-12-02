@@ -1,4 +1,5 @@
 use super::*;
+use TcpAdmissionMemoryPressure::{Clear, Hold, Pause};
 
 #[tokio::test]
 async fn automatic_admission_grows_to_sampled_ceiling_and_falls_back() {
@@ -6,21 +7,21 @@ async fn automatic_admission_grows_to_sampled_ceiling_and_falls_back() {
     admission.set_policy(4, true);
     let mut held = Vec::new();
     for _ in 0..80 {
-        admission.refresh_automatic_limit(Some(100), true);
+        admission.refresh_automatic_limit(Some(100), true, Clear);
         held.push(
             futures_util::FutureExt::now_or_never(admission.acquire())
                 .unwrap()
                 .unwrap(),
         );
     }
-    admission.refresh_automatic_limit(Some(100), true);
+    admission.refresh_automatic_limit(Some(100), true, Clear);
     assert!(admission.snapshot()["limit"].as_u64().unwrap() > 64);
     admission.set_policy(4, true);
     assert!(admission.snapshot()["limit"].as_u64().unwrap() > 64);
-    admission.refresh_automatic_limit(Some(10), true);
+    admission.refresh_automatic_limit(Some(10), true, Clear);
     assert_eq!(admission.snapshot()["limit"], 10);
     assert_eq!(admission.snapshot()["used"], 80);
-    admission.refresh_automatic_limit(Some(100), false);
+    admission.refresh_automatic_limit(Some(100), false, Hold);
     assert_eq!(admission.snapshot()["limit"], 4);
     assert_eq!(admission.snapshot()["used"], 80);
     drop(held);
@@ -34,23 +35,32 @@ async fn automatic_limit_expands_and_pressure_preserves_existing_flows() {
     for _ in 0..4 {
         held.push(admission.acquire().await.unwrap());
     }
-    admission.refresh_automatic_limit(Some(20), true);
+    admission.refresh_automatic_limit(Some(20), true, Hold);
+    assert_eq!(admission.snapshot()["limit"], 4);
+    admission.refresh_automatic_limit(Some(20), true, Clear);
     assert_eq!(admission.snapshot()["limit"], 5);
     let fifth = admission.acquire().await.unwrap();
-    admission.refresh_automatic_limit(Some(0), true);
+    admission.refresh_automatic_limit(Some(20), true, Pause);
+    assert_eq!(admission.snapshot()["memoryPressure"], true);
     let mut waiting = Box::pin(admission.acquire());
     assert!(futures_util::poll!(waiting.as_mut()).is_pending());
     assert_eq!(admission.snapshot()["used"], 5);
-    admission.refresh_automatic_limit(Some(20), true);
+    admission.refresh_automatic_limit(Some(20), true, Hold);
+    assert!(futures_util::poll!(waiting.as_mut()).is_pending());
+    admission.refresh_automatic_limit(None, false, Hold);
+    assert_eq!(admission.snapshot()["limit"], 0);
+    admission.refresh_automatic_limit(Some(20), true, Clear);
+    assert_eq!(admission.snapshot()["memoryPressure"], false);
     assert_eq!(admission.snapshot()["limit"], 6);
     assert!(waiting.await.is_ok());
     drop(fifth);
     drop(held.pop());
     admission.set_policy(7, false);
-    admission.refresh_automatic_limit(Some(0), true);
+    admission.refresh_automatic_limit(Some(20), false, Pause);
     assert_eq!(admission.snapshot()["limit"], 7);
     admission.set_policy(4, true);
     assert_eq!(admission.snapshot()["limit"], 0);
+    assert_eq!(admission.snapshot()["memoryPressure"], true);
     drop(held);
 }
 
