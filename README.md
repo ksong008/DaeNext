@@ -247,10 +247,12 @@ On systems without a memory controller, the gate uses host memory only. A missin
 sample limits growth to the profile default and preserves an existing pause.
 Established flows continue through a pause; explicit TCP limits use fixed mode.
 
-Automatic UDP session admission uses 32/128/512 MiB resource budgets for the
-low-memory/balanced/high-performance profiles, with a 128 KiB reservation estimate
-per session (256/1024/4096 sessions). This estimate is not measured RSS; queued
-payloads and shared transports have separate budgets. `RESIDENT_UDP_SESSION_LIMIT`
+Automatic UDP session admission sizes the limit from available descriptors and
+memory headroom. Host headroom reserves one eighth of `MemTotal`, capped at
+1 GiB, from `MemAvailable`. The low-memory/balanced/high-performance fallback
+budgets are 32/128/512 MiB. A 128 KiB admission estimate per session yields
+fallback limits of 256/1024/4096 sessions. Queued payloads and shared transports
+have separate budgets. `RESIDENT_UDP_SESSION_LIMIT`
 overrides the automatic count limit. At 85% of the lower finite cgroup
 `memory.high`/`memory.max` limit, new session admission is rejected until pressure
 subsides, and the idle UDP payload pool is cleared; existing sessions continue.

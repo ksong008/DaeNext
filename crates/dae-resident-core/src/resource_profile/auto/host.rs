@@ -1,4 +1,4 @@
-use super::{GIBIBYTE, MEBIBYTE, ResidentMemoryHeadroom, TcpAdmissionMemoryPressure};
+use super::{GIBIBYTE, ResidentMemoryHeadroom, TcpAdmissionMemoryPressure};
 use std::{fs, io, path::Path};
 
 const PROC_MEMINFO: &str = "/proc/meminfo";
@@ -26,7 +26,7 @@ pub(super) fn parse_host_memory_headroom(content: &str) -> io::Result<ResidentMe
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "MemTotal is unavailable"))?;
     let available = parse_meminfo_bytes(content, "MemAvailable:")
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "MemAvailable is unavailable"))?;
-    let reserve = (total / 8).clamp(64 * MEBIBYTE, GIBIBYTE);
+    let reserve = (total / 8).min(GIBIBYTE);
     Ok(ResidentMemoryHeadroom {
         udp_available_bytes: Some(available.saturating_sub(reserve)),
         tcp_pressure: TcpAdmissionMemoryPressure::from_available(available, total),

@@ -66,7 +66,7 @@ fn small_host_only_headroom_uses_proportional_tcp_thresholds() {
         let meminfo = format!("MemTotal: 32768 kB\nMemAvailable: {available} kB\n");
         let sample = parse_host_memory_headroom(&meminfo).unwrap();
         assert_eq!(sample.tcp_pressure, pressure);
-        assert_eq!(sample.udp_available_bytes, Some(0));
+        assert_eq!(sample.udp_available_bytes, Some((available - 4096) * 1024));
         let sample = sample.with_cgroup(Ok(MemoryCgroupAvailability::UnavailableAtRoot));
         assert_eq!(sample.tcp_pressure, pressure);
         assert!(sample.tcp_complete);
@@ -81,6 +81,21 @@ fn small_host_only_headroom_uses_proportional_tcp_thresholds() {
         TcpAdmissionMemoryPressure::from_available(5 * GIBIBYTE / 4, 32 * GIBIBYTE),
         Clear
     );
+}
+
+#[test]
+fn udp_host_reserve_scales_with_memory_and_saturates_at_one_gibibyte() {
+    for (total, available, headroom) in [
+        (107_940, 42_416, 42_416 - 107_940 / 8),
+        (107_940, 13_000, 0),
+        (524_288, 131_072, 65_536),
+        (16 * 1024 * 1024, 2 * 1024 * 1024, 1024 * 1024),
+    ] {
+        let meminfo = format!("MemTotal: {total} kB\nMemAvailable: {available} kB\n");
+        let sample = parse_host_memory_headroom(&meminfo).unwrap();
+        // The byte-level reservation may include a fraction of a KiB.
+        assert_eq!(sample.udp_available_bytes.unwrap().div_ceil(1024), headroom);
+    }
 }
 
 #[test]
