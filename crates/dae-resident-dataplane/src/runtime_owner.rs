@@ -161,12 +161,12 @@ impl ResidentRuntimeOwner {
             Arc::clone(&event_lock),
             resource_config.event_queue_depth.value(),
         );
+        let tcp_limit = resource_config.tcp_connection_limit.value();
+        let tcp_admission = tcp::ResidentTcpAdmission::new(tcp_limit, Arc::clone(&metrics));
+        tcp_admission.set_policy(tcp_limit, resource_config.tcp_admission_automatic());
         Ok(Self {
             tcp_flows: tcp::ResidentTcpFlowRegistry::default(),
-            tcp_admission: tcp::ResidentTcpAdmission::new(
-                resource_config.tcp_connection_limit.value(),
-                Arc::clone(&metrics),
-            ),
+            tcp_admission,
             workload_stop: ResidentStopSignal::shared(),
             transport_stop: ResidentStopSignal::shared(),
             tasks: Vec::new(),

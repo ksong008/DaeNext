@@ -25,6 +25,10 @@ pub(crate) struct ResidentRuntimeResourceConfig {
 }
 
 impl ResidentRuntimeResourceConfig {
+    pub(crate) fn tcp_admission_automatic(&self) -> bool {
+        self.tcp_connection_limit.explicit_value().is_none()
+    }
+
     pub(crate) fn from_config(config: &Config) -> Self {
         let global = &config.global;
         let runtime_profile = ResidentRuntimeProfileSelection::selected();

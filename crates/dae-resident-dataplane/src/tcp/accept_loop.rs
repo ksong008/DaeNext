@@ -20,7 +20,7 @@ pub(crate) async fn resident_tcp_accept_loop_async(
         );
         return;
     }
-    let listener = match TokioTcpListener::from_std(listener) {
+    let listener = match tokio::io::unix::AsyncFd::new(listener) {
         Ok(listener) => listener,
         Err(err) => {
             append_event(
@@ -76,6 +76,26 @@ pub(crate) async fn resident_tcp_accept_loop_async(
             }
             continue;
         }
+        let mut ready = loop {
+            tokio::select! {
+                _ = stop_listener.cancelled() => break 'accept,
+                _ = publication_listener.changed() => continue 'accept,
+                completed = flows.join_next(), if !flows.is_empty() => {
+                    if let Some(completed) = completed {
+                        record_resident_task_completion(&mut flow_shutdown, completed);
+                    }
+                }
+                result = listener.readable() => match result {
+                    Ok(ready) => break ready,
+                    Err(err) => {
+                        append_event(&event_file, &event_lock, json!({
+                            "event": "tcp_listener_readiness_failed", "error": err.to_string(),
+                        }));
+                        break 'accept;
+                    }
+                }
+            }
+        };
         let permit = loop {
             tokio::select! {
                 _ = stop_listener.cancelled() => break 'accept,
@@ -112,22 +132,14 @@ pub(crate) async fn resident_tcp_accept_loop_async(
             drop(permit);
             continue;
         }
-        let accepted = loop {
-            tokio::select! {
-                _ = stop_listener.cancelled() => {
-                    drop(permit);
-                    break 'accept;
-                }
-                _ = publication_listener.changed() => {
-                    drop(permit);
-                    continue 'accept;
-                }
-                completed = flows.join_next(), if !flows.is_empty() => {
-                    if let Some(completed) = completed {
-                        record_resident_task_completion(&mut flow_shutdown, completed);
-                    }
-                }
-                accepted = listener.accept() => break accepted,
+        let accepted = match ready.try_io(|listener| listener.get_ref().accept()) {
+            Ok(accepted) => accepted.and_then(|(stream, peer)| {
+                stream.set_nonblocking(true)?;
+                Ok((TokioTcpStream::from_std(stream)?, peer))
+            }),
+            Err(_would_block) => {
+                drop(permit);
+                continue;
             }
         };
         match accepted {

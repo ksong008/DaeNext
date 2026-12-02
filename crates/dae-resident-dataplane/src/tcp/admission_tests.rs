@@ -1,6 +1,60 @@
 use super::*;
 
 #[tokio::test]
+async fn automatic_admission_grows_to_sampled_ceiling_and_falls_back() {
+    let admission = ResidentTcpAdmission::new(4, Arc::new(ResidentDataplaneMetrics::default()));
+    admission.set_policy(4, true);
+    let mut held = Vec::new();
+    for _ in 0..80 {
+        admission.refresh_automatic_limit(Some(100), true);
+        held.push(
+            futures_util::FutureExt::now_or_never(admission.acquire())
+                .unwrap()
+                .unwrap(),
+        );
+    }
+    admission.refresh_automatic_limit(Some(100), true);
+    assert!(admission.snapshot()["limit"].as_u64().unwrap() > 64);
+    admission.set_policy(4, true);
+    assert!(admission.snapshot()["limit"].as_u64().unwrap() > 64);
+    admission.refresh_automatic_limit(Some(10), true);
+    assert_eq!(admission.snapshot()["limit"], 10);
+    assert_eq!(admission.snapshot()["used"], 80);
+    admission.refresh_automatic_limit(Some(100), false);
+    assert_eq!(admission.snapshot()["limit"], 4);
+    assert_eq!(admission.snapshot()["used"], 80);
+    drop(held);
+}
+
+#[tokio::test]
+async fn automatic_limit_expands_and_pressure_preserves_existing_flows() {
+    let admission = ResidentTcpAdmission::new(4, Arc::new(ResidentDataplaneMetrics::default()));
+    admission.set_policy(4, true);
+    let mut held = Vec::new();
+    for _ in 0..4 {
+        held.push(admission.acquire().await.unwrap());
+    }
+    admission.refresh_automatic_limit(Some(20), true);
+    assert_eq!(admission.snapshot()["limit"], 5);
+    let fifth = admission.acquire().await.unwrap();
+    admission.refresh_automatic_limit(Some(0), true);
+    let mut waiting = Box::pin(admission.acquire());
+    assert!(futures_util::poll!(waiting.as_mut()).is_pending());
+    assert_eq!(admission.snapshot()["used"], 5);
+    admission.refresh_automatic_limit(Some(20), true);
+    assert_eq!(admission.snapshot()["limit"], 6);
+    assert!(waiting.await.is_ok());
+    drop(fifth);
+    drop(held.pop());
+    admission.set_policy(7, false);
+    admission.refresh_automatic_limit(Some(0), true);
+    assert_eq!(admission.snapshot()["limit"], 7);
+    admission.set_policy(4, true);
+    assert_eq!(admission.snapshot()["limit"], 0);
+    drop(held);
+}
+
+#[tokio::test]
 async fn lowering_tcp_limit_keeps_existing_reservations_and_grants_fifo_after_returns() {
     let admission = ResidentTcpAdmission::new(3, Arc::new(ResidentDataplaneMetrics::default()));
     let first = admission.acquire().await.unwrap();

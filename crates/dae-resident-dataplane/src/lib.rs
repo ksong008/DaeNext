@@ -32,6 +32,7 @@ pub(crate) use dae_resident_plan::{
     resident_live_matrix_evidence_from_env,
 };
 
+mod admission_capacity;
 mod allocator_hooks;
 mod client;
 mod control_transport_owners;

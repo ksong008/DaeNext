@@ -13,6 +13,7 @@ pub struct ResidentDataplaneGeneration {
     pub(crate) tcp_admission: tcp::ResidentTcpAdmission,
     pub(crate) tcp_flows: tcp::ResidentTcpFlowRegistry,
     pub(crate) tcp_runtime_config: ResidentTcpRuntimeConfig,
+    pub(crate) tcp_admission_automatic: bool,
     pub(crate) dns: Arc<dns::ResidentDnsPlan>,
     pub(crate) dns_resources: dns::ResidentDnsResourceLease,
     pub(crate) udp: udp::ResidentUdpGenerationPlan,

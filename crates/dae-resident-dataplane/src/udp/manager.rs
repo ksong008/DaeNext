@@ -17,6 +17,7 @@ use tokio::io::unix::AsyncFd;
 use tokio::task::JoinSet;
 
 use crate::UdpIngressMetricObservation;
+use crate::admission_capacity::{ResidentAdmissionCapacity, ResidentAdmissionSample};
 
 use super::super::plan::resident_data_udp_network_type;
 use super::super::{
@@ -398,6 +399,7 @@ pub(super) async fn run_resident_udp_session_manager_async(
     let session_admission = Arc::new(ResidentUdpSessionAdmission::new(
         initial_config.session_admission_limit,
     ));
+    let admission_capacity = Arc::new(ResidentAdmissionCapacity::new());
     if let Err(err) = socket.set_nonblocking(true) {
         let report = udp_session_manager_start_failure("socket-nonblocking", err.to_string());
         append_event_with_metadata(
@@ -506,6 +508,14 @@ pub(super) async fn run_resident_udp_session_manager_async(
             &maintenance_notify,
         ),
     );
+    let tcp_admission = initial_generation.tcp_admission.clone();
+    admission_capacity
+        .sample(&tcp_admission, &session_admission)
+        .apply(
+            &tcp_admission,
+            &session_admission,
+            resident_memory_pressure(),
+        );
     drop(initial_generation);
     // Socket adoption and the initial dispatch generation are ready before
     // the owner publishes the BPF ready slot.
@@ -518,8 +528,10 @@ pub(super) async fn run_resident_udp_session_manager_async(
     drop(ready);
 
     let mut stop_listener = stop.listener();
-    let mut memory_maintenance = time::interval(Duration::from_secs(1));
+    let period = Duration::from_secs(1);
+    let mut memory_maintenance = time::interval_at(time::Instant::now() + period, period);
     memory_maintenance.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+    let mut admission_samples = JoinSet::new();
     let retirement = time::sleep(Duration::from_secs(1));
     tokio::pin!(retirement);
     let mut retirement_enabled = false;
@@ -719,6 +731,18 @@ pub(super) async fn run_resident_udp_session_manager_async(
                 let pressure = resident_memory_pressure();
                 session_admission.set_memory_pressure(pressure);
                 payload_pool.trim_idle(Instant::now(), Duration::from_secs(30), pressure);
+                if admission_samples.is_empty() {
+                    let capacity = Arc::clone(&admission_capacity);
+                    let tcp = tcp_admission.clone();
+                    let sessions = Arc::clone(&session_admission);
+                    admission_samples.spawn_blocking(move || capacity.sample(&tcp, &sessions));
+                }
+            }
+            sample = admission_samples.join_next(), if !admission_samples.is_empty() => {
+                if let Some(result) = sample {
+                    let sample = result.unwrap_or_else(|_| ResidentAdmissionSample::unavailable());
+                    sample.apply(&tcp_admission, &session_admission, resident_memory_pressure());
+                }
             }
             _ = &mut retirement, if retirement_enabled => maintenance_due = true,
             _ = publication.changed() => maintenance_due = true,

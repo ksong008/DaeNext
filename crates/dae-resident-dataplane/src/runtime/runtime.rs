@@ -217,10 +217,11 @@ impl ResidentDataplaneRuntime {
         let next_id = built.generation.token().logical();
         let next_token = built.generation.token();
         let next_limit = built.generation.tcp_runtime_config.connection_limit();
+        let automatic = built.generation.tcp_admission_automatic;
         let previous = self
             .coordinator
             .publish_with(next_token, built.generation, || {
-                self.owner.tcp_admission().set_limit(next_limit);
+                self.owner.tcp_admission().set_policy(next_limit, automatic);
             });
         let previous_id = previous.id;
         self.generation_drain.retire_before_commit(previous);
@@ -258,10 +259,13 @@ impl ResidentDataplaneRuntime {
         generation.dns.activate_domain_routing_generation()?;
         let restored_id = generation.id;
         let restored_limit = generation.tcp_runtime_config.connection_limit();
+        let automatic = generation.tcp_admission_automatic;
         let displaced = self
             .coordinator
             .publish_with(generation.token(), generation, || {
-                self.owner.tcp_admission().set_limit(restored_limit);
+                self.owner
+                    .tcp_admission()
+                    .set_policy(restored_limit, automatic);
             });
         let displaced_id = displaced.id;
         displaced.request_stop();

@@ -111,7 +111,7 @@ pub fn resident_runtime_defaults_contract() -> Value {
             "connectionLimit": {
                 "configKey": "resident_tcp_connection_limit",
                 "env": RESIDENT_TCP_CONNECTION_LIMIT_ENV,
-                "defaultPolicy": "selected resident runtime profile",
+                "defaultPolicy": "automatic admission starts at the profile default and adjusts to sampled FD and memory headroom",
                 "min": RESIDENT_TCP_CONNECTION_LIMIT_MIN,
                 "max": RESIDENT_TCP_CONNECTION_LIMIT_MAX,
                 "backpressure": "kernel TCP listen backlog; no unbounded user-space flow queue",
@@ -121,7 +121,7 @@ pub fn resident_runtime_defaults_contract() -> Value {
             "admission": {
                 "configKey": "resident_udp_session_limit",
                 "env": RESIDENT_UDP_SESSION_LIMIT_ENV,
-                "defaultPolicy": "automatic admission uses a profile resource budget; the soft watermark sizes queues and caches",
+                "defaultPolicy": "automatic admission uses sampled FD and memory headroom with a profile budget fallback; the soft watermark sizes queues and caches",
                 "min": RESIDENT_UDP_SESSION_LIMIT_MIN,
                 "max": RESIDENT_UDP_SESSION_LIMIT_MAX,
             },

@@ -54,8 +54,8 @@
       "tests": 245
     },
     "dae-resident-dataplane": {
-      "production": 33363,
-      "tests": 36696
+      "production": 33502,
+      "tests": 36751
     },
     "dae-resident-transport": {
       "production": 37572,
@@ -76,6 +76,7 @@
   },
   "counting": "production means non-test-named Rust LOC, including inline tests, comments and blanks; overlapping subtrees are not summed",
   "baseline_date": "2026-09-05",
+  "resident_admission_rationale": "2026-12-02: account for the measured resident TCP and UDP admission implementation and regression-test growth without additional allowance.",
   "rationale": "Freeze reviewed baseline with at most 5% growth; preserve stricter existing limits; never rebase automatically in CI.",
   "subtrees": {
     "crates/dae-daemon/src/daed_product": {

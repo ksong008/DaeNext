@@ -112,6 +112,7 @@ impl Fixture {
             reload_generation: PhysicalRuntimeId::new(1),
             tcp_router,
             tcp_admission: owner.tcp_admission(),
+            tcp_admission_automatic: resources.tcp_admission_automatic(),
             tcp_flows: owner.tcp_flows(),
             tcp_runtime_config: ResidentTcpRuntimeConfig::new(
                 2,

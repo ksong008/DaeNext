@@ -44,7 +44,9 @@ use serde_json::json;
 use tokio::io::AsyncWriteExt;
 #[cfg(test)]
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, ReadBuf};
-use tokio::net::{TcpListener as TokioTcpListener, TcpStream as TokioTcpStream};
+#[cfg(test)]
+use tokio::net::TcpListener as TokioTcpListener;
+use tokio::net::TcpStream as TokioTcpStream;
 use tokio::time;
 
 use super::ResidentDnsResolver;
