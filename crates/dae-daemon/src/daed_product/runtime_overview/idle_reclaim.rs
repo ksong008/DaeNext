@@ -12,6 +12,13 @@ use self::adaptive::*;
 #[path = "idle_reclaim/activity.rs"]
 mod activity;
 use self::activity::*;
+#[cfg(all(
+    feature = "allocator-jemalloc",
+    target_os = "linux",
+    target_env = "gnu"
+))]
+#[path = "idle_reclaim/native_heap.rs"]
+mod native_heap;
 #[path = "idle_reclaim/pressure.rs"]
 mod pressure;
 pub(super) use self::pressure::publish_resident_memory_pressure;
@@ -191,6 +198,12 @@ struct AllocatorIdleReclaimState {
     allocated_high_water: u64,
     post_burst_quiet_since: Option<Instant>,
     last_report: Value,
+    #[cfg(all(
+        feature = "allocator-jemalloc",
+        target_os = "linux",
+        target_env = "gnu"
+    ))]
+    native_heap: native_heap::NativeHeapReclaim,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -448,12 +461,26 @@ pub(crate) fn spawn_allocator_idle_reclaim_monitor(
 pub(crate) fn allocator_idle_reclaim_snapshot_json(app: &AppState) -> Value {
     let config = app.runtime.current_config();
     let policy = AllocatorIdleReclaimPolicy::from_config(config.as_deref());
-    let last_report = ALLOCATOR_IDLE_RECLAIM_STATE
+    let state = ALLOCATOR_IDLE_RECLAIM_STATE
         .get_or_init(|| Mutex::new(default_idle_reclaim_state()))
         .lock()
-        .ok()
+        .ok();
+    let last_report = state
+        .as_ref()
         .map(|state| state.last_report.clone())
         .unwrap_or_else(|| json!({"status": "unavailable"}));
+    #[cfg(all(
+        feature = "allocator-jemalloc",
+        target_os = "linux",
+        target_env = "gnu"
+    ))]
+    let native_heap = state.as_ref().map(|state| state.native_heap.json());
+    #[cfg(not(all(
+        feature = "allocator-jemalloc",
+        target_os = "linux",
+        target_env = "gnu"
+    )))]
+    let native_heap = Value::Null;
     json!({
         "policy": policy.json(),
         "evaluations": {
@@ -464,6 +491,7 @@ pub(crate) fn allocator_idle_reclaim_snapshot_json(app: &AppState) -> Value {
             "failed": ALLOCATOR_IDLE_RECLAIM_FAILED_TOTAL.load(Ordering::Relaxed),
         },
         "last": last_report,
+        "nativeHeap": native_heap,
     })
 }
 
@@ -701,6 +729,14 @@ fn evaluate_allocator_idle_reclaim_with_observers(
         || traffic_rate.active_count_growing;
     if activity_hot && !cgroup_pressure.level.is_urgent() {
         reset_idle_reclaim_low_traffic_window();
+        #[cfg(all(
+            feature = "allocator-jemalloc",
+            target_os = "linux",
+            target_env = "gnu"
+        ))]
+        if policy.enabled {
+            native_heap::maybe_reclaim(now, policy, traffic_rate);
+        }
         return json!({
             "status": "skipped",
             "state": "hot",
@@ -818,6 +854,14 @@ fn evaluate_allocator_idle_reclaim_with_observers(
         post_burst,
     );
     if pressure < effective_pressure_threshold && !required_reclaim {
+        #[cfg(all(
+            feature = "allocator-jemalloc",
+            target_os = "linux",
+            target_env = "gnu"
+        ))]
+        if policy.enabled {
+            native_heap::maybe_reclaim(now, policy, traffic_rate);
+        }
         let deferred = if deferred_pending {
             pending.take()
         } else {
@@ -1190,6 +1234,12 @@ fn reset_idle_reclaim_observation() {
 
 fn default_idle_reclaim_state() -> AllocatorIdleReclaimState {
     AllocatorIdleReclaimState {
+        #[cfg(all(
+            feature = "allocator-jemalloc",
+            target_os = "linux",
+            target_env = "gnu"
+        ))]
+        native_heap: native_heap::NativeHeapReclaim::default(),
         started: false,
         last_attempt: None,
         last_sample: None,

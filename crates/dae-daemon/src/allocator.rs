@@ -7,6 +7,12 @@ use serde_json::{Value, json};
 
 mod reclaim;
 use self::reclaim::allocator_reclaim_impl;
+#[cfg(all(
+    feature = "allocator-jemalloc",
+    target_os = "linux",
+    target_env = "gnu"
+))]
+pub(crate) use self::reclaim::allocator_trim_native_heap;
 mod activity;
 pub(crate) use self::activity::{
     AllocatorReclaimBusyKind, allocator_reclaim_busy, allocator_reclaim_busy_completion_count,

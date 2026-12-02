@@ -137,6 +137,70 @@ fn trim_system_allocator_sidecar() -> Value {
 
 #[cfg(all(
     feature = "allocator-jemalloc",
+    target_os = "linux",
+    target_env = "gnu"
+))]
+pub(crate) fn allocator_trim_native_heap(
+    minimum_free: u64,
+    last_attempt_rss: Option<u64>,
+) -> (Option<u64>, Value) {
+    let anonymous_rss = || {
+        std::fs::read_to_string("/proc/self/smaps_rollup")
+            .ok()?
+            .lines()
+            .find_map(|line| line.strip_prefix("Anonymous:"))?
+            .split_ascii_whitespace()
+            .next()?
+            .parse::<u64>()
+            .ok()
+            .map(|kib| kib.saturating_mul(1024))
+    };
+    let mut next_attempt_rss = None;
+    let (status, mut detail) = allocator_with_reclaim_gate(
+        "native-heap",
+        || {},
+        || {
+            // Use the original ABI to support binaries linked against older glibc.
+            // The low 32 bits are a lower bound for the free chunk total.
+            let free = u64::from(unsafe { libc::mallinfo() }.fordblks as u32);
+            if free < minimum_free {
+                return (
+                    "skipped",
+                    json!({"reason": "free_chunks_below_threshold", "freeChunkBytes": free}),
+                );
+            }
+            let Some(before) = anonymous_rss() else {
+                return ("skipped", json!({"reason": "anonymous_rss_unavailable"}));
+            };
+            if last_attempt_rss.is_some_and(|last| before.saturating_sub(last) < minimum_free) {
+                return (
+                    "skipped",
+                    json!({"reason": "anonymous_rss_has_not_regrown"}),
+                );
+            }
+            let started = Instant::now();
+            let trim = trim_system_allocator_sidecar();
+            let trim_elapsed = started.elapsed();
+            let after = anonymous_rss();
+            next_attempt_rss = Some(after.unwrap_or(before));
+            (
+                "executed",
+                json!({
+                    "freeChunkBytes": free,
+                    "trim": trim,
+                    "trimElapsedMicros": trim_elapsed.as_micros(),
+                    "anonymousRssBeforeBytes": before,
+                    "anonymousRssAfterBytes": after,
+                }),
+            )
+        },
+    );
+    detail["status"] = json!(status);
+    (next_attempt_rss, detail)
+}
+
+#[cfg(all(
+    feature = "allocator-jemalloc",
     not(all(target_os = "linux", target_env = "gnu"))
 ))]
 fn trim_system_allocator_sidecar() -> Value {
@@ -151,6 +215,37 @@ fn trim_system_allocator_sidecar() -> Value {
 #[cfg(all(test, feature = "allocator-jemalloc"))]
 mod tests {
     use super::*;
+
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    #[test]
+    fn native_heap_trim_observes_free_chunks_and_requires_rss_regrowth() {
+        if !crate::tests::in_isolated_process() {
+            return;
+        }
+        let mut blocks = Vec::new();
+        for _ in 0..4096 {
+            let block = unsafe { libc::malloc(8192) };
+            assert!(!block.is_null());
+            unsafe { std::ptr::write_bytes(block, 1, 8192) };
+            blocks.push(block);
+        }
+        // Keep the final chunk alive so freeing the preceding chunks does not
+        // release the arena's top chunk before the trim is measured.
+        let last = blocks.pop().unwrap();
+        for block in blocks {
+            unsafe { libc::free(block) };
+        }
+        let minimum = 16 * 1024 * 1024;
+        let (rss, skipped) = allocator_trim_native_heap(minimum, Some(u64::MAX));
+        assert!(rss.is_none());
+        assert_eq!(skipped["reason"], "anonymous_rss_has_not_regrown");
+        let (rss, trimmed) = allocator_trim_native_heap(minimum, None);
+        assert!(rss.is_some(), "{trimmed}");
+        assert_eq!(trimmed["status"], "executed");
+        assert_eq!(trimmed["trim"]["operation"], "malloc_trim");
+        assert!(trimmed["freeChunkBytes"].as_u64().unwrap() >= minimum);
+        unsafe { libc::free(last) };
+    }
 
     #[test]
     fn generic_reclaim_purges_every_initialized_arena() {

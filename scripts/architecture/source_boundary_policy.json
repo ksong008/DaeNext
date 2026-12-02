@@ -34,8 +34,8 @@
       "tests": 35
     },
     "dae-daemon": {
-      "production": 50814,
-      "tests": 24018
+      "production": 50911,
+      "tests": 24073
     },
     "dae-outbound": {
       "production": 9255,
@@ -81,7 +81,7 @@
   "subtrees": {
     "crates/dae-daemon/src/daed_product": {
       "production": 20300,
-      "tests": 17922
+      "tests": 17977
     },
     "crates/dae-daemon/src/production_runtime_owner": {
       "production": 17646,
