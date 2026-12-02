@@ -250,12 +250,17 @@ Established flows continue through a pause; explicit TCP limits use fixed mode.
 Automatic UDP session admission sizes the limit from available descriptors and
 memory headroom. Host headroom reserves one eighth of `MemTotal`, capped at
 1 GiB, from `MemAvailable`. The low-memory/balanced/high-performance fallback
-budgets are 32/128/512 MiB. A 128 KiB admission estimate per session yields
-fallback limits of 256/1024/4096 sessions. Queued payloads and shared transports
-have separate budgets. `RESIDENT_UDP_SESSION_LIMIT`
-overrides the automatic count limit. At 85% of the lower finite cgroup
-`memory.high`/`memory.max` limit, new session admission is rejected until pressure
-subsides, and the idle UDP payload pool is cleared; existing sessions continue.
+budgets are 32/128/512 MiB, yielding fallback limits of 256/1024/4096 sessions.
+With sampled memory headroom, new direct sessions charge 64 KiB and new proxied
+sessions charge 128 KiB against a shared budget. Recent starts remain charged
+through the next sample to cover work still opening sockets or buffers.
+Visible cgroup limits reserve one eighth of `memory.max` and one thirty-second
+of `memory.high` (with the soft reserve capped at 16 MiB). The tighter target
+limits new sessions. `RESIDENT_UDP_SESSION_LIMIT` overrides the automatic count
+limit. The sampled memory budget and pressure checks also apply to fixed counts.
+Reaching a cgroup admission target or 85% of the process cgroup's lower finite
+limit pauses new sessions and clears the idle UDP payload pool. Established
+sessions continue. Queued payloads and shared transports have separate budgets.
 Normal idle pool maintenance retains
 at most one warm buffer per shard after 30 seconds. Pressure sampling continues
 when automatic allocator reclaim is disabled. Retired generations keep their

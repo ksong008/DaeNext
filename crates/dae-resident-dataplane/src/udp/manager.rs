@@ -730,7 +730,7 @@ pub(super) async fn run_resident_udp_session_manager_async(
             _ = memory_maintenance.tick() => {
                 let pressure = resident_memory_pressure();
                 session_admission.set_memory_pressure(pressure);
-                payload_pool.trim_idle(Instant::now(), Duration::from_secs(30), pressure);
+                payload_pool.trim_idle(Instant::now(), Duration::from_secs(30), session_admission.memory_pressured());
                 if admission_samples.is_empty() {
                     let capacity = Arc::clone(&admission_capacity);
                     let tcp = tcp_admission.clone();

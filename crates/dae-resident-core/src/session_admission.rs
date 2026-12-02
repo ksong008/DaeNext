@@ -1,12 +1,13 @@
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
 const UNLIMITED_SESSION_LIMIT: usize = 0;
-/// Admission reservation estimate, not measured RSS: datagram scratch space plus
-/// session/task overhead. Shared transport and queued payloads have separate budgets.
+/// Fallback and proxied admission estimate, in bytes per new session.
 pub const UDP_SESSION_RESERVATION_BYTES: usize = 128 * 1024;
+/// Admission estimate for a new direct session with a live memory sample.
+pub const UDP_DIRECT_SESSION_RESERVATION_BYTES: usize = 64 * 1024;
 const DEFAULT_AUTOMATIC_RESOURCE_BUDGET: usize = 128 * 1024 * 1024;
 const INCOMPLETE_SAMPLE: usize = 1 << (usize::BITS - 1);
 const SAMPLE_LIMIT_MASK: usize = INCOMPLETE_SAMPLE - 1;
@@ -22,9 +23,18 @@ struct ResidentUdpSessionAdmissionState {
     resource_budget: AtomicUsize,
     automatic_limit: AtomicUsize,
     memory_pressure: AtomicBool,
+    growth: Mutex<UdpSessionGrowth>,
     current: AtomicUsize,
     peak: AtomicUsize,
     rejected: AtomicU64,
+}
+
+#[derive(Debug, Default)]
+struct UdpSessionGrowth {
+    admitted_bytes: u64,
+    previous_sample_bytes: u64,
+    remaining_bytes: Option<u64>,
+    cgroup_pressure: bool,
 }
 
 #[derive(Debug)]
@@ -46,6 +56,7 @@ impl ResidentUdpSessionAdmission {
                 resource_budget: AtomicUsize::new(DEFAULT_AUTOMATIC_RESOURCE_BUDGET),
                 automatic_limit: AtomicUsize::new(INCOMPLETE_SAMPLE | SAMPLE_LIMIT_MASK),
                 memory_pressure: AtomicBool::new(false),
+                growth: Mutex::default(),
                 current: AtomicUsize::new(0),
                 peak: AtomicUsize::new(0),
                 rejected: AtomicU64::new(0),
@@ -80,6 +91,51 @@ impl ResidentUdpSessionAdmission {
         );
     }
 
+    pub fn admitted_bytes(&self) -> u64 {
+        self.state
+            .growth
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .admitted_bytes
+    }
+
+    pub fn refresh_sample(
+        &self,
+        limit: Option<usize>,
+        complete: bool,
+        memory: Option<(u64, u64)>,
+        cgroup_pressure: Option<bool>,
+    ) {
+        let mut growth = self
+            .state
+            .growth
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.set_automatic_limit(limit, complete);
+        if let Some(pressure) = cgroup_pressure {
+            growth.cgroup_pressure = pressure;
+        }
+        if let Some((sampled_admitted_bytes, available_bytes)) = memory {
+            // Starts since the previous sample may still be setting up, or may
+            // have happened during this read. Keep room for both until the next read.
+            let recently_admitted = growth
+                .admitted_bytes
+                .saturating_sub(growth.previous_sample_bytes);
+            growth.remaining_bytes = Some(available_bytes.saturating_sub(recently_admitted));
+            growth.previous_sample_bytes = sampled_admitted_bytes;
+        }
+    }
+
+    pub fn memory_pressured(&self) -> bool {
+        self.state.memory_pressure.load(Ordering::Acquire)
+            || self
+                .state
+                .growth
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .cgroup_pressure
+    }
+
     fn effective_limit(&self, fixed_limit: Option<usize>) -> usize {
         fixed_limit.unwrap_or_else(|| {
             let sampled = self.state.automatic_limit.load(Ordering::Acquire);
@@ -109,11 +165,34 @@ impl ResidentUdpSessionAdmission {
     pub fn try_acquire(
         &self,
     ) -> Result<ResidentUdpSessionPermit, ResidentUdpSessionAdmissionError> {
+        self.try_acquire_with_cost(UDP_DIRECT_SESSION_RESERVATION_BYTES as u64)
+    }
+
+    pub fn try_acquire_proxy(
+        &self,
+    ) -> Result<ResidentUdpSessionPermit, ResidentUdpSessionAdmissionError> {
+        self.try_acquire_with_cost(UDP_SESSION_RESERVATION_BYTES as u64)
+    }
+
+    fn try_acquire_with_cost(
+        &self,
+        bytes: u64,
+    ) -> Result<ResidentUdpSessionPermit, ResidentUdpSessionAdmissionError> {
+        let mut growth = self
+            .state
+            .growth
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut current = self.state.current.load(Ordering::Acquire);
         loop {
             let normalized_limit = self.state.limit.load(Ordering::Acquire);
             let limit = self.effective_limit(denormalize_limit(normalized_limit));
-            if self.state.memory_pressure.load(Ordering::Acquire) {
+            if self.state.memory_pressure.load(Ordering::Acquire)
+                || growth.cgroup_pressure
+                || growth
+                    .remaining_bytes
+                    .is_some_and(|remaining| remaining < bytes)
+            {
                 return Err(self.reject(current, normalized_limit));
             }
             let Some(next) = current.checked_add(1) else {
@@ -129,6 +208,10 @@ impl ResidentUdpSessionAdmission {
                 Ordering::Acquire,
             ) {
                 Ok(_) => {
+                    growth.admitted_bytes = growth.admitted_bytes.saturating_add(bytes);
+                    if let Some(remaining) = growth.remaining_bytes.as_mut() {
+                        *remaining -= bytes;
+                    }
                     self.state.peak.fetch_max(next, Ordering::Relaxed);
                     return Ok(ResidentUdpSessionPermit {
                         state: Arc::clone(&self.state),
@@ -150,6 +233,11 @@ impl ResidentUdpSessionAdmission {
     pub fn snapshot(&self) -> Value {
         let limit = self.configured_limit();
         let sample = self.state.automatic_limit.load(Ordering::Acquire);
+        let growth = self
+            .state
+            .growth
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         json!({
             "mode": if limit.is_some() { "fixed" } else { "automatic" },
             "fixedLimit": limit,
@@ -158,7 +246,9 @@ impl ResidentUdpSessionAdmission {
             "sampleComplete": sample & INCOMPLETE_SAMPLE == 0,
             "sampledCeiling": sample & SAMPLE_LIMIT_MASK,
             "reservationBytesPerSession": UDP_SESSION_RESERVATION_BYTES,
-            "memoryPressure": self.state.memory_pressure.load(Ordering::Acquire),
+            "directReservationBytesPerSession": UDP_DIRECT_SESSION_RESERVATION_BYTES,
+            "memoryPressure": self.state.memory_pressure.load(Ordering::Acquire) || growth.cgroup_pressure,
+            "growthBudgetRemainingBytes": growth.remaining_bytes,
             "current": self.current(),
             "peak": self.state.peak.load(Ordering::Relaxed),
             "rejected": self.state.rejected.load(Ordering::Relaxed),
@@ -195,6 +285,50 @@ fn denormalize_limit(limit: usize) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn simultaneous_direct_and_proxy_starts_share_sampled_memory_even_with_a_fixed_count() {
+        let admission = ResidentUdpSessionAdmission::new(Some(308));
+        let direct = UDP_DIRECT_SESSION_RESERVATION_BYTES as u64;
+        let proxy = UDP_SESSION_RESERVATION_BYTES as u64;
+        admission.refresh_sample(Some(1), true, Some((0, direct + proxy)), Some(false));
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| admission.try_acquire_proxy().unwrap());
+            let second = scope.spawn(|| admission.try_acquire().unwrap());
+            drop((first.join().unwrap(), second.join().unwrap()));
+        });
+        assert_eq!(admission.current(), 0);
+        assert!(admission.try_acquire().is_err());
+        let sampled = admission.admitted_bytes();
+        admission.refresh_sample(Some(1), true, Some((sampled, direct + proxy)), Some(false));
+        assert!(admission.try_acquire().is_err());
+        admission.refresh_sample(Some(1), true, Some((sampled, direct + proxy)), Some(false));
+        assert!(admission.try_acquire_proxy().is_ok());
+    }
+
+    #[test]
+    fn ancestor_pause_survives_failed_samples_and_preserves_existing_permits() {
+        let admission = ResidentUdpSessionAdmission::new(Some(308));
+        let existing = admission.try_acquire_proxy().unwrap();
+        admission.set_memory_pressure(false);
+        admission.refresh_sample(
+            Some(0),
+            true,
+            Some((admission.admitted_bytes(), 0)),
+            Some(true),
+        );
+        assert!(admission.try_acquire().is_err());
+        admission.refresh_sample(None, false, None, None);
+        assert!(admission.memory_pressured());
+        assert_eq!(existing.current(), 1);
+        admission.refresh_sample(
+            Some(8),
+            true,
+            Some((admission.admitted_bytes(), 512 * 1024)),
+            Some(false),
+        );
+        assert!(admission.try_acquire().is_ok());
+    }
 
     #[test]
     fn profile_automatic_budget_allows_the_expanded_udp_limits() {

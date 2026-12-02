@@ -1,5 +1,5 @@
 use super::host::read_bounded_text;
-use super::{ResidentMemoryHeadroom, TcpAdmissionMemoryPressure};
+use super::{MEBIBYTE, ResidentMemoryHeadroom, TcpAdmissionMemoryPressure};
 use std::{
     io,
     path::{Component, Path, PathBuf},
@@ -37,6 +37,9 @@ impl ProcessMemoryCgroup {
                 Ok(Some((available, pressure))) => {
                     sample.udp_available_bytes =
                         sample.udp_available_bytes.map(|bytes| bytes.min(available));
+                    if available == 0 {
+                        sample.udp_cgroup_pressure = Some(true);
+                    }
                     sample.tcp_pressure = sample.tcp_pressure.max(pressure);
                 }
                 Ok(None) => {}
@@ -120,7 +123,11 @@ fn cgroup_memory_headroom(
     let used = read_bounded_text(&path.join(usage_file), CGROUP_VALUE_READ_LIMIT)?;
     let used = parse_memory_limit(used.trim(), usage_file)?
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "cgroup usage missing"))?;
-    let udp_target = maximum.map_or(limit, |max| limit.min(max - max / 8));
+    // Leave room for queued packets and other allocations below a soft limit.
+    // A proportional reserve also works for small appliance cgroups.
+    let soft_target = high.map_or(u64::MAX, |high| high - (high / 32).min(16 * MEBIBYTE));
+    let hard_target = maximum.map_or(u64::MAX, |max| max - max / 8);
+    let udp_target = soft_target.min(hard_target);
     Ok(Some((
         udp_target.saturating_sub(used),
         TcpAdmissionMemoryPressure::from_available(limit.saturating_sub(used), limit),

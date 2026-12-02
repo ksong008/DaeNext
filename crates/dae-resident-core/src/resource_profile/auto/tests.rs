@@ -181,24 +181,29 @@ fn memory_headroom_uses_ancestor_limit_and_usage() {
     let sample = |group: &ProcessMemoryCgroup| {
         let mut sample = ResidentMemoryHeadroom {
             udp_available_bytes: Some(5000),
+            udp_cgroup_pressure: Some(false),
             tcp_pressure: Clear,
             tcp_complete: true,
         };
         group.sample_headroom(&mut sample);
         assert_eq!(sample.tcp_complete, sample.udp_available_bytes.is_some());
-        (sample.udp_available_bytes, sample.tcp_pressure)
+        (
+            sample.udp_available_bytes,
+            sample.udp_cgroup_pressure,
+            sample.tcp_pressure,
+        )
     };
-    assert_eq!(sample(&group), (Some(75), Pause));
+    assert_eq!(sample(&group), (Some(75), Some(false), Pause));
     std::fs::write(root.join("memory.high"), "820").unwrap();
-    assert_eq!(sample(&group), (Some(20), Pause));
+    assert_eq!(sample(&group), (Some(0), Some(true), Pause));
     std::fs::write(root.join("memory.current"), "640").unwrap();
-    assert_eq!(sample(&group), (Some(180), Hold));
+    assert_eq!(sample(&group), (Some(155), Some(false), Hold));
     std::fs::write(root.join("memory.current"), "600").unwrap();
-    assert_eq!(sample(&group), (Some(220), Clear));
+    assert_eq!(sample(&group), (Some(195), Some(false), Clear));
     std::fs::write(child.join("memory.max"), "invalid").unwrap();
-    assert_eq!(sample(&group), (None, Hold));
+    assert_eq!(sample(&group), (None, None, Hold));
     std::fs::write(root.join("memory.current"), "800").unwrap();
-    assert_eq!(sample(&group), (None, Pause));
+    assert_eq!(sample(&group), (None, Some(true), Pause));
 
     group.limit_file = "memory.limit_in_bytes";
     std::fs::write(
@@ -208,6 +213,6 @@ fn memory_headroom_uses_ancestor_limit_and_usage() {
     .unwrap();
     std::fs::write(root.join(group.limit_file), "1000").unwrap();
     std::fs::write(root.join("memory.usage_in_bytes"), "800").unwrap();
-    assert_eq!(sample(&group), (Some(75), Pause));
+    assert_eq!(sample(&group), (Some(75), Some(false), Pause));
     std::fs::remove_dir_all(root).unwrap();
 }

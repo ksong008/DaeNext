@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use dae_resident_core::{
     ResidentMemoryHeadroom, ResidentUdpSessionAdmission, TcpAdmissionMemoryPressure,
-    UDP_SESSION_RESERVATION_BYTES,
+    UDP_DIRECT_SESSION_RESERVATION_BYTES,
 };
 
 use crate::tcp::ResidentTcpAdmission;
@@ -25,6 +25,8 @@ pub(crate) struct ResidentAdmissionSample {
     tcp_pressure: TcpAdmissionMemoryPressure,
     tcp_complete: bool,
     udp_complete: bool,
+    udp_memory: Option<(u64, u64)>,
+    udp_cgroup_pressure: Option<bool>,
 }
 
 impl ResidentAdmissionCapacity {
@@ -43,6 +45,7 @@ impl ResidentAdmissionCapacity {
         // consumes some of this sample's headroom before the next tick.
         let (tcp_used, tcp_waiting) = tcp.demand();
         let udp_used = udp.current();
+        let udp_admitted_bytes = udp.admitted_bytes();
         let rejected = udp.rejected();
         let last_rejected = self.last_udp_rejected.swap(rejected, Ordering::Relaxed);
         let udp_rejected = udp.configured_limit().is_none() && rejected != last_rejected;
@@ -57,13 +60,20 @@ impl ResidentAdmissionCapacity {
             udp: admission_ceiling(
                 udp_used,
                 fds,
-                memory.map(|bytes| (bytes, UDP_SESSION_RESERVATION_BYTES)),
+                memory.map(|bytes| (bytes, UDP_DIRECT_SESSION_RESERVATION_BYTES)),
                 UDP_FDS_PER_SESSION,
                 HEADROOM_SHARES - tcp_share,
             ),
             tcp_pressure: headroom.tcp_pressure,
             tcp_complete: fds.is_some() && headroom.tcp_complete,
             udp_complete: fds.is_some() && memory.is_some(),
+            udp_memory: headroom.udp_available_bytes.map(|bytes| {
+                (
+                    udp_admitted_bytes,
+                    share_of_headroom(bytes, HEADROOM_SHARES - tcp_share),
+                )
+            }),
+            udp_cgroup_pressure: headroom.udp_cgroup_pressure,
         }
     }
 }
@@ -76,6 +86,8 @@ impl ResidentAdmissionSample {
             tcp_pressure: TcpAdmissionMemoryPressure::Hold,
             tcp_complete: false,
             udp_complete: false,
+            udp_memory: None,
+            udp_cgroup_pressure: None,
         }
     }
 
@@ -86,9 +98,18 @@ impl ResidentAdmissionSample {
         pressure: bool,
     ) {
         tcp.refresh_automatic_limit(self.tcp, self.tcp_complete, self.tcp_pressure);
-        udp.set_automatic_limit(self.udp, self.udp_complete);
         udp.set_memory_pressure(pressure);
+        udp.refresh_sample(
+            self.udp,
+            self.udp_complete,
+            self.udp_memory,
+            self.udp_cgroup_pressure,
+        );
     }
+}
+
+fn share_of_headroom(available: u64, share: usize) -> u64 {
+    ((available as u128 * share as u128) / HEADROOM_SHARES as u128) as u64
 }
 
 // UDP cannot wait in a listen backlog, so keep a quarter of headroom available
@@ -123,8 +144,7 @@ fn admission_ceiling(
     fds_per_flow: usize,
     share: usize,
 ) -> Option<usize> {
-    let portion =
-        |available: usize| ((available as u128 * share as u128) / HEADROOM_SHARES as u128) as usize;
+    let portion = |available: usize| share_of_headroom(available as u64, share) as usize;
     fds.map(|available| portion(available) / fds_per_flow)
         .into_iter()
         .chain(memory.map(|(available, bytes_per_flow)| portion(available) / bytes_per_flow))
@@ -213,7 +233,7 @@ mod tests {
             std::sync::Arc::new(crate::ResidentDataplaneMetrics::default()),
         );
         let udp = ResidentUdpSessionAdmission::new(None);
-        udp.set_resource_budget(2 * UDP_SESSION_RESERVATION_BYTES);
+        udp.set_resource_budget(2 * dae_resident_core::UDP_SESSION_RESERVATION_BYTES);
         tcp.set_policy(4, true);
         tcp.refresh_automatic_limit(Some(100), true, TcpAdmissionMemoryPressure::Clear);
         udp.set_automatic_limit(Some(100), true);

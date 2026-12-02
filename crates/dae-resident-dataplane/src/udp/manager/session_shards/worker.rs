@@ -552,7 +552,7 @@ fn create_proxy_session(
     cleanup_tx: &UdpSessionCleanupSender<UdpSessionKey>,
     next_actor_id: &mut u64,
 ) -> Option<ResidentUdpProxyShardEntry> {
-    let Ok(admission) = try_reserve_session(&context.admission) else {
+    let Ok(admission) = context.admission.try_acquire_proxy() else {
         context.metrics.udp_session_admission_rejected();
         return None;
     };

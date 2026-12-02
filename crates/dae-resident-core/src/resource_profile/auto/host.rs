@@ -29,6 +29,7 @@ pub(super) fn parse_host_memory_headroom(content: &str) -> io::Result<ResidentMe
     let reserve = (total / 8).min(GIBIBYTE);
     Ok(ResidentMemoryHeadroom {
         udp_available_bytes: Some(available.saturating_sub(reserve)),
+        udp_cgroup_pressure: None,
         tcp_pressure: TcpAdmissionMemoryPressure::from_available(available, total),
         tcp_complete: true,
     })

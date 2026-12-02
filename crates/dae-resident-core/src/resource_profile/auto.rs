@@ -34,6 +34,7 @@ impl TcpAdmissionMemoryPressure {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ResidentMemoryHeadroom {
     pub udp_available_bytes: Option<u64>,
+    pub udp_cgroup_pressure: Option<bool>,
     pub tcp_pressure: TcpAdmissionMemoryPressure,
     pub tcp_complete: bool,
 }
@@ -46,6 +47,7 @@ impl ResidentMemoryHeadroom {
     }
 
     fn with_cgroup(mut self, result: io::Result<MemoryCgroupAvailability>) -> Self {
+        self.udp_cgroup_pressure = Some(false);
         match result {
             Ok(MemoryCgroupAvailability::Mounted(group)) => group.sample_headroom(&mut self),
             Ok(MemoryCgroupAvailability::HostOnly) => {}
@@ -58,6 +60,9 @@ impl ResidentMemoryHeadroom {
 
     fn mark_incomplete(&mut self) {
         self.udp_available_bytes = None;
+        if self.udp_cgroup_pressure != Some(true) {
+            self.udp_cgroup_pressure = None;
+        }
         self.tcp_complete = false;
         self.tcp_pressure = self.tcp_pressure.max(TcpAdmissionMemoryPressure::Hold);
     }
