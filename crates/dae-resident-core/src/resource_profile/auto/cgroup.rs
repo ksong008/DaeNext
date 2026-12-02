@@ -10,15 +10,85 @@ const PROC_CONTROL_FILE_READ_LIMIT: u64 = 256 * 1024;
 const CGROUP_VALUE_READ_LIMIT: u64 = 4096;
 pub(super) const CGROUP_V1_UNLIMITED_THRESHOLD: u64 = 1 << 60;
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct ProcessMemoryCgroup {
+    pub(super) path: PathBuf,
+    pub(super) mount: PathBuf,
+    pub(super) source: &'static str,
+    pub(super) limit_file: &'static str,
+}
+
+impl ProcessMemoryCgroup {
+    pub(super) fn headroom(&self, host: u64) -> io::Result<u64> {
+        self.path
+            .ancestors()
+            .take_while(|path| path.starts_with(&self.mount))
+            .try_fold(host, |headroom, path| {
+                Ok(cgroup_memory_headroom(path, self.limit_file)?
+                    .map_or(headroom, |available| available.min(headroom)))
+            })
+    }
+}
+
 pub(super) fn read_process_cgroup_memory_limit() -> io::Result<Option<(u64, &'static str)>> {
+    let Some(group) = process_cgroup_memory_path()? else {
+        return Ok(None);
+    };
+    read_memory_limit(&group.path, group.limit_file)
+        .map(|limit| limit.map(|bytes| (bytes, group.source)))
+}
+
+pub(super) fn process_cgroup_memory_path() -> io::Result<Option<ProcessMemoryCgroup>> {
     let cgroup = read_bounded_text(Path::new(PROC_SELF_CGROUP), PROC_CONTROL_FILE_READ_LIMIT)?;
     let mountinfo =
         read_bounded_text(Path::new(PROC_SELF_MOUNTINFO), PROC_CONTROL_FILE_READ_LIMIT)?;
-    let Some((path, source, file_name)) = resolve_memory_limit_path(&cgroup, &mountinfo) else {
+    let resolved = resolve_memory_limit_path(&cgroup, &mountinfo);
+    if resolved.is_none()
+        && (parse_unified_cgroup_path(&cgroup).is_some()
+            || parse_v1_memory_cgroup_path(&cgroup).is_some())
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "process memory cgroup mount is unavailable",
+        ));
+    }
+    Ok(resolved)
+}
+
+fn cgroup_memory_headroom(path: &Path, file_name: &str) -> io::Result<Option<u64>> {
+    let maximum = match read_memory_limit(path, file_name) {
+        Ok(limit) => limit,
+        // The v2 root and groups without the memory controller have no memory.max.
+        Err(error) if error.kind() == io::ErrorKind::NotFound && file_name == "memory.max" => {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    let (target, usage_file) = if file_name == "memory.max" {
+        let high = read_memory_limit(path, "memory.high")?;
+        (
+            maximum
+                .map(|max| max - max / 8)
+                .into_iter()
+                .chain(high)
+                .min(),
+            "memory.current",
+        )
+    } else {
+        (maximum.map(|max| max - max / 8), "memory.usage_in_bytes")
+    };
+    let Some(target) = target else {
         return Ok(None);
     };
+    let used = read_bounded_text(&path.join(usage_file), CGROUP_VALUE_READ_LIMIT)?;
+    let used = parse_memory_limit(used.trim(), usage_file)?
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "cgroup usage missing"))?;
+    Ok(Some(target.saturating_sub(used)))
+}
+
+fn read_memory_limit(path: &Path, file_name: &str) -> io::Result<Option<u64>> {
     let value = read_bounded_text(&path.join(file_name), CGROUP_VALUE_READ_LIMIT)?;
-    parse_memory_limit(value.trim(), file_name).map(|limit| limit.map(|bytes| (bytes, source)))
+    parse_memory_limit(value.trim(), file_name)
 }
 
 pub(super) fn parse_memory_limit(value: &str, file_name: &str) -> io::Result<Option<u64>> {
@@ -38,23 +108,25 @@ pub(super) fn parse_memory_limit(value: &str, file_name: &str) -> io::Result<Opt
 pub(super) fn resolve_memory_limit_path(
     cgroup: &str,
     mountinfo: &str,
-) -> Option<(PathBuf, &'static str, &'static str)> {
+) -> Option<ProcessMemoryCgroup> {
     if let Some(cgroup_path) = parse_unified_cgroup_path(cgroup)
         && let Some((mount_root, mount_point)) = parse_cgroup_mount(mountinfo, "cgroup2", None)
     {
-        return Some((
-            join_cgroup_mount(&mount_root, &mount_point, &cgroup_path),
-            "cgroup-v2-memory.max",
-            "memory.max",
-        ));
+        return Some(ProcessMemoryCgroup {
+            path: join_cgroup_mount(&mount_root, &mount_point, &cgroup_path),
+            mount: PathBuf::from(mount_point),
+            source: "cgroup-v2-memory.max",
+            limit_file: "memory.max",
+        });
     }
     let cgroup_path = parse_v1_memory_cgroup_path(cgroup)?;
     let (mount_root, mount_point) = parse_cgroup_mount(mountinfo, "cgroup", Some("memory"))?;
-    Some((
-        join_cgroup_mount(&mount_root, &mount_point, &cgroup_path),
-        "cgroup-v1-memory.limit_in_bytes",
-        "memory.limit_in_bytes",
-    ))
+    Some(ProcessMemoryCgroup {
+        path: join_cgroup_mount(&mount_root, &mount_point, &cgroup_path),
+        mount: PathBuf::from(mount_point),
+        source: "cgroup-v1-memory.limit_in_bytes",
+        limit_file: "memory.limit_in_bytes",
+    })
 }
 
 fn parse_unified_cgroup_path(cgroup: &str) -> Option<String> {

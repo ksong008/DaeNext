@@ -11,9 +11,23 @@ pub(super) fn read_host_memory_bytes() -> io::Result<u64> {
 }
 
 pub(super) fn parse_memtotal_bytes(content: &str) -> Option<u64> {
-    let line = content.lines().find(|line| line.starts_with("MemTotal:"))?;
+    parse_meminfo_bytes(content, "MemTotal:")
+}
+
+pub(super) fn read_host_memory_headroom() -> io::Result<u64> {
+    let content = read_bounded_text(Path::new(PROC_MEMINFO), MEMINFO_READ_LIMIT)?;
+    let total = parse_memtotal_bytes(&content)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "MemTotal is unavailable"))?;
+    let available = parse_meminfo_bytes(&content, "MemAvailable:")
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "MemAvailable is unavailable"))?;
+    let reserve = (total / 8).clamp(64 * 1024 * 1024, 1024 * 1024 * 1024);
+    Ok(available.saturating_sub(reserve))
+}
+
+fn parse_meminfo_bytes(content: &str, key: &str) -> Option<u64> {
+    let line = content.lines().find(|line| line.starts_with(key))?;
     let mut fields = line.split_whitespace();
-    if fields.next()? != "MemTotal:" {
+    if fields.next()? != key {
         return None;
     }
     let kibibytes = fields.next()?.parse::<u64>().ok()?;

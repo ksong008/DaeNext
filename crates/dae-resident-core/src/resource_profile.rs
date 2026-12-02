@@ -1801,6 +1801,8 @@ pub fn effective_process_memory_capacity() -> Option<EffectiveProcessMemoryCapac
         .map(|(bytes, source)| EffectiveProcessMemoryCapacity::new(bytes, source))
 }
 
+pub use auto::ResidentMemoryHeadroom;
+
 pub fn resident_runtime_profile_contract() -> Value {
     json!({
         "env": RESIDENT_RUNTIME_PROFILE_ENV,

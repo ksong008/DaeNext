@@ -1,4 +1,5 @@
 use super::*;
+use std::io;
 use std::sync::OnceLock;
 
 #[path = "auto/cgroup.rs"]
@@ -7,6 +8,25 @@ use self::cgroup::*;
 #[path = "auto/host.rs"]
 mod host;
 use self::host::*;
+
+/// Samples process memory headroom using the cgroup path resolved at startup.
+pub struct ResidentMemoryHeadroom {
+    cgroup: Option<ProcessMemoryCgroup>,
+}
+
+impl ResidentMemoryHeadroom {
+    pub fn new() -> io::Result<Self> {
+        let cgroup = process_cgroup_memory_path()?;
+        Ok(Self { cgroup })
+    }
+
+    pub fn available_bytes(&self) -> io::Result<u64> {
+        let host = read_host_memory_headroom()?;
+        self.cgroup
+            .as_ref()
+            .map_or(Ok(host), |group| group.headroom(host))
+    }
+}
 #[cfg(test)]
 #[path = "auto/tests.rs"]
 mod tests;

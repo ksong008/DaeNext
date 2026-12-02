@@ -70,6 +70,7 @@ pub use relay_deadline::{reset_resident_relay_idle_deadline, resident_relay_idle
 pub use resource_profile::*;
 pub use session_admission::{
     ResidentUdpSessionAdmission, ResidentUdpSessionAdmissionError, ResidentUdpSessionPermit,
+    UDP_SESSION_RESERVATION_BYTES,
 };
 pub use socket::{
     apply_udp_socket_buffer_tuning, set_socket_mark, udp_socket_buffer_tuning_snapshot,
