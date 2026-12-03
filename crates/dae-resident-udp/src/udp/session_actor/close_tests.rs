@@ -59,3 +59,26 @@ async fn cancelling_a_dequeued_batch_accounts_only_for_uncompleted_members() {
     assert_eq!(metrics.snapshot()["udpSessionQueuedDropped"], 2);
     assert_eq!(metrics.snapshot()["udpSessionQueuedDroppedBytes"], 50);
 }
+
+#[tokio::test]
+async fn udp_actor_shutdown_accounts_for_a_send_reserved_before_close() {
+    let metrics = ResidentDataplaneMetrics::default();
+    let (sender, mut receiver) = mpsc::channel(2);
+    let permit = sender.try_reserve().unwrap();
+    let finish = finish_udp_actor_queue(
+        &mut receiver,
+        &metrics,
+        |packet: &Vec<u8>| packet.len(),
+        async {},
+    );
+    tokio::pin!(finish);
+    std::future::poll_fn(|cx| {
+        assert!(std::future::Future::poll(finish.as_mut(), cx).is_pending());
+        std::task::Poll::Ready(())
+    })
+    .await;
+    assert!(sender.is_closed());
+    permit.send(vec![0; 13]);
+    assert_eq!(finish.await, 1);
+    assert_eq!(metrics.snapshot()["udpSessionQueuedDroppedBytes"], 13);
+}

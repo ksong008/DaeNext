@@ -1,4 +1,5 @@
 use super::*;
+use smallvec::SmallVec;
 
 impl UdpSessionExecutor {
     fn batch_relay(&mut self) -> Option<&mut DatagramRelay> {
@@ -16,10 +17,10 @@ impl UdpSessionExecutor {
     pub(in crate::udp) async fn flush_datagram_batch(
         &mut self,
         mark: u32,
-    ) -> Vec<Result<(), String>> {
+    ) -> SmallVec<[Result<(), String>; 1]> {
         match self.batch_relay() {
             Some(relay) => relay.flush_batch(mark).await,
-            None => Vec::new(),
+            None => SmallVec::new(),
         }
     }
 }
@@ -37,9 +38,9 @@ impl DatagramRelay {
         true
     }
 
-    async fn flush_batch(&mut self, mark: u32) -> Vec<Result<(), String>> {
+    async fn flush_batch(&mut self, mark: u32) -> SmallVec<[Result<(), String>; 1]> {
         let batch = self.batch.take().unwrap_or_default();
-        let mut results = Vec::with_capacity(batch.len());
+        let mut results = SmallVec::with_capacity(batch.len());
         if cfg!(feature = "test-scalar-udp-send") {
             for packet in batch {
                 results.push(self.send_batch_packet(&packet, mark).await);

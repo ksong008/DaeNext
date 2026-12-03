@@ -56,11 +56,17 @@ async fn direct_and_proxy_collectors_obey_profile_and_scalar_limits() {
             limit
         };
         let (sender, mut receiver) = mpsc::channel(64);
+        let single = context.collect_outbound_batch(0, &mut receiver);
+        assert!(!single.spilled());
+        assert_eq!(single.as_slice(), &[0]);
         for packet in 1..64 {
             sender.try_send(packet).unwrap();
         }
         let batch = context.collect_outbound_batch(0, &mut receiver);
-        assert_eq!(batch, (0..expected).collect::<Vec<_>>());
+        assert_eq!(
+            batch.as_slice(),
+            (0..expected).collect::<Vec<_>>().as_slice()
+        );
         assert_eq!(receiver.try_recv().unwrap(), expected);
     }
     reply_task.abort();
@@ -208,6 +214,48 @@ async fn direct_and_proxy_downstream_renew_idle_including_empty_datagrams() {
             downstream_keeps_session_alive(proxy_mode, payload, true).await;
         }
     }
+}
+
+#[tokio::test]
+async fn direct_udp_idle_retirement_sends_a_packet_reserved_before_close() {
+    let metrics = Arc::new(ResidentDataplaneMetrics::default());
+    let (reply, _packets, reply_task) = super::reply::test_reply_handle(Arc::clone(&metrics));
+    let context = context(Arc::clone(&metrics), reply);
+    let upstream = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let target = upstream.local_addr().unwrap();
+    let peer = "127.0.0.1:32123".parse().unwrap();
+    let (sender, receiver) = mpsc::channel(1);
+    let (cleanup, _rx) = mpsc::channel(1);
+    let permit = sender.try_reserve().unwrap();
+    let actor = spawn_udp_direct_session_actor(
+        UdpDirectSessionKey::new(peer, target, 0),
+        1,
+        context,
+        receiver,
+        cleanup,
+    );
+
+    time::timeout(Duration::from_secs(2), sender.closed())
+        .await
+        .unwrap();
+    permit.send(ManagedDirectUdpPacket {
+        work: None,
+        packet: packet(peer, target),
+        original_dst: target,
+        dscp: 0,
+    });
+    let mut payload = [0; 64];
+    let size = time::timeout(Duration::from_secs(2), upstream.recv(&mut payload))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&payload[..size], b"subscribe");
+    time::timeout(Duration::from_secs(2), actor)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(metrics.snapshot()["udpSessionQueuedDropped"], 0);
+    reply_task.abort();
 }
 
 #[tokio::test]

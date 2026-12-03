@@ -1,3 +1,4 @@
+use smallvec::SmallVec;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
@@ -82,8 +83,8 @@ impl UdpSessionSharedContext {
         &self,
         first: T,
         receiver: &mut mpsc::Receiver<T>,
-    ) -> Vec<T> {
-        let mut batch = vec![first];
+    ) -> SmallVec<[T; 1]> {
+        let mut batch = SmallVec::from_buf([first]);
         while batch.len() < self.outbound_batch_limit() {
             match receiver.try_recv() {
                 Ok(packet) => batch.push(packet),
@@ -149,17 +150,18 @@ async fn run_udp_session_actor(
     tokio::pin!(response_buffer_timer);
     let mut armed_response_buffer_deadline = None;
     let mut stop_listener = context.actor_stop.listener();
+    let mut idle_retiring = false;
     'session: loop {
-        // Invalid/partial responses must not starve the deadline through the
-        // biased receive branch when the upstream stays continuously readable.
-        if time::Instant::now() >= last_activity + idle_timeout && receiver.is_empty() {
+        // Seal on expiry, then let recv observe EOF after pending sends finish.
+        if !idle_retiring
+            && time::Instant::now() >= last_activity + idle_timeout
+            && receiver.is_empty()
+        {
             receiver.close();
-            if receiver.is_empty() {
-                stop_reason = "idle-timeout".to_owned();
-                break;
-            }
-            // An enqueue won the idle/close race. Drain that accepted work;
-            // the sealed channel prevents any later packet joining this actor.
+            idle_retiring = true;
+        }
+        if !idle_retiring {
+            idle_timer.as_mut().reset(last_activity + idle_timeout);
         }
         let response_buffer_deadline = executor.as_ref().and_then(|executor| {
             executor.response_buffer_reclaim_deadline(context.response_buffer_idle_timeout)
@@ -179,7 +181,10 @@ async fn run_udp_session_actor(
             maybe_managed = receiver.recv() => {
                 let managed = match maybe_managed {
                     Some(managed) => managed,
-                    None => break,
+                    None => {
+                        if idle_retiring { stop_reason = "idle-timeout".to_owned(); }
+                        break;
+                    }
                 };
                 if executor.is_none() {
                     let mut selected_executor = if managed.force_proxy_packet {
@@ -205,16 +210,16 @@ async fn run_udp_session_actor(
                     session_proxy = Some(managed.proxy.clone());
                 }
                 let batch_limit = context.outbound_batch_limit();
-                let can_batch = executor.as_mut().is_some_and(|executor| executor.begin_datagram_batch(batch_limit));
-                let batch = if can_batch { context.collect_outbound_batch(managed, &mut receiver) } else { vec![managed] };
+                let can_batch = !receiver.is_empty() && executor.as_mut().is_some_and(|executor| executor.begin_datagram_batch(batch_limit));
+                let batch = if can_batch { context.collect_outbound_batch(managed, &mut receiver) } else { SmallVec::from_buf([managed]) };
                 // Dequeued batch members remain accepted queued work until
                 // their exchange result is recorded. Cancellation must also
                 // account for members no longer present in the receiver.
                 let batch = batch.into_iter().map(|managed| {
                     let guard = UdpQueuedPacketGuard::new(&context.metrics, managed.packet.payload.len());
                     (managed, guard)
-                }).collect::<Vec<_>>();
-                let mut completed = Vec::with_capacity(batch.len());
+                }).collect::<SmallVec<[_; 1]>>();
+                let mut completed = SmallVec::<[_; 1]>::with_capacity(batch.len());
                 for (mut managed, queued) in batch {
                     let mut work = managed.work.take();
                     if let Some(work) = work.as_mut() { work.transition(ResidentUdpWorkStage::Processing); }
@@ -262,7 +267,7 @@ async fn run_udp_session_actor(
                         _ = stop_listener.cancelled() => { stop_reason = "generation-stop".to_owned(); break 'session; }
                         result = time::timeout(RESIDENT_UDP_RESPONSE_TIMEOUT, executor.flush_datagram_batch(mark)) => result,
                     }
-                } else { Ok(Vec::new()) };
+                } else { Ok(SmallVec::new()) };
                 let mut sent = match sent {
                     Ok(sent) => sent.into_iter(),
                     Err(_) => {
@@ -270,7 +275,7 @@ async fn run_udp_session_actor(
                             if exchange.is_ok() { *exchange = Err("UDP outbound batch send timed out".to_owned()); }
                             *timed_out = true;
                         }
-                        Vec::new().into_iter()
+                        SmallVec::new().into_iter()
                     }
                 };
                 for (managed, _work, mut exchange, execute_timed_out, mut queued) in completed {
@@ -353,16 +358,7 @@ async fn run_udp_session_actor(
                     );
                 }
             }
-            _ = &mut idle_timer => {
-                if time::Instant::now() < last_activity + idle_timeout || !receiver.is_empty() {
-                    idle_timer.as_mut().reset(last_activity + idle_timeout);
-                    continue;
-                }
-                receiver.close();
-                if !receiver.is_empty() { continue; }
-                stop_reason = "idle-timeout".to_owned();
-                break;
-            }
+            _ = &mut idle_timer, if !idle_retiring => {}
         }
     }
 
@@ -399,24 +395,19 @@ pub(super) async fn finish_udp_actor_queue<T>(
     payload_len: impl Fn(&T) -> usize,
     shutdown: impl std::future::Future<Output = ()>,
 ) -> usize {
-    let dropped = close_udp_actor_queue(receiver, metrics, payload_len);
-    let _ = time::timeout(RESIDENT_RUNTIME_FORCED_TASK_JOIN_GRACE, shutdown).await;
-    dropped
-}
-
-pub(super) fn close_udp_actor_queue<T>(
-    receiver: &mut mpsc::Receiver<T>,
-    metrics: &ResidentDataplaneMetrics,
-    payload_len: impl Fn(&T) -> usize,
-) -> usize {
-    // Seal before any awaited shutdown; successful earlier enqueue is not a
-    // claim of delivery. Release all queued payload/work leases explicitly.
     receiver.close();
     let mut dropped = 0;
-    while let Ok(packet) = receiver.try_recv() {
-        metrics.udp_session_queued_dropped(payload_len(&packet));
-        dropped += 1;
-    }
+    let deadline = time::Instant::now() + RESIDENT_RUNTIME_FORCED_TASK_JOIN_GRACE;
+    // A sender that obtained channel capacity before close can still publish.
+    // Use the receiver's EOF rather than a snapshot of its currently visible items.
+    let _ = time::timeout_at(deadline, async {
+        while let Some(packet) = receiver.recv().await {
+            metrics.udp_session_queued_dropped(payload_len(&packet));
+            dropped += 1;
+        }
+        shutdown.await;
+    })
+    .await;
     dropped
 }
 

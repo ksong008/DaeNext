@@ -67,7 +67,7 @@
     },
     "dae-resident-udp": {
       "production": 14136,
-      "tests": 2522
+      "tests": 2592
     },
     "dae-resident-dns": {
       "production": 20904,

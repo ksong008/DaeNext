@@ -1253,6 +1253,7 @@ dependencies = [
  "quinn",
  "serde_json",
  "sha2",
+ "smallvec",
  "tokio",
 ]
 
