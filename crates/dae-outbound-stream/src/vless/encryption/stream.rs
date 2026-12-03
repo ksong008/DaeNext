@@ -8,6 +8,7 @@ use aes::cipher::{BlockEncrypt, KeyInit as BlockKeyInit};
 use boring::aead::{AeadCtx, Algorithm};
 use foreign_types::ForeignType;
 use getrandom::fill as random_fill;
+use std::future::Future;
 use std::io::{self, Error, ErrorKind, Result};
 use std::ops::{Deref, DerefMut};
 use std::pin::Pin;
@@ -23,6 +24,7 @@ const MAX_RECORD_PAYLOAD: usize = 16 * 1024;
 const RECORD_HEADER_LEN: usize = 5;
 const AEAD_TAG_LEN: usize = 16;
 const MAX_RECORD_LEN: usize = 16_640;
+const RECORD_BUFFER_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_NONCE: [u8; 12] = [0xff; 12];
 const SERVER_PFS_RESPONSE_LEN: usize = 1088 + 32 + 16;
 
@@ -478,6 +480,8 @@ pub struct VlessEncryptedStream<S> {
     read_state: ReadState,
     read_plain: Vec<u8>,
     read_plain_offset: usize,
+    record_buffer_idle: Option<Pin<Box<tokio::time::Sleep>>>,
+    waiting_on_record: bool,
     vision_raw_read_handoff_requested: bool,
     vision_raw_read_handoff_active: bool,
     vision_raw_write_handoff_requested: bool,
@@ -545,6 +549,8 @@ where
                     read_state,
                     read_plain: Vec::new(),
                     read_plain_offset: 0,
+                    record_buffer_idle: None,
+                    waiting_on_record: false,
                     vision_raw_read_handoff_requested: false,
                     vision_raw_read_handoff_active: false,
                     vision_raw_write_handoff_requested: false,
@@ -710,6 +716,8 @@ where
             read_state,
             read_plain: Vec::new(),
             read_plain_offset: 0,
+            record_buffer_idle: None,
+            waiting_on_record: false,
             vision_raw_read_handoff_requested: false,
             vision_raw_read_handoff_active: false,
             vision_raw_write_handoff_requested: false,
@@ -832,11 +840,50 @@ fn cached_ticket_identity(ticket: &VlessEncryptionTicket) -> [u8; 32] {
     *hasher.finalize().as_bytes()
 }
 
-impl<S> AsyncRead for VlessEncryptedStream<S>
+impl<S> VlessEncryptedStream<S>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    fn poll_read(
+    fn poll_record_buffer_idle(&mut self, cx: &mut Context<'_>) {
+        let read_drained = self.read_plain_offset >= self.read_plain.len();
+        let write_drained = self.pending_offset >= self.pending_write.len();
+        if !(read_drained && self.read_plain.capacity() != 0
+            || write_drained && self.pending_write.capacity() != 0)
+        {
+            self.waiting_on_record = false;
+            return;
+        }
+        if !self.waiting_on_record {
+            let deadline = tokio::time::Instant::now() + RECORD_BUFFER_IDLE_TIMEOUT;
+            match self.record_buffer_idle.as_mut() {
+                Some(timer) => timer.as_mut().reset(deadline),
+                None => {
+                    self.record_buffer_idle = Some(Box::pin(tokio::time::sleep_until(deadline)))
+                }
+            }
+            self.waiting_on_record = true;
+        }
+        if self
+            .record_buffer_idle
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .poll(cx)
+            .is_ready()
+        {
+            if read_drained {
+                self.read_plain = Vec::new();
+                self.read_plain_offset = 0;
+            }
+            if write_drained {
+                self.pending_write = Vec::new();
+                self.pending_offset = 0;
+            }
+            self.waiting_on_record = false;
+        }
+    }
+
+    fn poll_read_record(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         target: &mut ReadBuf<'_>,
@@ -1088,6 +1135,22 @@ where
     }
 }
 
+impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for VlessEncryptedStream<S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        target: &mut ReadBuf<'_>,
+    ) -> Poll<Result<()>> {
+        let result = self.as_mut().poll_read_record(cx, target);
+        if result.is_pending() {
+            self.poll_record_buffer_idle(cx);
+        } else {
+            self.waiting_on_record = false;
+        }
+        result
+    }
+}
+
 impl<S> AsyncWrite for VlessEncryptedStream<S>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -1097,6 +1160,7 @@ where
         cx: &mut Context<'_>,
         input: &[u8],
     ) -> Poll<Result<usize>> {
+        self.waiting_on_record = false;
         while self.pending_offset < self.pending_write.len() {
             let this = self.as_mut().get_mut();
             let pending = &this.pending_write[this.pending_offset..];
@@ -1341,7 +1405,7 @@ mod tests {
         );
     }
 
-    fn test_stream(inner: ChunkedIo, read_state: ReadState) -> VlessEncryptedStream<ChunkedIo> {
+    fn test_stream<S>(inner: S, read_state: ReadState) -> VlessEncryptedStream<S> {
         let client = test_client();
         VlessEncryptedStream {
             inner,
@@ -1358,6 +1422,8 @@ mod tests {
             read_state,
             read_plain: Vec::new(),
             read_plain_offset: 0,
+            record_buffer_idle: None,
+            waiting_on_record: false,
             vision_raw_read_handoff_requested: false,
             vision_raw_read_handoff_active: false,
             vision_raw_write_handoff_requested: false,
@@ -1367,6 +1433,71 @@ mod tests {
             used_cached_ticket_identity: None,
             client,
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn record_idle_releases_drained_storage_and_preserves_partial_records() {
+        fn header() -> ReadState {
+            ReadState::Header {
+                buffer: [0; RECORD_HEADER_LEN],
+                filled: 0,
+            }
+        }
+        let mut writer = test_stream(ChunkedIo::new(Vec::new(), usize::MAX), ReadState::Eof);
+        let first = vec![0x56; MAX_RECORD_PAYLOAD];
+        writer.write_all(&first).await.unwrap();
+        writer.flush().await.unwrap();
+        let second_offset = writer.inner.writes.len();
+        writer.write_all(b"record after idle").await.unwrap();
+        writer.flush().await.unwrap();
+        let wire = writer.inner.writes;
+
+        let (io, mut peer) = tokio::io::duplex(wire.len());
+        let mut reader = test_stream(io, header());
+        reader.read_aead =
+            Some(AeadState::new(AeadAlgorithm::Aes, b"fixture-write", &[0x11; 32]).unwrap());
+        reader.write_all(b"before idle").await.unwrap();
+        reader.flush().await.unwrap();
+        let split = second_offset + RECORD_HEADER_LEN + 1;
+        peer.write_all(&wire[..split]).await.unwrap();
+        let mut output = vec![0; first.len()];
+        reader.read_exact(&mut output).await.unwrap();
+        assert_eq!(output, first);
+        assert!(reader.pending_write.capacity() > 0);
+
+        let mut received = [0; b"record after idle".len()];
+        assert!(
+            tokio::time::timeout(
+                RECORD_BUFFER_IDLE_TIMEOUT + Duration::from_secs(1),
+                reader.read_exact(&mut received),
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(reader.read_plain.capacity(), 0);
+        assert_eq!(reader.pending_write.capacity(), 0);
+        assert!(matches!(reader.read_state, ReadState::Body { .. }));
+        reader.write_all(b"still pending").await.unwrap();
+        assert!(
+            tokio::time::timeout(
+                RECORD_BUFFER_IDLE_TIMEOUT + Duration::from_secs(1),
+                reader.read_exact(&mut received),
+            )
+            .await
+            .is_err()
+        );
+        assert!(reader.pending_offset < reader.pending_write.len());
+        peer.write_all(&wire[split..]).await.unwrap();
+        reader.read_exact(&mut received).await.unwrap();
+        assert_eq!(&received, b"record after idle");
+
+        reader.flush().await.unwrap();
+        let mut peer_reader = test_stream(peer, header());
+        peer_reader.read_aead =
+            Some(AeadState::new(AeadAlgorithm::Aes, b"fixture-write", &[0x11; 32]).unwrap());
+        let mut output = [0; b"before idlestill pending".len()];
+        peer_reader.read_exact(&mut output).await.unwrap();
+        assert_eq!(&output, b"before idlestill pending");
     }
 
     #[tokio::test(flavor = "current_thread")]
