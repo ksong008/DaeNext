@@ -111,9 +111,10 @@ pub async fn relay_tcp_over_anytls_async(
     let upload = async move {
         let mut inbound_read = inbound_read;
         let mut logical_write = logical_write;
-        let mut buffer = [0_u8; RESIDENT_ANYTLS_RELAY_BUFFER_SIZE];
+        let mut buffer =
+            dae_resident_transport::RelayReadBuffer::new(RESIDENT_ANYTLS_RELAY_BUFFER_SIZE);
         loop {
-            let read = match inbound_read.read(&mut buffer).await {
+            let read = match buffer.read(&mut inbound_read).await {
                 Ok(0) => {
                     let _ = logical_write.shutdown().await;
                     return Ok(());
@@ -126,7 +127,7 @@ pub async fn relay_tcp_over_anytls_async(
                 Err(err) => return Err(format!("read inbound TCP for AnyTLS relay: {err}")),
             };
             logical_write
-                .write_all(&buffer[..read])
+                .write_all(buffer.bytes(read))
                 .await
                 .map_err(|error| {
                     format!("write client payload to AnyTLS logical stream: {error}")
@@ -139,9 +140,10 @@ pub async fn relay_tcp_over_anytls_async(
     let download = async move {
         let mut inbound_write = inbound_write;
         let mut logical_read = logical_read;
-        let mut buffer = [0_u8; RESIDENT_ANYTLS_RELAY_BUFFER_SIZE];
+        let mut buffer =
+            dae_resident_transport::RelayReadBuffer::new(RESIDENT_ANYTLS_RELAY_BUFFER_SIZE);
         loop {
-            let read = match logical_read.read(&mut buffer).await {
+            let read = match buffer.read(&mut logical_read).await {
                 Ok(0) => {
                     let _ = inbound_write.shutdown().await;
                     return Ok(());
@@ -153,7 +155,7 @@ pub async fn relay_tcp_over_anytls_async(
                 }
                 Err(err) => return Err(format!("read AnyTLS logical response: {err}")),
             };
-            if let Err(err) = inbound_write.write_all(&buffer[..read]).await {
+            if let Err(err) = inbound_write.write_all(buffer.bytes(read)).await {
                 if is_graceful_stream_close_error(&err) {
                     return Ok(());
                 }

@@ -35,9 +35,9 @@ pub async fn relay_tcp_over_vless_plain_async(
     let upload = async move {
         let mut inbound_read = inbound_read;
         let mut proxy_write = proxy_write;
-        let mut buffer = [0_u8; VLESS_RELAY_BUFFER_SIZE];
+        let mut buffer = RelayReadBuffer::new(VLESS_RELAY_BUFFER_SIZE);
         loop {
-            let read = match inbound_read.read(&mut buffer).await {
+            let read = match buffer.read(&mut inbound_read).await {
                 Ok(0) => {
                     let _ = proxy_write.shutdown().await;
                     return Ok(());
@@ -50,7 +50,7 @@ pub async fn relay_tcp_over_vless_plain_async(
                 Err(err) => return Err(format!("read inbound TCP: {err}")),
             };
             proxy_write
-                .write_all(&buffer[..read])
+                .write_all(buffer.bytes(read))
                 .await
                 .map_err(|err| format!("write client payload to VLESS plain TCP: {err}"))?;
             proxy_write
@@ -67,17 +67,17 @@ pub async fn relay_tcp_over_vless_plain_async(
         let mut inbound_write = inbound_write;
         let mut proxy_read = proxy_read;
         let mut stripper = VlessResponseStripper::default();
-        let mut buffer = [0_u8; VLESS_RELAY_BUFFER_SIZE];
+        let mut buffer = RelayReadBuffer::new(VLESS_RELAY_BUFFER_SIZE);
         loop {
-            let read = proxy_read
-                .read(&mut buffer)
+            let read = buffer
+                .read(&mut proxy_read)
                 .await
                 .map_err(|err| format!("read VLESS plain TCP: {err}"))?;
             if read == 0 {
                 let _ = inbound_write.shutdown().await;
                 return Ok(());
             }
-            let payload = stripper.consume(&buffer[..read])?;
+            let payload = stripper.consume(buffer.bytes(read))?;
             download_header_state.store(stripper.done, Ordering::Release);
             if !payload.is_empty() {
                 inbound_write

@@ -3,7 +3,6 @@ use bytes::{Bytes, BytesMut};
 use futures_util::FutureExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufWriter};
 
-const XHTTP_UPLOAD_READ_CHUNK: usize = 16 * 1024;
 const XHTTP_H3_DOWNLOAD_WRITE_BUFFER: usize = 32 * 1024;
 
 #[allow(clippy::too_many_arguments)]
@@ -116,9 +115,10 @@ pub async fn relay_tcp_over_xhttp_stream(
     let upload_progress = progress.clone();
     let upload_direction = async move {
         let mut inbound_read = inbound_read;
-        let mut buffer = BytesMut::with_capacity(XHTTP_UPLOAD_READ_CHUNK);
+        let mut buffer = BytesMut::new();
+        let mut reader = XhttpUploadReader::default();
         loop {
-            match read_xhttp_stream_upload_chunk(&mut inbound_read, &mut buffer).await {
+            match reader.read_chunk(&mut inbound_read, &mut buffer).await {
                 Ok(None) => {
                     send_xhttp_stream_data(upload, Bytes::new(), true).await?;
                     return Ok(());
@@ -223,21 +223,10 @@ async fn read_download_flushing_pending<W: AsyncWrite + Unpin>(
     result
 }
 
-async fn read_xhttp_stream_upload_chunk(
-    inbound: &mut (impl AsyncRead + Unpin),
-    buffer: &mut BytesMut,
-) -> std::io::Result<Option<Bytes>> {
-    buffer.reserve(XHTTP_UPLOAD_READ_CHUNK);
-    let read = inbound.read_buf(buffer).await?;
-    if read == 0 {
-        return Ok(None);
-    }
-    Ok(Some(buffer.split_to(read).freeze()))
-}
-
 struct XhttpUploadChunkReader<R> {
     inbound: R,
     buffer: BytesMut,
+    reader: XhttpUploadReader,
     terminal_error: Option<std::io::Error>,
     eof: bool,
 }
@@ -274,7 +263,8 @@ where
     fn new(inbound: R) -> Self {
         Self {
             inbound,
-            buffer: BytesMut::with_capacity(XHTTP_UPLOAD_READ_CHUNK),
+            buffer: BytesMut::new(),
+            reader: XhttpUploadReader::default(),
             terminal_error: None,
             eof: false,
         }
@@ -289,8 +279,14 @@ where
             if self.eof {
                 return Ok(None);
             }
-            self.reserve_read_capacity(max_chunk_bytes);
-            let read = self.inbound.read_buf(&mut self.buffer).await?;
+            let read = self
+                .reader
+                .read(
+                    &mut self.inbound,
+                    &mut self.buffer,
+                    max_chunk_bytes.min(XHTTP_UPLOAD_READ_CHUNK),
+                )
+                .await?;
             if read == 0 {
                 self.eof = true;
                 return Ok(None);

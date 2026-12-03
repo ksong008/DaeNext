@@ -221,8 +221,8 @@ pub struct VisionDuplexDriver {
     // These buffers are allocated on first use and returned to the bounded
     // resident pool with the driver. Keeping them off the future's inline
     // layout avoids reserving two 32 KiB arrays for idle relays.
-    inbound_buffer: PooledBuffer,
-    proxy_buffer: PooledBuffer,
+    inbound_buffer: RelayReadBuffer,
+    proxy_buffer: RelayReadBuffer,
     inbound_closed: bool,
     proxy_closed: bool,
     proxy_write_shutdown: bool,
@@ -264,8 +264,8 @@ impl VisionDuplexDriver {
             outer_read_handoff_pending: false,
             direct_downlink_len: 0,
             downlink_write_offset: 0,
-            inbound_buffer: PooledBuffer::default(),
-            proxy_buffer: PooledBuffer::default(),
+            inbound_buffer: RelayReadBuffer::new(VISION_RELAY_BUFFER_SIZE),
+            proxy_buffer: RelayReadBuffer::new(VISION_RELAY_BUFFER_SIZE),
             inbound_closed: false,
             proxy_closed: false,
             proxy_write_shutdown: false,
@@ -510,7 +510,7 @@ impl VisionDuplexDriver {
             return Ok(false);
         }
         let pending = if self.direct_downlink_len != 0 {
-            &self.proxy_buffer[..self.direct_downlink_len]
+            self.proxy_buffer.bytes(self.direct_downlink_len)
         } else {
             &self.pending_downlink
         };
@@ -550,26 +550,26 @@ impl VisionDuplexDriver {
         Proxy: VisionProxyIo + ?Sized,
     {
         loop {
-            self.proxy_buffer.resize(VISION_RELAY_BUFFER_SIZE, 0);
-            let mut read_buffer = tokio::io::ReadBuf::new(&mut self.proxy_buffer);
-            let result = match self.downlink_state {
-                VisionDownlinkState::Overlay | VisionDownlinkState::DirectPending => {
-                    client.poll_vision_plain_read(cx, &mut read_buffer)
+            let result = self.proxy_buffer.poll_read_with(cx, |cx, storage| {
+                let mut target = tokio::io::ReadBuf::new(storage);
+                match self.downlink_state {
+                    VisionDownlinkState::Overlay | VisionDownlinkState::DirectPending => {
+                        client.poll_vision_plain_read(cx, &mut target)
+                    }
+                    VisionDownlinkState::DirectPass => client.poll_vision_raw_read(cx, &mut target),
                 }
-                VisionDownlinkState::DirectPass => {
-                    client.poll_vision_raw_read(cx, &mut read_buffer)
-                }
-            };
+                .map_ok(|()| target.filled().len())
+            });
             match result {
-                Poll::Ready(Ok(())) => {
-                    let read = read_buffer.filled().len();
+                Poll::Ready(Ok(read)) => {
                     if read == 0 {
                         return Ok(Poll::Ready(0));
                     }
                     match self.downlink_state {
                         VisionDownlinkState::Overlay | VisionDownlinkState::DirectPending => {
-                            let stripped =
-                                self.response_stripper.consume(&self.proxy_buffer[..read])?;
+                            let stripped = self
+                                .response_stripper
+                                .consume(self.proxy_buffer.bytes(read))?;
                             self.stats.response_header_stripped = self.response_stripper.done;
                             let payload = self.unpadder.consume_shared(stripped)?.into_owned();
                             if self.consume_unpadded_overlay_payload(payload)? {
@@ -666,16 +666,18 @@ impl VisionDuplexDriver {
     where
         IO: AsyncRead + Unpin + ?Sized,
     {
-        self.inbound_buffer.resize(VISION_RELAY_BUFFER_SIZE, 0);
-        let mut read_buffer = tokio::io::ReadBuf::new(&mut self.inbound_buffer);
-        match Pin::new(inbound).poll_read(cx, &mut read_buffer) {
-            Poll::Ready(Ok(())) => {
-                let read = read_buffer.filled().len();
+        match self.inbound_buffer.poll_read_with(cx, |cx, storage| {
+            let mut target = tokio::io::ReadBuf::new(storage);
+            Pin::new(inbound)
+                .poll_read(cx, &mut target)
+                .map_ok(|()| target.filled().len())
+        }) {
+            Poll::Ready(Ok(read)) => {
                 if read == 0 {
                     return Ok(Poll::Ready(0));
                 }
                 self.pending_uplink_input
-                    .extend_from_slice(&self.inbound_buffer[..read]);
+                    .extend_from_slice(self.inbound_buffer.bytes(read));
                 if self.pending_uplink_input.len() > VISION_PENDING_UPLINK_LIMIT {
                     return Err(pending_uplink_limit_error(self.pending_uplink_input.len()));
                 }

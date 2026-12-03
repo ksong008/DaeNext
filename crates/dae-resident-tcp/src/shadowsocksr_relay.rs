@@ -93,9 +93,9 @@ pub async fn relay_tcp_shadowsocksr_stream_async(
     let upload = async move {
         let mut inbound_read = inbound_read;
         let mut proxy_write = proxy_write;
-        let mut buffer = [0_u8; 16 * 1024];
+        let mut buffer = RelayReadBuffer::new(16 * 1024);
         loop {
-            let read = match inbound_read.read(&mut buffer).await {
+            let read = match buffer.read(&mut inbound_read).await {
                 Ok(0) => {
                     let _ = proxy_write.shutdown().await;
                     return Ok(());
@@ -110,10 +110,10 @@ pub async fn relay_tcp_shadowsocksr_stream_async(
                 }
             };
             encoder
-                .encode_payload_in_place(&mut buffer[..read])
+                .encode_payload_in_place(&mut buffer.storage_mut()[..read])
                 .map_err(|err| format!("encode ShadowsocksR upload payload: {err}"))?;
             proxy_write
-                .write_all(&buffer[..read])
+                .write_all(buffer.bytes(read))
                 .await
                 .map_err(|err| format!("write ShadowsocksR upload payload: {err}"))?;
             upload_progress.record_upload(read);
@@ -142,9 +142,9 @@ pub async fn relay_tcp_shadowsocksr_stream_async(
                 metrics.add_download(decoded.len());
             }
         }
-        let mut buffer = [0_u8; 16 * 1024];
+        let mut buffer = RelayReadBuffer::new(16 * 1024);
         loop {
-            let read = match proxy_read.read(&mut buffer).await {
+            let read = match buffer.read(&mut proxy_read).await {
                 Ok(0) => {
                     let _ = inbound_write.shutdown().await;
                     return Ok(());
@@ -157,7 +157,7 @@ pub async fn relay_tcp_shadowsocksr_stream_async(
                 Err(err) => return Err(format!("read ShadowsocksR proxy TCP: {err}")),
             };
             let decoded = decoder
-                .decode_in_place(&mut buffer[..read])
+                .decode_in_place(&mut buffer.storage_mut()[..read])
                 .map_err(|err| format!("decode ShadowsocksR download payload: {err}"))?;
             if decoded.is_empty() {
                 continue;

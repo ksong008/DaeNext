@@ -21,7 +21,7 @@ pub async fn relay_tcp_over_vless_websocket_tls_async(
     let upload = async move {
         let mut inbound_read = inbound_read;
         let mut client_write = client_write;
-        let mut buffer = [0_u8; RESIDENT_WEBSOCKET_RELAY_BUFFER_SIZE];
+        let mut buffer = RelayReadBuffer::new(RESIDENT_WEBSOCKET_RELAY_BUFFER_SIZE);
         loop {
             tokio::select! {
                 biased;
@@ -35,7 +35,7 @@ pub async fn relay_tcp_over_vless_websocket_tls_async(
                         "VLESS websocket",
                     ).await?;
                 }
-                read = inbound_read.read(&mut buffer) => {
+                read = buffer.read(&mut inbound_read) => {
                     let read = match read {
                         Ok(0) => {
                             return Ok(());
@@ -48,7 +48,7 @@ pub async fn relay_tcp_over_vless_websocket_tls_async(
                     };
                     write_websocket_binary_frame_in_place_to_async_stream(
                         &mut client_write,
-                        &mut buffer[..read],
+                        &mut buffer.storage_mut()[..read],
                         "write client payload websocket frame",
                     ).await?;
                     upload_progress.record_upload(read);
@@ -64,7 +64,7 @@ pub async fn relay_tcp_over_vless_websocket_tls_async(
         let mut client_read = client_read;
         let mut stripper = VlessResponseStripper::default();
         let mut decoder = WebSocketBinaryFrameDecoder::default();
-        let mut buffer = [0_u8; RESIDENT_WEBSOCKET_RELAY_BUFFER_SIZE];
+        let mut buffer = RelayReadBuffer::new(RESIDENT_WEBSOCKET_RELAY_BUFFER_SIZE);
         if !leftover.is_empty() {
             decoder.extend(&leftover)?;
         }
@@ -86,7 +86,7 @@ pub async fn relay_tcp_over_vless_websocket_tls_async(
                 let _ = inbound_write.shutdown().await;
                 return Ok(());
             }
-            let read = match client_read.read(&mut buffer).await {
+            let read = match buffer.read(&mut client_read).await {
                 Ok(0) => {
                     let _ = inbound_write.shutdown().await;
                     return Ok(());
@@ -107,7 +107,7 @@ pub async fn relay_tcp_over_vless_websocket_tls_async(
                     return Err(format!("read websocket TLS plaintext: {err}"));
                 }
             };
-            decoder.extend(&buffer[..read])?;
+            decoder.extend(buffer.bytes(read))?;
         }
     };
     let result = run_resident_duplex_relay(
@@ -147,7 +147,7 @@ pub async fn relay_tcp_over_trojan_websocket_tls_async(
     let upload = async move {
         let mut inbound_read = inbound_read;
         let mut client_write = client_write;
-        let mut buffer = [0_u8; RESIDENT_WEBSOCKET_RELAY_BUFFER_SIZE];
+        let mut buffer = RelayReadBuffer::new(RESIDENT_WEBSOCKET_RELAY_BUFFER_SIZE);
         loop {
             tokio::select! {
                 biased;
@@ -161,7 +161,7 @@ pub async fn relay_tcp_over_trojan_websocket_tls_async(
                         "Trojan websocket",
                     ).await?;
                 }
-                read = inbound_read.read(&mut buffer) => {
+                read = buffer.read(&mut inbound_read) => {
                     let read = match read {
                         Ok(0) => {
                             return Ok(());
@@ -174,7 +174,7 @@ pub async fn relay_tcp_over_trojan_websocket_tls_async(
                     };
                     write_websocket_binary_frame_in_place_to_async_stream(
                         &mut client_write,
-                        &mut buffer[..read],
+                        &mut buffer.storage_mut()[..read],
                         "write client payload websocket frame",
                     ).await?;
                     upload_progress.record_upload(read);
@@ -193,10 +193,10 @@ pub async fn relay_tcp_over_trojan_websocket_tls_async(
                 .extend(&leftover)
                 .map_err(|err| format!("decode Trojan websocket leftover frame: {err}"))?;
         }
-        let mut buffer = [0_u8; RESIDENT_WEBSOCKET_RELAY_BUFFER_SIZE];
+        let mut buffer = RelayReadBuffer::new(RESIDENT_WEBSOCKET_RELAY_BUFFER_SIZE);
         loop {
-            let read = client_read
-                .read(&mut buffer)
+            let read = buffer
+                .read(&mut client_read)
                 .await
                 .map_err(|err| format!("read Trojan websocket TLS plaintext: {err}"))?;
             if read == 0 {
@@ -204,7 +204,7 @@ pub async fn relay_tcp_over_trojan_websocket_tls_async(
                 return Ok(());
             }
             decoder
-                .extend(&buffer[..read])
+                .extend(buffer.bytes(read))
                 .map_err(|err| format!("decode Trojan websocket frame: {err}"))?;
             while let Some(payload) = decoder
                 .next_message()

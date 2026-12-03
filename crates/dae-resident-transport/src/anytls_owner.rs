@@ -13,7 +13,7 @@ use dae_outbound_stream::anytls::{
 use dae_runtime_control::{AbsoluteDeadline, OwnerGeneration};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 use tokio::time;
@@ -1550,6 +1550,9 @@ async fn run_anytls_physical(
             break;
         }
         allocator.retire(current_sid, resources);
+        padding.frame = Vec::new();
+        padding.scratch = Vec::new();
+        frame_reader.release_idle_buffer();
         let idle_since = Instant::now();
         let _ = events
             .send(AnyTlsPhysicalEvent::Idle {
@@ -1874,7 +1877,7 @@ async fn run_anytls_active_stream(
         mpsc::channel(resources.physical_control_queue_depth().max(1));
 
     let writer = async {
-        let mut buffer = vec![0_u8; RESIDENT_ANYTLS_RELAY_BUFFER_SIZE];
+        let mut buffer = crate::RelayReadBuffer::new(RESIDENT_ANYTLS_RELAY_BUFFER_SIZE);
         let mut pending_flush_bytes = 0_usize;
         let mut pending_flush_deadline = None;
         loop {
@@ -1895,7 +1898,7 @@ async fn run_anytls_active_stream(
                     }
                     None => return Ok::<(), String>(()),
                 },
-                read = logical_read.read(&mut buffer) => match read {
+                read = buffer.read(&mut logical_read) => match read {
                     Ok(0) => {
                         padding.write_frame(
                             &mut client_write,
@@ -1912,7 +1915,7 @@ async fn run_anytls_active_stream(
                             &mut client_write,
                             anytls_contract::CMD_PSH,
                             sid,
-                            &buffer[..read],
+                            buffer.bytes(read),
                             "write AnyTLS logical payload",
                         ).await?;
                         if pending_flush_bytes == 0 {

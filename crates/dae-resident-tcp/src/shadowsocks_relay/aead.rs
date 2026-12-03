@@ -41,8 +41,6 @@ pub async fn relay_tcp_over_shadowsocks_aead_async(
     }
     drop((first_plain, initial, initial_payload, client_salt));
 
-    let inbound_buf =
-        vec![0_u8; dae_outbound_stream::shadowsocks::aead::SHADOWSOCKS_AEAD_TCP_UPLOAD_BUFFER_SIZE];
     let (progress, activity) = resident_duplex_progress();
     if stats.client_to_direct != 0 {
         progress.record_upload(stats.client_to_direct);
@@ -54,11 +52,14 @@ pub async fn relay_tcp_over_shadowsocks_aead_async(
     let upload = async move {
         let mut inbound_read = inbound_read;
         let mut proxy_write = proxy_write;
-        let mut inbound_buf = inbound_buf;
+        let mut inbound_buf = RelayReadBuffer::new(
+            dae_outbound_stream::shadowsocks::aead::SHADOWSOCKS_AEAD_TCP_UPLOAD_BUFFER_SIZE,
+        );
         loop {
-            let payload_capacity = encoder.batch_payload_buffer(inbound_buf.as_mut()).len();
-            let read = match inbound_read
-                .read(encoder.batch_payload_buffer(inbound_buf.as_mut()))
+            let read = match inbound_buf
+                .read_with(&mut inbound_read, |bytes| {
+                    encoder.batch_payload_buffer(bytes)
+                })
                 .await
             {
                 Ok(0) => {
@@ -74,10 +75,14 @@ pub async fn relay_tcp_over_shadowsocks_aead_async(
                     return Err(format!("read inbound TCP for Shadowsocks upload: {err}"));
                 }
             };
+            let full = encoder
+                .batch_payload_buffer(inbound_buf.storage_mut())
+                .len()
+                == read;
             let wire_len = encoder
-                .encrypt_batch_in_place(inbound_buf.as_mut(), read)
+                .encrypt_batch_in_place(inbound_buf.storage_mut(), read)
                 .map_err(|err| format!("encrypt Shadowsocks upload batch: {err}"))?;
-            if let Err(err) = proxy_write.write_all(&inbound_buf[..wire_len]).await {
+            if let Err(err) = proxy_write.write_all(inbound_buf.bytes(wire_len)).await {
                 if upload_stop.load(Ordering::Acquire) || is_graceful_stream_close_error(&err) {
                     return Ok(());
                 }
@@ -85,10 +90,10 @@ pub async fn relay_tcp_over_shadowsocks_aead_async(
             }
             upload_progress.record_upload(read);
             metrics.add_upload(read);
-            if read == payload_capacity
-                && inbound_buf.len() < SHADOWSOCKS_AEAD_TCP_BATCH_UPLOAD_BUFFER_SIZE
-            {
-                inbound_buf.resize(SHADOWSOCKS_AEAD_TCP_BATCH_UPLOAD_BUFFER_SIZE, 0);
+            if full {
+                let current = inbound_buf.storage_mut().len();
+                inbound_buf
+                    .grow_after_write(current, SHADOWSOCKS_AEAD_TCP_BATCH_UPLOAD_BUFFER_SIZE);
             }
         }
     };

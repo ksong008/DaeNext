@@ -38,10 +38,11 @@ pub async fn relay_tcp_over_vmess_stream_async(
     let upload = async move {
         let mut inbound_read = inbound_read;
         let mut proxy_write = proxy_write;
-        let mut buffer = Box::new([0_u8; VMESS_AEAD_TCP_UPLOAD_BUFFER_SIZE]);
+        let mut buffer = RelayReadBuffer::new(VMESS_AEAD_TCP_UPLOAD_BUFFER_SIZE);
+        let payload_range = upload_codec.chunk_payload_range();
         loop {
-            let read = match inbound_read
-                .read(upload_codec.chunk_payload_buffer(buffer.as_mut()))
+            let read = match buffer
+                .read_with(&mut inbound_read, |bytes| &mut bytes[payload_range.clone()])
                 .await
             {
                 Ok(0) => {
@@ -56,10 +57,16 @@ pub async fn relay_tcp_over_vmess_stream_async(
                 Err(err) => return Err(format!("read inbound TCP for {label} upload: {err}")),
             };
             let wire_len = upload_codec
-                .seal_chunk_in_place(buffer.as_mut(), read)
+                .seal_chunk_in_place(
+                    buffer
+                        .storage_mut()
+                        .try_into()
+                        .expect("VMess relay buffer size"),
+                    read,
+                )
                 .map_err(|err| format!("encode {label} upload chunk: {err}"))?;
             proxy_write
-                .write_all(&buffer[..wire_len])
+                .write_all(buffer.bytes(wire_len))
                 .await
                 .map_err(|err| format!("write {label} upload chunk: {err}"))?;
             if flush_upload {
@@ -76,7 +83,7 @@ pub async fn relay_tcp_over_vmess_stream_async(
     let download = async move {
         let mut inbound_write = inbound_write;
         let mut proxy_read = proxy_read;
-        let mut buffer = [0_u8; 16 * 1024];
+        let mut buffer = RelayReadBuffer::new(16 * 1024);
         if !leftover.is_empty() {
             inbound_write
                 .write_all(&leftover)
@@ -84,7 +91,7 @@ pub async fn relay_tcp_over_vmess_stream_async(
                 .map_err(|err| format!("write {label} leftover to client: {err}"))?;
         }
         loop {
-            let read = match proxy_read.read(&mut buffer).await {
+            let read = match buffer.read(&mut proxy_read).await {
                 Ok(0) if response.response_header_received() => {
                     let _ = inbound_write.shutdown().await;
                     return Ok(());
@@ -102,7 +109,7 @@ pub async fn relay_tcp_over_vmess_stream_async(
                     return Err(format!("read {label} response: {message}"));
                 }
             };
-            response.extend_from_slice(&buffer[..read])?;
+            response.extend_from_slice(buffer.bytes(read))?;
             while let Some(plain) = response.next_chunk()? {
                 if plain.is_empty() {
                     continue;
@@ -158,7 +165,8 @@ pub async fn relay_tcp_over_vmess_websocket_stream_async(
     let upload = async move {
         let mut inbound_read = inbound_read;
         let mut proxy_write = proxy_write;
-        let mut buffer = Box::new([0_u8; VMESS_AEAD_TCP_UPLOAD_BUFFER_SIZE]);
+        let mut buffer = RelayReadBuffer::new(VMESS_AEAD_TCP_UPLOAD_BUFFER_SIZE);
+        let payload_range = upload_codec.chunk_payload_range();
         loop {
             tokio::select! {
                 biased;
@@ -168,7 +176,9 @@ pub async fn relay_tcp_over_vmess_websocket_stream_async(
                     };
                     write_websocket_control_response(&mut proxy_write, control, label).await?;
                 }
-                read = inbound_read.read(upload_codec.chunk_payload_buffer(buffer.as_mut())) => {
+                read = buffer.read_with(&mut inbound_read, |bytes| {
+                    &mut bytes[payload_range.clone()]
+                }) => {
                     let read = match read {
                         Ok(0) => {
                             return Ok(());
@@ -180,11 +190,11 @@ pub async fn relay_tcp_over_vmess_websocket_stream_async(
                         Err(err) => return Err(format!("read inbound TCP for {label} upload: {err}")),
                     };
                     let wire_len = upload_codec
-                        .seal_chunk_in_place(buffer.as_mut(), read)
+                        .seal_chunk_in_place(buffer.storage_mut().try_into().expect("VMess relay buffer size"), read)
                         .map_err(|err| format!("encode {label} upload chunk: {err}"))?;
                     write_websocket_binary_frame_in_place_to_async_stream(
                         &mut proxy_write,
-                        &mut buffer[..wire_len],
+                        &mut buffer.storage_mut()[..wire_len],
                         "write VMess WebSocket upload frame",
                     )
                     .await?;
@@ -204,9 +214,9 @@ pub async fn relay_tcp_over_vmess_websocket_stream_async(
                 .extend(&leftover)
                 .map_err(|err| format!("decode {label} leftover frame: {err}"))?;
         }
-        let mut buffer = [0_u8; RESIDENT_WEBSOCKET_RELAY_BUFFER_SIZE];
+        let mut buffer = RelayReadBuffer::new(RESIDENT_WEBSOCKET_RELAY_BUFFER_SIZE);
         loop {
-            let read = match proxy_read.read(&mut buffer).await {
+            let read = match buffer.read(&mut proxy_read).await {
                 Ok(0) if response.response_header_received() => {
                     let _ = inbound_write.shutdown().await;
                     return Ok(());
@@ -225,7 +235,7 @@ pub async fn relay_tcp_over_vmess_websocket_stream_async(
                 }
             };
             decoder
-                .extend(&buffer[..read])
+                .extend(buffer.bytes(read))
                 .map_err(|err| format!("decode {label} response frame: {err}"))?;
             while let Some(frame) = decoder
                 .next_message()

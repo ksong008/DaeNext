@@ -86,7 +86,7 @@ where
     W: AsyncWrite + Unpin,
 {
     let mut uploaded = 0_usize;
-    let mut inbound_buf = Box::new([0_u8; SS2022_TCP_RELAY_UPLOAD_BUFFER_SIZE]);
+    let mut inbound_buf = RelayReadBuffer::new(SS2022_TCP_RELAY_UPLOAD_BUFFER_SIZE);
     let mut stop_listener = stop.listener();
     loop {
         tokio::select! {
@@ -94,7 +94,7 @@ where
                 let _ = proxy.shutdown().await;
                 break;
             }
-            inbound_read = inbound.read(encoder.chunk_payload_buffer(inbound_buf.as_mut())) => {
+            inbound_read = inbound_buf.read_with(inbound, |bytes| encoder.chunk_payload_buffer(bytes)) => {
                 match inbound_read {
                     Ok(0) => {
                         let _ = proxy.shutdown().await;
@@ -102,10 +102,10 @@ where
                     }
                     Ok(read) => {
                         let wire_len = encoder
-                            .encode_chunk_in_place(inbound_buf.as_mut(), read)
+                            .encode_chunk_in_place(inbound_buf.storage_mut(), read)
                             .map_err(|err| format!("encrypt Shadowsocks 2022 upload chunk: {err}"))?;
                         proxy
-                            .write_all(&inbound_buf[..wire_len])
+                            .write_all(inbound_buf.bytes(wire_len))
                             .await
                             .map_err(|err| format!("write Shadowsocks 2022 upload chunk: {err}"))?;
                         uploaded += read;

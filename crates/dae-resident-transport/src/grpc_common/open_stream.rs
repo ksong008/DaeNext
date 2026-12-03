@@ -151,18 +151,18 @@ pub(super) async fn drive_grpc_h2_payload_stream(
     let grpc_mode = response.grpc_mode();
     let (mut logical_read, mut logical_write) = tokio::io::split(logical);
     let upload = async {
+        let prefix = GRPC_HUNK_IN_PLACE_PREFIX_BYTES;
+        let mut input = RelayReadBuffer::new(prefix + 16 * 1024);
         loop {
-            let prefix = GRPC_HUNK_IN_PLACE_PREFIX_BYTES;
-            let mut buffer = PooledBuffer::with_capacity(prefix + 16 * 1024);
-            buffer.resize(prefix + 16 * 1024, 0);
-            let read = logical_read
-                .read(&mut buffer[prefix..])
+            let read = input
+                .read_with(&mut logical_read, |data| &mut data[prefix..])
                 .await
                 .map_err(|error| format!("read VLESS Encryption gRPC logical stream: {error}"))?;
             if read == 0 {
                 send_grpc_data(&mut send_stream, &[], true, grpc_mode).await?;
                 return Ok::<(), String>(());
             }
+            let mut buffer = input.take_storage();
             buffer.truncate(prefix + read);
             send_h2_data(
                 &mut send_stream,
@@ -175,7 +175,7 @@ pub(super) async fn drive_grpc_h2_payload_stream(
     let download = async {
         let mut response_buf = GrpcHunkReadBuffer::with_mode(grpc_mode);
         loop {
-            let Some(data) = response.next_data().await? else {
+            let Some(data) = response_buf.read_data(&mut response).await? else {
                 if !response_buf.is_empty() {
                     return Err("VLESS Encryption gRPC response ended with partial hunk".to_owned());
                 }

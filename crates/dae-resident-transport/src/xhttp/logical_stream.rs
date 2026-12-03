@@ -3,7 +3,7 @@ use super::*;
 use bytes::{Bytes, BytesMut};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-const XHTTP_UPLOAD_READ_CHUNK: usize = 16 * 1024;
+pub const XHTTP_UPLOAD_READ_CHUNK: usize = 16 * 1024;
 
 pub fn spawn_xhttp_packet_up_payload_stream(parts: XhttpPacketUpParts) -> SpawnedLogicalStream {
     SpawnedLogicalStream::spawn(move |logical| drive_xhttp_packet_up_payload_stream(logical, parts))
@@ -27,9 +27,11 @@ async fn drive_xhttp_packet_up_payload_stream(
     let upload_direction = async {
         let mut pipeline = XhttpPacketUpPipeline::for_upload(&upload);
         let mut sequence = 0_u64;
-        let mut buffer = BytesMut::with_capacity(XHTTP_UPLOAD_READ_CHUNK);
+        let mut buffer = BytesMut::new();
+        let mut reader = XhttpUploadReader::default();
         loop {
-            let Some(chunk) = read_xhttp_stream_upload_chunk(&mut logical_read, &mut buffer)
+            let Some(chunk) = reader
+                .read_chunk(&mut logical_read, &mut buffer)
                 .await
                 .map_err(|error| {
                     format!("read VLESS Encryption xHTTP packet-up stream: {error}")
@@ -81,9 +83,11 @@ async fn drive_xhttp_stream_payload_stream(
     } = parts;
     let (mut logical_read, mut logical_write) = tokio::io::split(logical);
     let upload_direction = async {
-        let mut buffer = BytesMut::with_capacity(XHTTP_UPLOAD_READ_CHUNK);
+        let mut buffer = BytesMut::new();
+        let mut reader = XhttpUploadReader::default();
         loop {
-            let Some(chunk) = read_xhttp_stream_upload_chunk(&mut logical_read, &mut buffer)
+            let Some(chunk) = reader
+                .read_chunk(&mut logical_read, &mut buffer)
                 .await
                 .map_err(|error| format!("read VLESS Encryption xHTTP stream: {error}"))?
             else {
@@ -114,14 +118,43 @@ async fn drive_xhttp_stream_payload_stream(
     result
 }
 
-async fn read_xhttp_stream_upload_chunk(
-    inbound: &mut (impl AsyncRead + Unpin),
-    buffer: &mut BytesMut,
-) -> std::io::Result<Option<Bytes>> {
-    buffer.reserve(XHTTP_UPLOAD_READ_CHUNK);
-    let read = inbound.read_buf(buffer).await?;
-    if read == 0 {
-        return Ok(None);
-    }
-    Ok(Some(buffer.split_to(read).freeze()))
+#[derive(Default)]
+pub struct XhttpUploadReader {
+    idle: crate::relay_read_buffer::RelayIdleTimer,
 }
+
+impl XhttpUploadReader {
+    pub async fn read_chunk(
+        &mut self,
+        inbound: &mut (impl AsyncRead + Unpin),
+        buffer: &mut BytesMut,
+    ) -> std::io::Result<Option<Bytes>> {
+        let read = self.read(inbound, buffer, XHTTP_UPLOAD_READ_CHUNK).await?;
+        Ok((read != 0).then(|| buffer.split_to(read).freeze()))
+    }
+
+    pub async fn read(
+        &mut self,
+        inbound: &mut (impl AsyncRead + Unpin),
+        buffer: &mut BytesMut,
+        reserve: usize,
+    ) -> std::io::Result<usize> {
+        use std::future::Future;
+
+        self.idle.reset();
+        std::future::poll_fn(|cx| {
+            let had_storage = buffer.capacity() != 0;
+            buffer.reserve(reserve);
+            let result = std::pin::pin!(inbound.read_buf(buffer)).poll(cx);
+            if result.is_pending() && buffer.is_empty() && (!had_storage || self.idle.elapsed(cx)) {
+                *buffer = BytesMut::new();
+            }
+            result
+        })
+        .await
+    }
+}
+
+#[cfg(test)]
+#[path = "logical_stream_tests.rs"]
+mod tests;

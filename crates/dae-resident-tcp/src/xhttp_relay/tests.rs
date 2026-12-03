@@ -103,18 +103,19 @@ async fn stream_reader_preserves_one_read_per_chunk() {
         ScriptedRead::Eof,
     ]);
     let mut buffer = BytesMut::with_capacity(XHTTP_UPLOAD_READ_CHUNK);
+    let mut upload = XhttpUploadReader::default();
 
-    let first = read_xhttp_stream_upload_chunk(&mut reader, &mut buffer)
+    let first = upload
+        .read_chunk(&mut reader, &mut buffer)
         .await
         .unwrap()
         .unwrap();
-    let second = read_xhttp_stream_upload_chunk(&mut reader, &mut buffer)
+    let second = upload
+        .read_chunk(&mut reader, &mut buffer)
         .await
         .unwrap()
         .unwrap();
-    let eof = read_xhttp_stream_upload_chunk(&mut reader, &mut buffer)
-        .await
-        .unwrap();
+    let eof = upload.read_chunk(&mut reader, &mut buffer).await.unwrap();
 
     assert_eq!(first, Bytes::from_static(b"first"));
     assert_eq!(second, Bytes::from_static(b"second"));

@@ -107,6 +107,10 @@ impl VMessAeadTcpUploadCodec {
         self.codec.seal_chunk(payload)
     }
 
+    pub fn chunk_payload_range(&self) -> std::ops::Range<usize> {
+        self.codec.chunk_payload_range()
+    }
+
     pub fn chunk_payload_buffer<'a>(
         &self,
         buffer: &'a mut [u8; VMESS_AEAD_TCP_UPLOAD_BUFFER_SIZE],

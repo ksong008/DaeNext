@@ -11,8 +11,12 @@ impl BodyCodec {
         &self,
         buffer: &'a mut [u8; VMESS_AEAD_TCP_UPLOAD_BUFFER_SIZE],
     ) -> &'a mut [u8] {
-        let payload_offset = self.chunk_payload_offset();
-        &mut buffer[payload_offset..payload_offset + MAX_CHUNK_SIZE]
+        &mut buffer[self.chunk_payload_range()]
+    }
+
+    pub(in crate::vmess::dataplane) fn chunk_payload_range(&self) -> std::ops::Range<usize> {
+        let offset = self.chunk_payload_offset();
+        offset..offset + MAX_CHUNK_SIZE
     }
 
     pub(in crate::vmess::dataplane) fn seal_chunk_in_place(

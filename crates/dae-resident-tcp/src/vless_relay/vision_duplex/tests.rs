@@ -242,8 +242,8 @@ fn poll_driver_with_waker(
     driver.poll_cycle(&mut cx, inbound, proxy, metrics)
 }
 
-#[test]
-fn proxy_upload_backpressure_does_not_block_vision_download() {
+#[tokio::test]
+async fn proxy_upload_backpressure_does_not_block_vision_download() {
     let user_uuid = [0x31; 16];
     let mut driver = VisionDuplexDriver::new(user_uuid, b"blocked upload".to_vec()).unwrap();
     let mut inbound = ScriptedInbound::default();
@@ -267,8 +267,8 @@ fn proxy_upload_backpressure_does_not_block_vision_download() {
     assert!(proxy.plain_writes.is_empty());
 }
 
-#[test]
-fn blocked_inbound_download_does_not_block_vision_upload() {
+#[tokio::test]
+async fn blocked_inbound_download_does_not_block_vision_upload() {
     let user_uuid = [0x42; 16];
     let mut driver = VisionDuplexDriver::new(user_uuid, b"first".to_vec()).unwrap();
     let mut inbound = ScriptedInbound {
@@ -307,8 +307,8 @@ fn blocked_inbound_download_does_not_block_vision_upload() {
     assert_eq!(driver.uplink_state(), VisionUplinkState::PlainOverlay);
 }
 
-#[test]
-fn downlink_direct_switch_does_not_force_uplink_direct() {
+#[tokio::test]
+async fn downlink_direct_switch_does_not_force_uplink_direct() {
     let user_uuid = [0x53; 16];
     let mut driver = VisionDuplexDriver::new(user_uuid, Vec::new()).unwrap();
     let mut inbound = ScriptedInbound::default();
@@ -332,8 +332,8 @@ fn downlink_direct_switch_does_not_force_uplink_direct() {
     assert_eq!(inbound.writes, b"framedraw");
 }
 
-#[test]
-fn downlink_direct_switch_waits_for_outer_record_handoff() {
+#[tokio::test]
+async fn downlink_direct_switch_waits_for_outer_record_handoff() {
     let user_uuid = [0x54; 16];
     let mut driver = VisionDuplexDriver::new(user_uuid, Vec::new()).unwrap();
     let mut inbound = ScriptedInbound::default();
@@ -371,8 +371,8 @@ fn downlink_direct_switch_waits_for_outer_record_handoff() {
     assert_eq!(inbound.writes, b"framedraw");
 }
 
-#[test]
-fn downlink_direct_switch_drains_buffered_plaintext_before_raw_tail() {
+#[tokio::test]
+async fn downlink_direct_switch_drains_buffered_plaintext_before_raw_tail() {
     let user_uuid = [0x55; 16];
     let mut driver = VisionDuplexDriver::new(user_uuid, Vec::new()).unwrap();
     let mut inbound = ScriptedInbound::default();
@@ -398,8 +398,8 @@ fn downlink_direct_switch_drains_buffered_plaintext_before_raw_tail() {
     assert_eq!(inbound.writes, b"framedbufferedraw");
 }
 
-#[test]
-fn overlay_releases_exactly_one_outer_record_after_plaintext_drains() {
+#[tokio::test]
+async fn overlay_releases_exactly_one_outer_record_after_plaintext_drains() {
     let user_uuid = [0x56; 16];
     let mut driver = VisionDuplexDriver::new(user_uuid, Vec::new()).unwrap();
     let mut inbound = ScriptedInbound::default();
@@ -418,8 +418,8 @@ fn overlay_releases_exactly_one_outer_record_after_plaintext_drains() {
     assert!(!proxy.outer_record_handoff_ready);
 }
 
-#[test]
-fn direct_pass_idle_raw_read_does_not_self_wake() {
+#[tokio::test]
+async fn direct_pass_idle_raw_read_does_not_self_wake() {
     let user_uuid = [0x57; 16];
     let mut driver = VisionDuplexDriver::new(user_uuid, Vec::new()).unwrap();
     let mut inbound = ScriptedInbound::default();
@@ -453,8 +453,8 @@ fn direct_pass_idle_raw_read_does_not_self_wake() {
     assert_eq!(wake_counter.count.load(Ordering::Relaxed), 0);
 }
 
-#[test]
-fn sticky_outer_handoff_is_not_reinterpreted_as_a_raw_read_event() {
+#[tokio::test]
+async fn sticky_outer_handoff_is_not_reinterpreted_as_a_raw_read_event() {
     let user_uuid = [0x59; 16];
     let mut driver = VisionDuplexDriver::new(user_uuid, Vec::new()).unwrap();
     let mut inbound = ScriptedInbound::default();
@@ -484,8 +484,8 @@ fn sticky_outer_handoff_is_not_reinterpreted_as_a_raw_read_event() {
     assert_eq!(wake_counter.count.load(Ordering::Relaxed), 0);
 }
 
-#[test]
-fn overlay_record_handoff_repolls_socket_without_self_wake() {
+#[tokio::test]
+async fn overlay_record_handoff_repolls_socket_without_self_wake() {
     let mut driver = VisionDuplexDriver::new([0x58; 16], Vec::new()).unwrap();
     let mut inbound = ScriptedInbound::default();
     let mut proxy = ScriptedProxy {
@@ -504,8 +504,8 @@ fn overlay_record_handoff_repolls_socket_without_self_wake() {
     assert_eq!(wake_counter.count.load(Ordering::Relaxed), 0);
 }
 
-#[test]
-fn uplink_direct_flushes_overlay_command_before_raw_tail() {
+#[tokio::test]
+async fn uplink_direct_flushes_overlay_command_before_raw_tail() {
     let user_uuid = [0x64; 16];
     let mut driver = VisionDuplexDriver::new(user_uuid, Vec::new()).unwrap();
     let mut inbound = ScriptedInbound {
@@ -541,8 +541,8 @@ fn uplink_direct_flushes_overlay_command_before_raw_tail() {
     assert!(last_plain_flush < first_raw_write);
 }
 
-#[test]
-fn partial_tls_record_stays_bounded_and_is_not_forwarded_early() {
+#[tokio::test]
+async fn partial_tls_record_stays_bounded_and_is_not_forwarded_early() {
     let user_uuid = [0x75; 16];
     let mut driver = VisionDuplexDriver::new(user_uuid, b"first".to_vec()).unwrap();
     let mut inbound = ScriptedInbound {
@@ -561,8 +561,8 @@ fn partial_tls_record_stays_bounded_and_is_not_forwarded_early() {
     assert!(!proxy.raw_writes.contains(&0xaa));
 }
 
-#[test]
-fn inbound_half_close_keeps_vision_download_alive() {
+#[tokio::test]
+async fn inbound_half_close_keeps_vision_download_alive() {
     let user_uuid = [0x86; 16];
     let mut driver = VisionDuplexDriver::new(user_uuid, Vec::new()).unwrap();
     let mut inbound = ScriptedInbound {
@@ -591,8 +591,8 @@ fn inbound_half_close_keeps_vision_download_alive() {
     assert_eq!(driver.stats().proxy_to_client, b"after half close".len());
 }
 
-#[test]
-fn remote_reset_preserves_partial_stats_in_terminal_error() {
+#[tokio::test]
+async fn remote_reset_preserves_partial_stats_in_terminal_error() {
     let user_uuid = [0x97; 16];
     let mut driver = VisionDuplexDriver::new(user_uuid, b"counted".to_vec()).unwrap();
     let mut inbound = ScriptedInbound::default();
@@ -609,8 +609,8 @@ fn remote_reset_preserves_partial_stats_in_terminal_error() {
     assert_eq!(driver.stats().proxy_to_client, 0);
 }
 
-#[test]
-fn download_stats_commit_once_after_the_complete_payload_write() {
+#[tokio::test]
+async fn download_stats_commit_once_after_the_complete_payload_write() {
     let user_uuid = [0xa7; 16];
     let mut driver = VisionDuplexDriver::new(user_uuid, Vec::new()).unwrap();
     let mut inbound = ScriptedInbound {
@@ -634,8 +634,8 @@ fn download_stats_commit_once_after_the_complete_payload_write() {
     assert_eq!(driver.stats().proxy_to_client, b"seven77".len());
 }
 
-#[test]
-fn initial_vision_payload_rejects_unbounded_retention() {
+#[tokio::test]
+async fn initial_vision_payload_rejects_unbounded_retention() {
     let error = VisionDuplexDriver::new(
         [0xa8; 16],
         vec![0; VISION_PENDING_UPLINK_LIMIT.saturating_add(1)],

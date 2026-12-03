@@ -164,6 +164,7 @@ pub struct GrpcHunkReadBuffer {
     mode: GrpcMode,
     decoded: Vec<u8>,
     pending: VecDeque<Vec<u8>>,
+    idle: crate::relay_read_buffer::RelayIdleTimer,
 }
 
 impl Default for GrpcHunkReadBuffer {
@@ -180,7 +181,34 @@ impl GrpcHunkReadBuffer {
             mode,
             decoded: Vec::new(),
             pending: VecDeque::new(),
+            idle: crate::relay_read_buffer::RelayIdleTimer::default(),
         }
+    }
+
+    pub async fn read_data(
+        &mut self,
+        response: &mut GrpcH2Response,
+    ) -> Result<Option<Bytes>, String> {
+        let mut read = std::pin::pin!(response.next_data());
+        self.idle.reset();
+        poll_fn(|cx| {
+            use std::future::Future;
+
+            let result = read.as_mut().poll(cx);
+            let bytes_drained = self.offset == self.bytes.len();
+            if result.is_pending()
+                && (self.decoded.capacity() != 0 || bytes_drained && self.bytes.capacity() != 0)
+                && self.idle.elapsed(cx)
+            {
+                self.decoded = Vec::new();
+                if bytes_drained {
+                    self.bytes = Vec::new();
+                    self.offset = 0;
+                }
+            }
+            result
+        })
+        .await
     }
 
     pub fn extend_from_slice(&mut self, data: &[u8]) {

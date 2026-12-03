@@ -31,9 +31,9 @@ async fn relay_quic_stream_upload(
     progress: ResidentDuplexProgress,
     metrics: &ResidentDataplaneMetrics,
 ) -> Result<(), String> {
-    let mut buffer = [0_u8; QUIC_STREAM_RELAY_BUFFER_SIZE];
+    let mut buffer = RelayReadBuffer::new(QUIC_STREAM_RELAY_BUFFER_SIZE);
     loop {
-        let read = match inbound.read(&mut buffer).await {
+        let read = match buffer.read(&mut inbound).await {
             Ok(0) => {
                 let _ = send.finish();
                 return Ok(());
@@ -45,7 +45,7 @@ async fn relay_quic_stream_upload(
             }
             Err(err) => return Err(format!("read inbound TCP for QUIC stream relay: {err}")),
         };
-        send.write_all(&buffer[..read])
+        send.write_all(buffer.bytes(read))
             .await
             .map_err(|err| format!("write client payload to QUIC stream: {err}"))?;
         progress.record_upload(read);
@@ -59,17 +59,17 @@ async fn relay_quic_stream_download(
     progress: ResidentDuplexProgress,
     metrics: &ResidentDataplaneMetrics,
 ) -> Result<(), String> {
-    let mut buffer = [0_u8; QUIC_STREAM_RELAY_BUFFER_SIZE];
+    let mut buffer = RelayReadBuffer::new(QUIC_STREAM_RELAY_BUFFER_SIZE);
     loop {
-        let Some(read) = recv
-            .read(&mut buffer)
+        let read = buffer
+            .read(recv)
             .await
-            .map_err(|err| format!("read QUIC stream payload: {err}"))?
-        else {
+            .map_err(|err| format!("read QUIC stream payload: {err}"))?;
+        if read == 0 {
             let _ = inbound.shutdown().await;
             return Ok(());
-        };
-        if let Err(err) = inbound.write_all(&buffer[..read]).await {
+        }
+        if let Err(err) = inbound.write_all(buffer.bytes(read)).await {
             if is_graceful_stream_close_error(&err) {
                 return Ok(());
             }

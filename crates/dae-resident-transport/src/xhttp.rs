@@ -45,7 +45,8 @@ pub use self::packet_up_pipeline::XhttpPacketUpPipeline;
 
 mod logical_stream;
 pub use self::logical_stream::{
-    spawn_xhttp_packet_up_payload_stream, spawn_xhttp_stream_payload_stream,
+    XHTTP_UPLOAD_READ_CHUNK, XhttpUploadReader, spawn_xhttp_packet_up_payload_stream,
+    spawn_xhttp_stream_payload_stream,
 };
 
 mod parts;

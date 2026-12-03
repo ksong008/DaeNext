@@ -29,9 +29,9 @@ pub async fn relay_tcp_over_vless_mux_stream_async(
     let upload = async move {
         let mut inbound_read = inbound_read;
         let mut logical_write = logical_write;
-        let mut buffer = [0_u8; 16 * 1024];
+        let mut buffer = RelayReadBuffer::new(16 * 1024);
         loop {
-            let read = match inbound_read.read(&mut buffer).await {
+            let read = match buffer.read(&mut inbound_read).await {
                 Ok(0) => {
                     logical_write
                         .shutdown()
@@ -50,7 +50,7 @@ pub async fn relay_tcp_over_vless_mux_stream_async(
                 Err(err) => return Err(format!("read inbound TCP for VLESS mux: {err}")),
             };
             logical_write
-                .write_all(&buffer[..read])
+                .write_all(buffer.bytes(read))
                 .await
                 .map_err(|err| format!("write VLESS mux logical payload: {err}"))?;
             upload_progress.record_upload(read);
@@ -61,10 +61,10 @@ pub async fn relay_tcp_over_vless_mux_stream_async(
     let download = async move {
         let mut inbound_write = inbound_write;
         let mut logical_read = logical_read;
-        let mut buffer = [0_u8; 16 * 1024];
+        let mut buffer = RelayReadBuffer::new(16 * 1024);
         loop {
-            let read = logical_read
-                .read(&mut buffer)
+            let read = buffer
+                .read(&mut logical_read)
                 .await
                 .map_err(|err| format!("read VLESS mux logical stream: {err}"))?;
             if read == 0 {
@@ -72,7 +72,7 @@ pub async fn relay_tcp_over_vless_mux_stream_async(
                 return Ok(());
             }
             inbound_write
-                .write_all(&buffer[..read])
+                .write_all(buffer.bytes(read))
                 .await
                 .map_err(|err| format!("write VLESS mux payload to client: {err}"))?;
             download_progress.record_download(read);

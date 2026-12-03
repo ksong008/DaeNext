@@ -22,17 +22,14 @@ pub async fn relay_tcp_over_vmess_grpc_h2(
     let upload_progress = progress.clone();
     let upload = async move {
         let mut inbound_read = inbound_read;
+        let prefix = dae_resident_transport::GRPC_HUNK_IN_PLACE_PREFIX_BYTES;
+        let mut input = RelayReadBuffer::new(prefix + VMESS_AEAD_TCP_UPLOAD_BUFFER_SIZE);
         loop {
-            let prefix = dae_resident_transport::GRPC_HUNK_IN_PLACE_PREFIX_BYTES;
-            let mut inbound_buf =
-                PooledBuffer::with_capacity(prefix + VMESS_AEAD_TCP_UPLOAD_BUFFER_SIZE);
-            inbound_buf.resize(prefix + VMESS_AEAD_TCP_UPLOAD_BUFFER_SIZE, 0);
-            let wire_buffer: &mut [u8; VMESS_AEAD_TCP_UPLOAD_BUFFER_SIZE] = (&mut inbound_buf
-                [prefix..])
-                .try_into()
-                .map_err(|_| "VMess upload buffer size mismatch".to_owned())?;
-            let read = match inbound_read
-                .read(upload_codec.chunk_payload_buffer(wire_buffer))
+            let payload = upload_codec.chunk_payload_range();
+            let read = match input
+                .read_with(&mut inbound_read, |data| {
+                    &mut data[prefix..][payload.clone()]
+                })
                 .await
             {
                 Ok(0) => {
@@ -48,6 +45,11 @@ pub async fn relay_tcp_over_vmess_grpc_h2(
                     return Err(format!("read inbound TCP for VMess gRPC relay: {err}"));
                 }
             };
+            let mut inbound_buf = input.take_storage();
+            let wire_buffer: &mut [u8; VMESS_AEAD_TCP_UPLOAD_BUFFER_SIZE] = (&mut inbound_buf
+                [prefix..])
+                .try_into()
+                .map_err(|_| "VMess upload buffer size mismatch".to_owned())?;
             let wire_len = upload_codec
                 .seal_chunk_in_place(wire_buffer, read)
                 .map_err(|err| format!("encode VMess gRPC upload chunk: {err}"))?;
@@ -64,7 +66,7 @@ pub async fn relay_tcp_over_vmess_grpc_h2(
         let mut inbound_write = inbound_write;
         let mut response_buf = GrpcHunkReadBuffer::with_mode(grpc_mode);
         loop {
-            let Some(bytes) = response.next_data().await? else {
+            let Some(bytes) = response_buf.read_data(response).await? else {
                 if !response_buf.is_empty() {
                     return Err("VMess gRPC response stream ended with partial hunk".to_owned());
                 }

@@ -32,12 +32,12 @@ pub async fn relay_tcp_over_vless_tls_plain_duplex(
     let upload = async move {
         let mut inbound_read = inbound_read;
         let mut client_write = client_write;
-        let mut buffer = [0_u8; 16 * 1024];
+        let mut buffer = dae_resident_transport::RelayReadBuffer::new(16 * 1024);
         let mut pending_flush_bytes = 0_usize;
         let mut pending_flush_deadline = None;
         loop {
             tokio::select! {
-                read = inbound_read.read(&mut buffer) => {
+                read = buffer.read(&mut inbound_read) => {
                     let read = match read {
                         Ok(0) => {
                             flush_tls_plain_write_half(
@@ -61,7 +61,7 @@ pub async fn relay_tcp_over_vless_tls_plain_duplex(
                         Err(err) => return Err(format!("read inbound TCP: {err}")),
                     };
                     client_write
-                        .write_all(&buffer[..read])
+                        .write_all(buffer.bytes(read))
                         .await
                         .map_err(|err| format!("write client payload to proxy TLS: {err}"))?;
                     note_pending_tls_plain_flush(

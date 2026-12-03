@@ -3,17 +3,15 @@ use super::*;
 pub(crate) const TLS_DOWNLOAD_INITIAL_BYTES: usize = 16 * 1024;
 
 pub(crate) struct TlsDownloadBuffer {
-    bytes: Vec<u8>,
+    buffer: dae_resident_transport::RelayReadBuffer,
     limit: usize,
-    end: Option<std::io::Result<()>>,
 }
 
 impl TlsDownloadBuffer {
     pub(crate) fn new(limit: usize) -> Self {
         Self {
-            bytes: vec![0; TLS_DOWNLOAD_INITIAL_BYTES],
+            buffer: dae_resident_transport::RelayReadBuffer::new(TLS_DOWNLOAD_INITIAL_BYTES),
             limit,
-            end: None,
         }
     }
 
@@ -21,39 +19,16 @@ impl TlsDownloadBuffer {
         &mut self,
         stream: &mut (impl AsyncRead + Unpin),
     ) -> std::io::Result<&[u8]> {
-        if self.limit <= TLS_DOWNLOAD_INITIAL_BYTES {
-            let read = stream.read(&mut self.bytes).await?;
-            return Ok(&self.bytes[..read]);
-        }
-        if let Some(end) = self.end.take() {
-            return end.map(|()| &self.bytes[..0]);
-        }
-        let read = std::future::poll_fn(|cx| {
-            let mut batch = ReadBuf::new(&mut self.bytes);
-            while batch.remaining() != 0 {
-                let before = batch.filled().len();
-                let end = match Pin::new(&mut *stream).poll_read(cx, &mut batch) {
-                    Poll::Ready(Ok(())) if batch.filled().len() != before => continue,
-                    Poll::Ready(end) => Some(end),
-                    Poll::Pending if batch.filled().is_empty() => return Poll::Pending,
-                    Poll::Pending => None,
-                };
-                if batch.filled().is_empty() {
-                    return Poll::Ready(end.unwrap_or(Ok(())).map(|()| 0));
-                }
-                self.end = end;
-                break;
-            }
-            Poll::Ready(Ok(batch.filled().len()))
-        })
-        .await?;
-        Ok(&self.bytes[..read])
+        let read = if self.limit > TLS_DOWNLOAD_INITIAL_BYTES {
+            self.buffer.read_available(stream).await?
+        } else {
+            self.buffer.read(stream).await?
+        };
+        Ok(self.buffer.bytes(read))
     }
 
     pub(crate) fn grow_after_write(&mut self, read: usize) {
-        if read == self.bytes.len() && read < self.limit && self.end.is_none() {
-            self.bytes.resize(self.limit, 0);
-        }
+        self.buffer.grow_after_write(read, self.limit);
     }
 }
 

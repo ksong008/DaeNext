@@ -59,8 +59,9 @@ pub async fn relay_tcp_over_shadowsocks_v2ray_plugin_tls_ws(
     let upload = async move {
         let mut inbound_read = inbound_read;
         let mut client_write = client_write;
-        let mut upload_buffer =
-            Box::new([0_u8; MUX_DATA_FRAME_HEADER_BYTES + SHADOWSOCKS_AEAD_TCP_UPLOAD_BUFFER_SIZE]);
+        let mut upload_buffer = RelayReadBuffer::new(
+            MUX_DATA_FRAME_HEADER_BYTES + SHADOWSOCKS_AEAD_TCP_UPLOAD_BUFFER_SIZE,
+        );
         loop {
             tokio::select! {
                 biased;
@@ -74,9 +75,9 @@ pub async fn relay_tcp_over_shadowsocks_v2ray_plugin_tls_ws(
                         "Shadowsocks v2ray-plugin websocket",
                     ).await?;
                 }
-                inbound_read = inbound_read.read(upload_encoder.chunk_payload_buffer(
-                    &mut upload_buffer[MUX_DATA_FRAME_HEADER_BYTES..],
-                )) => {
+                inbound_read = upload_buffer.read_with(&mut inbound_read, |storage| {
+                    upload_encoder.chunk_payload_buffer(&mut storage[MUX_DATA_FRAME_HEADER_BYTES..])
+                }) => {
                     let read = match inbound_read {
                         Ok(0) => {
                             let mut end_frame = mux_end_frame(mux_id);
@@ -103,7 +104,7 @@ pub async fn relay_tcp_over_shadowsocks_v2ray_plugin_tls_ws(
                     };
                     let encrypted_len = upload_encoder
                         .encrypt_chunk_in_place(
-                            &mut upload_buffer[MUX_DATA_FRAME_HEADER_BYTES..],
+                            &mut upload_buffer.storage_mut()[MUX_DATA_FRAME_HEADER_BYTES..],
                             read,
                         )
                         .map_err(|err| format!(
@@ -112,11 +113,11 @@ pub async fn relay_tcp_over_shadowsocks_v2ray_plugin_tls_ws(
                     let mux_header = mux_data_frame_header(mux_id, encrypted_len).map_err(|err| {
                         format!("build Shadowsocks v2ray-plugin upload mux frame: {err}")
                     })?;
-                    upload_buffer[..MUX_DATA_FRAME_HEADER_BYTES].copy_from_slice(&mux_header);
+                    upload_buffer.storage_mut()[..MUX_DATA_FRAME_HEADER_BYTES].copy_from_slice(&mux_header);
                     let mux_frame_len = MUX_DATA_FRAME_HEADER_BYTES + encrypted_len;
                     write_websocket_binary_frame_in_place_to_async_stream(
                         &mut client_write,
-                        &mut upload_buffer[..mux_frame_len],
+                        &mut upload_buffer.storage_mut()[..mux_frame_len],
                         "write Shadowsocks v2ray-plugin upload frame",
                     ).await?;
                     upload_progress.record_upload(read);
@@ -233,7 +234,7 @@ pub async fn relay_tcp_over_trojan_websocket_inner_shadowsocks_tls(
     let upload = async move {
         let mut inbound_read = inbound_read;
         let mut client_write = client_write;
-        let mut upload_buffer = Box::new([0_u8; SHADOWSOCKS_AEAD_TCP_UPLOAD_BUFFER_SIZE]);
+        let mut upload_buffer = RelayReadBuffer::new(SHADOWSOCKS_AEAD_TCP_UPLOAD_BUFFER_SIZE);
         loop {
             tokio::select! {
                 biased;
@@ -247,9 +248,7 @@ pub async fn relay_tcp_over_trojan_websocket_inner_shadowsocks_tls(
                         "Trojan inner Shadowsocks websocket",
                     ).await?;
                 }
-                inbound_read = inbound_read.read(upload_encoder.chunk_payload_buffer(
-                    upload_buffer.as_mut(),
-                )) => {
+                inbound_read = upload_buffer.read_with(&mut inbound_read, |storage| upload_encoder.chunk_payload_buffer(storage)) => {
                     let read = match inbound_read {
                         Ok(0) => {
                             return Ok(());
@@ -263,13 +262,13 @@ pub async fn relay_tcp_over_trojan_websocket_inner_shadowsocks_tls(
                         )),
                     };
                     let wire_len = upload_encoder
-                        .encrypt_chunk_in_place(upload_buffer.as_mut(), read)
+                        .encrypt_chunk_in_place(upload_buffer.storage_mut(), read)
                         .map_err(|err| format!(
                             "encrypt Trojan inner Shadowsocks upload chunk: {err}"
                         ))?;
                     write_websocket_binary_frame_in_place_to_async_stream(
                         &mut client_write,
-                        &mut upload_buffer[..wire_len],
+                        &mut upload_buffer.storage_mut()[..wire_len],
                         "write Trojan inner Shadowsocks upload frame",
                     ).await?;
                     upload_progress.record_upload(read);

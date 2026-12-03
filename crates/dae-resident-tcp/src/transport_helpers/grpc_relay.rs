@@ -20,11 +20,13 @@ pub async fn relay_tcp_over_grpc_h2(
     let upload_progress = progress.clone();
     let upload = async move {
         let mut inbound_read = inbound_read;
+        let prefix = dae_resident_transport::GRPC_HUNK_IN_PLACE_PREFIX_BYTES;
+        let mut input = RelayReadBuffer::new(prefix + 16 * 1024);
         loop {
-            let prefix = dae_resident_transport::GRPC_HUNK_IN_PLACE_PREFIX_BYTES;
-            let mut buffer = PooledBuffer::with_capacity(prefix + 16 * 1024);
-            buffer.resize(prefix + 16 * 1024, 0);
-            let read = match inbound_read.read(&mut buffer[prefix..]).await {
+            let read = match input
+                .read_with(&mut inbound_read, |data| &mut data[prefix..])
+                .await
+            {
                 Ok(0) => {
                     send_h2_data(send_stream, Bytes::new(), true).await?;
                     return Ok(());
@@ -36,6 +38,7 @@ pub async fn relay_tcp_over_grpc_h2(
                 }
                 Err(err) => return Err(format!("read inbound TCP for gRPC relay: {err}")),
             };
+            let mut buffer = input.take_storage();
             buffer.truncate(prefix + read);
             let frame = dae_resident_transport::grpc_hunk_from_prefixed_payload(buffer, prefix)?;
             send_h2_data(send_stream, frame, false).await?;
@@ -50,7 +53,7 @@ pub async fn relay_tcp_over_grpc_h2(
         let mut vless_response_stripper =
             strip_vless_response_header.then(VlessResponseStripper::default);
         loop {
-            let Some(bytes) = response.next_data().await? else {
+            let Some(bytes) = response_buf.read_data(response).await? else {
                 if !response_buf.is_empty() {
                     return Err("gRPC response stream ended with partial hunk".to_owned());
                 }

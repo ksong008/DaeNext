@@ -74,13 +74,15 @@ pub async fn relay_tcp_over_shadowsocks_simple_obfs_tls_async(
         progress.record_upload(stats.client_to_direct);
     }
     let (inbound_read, inbound_write) = tokio::io::split(&mut *inbound);
-    let mut inbound_buf = Box::new([0_u8; SHADOWSOCKS_AEAD_TCP_UPLOAD_BUFFER_SIZE]);
+    let mut inbound_buf = RelayReadBuffer::new(SHADOWSOCKS_AEAD_TCP_UPLOAD_BUFFER_SIZE);
     let upload_progress = progress.clone();
     let upload = async move {
         let mut inbound_read = inbound_read;
         loop {
-            let read = match inbound_read
-                .read(encoder.chunk_payload_buffer(inbound_buf.as_mut()))
+            let read = match inbound_buf
+                .read_with(&mut inbound_read, |bytes| {
+                    encoder.chunk_payload_buffer(bytes)
+                })
                 .await
             {
                 Ok(0) => {
@@ -99,14 +101,18 @@ pub async fn relay_tcp_over_shadowsocks_simple_obfs_tls_async(
                 }
             };
             let wire_len = encoder
-                .encrypt_chunk_in_place(inbound_buf.as_mut(), read)
+                .encrypt_chunk_in_place(inbound_buf.storage_mut(), read)
                 .map_err(|err| {
                     format!("encrypt Shadowsocks simple-obfs TLS upload chunk: {err}")
                 })?;
             let header = simple_obfs_tls_application_data_header(wire_len)?;
-            write_all_vectored_header_payload(&mut proxy_write, &header, &inbound_buf[..wire_len])
-                .await
-                .map_err(|err| format!("write Shadowsocks simple-obfs TLS upload chunk: {err}"))?;
+            write_all_vectored_header_payload(
+                &mut proxy_write,
+                &header,
+                inbound_buf.bytes(wire_len),
+            )
+            .await
+            .map_err(|err| format!("write Shadowsocks simple-obfs TLS upload chunk: {err}"))?;
             upload_progress.record_upload(read);
             metrics.add_upload(read);
         }

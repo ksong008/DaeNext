@@ -66,7 +66,7 @@ pub async fn relay_tcp_over_shadowsocks_2022_simple_obfs_http_async(
     }
 
     let mut inbound_closed = false;
-    let mut inbound_buf = Box::new([0_u8; SS2022_TCP_RELAY_UPLOAD_BUFFER_SIZE]);
+    let mut inbound_buf = RelayReadBuffer::new(SS2022_TCP_RELAY_UPLOAD_BUFFER_SIZE);
     let mut response_buffer = Vec::with_capacity(SS2022_TCP_RELAY_PAYLOAD_SIZE + 16);
     let mut stop_listener = stop.listener();
     let idle_deadline = resident_relay_idle_deadline(RESIDENT_TCP_IDLE_TIMEOUT);
@@ -79,7 +79,7 @@ pub async fn relay_tcp_over_shadowsocks_2022_simple_obfs_http_async(
     loop {
         tokio::select! {
             _ = stop_listener.cancelled() => break,
-            inbound_read = inbound.read(encoder.chunk_payload_buffer(inbound_buf.as_mut())), if !inbound_closed => {
+            inbound_read = inbound_buf.read_with(inbound, |bytes| encoder.chunk_payload_buffer(bytes)), if !inbound_closed => {
                 match inbound_read {
                     Ok(0) => {
                         inbound_closed = true;
@@ -92,11 +92,11 @@ pub async fn relay_tcp_over_shadowsocks_2022_simple_obfs_http_async(
                         close_drain_active = true;
                     }
                     Ok(read) => {
-                        let wire_len = encoder.encode_chunk_in_place(inbound_buf.as_mut(), read).map_err(|err| {
+                        let wire_len = encoder.encode_chunk_in_place(inbound_buf.storage_mut(), read).map_err(|err| {
                             format!("encrypt Shadowsocks 2022 simple-obfs upload chunk: {err}")
                         })?;
                         proxy_reader
-                            .write_all(&inbound_buf[..wire_len])
+                            .write_all(inbound_buf.bytes(wire_len))
                             .await
                             .map_err(|err| {
                                 format!("write Shadowsocks 2022 simple-obfs upload chunk: {err}")

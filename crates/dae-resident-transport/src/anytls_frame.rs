@@ -4,6 +4,11 @@ use dae_resident_core::RESIDENT_TCP_IDLE_TIMEOUT;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::time;
 
+#[cfg(all(test, not(feature = "test-anytls-legacy-frame-reader")))]
+mod tests;
+
+#[cfg(not(feature = "test-anytls-legacy-frame-reader"))]
+const ANYTLS_FRAME_INITIAL_READ_CHUNK_SIZE: usize = 2048;
 #[cfg(not(feature = "test-anytls-legacy-frame-reader"))]
 const ANYTLS_FRAME_READ_CHUNK_SIZE: usize = 32 * 1024;
 
@@ -19,14 +24,22 @@ impl Default for AnyTlsFrameReader {
     fn default() -> Self {
         Self {
             #[cfg(not(feature = "test-anytls-legacy-frame-reader"))]
-            buffered: BytesMut::with_capacity(2048),
+            buffered: BytesMut::new(),
             #[cfg(not(feature = "test-anytls-legacy-frame-reader"))]
-            read_chunk_size: 2048,
+            read_chunk_size: ANYTLS_FRAME_INITIAL_READ_CHUNK_SIZE,
         }
     }
 }
 
 impl AnyTlsFrameReader {
+    pub(crate) fn release_idle_buffer(&mut self) {
+        #[cfg(not(feature = "test-anytls-legacy-frame-reader"))]
+        if self.buffered.is_empty() {
+            self.buffered = BytesMut::new();
+            self.read_chunk_size = ANYTLS_FRAME_INITIAL_READ_CHUNK_SIZE;
+        }
+    }
+
     pub async fn read_frame(
         &mut self,
         client: &mut (impl AsyncRead + Unpin),
@@ -56,7 +69,10 @@ impl AnyTlsFrameReader {
                 let len = u16::from_be_bytes([self.buffered[5], self.buffered[6]]) as usize;
                 let frame_len = anytls_contract::HEADER_OVERHEAD_SIZE + len;
                 if self.buffered.len() >= frame_len {
-                    let compact = self.buffered.capacity() > len.max(2048).next_power_of_two();
+                    let compact = self.buffered.capacity()
+                        > len
+                            .max(ANYTLS_FRAME_INITIAL_READ_CHUNK_SIZE)
+                            .next_power_of_two();
                     let mut frame = self.buffered.split_to(frame_len);
                     let result = (
                         frame[0],
