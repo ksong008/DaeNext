@@ -1,6 +1,29 @@
 use super::*;
 
 #[test]
+fn a_zero_limit_with_nonzero_usage_is_an_emergency() {
+    if !crate::tests::in_isolated_process() {
+        return;
+    }
+    for (current, level) in [
+        (0, CgroupReclaimPressureLevel::Normal),
+        (4_096, CgroupReclaimPressureLevel::Emergency),
+    ] {
+        let snapshot = json!({
+            "available": true,
+            "currentBytes": current,
+            "highBytes": 0,
+            "maxBytes": 8_192
+        });
+        assert_eq!(
+            cgroup_reclaim_pressure_from_snapshot(&snapshot, false).level,
+            level
+        );
+        assert_eq!(resident_pressure_from_snapshot(&snapshot), current != 0);
+    }
+}
+
+#[test]
 fn resident_pressure_uses_finite_cgroup_limit_and_recovers_without_a_purge() {
     let mut snapshot = json!({
         "available": true, "currentBytes": "850", "highBytes": "2000", "maxBytes": "1000",

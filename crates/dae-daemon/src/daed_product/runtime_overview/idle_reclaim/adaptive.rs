@@ -61,7 +61,7 @@ pub(super) fn idle_reclaim_effective_min_interval(
 
 pub(super) fn record_idle_reclaim_outcome(reclaim: &Value, pressure_threshold_bytes: u64) -> Value {
     let released_bytes = reclaim
-        .pointer("/detail/physicalResidentReleasedBytes")
+        .pointer("/detail/jemallocResidentDecreaseBytes")
         .and_then(Value::as_str)
         .and_then(|value| value.parse::<u64>().ok());
     let executed = matches!(

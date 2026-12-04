@@ -227,6 +227,15 @@ Emergency cgroup usage bypasses the ordinary reclaim cooldown even when
 `memory.high` is unset. Application objects that remain live are not freed by
 allocator reclaim.
 
+Global idle reclaim treats traffic above 1 MiB/s as active by default. It also
+checks the UDP packet rate and the combined rate of accepted TCP connections
+and completed DNS fast-path requests. Both rate limits default to 128/s.
+`allocator_idle_reclaim_max_traffic_rate_bytes_per_second` or its environment
+override sets the byte rate. `ALLOCATOR_IDLE_RECLAIM_MAX_PACKET_QPS` overrides
+the UDP packet rate for global idle reclaim. The linked-C allocator's separate
+light-traffic trim uses its own packet limit. The runtime report lists the
+activity checks that deferred a reclaim attempt.
+
 TCP raw relay buffers are released after 30 seconds without progress once their
 pending bytes have been written, and allocated again when data becomes readable.
 UDP session idle deadlines follow accepted traffic in both directions, including

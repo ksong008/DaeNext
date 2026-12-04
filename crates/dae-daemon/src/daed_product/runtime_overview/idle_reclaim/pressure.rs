@@ -89,8 +89,16 @@ fn resident_pressure_from_snapshot(snapshot: &Value) -> bool {
     .flatten()
     .min();
     current.zip(limit).is_some_and(|(current, limit)| {
-        limit > 0 && current.saturating_mul(1000) / limit >= CGROUP_RECLAIM_URGENT_USAGE_PERMILLE
+        usage_permille(current, limit) >= CGROUP_RECLAIM_URGENT_USAGE_PERMILLE
     })
+}
+
+fn usage_permille(current: u64, limit: u64) -> u64 {
+    match (current, limit) {
+        (0, 0) => 0,
+        (_, 0) => 1_000,
+        _ => current.saturating_mul(1_000) / limit,
+    }
 }
 
 pub(super) fn observe_cgroup_reclaim_pressure() -> CgroupReclaimPressure {
@@ -136,10 +144,10 @@ pub(super) fn cgroup_reclaim_pressure_from_snapshot(
     let high_event_increased = high_events
         .zip(previous_high_events)
         .is_some_and(|(current, previous)| current > previous);
-    let usage_permille = current_bytes
+    let usage = current_bytes
         .zip(limiting_bytes)
-        .and_then(|(current, limit)| (limit > 0).then_some(current.saturating_mul(1_000) / limit));
-    let mut level = match usage_permille.unwrap_or_default() {
+        .map(|(current, limit)| usage_permille(current, limit));
+    let mut level = match usage.unwrap_or_default() {
         usage if usage >= CGROUP_RECLAIM_EMERGENCY_USAGE_PERMILLE => {
             CgroupReclaimPressureLevel::Emergency
         }

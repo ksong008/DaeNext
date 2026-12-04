@@ -32,6 +32,7 @@ const ALLOCATOR_IDLE_RECLAIM_MONITOR_STACK_BYTES: usize = 256 * 1024;
 const ALLOCATOR_IDLE_RECLAIM_MONITOR_WAKE_INTERVAL: Duration = Duration::from_secs(5);
 const ALLOCATOR_IDLE_RECLAIM_DEFERRED_SETTLE_INTERVAL: Duration = Duration::from_secs(5);
 const ALLOCATOR_IDLE_RECLAIM_DEFERRED_RETRY_INTERVAL: Duration = Duration::from_secs(5);
+const ALLOCATOR_RECLAIM_MAX_ATTEMPTS: u8 = 3;
 const ALLOCATOR_IDLE_RECLAIM_HEAVY_TASK_QUIET: Duration = Duration::from_secs(10);
 const ALLOCATOR_IDLE_RECLAIM_POST_BURST_QUIET: Duration = Duration::from_secs(30);
 const ALLOCATOR_IDLE_RECLAIM_POST_BURST_THRESHOLD_BYTES: u64 = 8 * 1024 * 1024;
@@ -39,6 +40,7 @@ const ALLOCATOR_IDLE_RECLAIM_POST_BURST_THRESHOLD_PERCENT: u64 = 20;
 const ALLOCATOR_IDLE_RECLAIM_POST_BURST_PRESSURE_BYTES: u64 = 4 * 1024 * 1024;
 const ALLOCATOR_IDLE_RECLAIM_DYNAMIC_PRESSURE_MAX_BYTES: u64 = 16 * 1024 * 1024;
 const ALLOCATOR_IDLE_RECLAIM_ELEVATED_PRESSURE_MIN_BYTES: u64 = 2 * 1024 * 1024;
+const ALLOCATOR_IDLE_RECLAIM_MAX_PACKET_QPS_ENV: &str = "ALLOCATOR_IDLE_RECLAIM_MAX_PACKET_QPS";
 const ALLOCATOR_IDLE_RECLAIM_MAX_PACKET_QPS: u64 = 128;
 const ALLOCATOR_IDLE_RECLAIM_MAX_REQUEST_QPS: u64 = 128;
 
@@ -50,6 +52,7 @@ struct AllocatorIdleReclaimPolicy {
     low_traffic_duration: Duration,
     pressure_threshold_bytes: u64,
     max_traffic_rate_bytes_per_second: u64,
+    max_packet_qps: u64,
     pressure_capacity_bytes: Option<u64>,
     pressure_capacity_source: Option<&'static str>,
     sources: AllocatorIdleReclaimPolicySources,
@@ -63,6 +66,7 @@ struct AllocatorIdleReclaimPolicySources {
     low_traffic_duration: &'static str,
     pressure_threshold_bytes: &'static str,
     max_traffic_rate_bytes_per_second: &'static str,
+    max_packet_qps: &'static str,
 }
 
 impl AllocatorIdleReclaimPolicy {
@@ -128,6 +132,13 @@ impl AllocatorIdleReclaimPolicy {
             0,
             ALLOCATOR_IDLE_RECLAIM_MAX_TRAFFIC_RATE_BYTES_PER_SECOND_MAX,
         );
+        let (max_packet_qps, packet_rate_source) = effective_u64(
+            ALLOCATOR_IDLE_RECLAIM_MAX_PACKET_QPS_ENV,
+            None,
+            ALLOCATOR_IDLE_RECLAIM_MAX_PACKET_QPS,
+            0,
+            u64::MAX,
+        );
         Self {
             enabled,
             sample_interval: Duration::from_secs(sample_interval_seconds),
@@ -135,6 +146,7 @@ impl AllocatorIdleReclaimPolicy {
             low_traffic_duration: Duration::from_secs(low_traffic_seconds),
             pressure_threshold_bytes: configured_pressure_threshold_bytes,
             max_traffic_rate_bytes_per_second,
+            max_packet_qps,
             pressure_capacity_bytes: pressure_capacity.map(|capacity| capacity.bytes()),
             pressure_capacity_source: pressure_capacity.map(|capacity| capacity.source()),
             sources: AllocatorIdleReclaimPolicySources {
@@ -144,6 +156,7 @@ impl AllocatorIdleReclaimPolicy {
                 low_traffic_duration: low_traffic_source,
                 pressure_threshold_bytes: pressure_source,
                 max_traffic_rate_bytes_per_second: max_rate_source,
+                max_packet_qps: packet_rate_source,
             },
         }
     }
@@ -162,7 +175,8 @@ impl AllocatorIdleReclaimPolicy {
             "pressureMetric": "maximum-of-arena-dirty-plus-muzzy-pages-and-worker-tcache",
             "retainedMetric": "diagnostic-virtual-address-space",
             "maxTrafficRateBytesPerSecond": self.max_traffic_rate_bytes_per_second.to_string(),
-            "maxPacketQps": ALLOCATOR_IDLE_RECLAIM_MAX_PACKET_QPS,
+            "maxPacketQps": self.max_packet_qps,
+            "maxPacketQpsEnv": ALLOCATOR_IDLE_RECLAIM_MAX_PACKET_QPS_ENV,
             "maxRequestQps": ALLOCATOR_IDLE_RECLAIM_MAX_REQUEST_QPS,
             "sessionCountGate": false,
             "monitorFallbackWakeSeconds": ALLOCATOR_IDLE_RECLAIM_MONITOR_WAKE_INTERVAL.as_secs(),
@@ -176,6 +190,7 @@ impl AllocatorIdleReclaimPolicy {
                 "lowTrafficSeconds": self.sources.low_traffic_duration,
                 "pressureThresholdBytes": self.sources.pressure_threshold_bytes,
                 "maxTrafficRateBytesPerSecond": self.sources.max_traffic_rate_bytes_per_second,
+                "maxPacketQps": self.sources.max_packet_qps,
             },
         })
     }
@@ -249,6 +264,28 @@ struct AllocatorIdleTrafficRate {
 }
 
 impl AllocatorIdleTrafficRate {
+    fn blockers(self, policy: AllocatorIdleReclaimPolicy) -> [(&'static str, bool); 8] {
+        [
+            (
+                "byte_rate",
+                self.bytes_per_second > policy.max_traffic_rate_bytes_per_second,
+            ),
+            (
+                "udp_packet_rate",
+                self.packets_per_second > policy.max_packet_qps,
+            ),
+            (
+                "tcp_dns_request_rate",
+                self.requests_per_second > ALLOCATOR_IDLE_RECLAIM_MAX_REQUEST_QPS,
+            ),
+            ("queue_nonempty", self.queue_depth > 0),
+            ("udp_inflight", self.udp_inflight_work > 0),
+            ("queue_growing", self.queue_growing),
+            ("inflight_growing", self.inflight_growing),
+            ("active_count_growing", self.active_count_growing),
+        ]
+    }
+
     fn json(self) -> Value {
         json!({
             "bytesPerSecond": self.bytes_per_second.to_string(),
@@ -350,7 +387,7 @@ pub(crate) fn spawn_allocator_idle_reclaim_monitor(
                     allocator_pending_reclaim_requests().to_string(),
                 );
                 if let Some(value) = report
-                    .pointer("/reclaim/detail/physicalResidentReleasedBytes")
+                    .pointer("/reclaim/detail/jemallocResidentDecreaseBytes")
                     .and_then(Value::as_str)
                 {
                     fields.insert("releasedBytes".to_owned(), value.to_owned());
@@ -385,9 +422,12 @@ pub(crate) fn spawn_allocator_idle_reclaim_monitor(
                     next_control_plane_retry =
                         match std::panic::catch_unwind(evaluate_control_plane_reclaim) {
                             Ok(report) => {
-                                let reclaimed = report["status"] == "reclaimed";
+                                let finished = matches!(
+                                    report["status"].as_str(),
+                                    Some("reclaimed" | "retry_exhausted")
+                                );
                                 record_idle_reclaim_report(&report);
-                                if reclaimed {
+                                if finished {
                                     now
                                 } else {
                                     now + ALLOCATOR_IDLE_RECLAIM_DEFERRED_RETRY_INTERVAL
@@ -527,7 +567,7 @@ fn record_idle_reclaim_evaluation(report: &Value) {
         Some("merged_pending" | "subsumed" | "partial_retry_pending") => {
             ALLOCATOR_IDLE_RECLAIM_MERGED_TOTAL.fetch_add(1, Ordering::Relaxed);
         }
-        Some("failed") | None => {
+        Some("failed" | "retry_exhausted") | None => {
             ALLOCATOR_IDLE_RECLAIM_FAILED_TOTAL.fetch_add(1, Ordering::Relaxed);
         }
         Some(_) => {}
@@ -559,6 +599,15 @@ impl AllocatorReclaimEvaluationBatch {
         }
         std::mem::take(&mut self.0)
     }
+
+    fn retry_after_failure(&mut self) -> (&'static str, AllocatorReclaimRequestBatch) {
+        self.0.failed_attempts = self.0.failed_attempts.saturating_add(1);
+        if self.0.failed_attempts < ALLOCATOR_RECLAIM_MAX_ATTEMPTS {
+            ("partial_retry_pending", self.0.clone())
+        } else {
+            ("retry_exhausted", self.take())
+        }
+    }
 }
 
 impl Drop for AllocatorReclaimEvaluationBatch {
@@ -573,15 +622,11 @@ fn evaluate_control_plane_reclaim() -> Value {
     let mut pending = AllocatorReclaimEvaluationBatch(allocator_take_control_plane_reclaim());
     let reclaim_reason = AllocatorReclaimReason::ControlPlaneIdle;
     let reclaim = allocator_reclaim_control_plane(reclaim_reason);
-    let status = match reclaim.get("status").and_then(Value::as_str) {
-        Some("pass" | "partial") => "reclaimed",
-        Some("subsumed") => "subsumed",
-        _ => "failed",
-    };
-    let deferred = if status == "reclaimed" {
-        pending.take()
-    } else {
-        pending.0.clone()
+    let (status, deferred) = match reclaim.get("status").and_then(Value::as_str) {
+        Some("pass") => ("reclaimed", pending.take()),
+        Some("subsumed") => ("subsumed", pending.0.clone()),
+        Some("fail" | "partial") => pending.retry_after_failure(),
+        _ => ("failed", pending.0.clone()),
     };
     json!({
         "status": status,
@@ -646,17 +691,8 @@ fn evaluate_allocator_idle_reclaim_with_observers(
         let reclaim = allocator_reclaim(reclaim_reason);
         let reclaim_status = reclaim.get("status").and_then(Value::as_str);
         let reclaim_executed = matches!(reclaim_status, Some("pass" | "partial"));
-        let publication_reclaim_satisfied =
-            allocator_publication_reclaim_satisfied(publication_reclaim_pending, reclaim_status);
-        let deferred = if reclaim_executed && publication_reclaim_satisfied {
-            pending.take()
-        } else {
-            pending.0.clone()
-        };
+        let (status, deferred) = finish_global_reclaim(&mut pending, reclaim_status);
         if reclaim_executed {
-            if publication_reclaim_satisfied {
-                allocator_record_publication_reclaim(&deferred);
-            }
             record_idle_reclaim_attempt(now);
             if let Some(stats) = allocator_stats_snapshot() {
                 reset_idle_reclaim_allocated_high_water(stats.allocated);
@@ -664,15 +700,7 @@ fn evaluate_allocator_idle_reclaim_with_observers(
             clear_cgroup_reclaim_pressure_latch();
         }
         return json!({
-            "status": if reclaim_status == Some("merged_pending") {
-                "merged_pending"
-            } else if reclaim_executed && !publication_reclaim_satisfied {
-                "partial_retry_pending"
-            } else if reclaim_executed {
-                "reclaimed"
-            } else {
-                "failed"
-            },
+            "status": status,
             "state": "lifecycle",
             "reason": reclaim_reason.as_str(),
             "scope": deferred.scope().as_str(),
@@ -719,15 +747,8 @@ fn evaluate_allocator_idle_reclaim_with_observers(
     let Some(traffic_rate) = idle_reclaim_traffic_rate(now, observation) else {
         return json!({"status": "skipped", "reason": "traffic_sample_warming_up"});
     };
-    let activity_hot = traffic_rate.bytes_per_second > policy.max_traffic_rate_bytes_per_second
-        || traffic_rate.packets_per_second > ALLOCATOR_IDLE_RECLAIM_MAX_PACKET_QPS
-        || traffic_rate.requests_per_second > ALLOCATOR_IDLE_RECLAIM_MAX_REQUEST_QPS
-        || traffic_rate.queue_depth > 0
-        || traffic_rate.udp_inflight_work > 0
-        || traffic_rate.queue_growing
-        || traffic_rate.inflight_growing
-        || traffic_rate.active_count_growing;
-    if activity_hot && !cgroup_pressure.level.is_urgent() {
+    let activity_blockers = traffic_rate.blockers(policy);
+    if activity_blockers.iter().any(|(_, blocked)| *blocked) && !cgroup_pressure.level.is_urgent() {
         reset_idle_reclaim_low_traffic_window();
         #[cfg(all(
             feature = "allocator-jemalloc",
@@ -741,6 +762,10 @@ fn evaluate_allocator_idle_reclaim_with_observers(
             "status": "skipped",
             "state": "hot",
             "reason": "traffic_active",
+            "activityBlockers": activity_blockers.into_iter()
+                .filter_map(|(reason, blocked)| blocked.then_some(reason)).collect::<Vec<_>>(),
+            "maxPacketQps": policy.max_packet_qps,
+            "maxRequestQps": ALLOCATOR_IDLE_RECLAIM_MAX_REQUEST_QPS,
             "trafficRateBytesPerSecond": traffic_rate.bytes_per_second.to_string(),
             "packetRatePerSecond": traffic_rate.packets_per_second,
             "requestRatePerSecond": traffic_rate.requests_per_second,
@@ -794,6 +819,7 @@ fn evaluate_allocator_idle_reclaim_with_observers(
         adaptive_min_interval
     };
     if !publication_reclaim_pending
+        && pending.0.failed_attempts == 0
         && let Some(wait_remaining) = idle_reclaim_wait_remaining(now, effective_min_interval)
     {
         return json!({
@@ -899,34 +925,16 @@ fn evaluate_allocator_idle_reclaim_with_observers(
         .unwrap_or(AllocatorReclaimReason::IdleMemoryPressure);
     let reclaim = allocator_reclaim(reclaim_reason);
     let reclaim_status = reclaim.get("status").and_then(Value::as_str);
-    let merged_pending = reclaim_status == Some("merged_pending");
     let reclaim_executed = matches!(reclaim_status, Some("pass" | "partial"));
-    let publication_reclaim_satisfied =
-        allocator_publication_reclaim_satisfied(publication_reclaim_pending, reclaim_status);
-    let deferred = if reclaim_executed && publication_reclaim_satisfied {
-        pending.take()
-    } else {
-        pending.0.clone()
-    };
+    let (status, deferred) = finish_global_reclaim(&mut pending, reclaim_status);
     if reclaim_executed {
-        if publication_reclaim_satisfied {
-            allocator_record_publication_reclaim(&deferred);
-        }
         record_idle_reclaim_attempt(now);
         reset_idle_reclaim_allocated_high_water(stats.allocated);
         clear_cgroup_reclaim_pressure_latch();
     }
     let adaptive = record_idle_reclaim_outcome(&reclaim, effective_pressure_threshold);
     json!({
-        "status": if merged_pending {
-            "merged_pending"
-        } else if reclaim_executed && !publication_reclaim_satisfied {
-            "partial_retry_pending"
-        } else if reclaim_executed {
-            "reclaimed"
-        } else {
-            "failed"
-        },
+        "status": status,
         "state": if cgroup_pressure.level.is_elevated() { "pressure" } else { "cold" },
         "reason": reclaim_reason.as_str(),
         "scope": deferred.scope().as_str(),
@@ -992,11 +1000,28 @@ fn evaluate_system_allocator_reclaim(
     })
 }
 
-fn allocator_publication_reclaim_satisfied(
-    publication_reclaim_pending: bool,
-    reclaim_status: Option<&str>,
-) -> bool {
-    !publication_reclaim_pending || reclaim_status == Some("pass")
+fn finish_global_reclaim(
+    pending: &mut AllocatorReclaimEvaluationBatch,
+    status: Option<&str>,
+) -> (&'static str, AllocatorReclaimRequestBatch) {
+    match status {
+        Some("pass") => {
+            let completed = pending.take();
+            allocator_record_publication_reclaim(&completed);
+            ("reclaimed", completed)
+        }
+        Some("merged_pending") => ("merged_pending", pending.0.clone()),
+        Some("partial") if pending.0.has_publication() => {
+            ("partial_retry_pending", pending.0.clone())
+        }
+        Some("partial" | "fail")
+            if !pending.0.has_publication() && pending.0.requires_lifecycle_reclaim() =>
+        {
+            pending.retry_after_failure()
+        }
+        Some("partial") => ("reclaimed", pending.take()),
+        _ => ("failed", pending.0.clone()),
+    }
 }
 
 fn deferred_reclaim_evaluation_due(

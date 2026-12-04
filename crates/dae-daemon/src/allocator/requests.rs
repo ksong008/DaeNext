@@ -62,6 +62,7 @@ struct PendingAllocatorReclaimRequests {
     publication_overflow: u64,
     publication_through: Option<u64>,
     requested_at: Option<Instant>,
+    failed_attempts: u8,
 }
 
 impl Default for PendingAllocatorReclaimRequests {
@@ -75,6 +76,7 @@ impl Default for PendingAllocatorReclaimRequests {
             publication_overflow: 0,
             publication_through: None,
             requested_at: None,
+            failed_attempts: 0,
         }
     }
 }
@@ -116,6 +118,7 @@ impl PendingAllocatorReclaimRequests {
         self.request_count = self.request_count.saturating_add(batch.request_count);
         self.scope = self.scope.max(batch.scope);
         self.urgency = self.urgency.max(batch.urgency);
+        self.failed_attempts = self.failed_attempts.max(batch.failed_attempts);
         self.requested_at = match (self.requested_at, batch.requested_at) {
             (Some(current), Some(restored)) => Some(current.min(restored)),
             (current @ Some(_), None) => current,
@@ -148,6 +151,7 @@ impl PendingAllocatorReclaimRequests {
             publication_overflow: pending.publication_overflow,
             publication_through: pending.publication_through,
             requested_at: pending.requested_at,
+            failed_attempts: pending.failed_attempts,
         }
     }
 }
@@ -196,6 +200,7 @@ pub(crate) struct AllocatorReclaimRequestBatch {
     publication_overflow: u64,
     publication_through: Option<u64>,
     requested_at: Option<Instant>,
+    pub(crate) failed_attempts: u8,
 }
 
 impl AllocatorReclaimReason {
@@ -336,6 +341,7 @@ impl AllocatorReclaimRequestBatch {
             "publicationOverflow": self.publication_overflow,
             "publicationThrough": self.publication_through,
             "oldestRequestAgeMillis": self.requested_at.map(|at| at.elapsed().as_millis().to_string()),
+            "failedAttempts": self.failed_attempts,
         })
     }
 }

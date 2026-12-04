@@ -49,7 +49,7 @@ fn reclaim_outcome_resets_backoff_after_meaningful_release() {
     let report = record_idle_reclaim_outcome(
         &json!({
             "status": "pass",
-            "detail": {"physicalResidentReleasedBytes": (8 * 1024 * 1024).to_string()},
+            "detail": {"jemallocResidentDecreaseBytes": (8 * 1024 * 1024).to_string()},
         }),
         32 * 1024 * 1024,
     );
@@ -73,7 +73,7 @@ fn high_yield_reclaim_uses_the_short_default_cooldown() {
     let _ = record_idle_reclaim_outcome(
         &json!({
             "status": "pass",
-            "detail": {"physicalResidentReleasedBytes": (32 * 1024 * 1024).to_string()},
+            "detail": {"jemallocResidentDecreaseBytes": (32 * 1024 * 1024).to_string()},
         }),
         32 * 1024 * 1024,
     );

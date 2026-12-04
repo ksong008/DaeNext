@@ -133,6 +133,63 @@ fn startup_reclaim_retries_publication_after_a_partial_worker_flush() {
     assert!(!allocator_pending_reclaim_requests());
 }
 
+#[cfg(feature = "allocator-jemalloc")]
+#[test]
+fn stop_retries_a_partial_worker_flush_without_ordinary_cooldown() {
+    if !crate::tests::in_isolated_process() {
+        return;
+    }
+    let _fixture = ReclaimFixture::new();
+    let (ready, wait_ready) = std::sync::mpsc::channel();
+    let (release, wait_release) = std::sync::mpsc::channel::<()>();
+    let worker = std::thread::spawn(move || {
+        let _worker = crate::allocator::allocator_register_reclaim_worker(
+            crate::allocator::AllocatorWorkerKind::ControlAux,
+        );
+        ready.send(()).unwrap();
+        let _ = wait_release.recv();
+    });
+    wait_ready.recv_timeout(Duration::from_secs(5)).unwrap();
+    allocator_request_reclaim(AllocatorReclaimReason::StopRuntime);
+    let evaluate = || {
+        evaluate_allocator_idle_reclaim_with_observers(
+            policy(true),
+            true,
+            stopped,
+            CgroupReclaimPressure::default,
+        )
+    };
+    let first = evaluate();
+    drop(release);
+    worker.join().unwrap();
+    assert_eq!(first["status"], "partial_retry_pending", "{first}");
+    assert_eq!(first["deferred"]["failedAttempts"], 1);
+    assert!(allocator_pending_reclaim_requests());
+    let retry = evaluate();
+    assert_eq!(retry["status"], "reclaimed", "{retry}");
+    assert!(!allocator_pending_reclaim_requests());
+}
+
+#[test]
+fn reclaim_retry_budget_survives_requeue_and_stops_after_three_attempts() {
+    if !crate::tests::in_isolated_process() {
+        return;
+    }
+    let _fixture = ReclaimFixture::new();
+    allocator_request_reclaim(AllocatorReclaimReason::ReloadFailedAfterCleanup);
+    for (attempt, expected) in [
+        (1, "partial_retry_pending"),
+        (2, "partial_retry_pending"),
+        (3, "retry_exhausted"),
+    ] {
+        let mut pending = AllocatorReclaimEvaluationBatch(allocator_take_reclaim_requests());
+        let (status, report) = finish_global_reclaim(&mut pending, Some("partial"));
+        assert_eq!(status, expected);
+        assert_eq!(report.failed_attempts, attempt);
+    }
+    assert!(!allocator_pending_reclaim_requests());
+}
+
 #[test]
 fn disabled_idle_reclaim_preserves_unadmitted_requests_and_executes_explicit_work() {
     if !crate::tests::in_isolated_process() {

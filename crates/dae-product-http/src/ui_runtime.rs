@@ -176,10 +176,8 @@ impl ProductUiRuntime {
         self.request_reclaim_if_drained(metrics);
         self.request_reclaim_if_headerless_idle(metrics);
         worker.poll(self, metrics);
-        if self.reclaim.take_owner_retry() {
-            let drain_epoch = self.drain_epoch.load(Ordering::Acquire);
-            self.reclaim_drain_epoch
-                .store(drain_epoch.saturating_sub(1), Ordering::Release);
+        if self.reclaim.owner_retry_pending() && self.owner_drained(metrics) {
+            let _ = self.reclaim.request();
         }
     }
 
@@ -192,8 +190,8 @@ impl ProductUiRuntime {
             return;
         }
         let recorded_epoch = self.reclaim_drain_epoch.load(Ordering::Acquire);
-        if recorded_epoch < drain_epoch
-            && self
+        if recorded_epoch >= drain_epoch
+            || self
                 .reclaim_drain_epoch
                 .compare_exchange(
                     recorded_epoch,
@@ -201,18 +199,17 @@ impl ProductUiRuntime {
                     Ordering::AcqRel,
                     Ordering::Acquire,
                 )
-                .is_ok()
+                .is_err()
         {
-            if self.owner_drained(metrics) {
-                let _ = self.reclaim.request();
-            } else {
-                let _ = self.reclaim_drain_epoch.compare_exchange(
-                    drain_epoch,
-                    recorded_epoch,
-                    Ordering::AcqRel,
-                    Ordering::Acquire,
-                );
-            }
+            return;
+        }
+        if !self.owner_drained(metrics) || !self.reclaim.request() {
+            let _ = self.reclaim_drain_epoch.compare_exchange(
+                drain_epoch,
+                recorded_epoch,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
         }
     }
 
@@ -322,6 +319,7 @@ mod tests {
     #[derive(Debug, Default)]
     struct TestReclaimHooks {
         requested: AtomicUsize,
+        remaining_flush_errors: AtomicUsize,
     }
 
     impl ProductUiReclaimHooks for TestReclaimHooks {
@@ -330,7 +328,17 @@ mod tests {
         }
 
         fn flush_current_thread_cache(&self) -> io::Result<()> {
-            Ok(())
+            if self
+                .remaining_flush_errors
+                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |remaining| {
+                    remaining.checked_sub(1)
+                })
+                .is_ok()
+            {
+                Err(io::Error::other("injected cache flush error"))
+            } else {
+                Ok(())
+            }
         }
 
         fn request_control_plane_reclaim(&self) -> Value {
@@ -428,6 +436,34 @@ mod tests {
         assert_eq!(reclaim["acknowledgedWorkers"], json!(2));
         assert_eq!(reclaim.pointer("/last/status"), Some(&json!("requested")));
         assert_eq!(hooks.requested.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn scoped_reclaim_retries_flush_with_a_bounded_budget() {
+        for (errors, status, requests, attempts) in [(1, "requested", 1, 1), (4, "partial", 0, 3)] {
+            let hooks = Arc::new(TestReclaimHooks {
+                remaining_flush_errors: AtomicUsize::new(errors),
+                ..TestReclaimHooks::default()
+            });
+            let runtime = Arc::new(ProductUiRuntime::with_default_reclaim_hooks(hooks.clone()));
+            let metrics = ProductHttpMetrics::default();
+            let mut worker = runtime.register_reclaim_worker();
+            let request = request("aaaaaaaaaaaaaaaa");
+            runtime.touch(1, &request).unwrap();
+            runtime.close_hint(1, &request).unwrap();
+            runtime.maintain(&metrics, &mut worker);
+            assert_eq!(hooks.requested.load(Ordering::Relaxed), 0);
+            assert_eq!(runtime.snapshot()["reclaim"]["acknowledgedWorkers"], 0);
+            let now = Instant::now();
+            for seconds in 1..=4 {
+                worker.poll_at(&runtime, &metrics, now + Duration::from_secs(seconds));
+            }
+            let reclaim = &runtime.snapshot()["reclaim"];
+            assert_eq!(reclaim["last"]["status"], status);
+            assert_eq!(reclaim["flushAttemptFailuresTotal"], attempts);
+            assert_eq!(reclaim["completedTotal"], 1);
+            assert_eq!(hooks.requested.load(Ordering::Relaxed), requests);
+        }
     }
 
     #[test]

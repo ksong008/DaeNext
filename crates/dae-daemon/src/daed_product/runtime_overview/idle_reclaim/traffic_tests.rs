@@ -249,20 +249,6 @@ fn deferred_reclaim_waits_for_one_bounded_settle_window() {
 }
 
 #[test]
-fn publication_reclaim_requires_a_complete_worker_cache_flush() {
-    assert!(allocator_publication_reclaim_satisfied(
-        false,
-        Some("partial")
-    ));
-    assert!(allocator_publication_reclaim_satisfied(true, Some("pass")));
-    assert!(!allocator_publication_reclaim_satisfied(
-        true,
-        Some("partial")
-    ));
-    assert!(!allocator_publication_reclaim_satisfied(true, None));
-}
-
-#[test]
 fn low_traffic_window_requires_configured_duration() {
     let started_at = Instant::now();
     let rate = AllocatorIdleTrafficRate {
@@ -297,6 +283,59 @@ fn low_traffic_window_requires_configured_duration() {
     assert!(!warming.ready);
     assert_eq!(ready.elapsed, Duration::from_secs(300));
     assert!(ready.ready);
+}
+
+#[test]
+fn packet_override_preserves_independent_request_and_queue_gates() {
+    if !crate::tests::in_isolated_process_with_env(&[
+        (ALLOCATOR_IDLE_RECLAIM_MAX_PACKET_QPS_ENV, "256"),
+        (
+            ALLOCATOR_IDLE_RECLAIM_MAX_TRAFFIC_RATE_BYTES_PER_SECOND_ENV,
+            "",
+        ),
+    ]) {
+        return;
+    }
+    let mut policy = AllocatorIdleReclaimPolicy::from_config(None);
+    assert_eq!(policy.max_packet_qps, 256);
+    assert_eq!(policy.sources.max_packet_qps, "env");
+    assert_eq!(policy.max_traffic_rate_bytes_per_second, 1_048_576);
+    assert_eq!(policy.sources.max_traffic_rate_bytes_per_second, "default");
+    let now = Instant::now();
+    let traffic = AllocatorIdleTrafficRate {
+        bytes_per_second: 1_048_576,
+        packets_per_second: 200,
+        requests_per_second: 129,
+        queue_depth: 1,
+        queue_growing: false,
+        inflight_work: 0,
+        udp_inflight_work: 0,
+        inflight_growing: false,
+        active_count_growing: false,
+        window: Duration::from_secs(30),
+        window_started_at: now - Duration::from_secs(30),
+    };
+    let reasons = traffic
+        .blockers(policy)
+        .into_iter()
+        .filter_map(|(name, blocked)| blocked.then_some(name))
+        .collect::<Vec<_>>();
+    assert_eq!(reasons, ["tcp_dns_request_rate", "queue_nonempty"]);
+    let above_byte_limit = AllocatorIdleTrafficRate {
+        bytes_per_second: 1_048_577,
+        ..traffic
+    };
+    assert!(
+        above_byte_limit
+            .blockers(policy)
+            .contains(&("byte_rate", true))
+    );
+    policy.max_packet_qps = ALLOCATOR_IDLE_RECLAIM_MAX_PACKET_QPS;
+    assert!(
+        traffic
+            .blockers(policy)
+            .contains(&("udp_packet_rate", true))
+    );
 }
 
 #[test]
