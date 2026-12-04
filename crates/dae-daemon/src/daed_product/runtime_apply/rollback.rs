@@ -1,11 +1,14 @@
 use super::*;
-use super::{PreparedRuntimeGeneration, sync_directory};
 use dae_product_control::persistence::create_synced_file;
+
+pub(super) struct RuntimeRollbackPaths<'a> {
+    pub(super) state: &'a Path,
+    pub(super) config_dir: Option<&'a Path>,
+}
 
 pub(super) fn rollback_runtime_generation(
     runtime: &ProductRuntimeManager,
-    state: &Path,
-    config_dir: Option<&Path>,
+    RuntimeRollbackPaths { state, config_dir }: RuntimeRollbackPaths<'_>,
     snapshot: &ProductRuntimeApplySnapshot,
     candidate: &mut PreparedRuntimeGeneration,
     latency_seed: &[Value],

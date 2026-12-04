@@ -13,7 +13,7 @@ pub(super) use dae_product_control::runtime::{
 use self::activate::activate_runtime_generation;
 use self::commit::commit_runtime_generation;
 use self::reconcile::{record_apply_failure, record_apply_success};
-use self::rollback::rollback_runtime_generation;
+use self::rollback::{RuntimeRollbackPaths, rollback_runtime_generation};
 
 pub(in crate::daed_product) fn apply_runtime_generation(
     runtime: &ProductRuntimeManager,
@@ -137,8 +137,7 @@ pub(in crate::daed_product) fn apply_runtime_generation(
         Err(commit_err) => {
             let rollback = rollback_runtime_generation(
                 runtime,
-                state,
-                config_dir,
+                RuntimeRollbackPaths { state, config_dir },
                 &snapshot,
                 &mut candidate,
                 latency_seed,

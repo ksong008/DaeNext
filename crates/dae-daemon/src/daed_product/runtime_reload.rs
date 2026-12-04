@@ -291,10 +291,8 @@ pub(in crate::daed_product) fn coordinate_runtime_reload_until(
         Err(error) => return lead.finish(Err(error.into())),
     };
     let generation_prepared = transition_publishes_dataplane(transition);
-    if generation_prepared {
-        if let Err(error) = prepared.prepare_generation() {
-            return lead.finish(Err(CoordinatedRuntimeReloadError::Prepare(error)));
-        }
+    if generation_prepared && let Err(error) = prepared.prepare_generation() {
+        return lead.finish(Err(CoordinatedRuntimeReloadError::Prepare(error)));
     }
     if let Err(error) = lead.checkpoint("compiled") {
         return lead.finish(Err(error));
@@ -303,13 +301,12 @@ pub(in crate::daed_product) fn coordinate_runtime_reload_until(
         return lead.finish(Err(error));
     }
     let preflight_started = Instant::now();
-    let preflight_evidence = match {
-        if transition == RuntimeTransitionClass::KernelRebind {
-            preflight_product_runtime_candidate(&prepared.config)
-        } else {
-            Ok(json!({"status": "pass", "hostChecks": "existing-physical-runtime"}))
-        }
-    } {
+    let preflight = if transition == RuntimeTransitionClass::KernelRebind {
+        preflight_product_runtime_candidate(&prepared.config)
+    } else {
+        Ok(json!({"status": "pass", "hostChecks": "existing-physical-runtime"}))
+    };
+    let preflight_evidence = match preflight {
         Ok(evidence) => evidence,
         Err(err) => {
             return lead.finish(Err(CoordinatedRuntimeReloadError::Prepare(
@@ -349,11 +346,12 @@ pub(in crate::daed_product) fn coordinate_runtime_reload_until(
             return lead.finish(Err(error.into()));
         }
     };
-    if transition_publishes_dataplane(commit_transition) && !generation_prepared {
-        if let Err(error) = prepared.prepare_generation() {
-            permit.finish("failed");
-            return lead.finish(Err(CoordinatedRuntimeReloadError::Prepare(error)));
-        }
+    if transition_publishes_dataplane(commit_transition)
+        && !generation_prepared
+        && let Err(error) = prepared.prepare_generation()
+    {
+        permit.finish("failed");
+        return lead.finish(Err(CoordinatedRuntimeReloadError::Prepare(error)));
     }
     if commit_transition == RuntimeTransitionClass::KernelRebind
         && transition != RuntimeTransitionClass::KernelRebind
