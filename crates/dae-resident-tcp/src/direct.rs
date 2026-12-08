@@ -29,12 +29,13 @@ pub async fn relay_tcp_direct_async(
 ) -> Result<DirectTcpRelayStats, String> {
     let mut stats = DirectTcpRelayStats::default();
     if !initial_payload.is_empty() {
-        direct
-            .write_all(&initial_payload)
-            .await
-            .map_err(|err| format!("write sniffed client payload to direct TCP: {err}"))?;
-        stats.client_to_direct += initial_payload.len();
-        metrics.add_upload(initial_payload.len());
+        let mut remaining = initial_payload.as_slice();
+        let result = direct.write_all_buf(&mut remaining).await;
+        stats.client_to_direct = initial_payload.len() - remaining.len();
+        if stats.client_to_direct > 0 {
+            metrics.add_upload(stats.client_to_direct);
+        }
+        result.map_err(|err| format!("write sniffed client payload to direct TCP: {err}"))?;
     }
     drop(initial_payload);
 
@@ -186,6 +187,10 @@ mod tests {
             .expect("download stalled behind the backpressured upload")
             .unwrap();
             assert_eq!(&response, b"download while blocked");
+            assert_eq!(
+                metrics.traffic_counters().download_total,
+                response.len() as u64
+            );
             stop.store(true, Ordering::Release);
             upload.abort();
             let _ = upload.await;

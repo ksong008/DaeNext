@@ -15,6 +15,7 @@ struct RawTcpRelayDirection {
     buffer_last_used: Option<time::Instant>,
     filled: usize,
     written: usize,
+    delivered_bytes: usize,
     grow_on_next_read: bool,
     source_closed: bool,
     sink_shutdown: bool,
@@ -23,11 +24,19 @@ struct RawTcpRelayDirection {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 struct RawTcpDirectionPoll {
     progressed: bool,
-    completed_bytes: usize,
     complete: bool,
 }
 
 impl RawTcpRelayDirection {
+    fn record_write(&mut self, written: usize) {
+        self.delivered_bytes += written;
+        self.written += written;
+        if self.written == self.filled {
+            self.filled = 0;
+            self.written = 0;
+        }
+    }
+
     fn reclaim_deadline(&self) -> Option<time::Instant> {
         if self.filled != 0 || self.buffer.capacity() == 0 {
             return None;
@@ -67,13 +76,8 @@ impl RawTcpRelayDirection {
                     )));
                 }
                 Poll::Ready(Ok(written)) => {
-                    self.written += written;
                     state.progressed = true;
-                    if self.written == self.filled {
-                        state.completed_bytes = self.filled;
-                        self.filled = 0;
-                        self.written = 0;
-                    }
+                    self.record_write(written);
                 }
                 Poll::Ready(Err(error)) => {
                     return Poll::Ready(Err(format!("{write_error}: {error}")));
@@ -137,13 +141,8 @@ impl RawTcpRelayDirection {
                     )));
                 }
                 Poll::Ready(Ok(written)) => {
-                    self.written += written;
                     state.progressed = true;
-                    if self.written == self.filled {
-                        state.completed_bytes = state.completed_bytes.saturating_add(self.filled);
-                        self.filled = 0;
-                        self.written = 0;
-                    }
+                    self.record_write(written);
                 }
                 Poll::Ready(Err(error)) => {
                     return Poll::Ready(Err(format!("{write_error}: {error}")));
@@ -205,6 +204,27 @@ impl RawTcpRelayDriver {
         direct: &mut TokioTcpStream,
         metrics: &ResidentDataplaneMetrics,
     ) -> Poll<Result<bool, String>> {
+        let result = self.poll_directions(cx, inbound, direct);
+        // Keep bytes accepted by either sink even if another operation in the poll fails.
+        let uploaded = std::mem::take(&mut self.upload.delivered_bytes);
+        let downloaded = std::mem::take(&mut self.download.delivered_bytes);
+        if uploaded > 0 {
+            self.stats.client_to_direct = self.stats.client_to_direct.saturating_add(uploaded);
+            metrics.add_upload(uploaded);
+        }
+        if downloaded > 0 {
+            self.stats.direct_to_client = self.stats.direct_to_client.saturating_add(downloaded);
+            metrics.add_download(downloaded);
+        }
+        result
+    }
+
+    fn poll_directions(
+        &mut self,
+        cx: &mut Context<'_>,
+        inbound: &mut TokioTcpStream,
+        direct: &mut TokioTcpStream,
+    ) -> Poll<Result<bool, String>> {
         let upload = match self.upload.poll(
             cx,
             inbound,
@@ -230,24 +250,6 @@ impl RawTcpRelayDriver {
             Poll::Pending => None,
         };
 
-        if let Some(upload) = upload
-            && upload.completed_bytes > 0
-        {
-            self.stats.client_to_direct = self
-                .stats
-                .client_to_direct
-                .saturating_add(upload.completed_bytes);
-            metrics.add_upload(upload.completed_bytes);
-        }
-        if let Some(download) = download
-            && download.completed_bytes > 0
-        {
-            self.stats.direct_to_client = self
-                .stats
-                .direct_to_client
-                .saturating_add(download.completed_bytes);
-            metrics.add_download(download.completed_bytes);
-        }
         if download.is_some_and(|state| state.complete) {
             return Poll::Ready(Ok(true));
         }
@@ -354,6 +356,45 @@ pub async fn relay_raw_tcp_streams_with_buffer_size(
 #[cfg(test)]
 mod reclaim_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn raw_tcp_poll_keeps_upload_accounted_when_download_write_fails() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let _client = TokioTcpStream::connect(address).await.unwrap();
+        let (mut inbound, _) = listener.accept().await.unwrap();
+        let mut upstream = TokioTcpStream::connect(address).await.unwrap();
+        let (mut direct, _) = listener.accept().await.unwrap();
+        direct.writable().await.unwrap();
+        inbound.writable().await.unwrap();
+        inbound.shutdown().await.unwrap();
+
+        let mut driver = RawTcpRelayDriver::with_buffer_size(DirectTcpRelayStats::default(), 1024);
+        driver.upload.buffer = b"upload".to_vec();
+        driver.upload.filled = driver.upload.buffer.len();
+        driver.download.buffer = b"download".to_vec();
+        driver.download.filled = driver.download.buffer.len();
+        let metrics = ResidentDataplaneMetrics::default();
+
+        let error =
+            std::future::poll_fn(|cx| driver.poll_cycle(cx, &mut inbound, &mut direct, &metrics))
+                .await
+                .unwrap_err();
+        assert!(
+            error.contains("write direct TCP payload to client"),
+            "{error}"
+        );
+        let mut received = [0; 6];
+        upstream.read_exact(&mut received).await.unwrap();
+        assert_eq!(&received, b"upload");
+        assert_eq!(
+            metrics.traffic_counters().upload_total,
+            received.len() as u64
+        );
+        assert_eq!(metrics.traffic_counters().download_total, 0);
+    }
 
     #[tokio::test]
     async fn reclaimed_direction_stays_empty_until_readable_and_preserves_pending_bytes() {
