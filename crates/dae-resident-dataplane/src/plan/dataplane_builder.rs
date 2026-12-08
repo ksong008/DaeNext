@@ -132,11 +132,7 @@ pub(crate) fn build_resident_dataplane_plan_with_geodata(
     };
     let tcp_dial_mode = parse_tcp_dial_mode(config)?;
     let sniffing_timeout = tcp_sniffing_timeout(config, tcp_dial_mode);
-    let dns = build_resident_dns_plan_with_refresh_interval(
-        config,
-        geodata,
-        ResidentRuntimeResourceConfig::from_config(config).dns_upstream_refresh_interval(),
-    )?;
+    let dns = compile_resident_dns_plan(config, geodata)?;
     Ok(ResidentDataplanePlan {
         enabled: true,
         unsupported_reason: None,
@@ -146,6 +142,24 @@ pub(crate) fn build_resident_dataplane_plan_with_geodata(
         sniffing_timeout,
         dns,
     })
+}
+
+fn compile_resident_dns_plan(
+    config: &Config,
+    geodata: &ResidentGeodataStore,
+) -> Result<ResidentDnsPlan, String> {
+    build_resident_dns_plan_with_refresh_interval(
+        config,
+        geodata,
+        ResidentRuntimeResourceConfig::from_config(config).dns_upstream_refresh_interval(),
+    )
+}
+
+pub fn validate_resident_dns_config(
+    config: &Config,
+    geodata: &ResidentGeodataStore,
+) -> Result<(), String> {
+    compile_resident_dns_plan(config, geodata).map(drop)
 }
 
 pub fn build_resident_prepared_dataplane_with_geodata(

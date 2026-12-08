@@ -158,8 +158,9 @@ pub(crate) fn validate_product_config_dir_with_state(
         })?;
         let plan = prepare_runtime_materialization_plan_with_connection(conn)
             .map_err(|err| format!("runtime materialization validation failed: {err}"))?;
-        build_runtime_config_from_content(&plan.content)
+        let config = build_runtime_config_from_content(&plan.content)
             .map_err(|err| format!("runtime config validation failed: {err}"))?;
+        crate::config_validate::validate_dns_config(&config, Vec::new())?;
         if let Value::Object(map) = &mut report {
             map.insert(
                 "runtimeValidation".to_owned(),

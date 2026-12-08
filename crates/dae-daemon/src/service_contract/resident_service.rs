@@ -347,7 +347,7 @@ fn handle_reload_until(
     }
 }
 
-pub(super) fn resident_config_geodata_asset_dirs(config_path: &Path) -> Vec<PathBuf> {
+pub(crate) fn resident_config_geodata_asset_dirs(config_path: &Path) -> Vec<PathBuf> {
     vec![resident_config_asset_dir(config_path)]
 }
 

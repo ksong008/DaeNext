@@ -69,6 +69,20 @@ pub(crate) fn runtime_reload_dry_preview_writes_unified_reload_logs() {
     assert_eq!(items[0]["fields"]["applied"], json!("false"));
     assert!(items[0]["fields"]["elapsed"].as_str().is_some());
 
+    let conn = open_state_connection(&state).unwrap();
+    conn.execute(
+        "UPDATE dns SET dns = ?1, version = 2 WHERE id = 1",
+        ["dns { routing { request { fallback: missing_upstream } } }"],
+    )
+    .unwrap();
+    let response = api_runtime_reload(&app, &request);
+    assert_eq!(response.status, 400);
+    assert!(String::from_utf8_lossy(&response.body).contains("references unknown upstream"));
+    let error = validate_product_config_path(&dir, true).unwrap_err();
+    assert!(error.contains("references unknown upstream"), "{error}");
+    assert!(running_runtime_state(&conn).unwrap().is_none());
+    assert!(!app.runtime.is_running());
+
     fs::remove_dir_all(dir).unwrap();
 }
 

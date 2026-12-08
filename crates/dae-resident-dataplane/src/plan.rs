@@ -71,6 +71,7 @@ pub(crate) use self::dataplane_builder::ResidentDataplanePlan;
 pub(crate) use self::dataplane_builder::build_resident_manual_probe_plans;
 pub use self::dataplane_builder::{
     ResidentPreparedDataplane, build_resident_prepared_dataplane_with_geodata,
+    validate_resident_dns_config,
 };
 pub(crate) use self::dataplane_builder::{
     ResidentProtocolOwnerSpecs, build_resident_dataplane_plan,

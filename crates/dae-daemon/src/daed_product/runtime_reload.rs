@@ -41,9 +41,13 @@ pub(in crate::daed_product) fn prepare_runtime_reload_config(
 pub(in crate::daed_product) fn prepare_runtime_reload_preview(
     state: &Path,
 ) -> Result<RuntimeMaterializationPlan, RuntimeReloadPrepareError> {
+    let _geodata = lock_geodata_snapshot()
+        .map_err(|err| RuntimeReloadPrepareError::BuildConfig(err.to_string()))?;
     let plan = prepare_runtime_materialization_plan(state)
         .map_err(|err| RuntimeReloadPrepareError::Materialize(err.to_string()))?;
-    build_runtime_config_from_content(&plan.content)
+    let config = build_runtime_config_from_content(&plan.content)
+        .map_err(RuntimeReloadPrepareError::BuildConfig)?;
+    crate::config_validate::validate_dns_config(&config, Vec::new())
         .map_err(RuntimeReloadPrepareError::BuildConfig)?;
     Ok(plan)
 }
