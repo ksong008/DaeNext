@@ -216,6 +216,7 @@ fn publish_recovery_signal(snapshot: &Value, revision: &AtomicU64) {
     let candidate_revision = snapshot["recoveryDebounce"]["candidateRevision"]
         .as_u64()
         .filter(|revision| *revision != 0)
+        .filter(|_| snapshot["reattachRequired"].as_bool() == Some(true))
         .filter(|_| snapshot["reattachReady"].as_bool() == Some(true))
         .unwrap_or(0);
     revision.store(candidate_revision, Ordering::Release);

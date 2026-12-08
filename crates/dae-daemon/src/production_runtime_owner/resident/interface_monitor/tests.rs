@@ -610,6 +610,7 @@ fn recovery_signal_is_published_only_for_the_matching_ready_candidate() {
     let revision = AtomicU64::new(0);
     publish_recovery_signal(
         &json!({
+            "reattachRequired": true,
             "reattachReady": true,
             "recoveryDebounce": {"candidateRevision": 17},
         }),
@@ -619,8 +620,19 @@ fn recovery_signal_is_published_only_for_the_matching_ready_candidate() {
 
     publish_recovery_signal(
         &json!({
+            "reattachRequired": true,
             "reattachReady": false,
             "recoveryDebounce": {"candidateRevision": 18},
+        }),
+        &revision,
+    );
+    assert_eq!(revision.load(Ordering::Acquire), 0);
+
+    publish_recovery_signal(
+        &json!({
+            "reattachRequired": false,
+            "reattachReady": true,
+            "recoveryDebounce": {"candidateRevision": 19},
         }),
         &revision,
     );

@@ -35,7 +35,7 @@
     },
     "dae-daemon": {
       "production": 50958,
-      "tests": 24192
+      "tests": 24280
     },
     "dae-outbound": {
       "production": 9255,
@@ -83,11 +83,11 @@
   "subtrees": {
     "crates/dae-daemon/src/daed_product": {
       "production": 20302,
-      "tests": 18096
+      "tests": 18172
     },
     "crates/dae-daemon/src/production_runtime_owner": {
       "production": 17646,
-      "tests": 4190
+      "tests": 4202
     }
   },
   "dns_audit_regression_rationale": "2026-10-17: account only for new DNS audit regression test lines; production limits unchanged.",
@@ -105,5 +105,6 @@
   "resident_worker_park_regression_rationale": "2026-11-17: account only for production allocator adapter and distinct scheduler park/unpark wiring regression tests; no production limit changes or spare test allowance.",
   "direct_udp_receive_buffer_rationale": "2026-11-24: cover the measured 13-line overage after adding 18 inline buffer reuse test lines and removing three runtime lines.",
   "stale_native_pins_rationale": "2026-11-25: account for the measured 51-line test overage covering TC filters on omitted interfaces, obsolete retry markers and pending cleanup.",
-  "allocator_test_isolation_rationale": "2026-11-25: account for the measured test overages from isolating process-wide allocator state in daemon library tests."
+  "allocator_test_isolation_rationale": "2026-11-25: account for the measured test overages from isolating process-wide allocator state in daemon library tests.",
+  "interface_recovery_rationale": "2026-12-08: account for measured interface recovery regression coverage."
 }

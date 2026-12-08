@@ -155,8 +155,8 @@ impl ResidentProductRuntimeSlot {
         Arc::clone(&self.read_handle)
     }
 
-    pub(super) fn resident_interface_reattach_ready_snapshot(&self) -> Option<Value> {
-        self.with_runtime(ResidentProductionRuntime::resident_interface_reattach_ready_snapshot)
+    pub(super) fn resident_interface_recovery_revision(&self) -> Option<u64> {
+        self.with_runtime(ResidentProductionRuntime::resident_interface_recovery_revision)
             .flatten()
     }
 

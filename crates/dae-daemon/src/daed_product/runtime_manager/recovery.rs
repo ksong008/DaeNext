@@ -40,20 +40,15 @@ impl ProductRuntimeInterfaceRecoverySupervisor {
                             &request,
                             Instant::now(),
                         )
-                        && let Ok(_geodata) = dae_product_control::geodata::lock_geodata_snapshot()
-                        && let Ok(permit) =
-                            coordinator.begin_apply(RuntimeApplyIntent::InterfaceRecovery)
                     {
-                        permit.set_phase("revalidating-host");
                         let result = reload_resident_interface_if_current(
+                            &coordinator,
                             &lifecycle,
                             &inner,
                             &request,
                             state.as_deref(),
                         );
-                        let succeeded = result.is_ok();
-                        permit.finish(if succeeded { "succeeded" } else { "failed" });
-                        last_failure = if succeeded {
+                        last_failure = if result.is_ok() {
                             None
                         } else {
                             Some(FailedInterfaceRecoveryAttempt {
@@ -104,8 +99,7 @@ pub(in crate::daed_product) fn resident_interface_recovery_request(
     let ProductRuntimeInstance::Resident(runtime) = inner.runtime.as_ref()? else {
         return None;
     };
-    let snapshot = runtime.resident_interface_reattach_ready_snapshot()?;
-    let host_observation_revision = recovery_observation_revision(&snapshot).ok()?;
+    let host_observation_revision = runtime.resident_interface_recovery_revision()?;
     Some(ResidentInterfaceRecoveryRequest {
         lifecycle_epoch: inner.lifecycle_epoch,
         active_generation: inner.active_generation.clone(),
@@ -128,64 +122,98 @@ fn interface_recovery_retry_ready(
             >= PRODUCT_RUNTIME_INTERFACE_RECOVERY_RETRY
 }
 
-fn recovery_observation_revision(snapshot: &Value) -> Result<u64, String> {
-    snapshot
-        .pointer("/recoveryDebounce/candidateRevision")
-        .and_then(Value::as_u64)
-        .filter(|revision| *revision != 0)
-        .ok_or_else(|| "interface recovery observation revision is missing".to_owned())
-}
-
 fn reload_resident_interface_if_current(
+    coordinator: &RuntimeApplyCoordinator,
     lifecycle: &Arc<Mutex<()>>,
     inner: &Arc<Mutex<ProductRuntimeState>>,
     request: &ResidentInterfaceRecoveryRequest,
     state: Option<&Path>,
 ) -> Result<(), String> {
-    let (config, config_content) = {
+    let _geodata =
+        dae_product_control::geodata::lock_geodata_snapshot().map_err(|err| err.to_string())?;
+    let (config, config_content, transition_identity) = {
         let inner = inner
             .lock()
             .map_err(|_| "product runtime manager lock poisoned".to_owned())?;
-        if inner.cleanup.running
-            || inner.lifecycle_epoch != request.lifecycle_epoch
-            || inner.active_generation != request.active_generation
-        {
-            return Err("interface recovery intent was superseded by a newer runtime".to_owned());
-        }
-        let ProductRuntimeInstance::Resident(runtime) = inner
-            .runtime
-            .as_ref()
-            .ok_or_else(|| "interface recovery runtime is no longer active".to_owned())?
-        else {
-            return Err("interface recovery requires a resident runtime".to_owned());
-        };
-        let snapshot = runtime
-            .resident_interface_reattach_ready_snapshot()
-            .ok_or_else(|| "interface recovery observation is no longer ready".to_owned())?;
-        if recovery_observation_revision(&snapshot)? != request.host_observation_revision {
-            return Err("interface recovery host observation was superseded".to_owned());
-        }
+        validate_interface_recovery_request(&inner, request)?;
         (
             inner
                 .config
                 .clone()
                 .ok_or_else(|| "interface recovery active config is missing".to_owned())?,
             inner.config_content.clone(),
+            inner.transition_identity,
         )
     };
-    let prepared = prepare_product_runtime_candidate(config)?;
-    reload_prepared_product_runtime_with_config_content(
-        lifecycle,
+    let mut prepared = prepare_product_runtime_candidate(config)?;
+    if let Some(mut identity) = transition_identity {
+        if let Some(state) = state {
+            let conn = open_state_connection_read_only(state).map_err(|err| err.to_string())?;
+            identity.geodata_input_version =
+                current_runtime_geodata_input_version(&conn).map_err(|err| err.to_string())?;
+        }
+        prepared = prepared.with_transition_identity(identity);
+    }
+    let permit = coordinator.begin_apply(RuntimeApplyIntent::InterfaceRecovery)?;
+    permit.set_phase("revalidating-host");
+    let result =
+        activate_interface_recovery(lifecycle, inner, request, prepared, config_content, state);
+    permit.finish(if result.is_ok() {
+        "succeeded"
+    } else {
+        "failed"
+    });
+    result
+}
+
+fn activate_interface_recovery(
+    lifecycle: &Mutex<()>,
+    inner: &Arc<Mutex<ProductRuntimeState>>,
+    request: &ResidentInterfaceRecoveryRequest,
+    prepared: PreparedProductRuntime,
+    config_content: Option<Arc<str>>,
+    state: Option<&Path>,
+) -> Result<(), String> {
+    let _lifecycle = lifecycle
+        .lock()
+        .map_err(|_| "product runtime lifecycle lock poisoned".to_owned())?;
+    {
+        let inner = inner
+            .lock()
+            .map_err(|_| "product runtime manager lock poisoned".to_owned())?;
+        validate_interface_recovery_request(&inner, request)?;
+    }
+    // Interface recovery is a physical change even when the config is identical.
+    replace_prepared_product_runtime_with_config_content(
         inner,
         prepared,
         config_content,
         PRODUCT_RUNTIME_INTERFACE_RECOVERY_SOURCE,
         &[],
-        None,
+        RuntimeTransitionClass::KernelRebind,
     )?;
     let identity = recovered_runtime_identity(inner, request)?;
     if let Some(state) = state {
         super::activation_identity::persist_recovered_runtime_identity(state, &identity)?;
+    }
+    Ok(())
+}
+
+fn validate_interface_recovery_request(
+    state: &ProductRuntimeState,
+    request: &ResidentInterfaceRecoveryRequest,
+) -> Result<(), String> {
+    if state.cleanup.running
+        || state.lifecycle_epoch != request.lifecycle_epoch
+        || state.active_generation != request.active_generation
+    {
+        return Err("interface recovery intent was superseded by a newer runtime".to_owned());
+    }
+    let Some(ProductRuntimeInstance::Resident(runtime)) = state.runtime.as_ref() else {
+        return Err("interface recovery requires an active resident runtime".to_owned());
+    };
+    if runtime.resident_interface_recovery_revision() != Some(request.host_observation_revision) {
+        return Err("interface recovery host observation was superseded".to_owned());
     }
     Ok(())
 }
@@ -232,56 +260,5 @@ fn sleep_interface_recovery_poll(stop: &AtomicBool) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn request(revision: u64) -> ResidentInterfaceRecoveryRequest {
-        ResidentInterfaceRecoveryRequest {
-            lifecycle_epoch: 7,
-            active_generation: Some("active-generation".to_owned()),
-            host_observation_revision: revision,
-        }
-    }
-
-    #[test]
-    fn failed_recovery_is_rate_limited_only_for_the_same_host_observation() {
-        let now = Instant::now();
-        let failed = FailedInterfaceRecoveryAttempt {
-            identity: request(11).identity(),
-            failed_at: now,
-        };
-
-        assert!(!interface_recovery_retry_ready(
-            Some(&failed),
-            &request(11),
-            now
-        ));
-        assert!(interface_recovery_retry_ready(
-            Some(&failed),
-            &request(12),
-            now
-        ));
-        assert!(interface_recovery_retry_ready(
-            Some(&failed),
-            &request(11),
-            now + PRODUCT_RUNTIME_INTERFACE_RECOVERY_RETRY
-        ));
-    }
-
-    #[test]
-    fn recovery_revision_requires_a_nonzero_stable_candidate_identity() {
-        assert_eq!(
-            recovery_observation_revision(&json!({
-                "recoveryDebounce": {"candidateRevision": 9}
-            }))
-            .unwrap(),
-            9
-        );
-        assert!(
-            recovery_observation_revision(&json!({
-                "recoveryDebounce": {"candidateRevision": null}
-            }))
-            .is_err()
-        );
-    }
-}
+#[path = "recovery_tests.rs"]
+mod tests;

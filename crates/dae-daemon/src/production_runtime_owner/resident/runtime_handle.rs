@@ -108,27 +108,8 @@ impl ResidentProductionRuntime {
         Arc::clone(&self.read_handle)
     }
 
-    pub(crate) fn resident_interface_reattach_ready_snapshot(&self) -> Option<Value> {
-        let monitor = self.interface_monitor.as_ref()?;
-        let ready_revision = monitor.ready_recovery_revision()?;
-        let snapshot = monitor.snapshot();
-        if snapshot
-            .get("reattachRequired")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-            && snapshot
-                .get("reattachReady")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-            && snapshot
-                .pointer("/recoveryDebounce/candidateRevision")
-                .and_then(Value::as_u64)
-                == Some(ready_revision)
-        {
-            Some(snapshot)
-        } else {
-            None
-        }
+    pub(crate) fn resident_interface_recovery_revision(&self) -> Option<u64> {
+        self.interface_monitor.as_ref()?.ready_recovery_revision()
     }
 
     pub(crate) fn resident_dataplane_traffic_counters(&self) -> Option<ResidentTrafficCounters> {
