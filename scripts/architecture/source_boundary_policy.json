@@ -55,10 +55,10 @@
     },
     "dae-resident-dataplane": {
       "production": 33561,
-      "tests": 36761
+      "tests": 36769
     },
     "dae-resident-transport": {
-      "production": 37834,
+      "production": 37840,
       "tests": 10508
     },
     "dae-resident-tcp": {

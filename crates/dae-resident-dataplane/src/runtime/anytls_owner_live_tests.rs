@@ -764,7 +764,15 @@ fn anytls_owner_reuses_one_auth_across_caller_runtimes_and_drops_late_sid_frames
             let first_sid = first.sid();
             first.shutdown().await.unwrap();
             drop(first);
-            wait_until(|| registry.metrics_snapshot()["idlePhysicalSessions"] == 1).await;
+            let idle = wait_until(|| registry.metrics_snapshot()["idlePhysicalSessions"] == 1);
+            if cfg!(feature = "test-anytls-legacy-frame-reader") {
+                idle.await;
+            } else {
+                // The test server consumes FIN and sends no FIN of its own.
+                time::timeout(Duration::from_millis(250), idle)
+                    .await
+                    .expect("a peer FIN must not be needed to make the session reusable");
+            }
 
             let mut second = acquire_from_fresh_runtime(registry.clone(), proxy.clone()).await;
             assert_eq!(second.physical_instance_id(), physical_instance);

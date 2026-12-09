@@ -2024,6 +2024,12 @@ async fn run_anytls_active_stream(
             },
             result = &mut writer, if !writer_done => {
                 result?;
+                // FIN closes the logical stream. The peer does not owe a
+                // reciprocal FIN. The buffered decoder preserves a partial
+                // frame for the idle reader, which ignores retired SIDs.
+                if !cfg!(feature = "test-anytls-legacy-frame-reader") {
+                    return Ok(());
+                }
                 writer_done = true;
                 close_deadline.as_mut().reset(
                     time::Instant::now() + ANYTLS_LOCAL_CLOSE_DRAIN_TIMEOUT,
