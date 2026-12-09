@@ -358,7 +358,7 @@ async fn stop_owner_registry(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn generation_owner_reuses_auth_across_runtimes_and_rebuilds_after_remote_close() {
+async fn generation_owner_isolates_udp_and_reuses_each_connection_across_runtimes() {
     let server = Hysteria2OwnerTestServer::start().await;
     let generation = 9_902;
     let proxy = owner_test_proxy(server.address, generation);
@@ -406,15 +406,22 @@ async fn generation_owner_reuses_auth_across_runtimes_and_rebuilds_after_remote_
             });
             let _ = sender.send(result);
         }));
-        caller_results.push(receiver);
+        caller_results.push((caller, receiver));
     }
-    for result in caller_results {
-        assert_eq!(result.await.unwrap().unwrap(), first_connection_id);
+    let mut udp_connection_id = None;
+    for (caller, result) in caller_results {
+        let connection_id = result.await.unwrap().unwrap();
+        if caller == QuicEndpointCallerClass::UdpData {
+            assert_ne!(connection_id, first_connection_id);
+            udp_connection_id = Some(connection_id);
+        } else {
+            assert_eq!(connection_id, first_connection_id);
+        }
     }
     for thread in caller_threads {
         thread.join().unwrap();
     }
-    assert_eq!(server.auth_count.load(Ordering::Relaxed), 1);
+    assert_eq!(server.auth_count.load(Ordering::Relaxed), 2);
 
     tokio::join!(
         exchange_tcp(primary.connection(), "tcp-a.invalid:443"),
@@ -433,7 +440,7 @@ async fn generation_owner_reuses_auth_across_runtimes_and_rebuilds_after_remote_
     let mut udp_b = registry
         .acquire(
             proxy.clone(),
-            QuicEndpointCallerClass::ManagedDns,
+            QuicEndpointCallerClass::UdpData,
             owner_deadline(),
         )
         .await
@@ -441,13 +448,14 @@ async fn generation_owner_reuses_auth_across_runtimes_and_rebuilds_after_remote_
         .open_udp_session()
         .unwrap();
     assert_ne!(udp_a.session_id(), udp_b.session_id());
+    assert_eq!(Some(udp_b.connection().stable_id()), udp_connection_id);
     exchange_udp(&mut udp_a, "udp-a.invalid:53", b"a-one").await;
     exchange_udp(&mut udp_b, "udp-b.invalid:53", b"b-one").await;
     drop(udp_a);
     exchange_udp(&mut udp_b, "udp-b.invalid:53", b"b-two").await;
 
     server.close_current();
-    wait_until(|| registry.metrics_snapshot()["activeOwners"] == 0).await;
+    wait_until(|| registry.metrics_snapshot()["activeOwners"] == 1).await;
     assert!(
         udp_b
             .receive_until(Some(Instant::now() + Duration::from_millis(100)))
@@ -460,16 +468,20 @@ async fn generation_owner_reuses_auth_across_runtimes_and_rebuilds_after_remote_
     let replacement = registry
         .acquire(
             proxy.clone(),
-            QuicEndpointCallerClass::BackgroundHealth,
+            QuicEndpointCallerClass::UdpData,
             owner_deadline(),
         )
         .await
         .unwrap();
-    assert_ne!(replacement.connection().stable_id(), first_connection_id);
-    wait_until(|| server.auth_count.load(Ordering::Relaxed) == 2).await;
-    assert_eq!(server.connection_count.load(Ordering::Relaxed), 2);
-    exchange_tcp(replacement.connection(), "tcp-rebuilt.invalid:443").await;
-    drop(replacement);
+    assert_ne!(
+        Some(replacement.connection().stable_id()),
+        udp_connection_id
+    );
+    wait_until(|| server.auth_count.load(Ordering::Relaxed) == 3).await;
+    assert_eq!(server.connection_count.load(Ordering::Relaxed), 3);
+    let mut replacement_udp = replacement.open_udp_session().unwrap();
+    exchange_udp(&mut replacement_udp, "udp-rebuilt.invalid:53", b"rebuilt").await;
+    drop(replacement_udp);
 
     assert!(stop_owner_registry(stop, owner_thread).await < Duration::from_secs(2));
     let owner_snapshot = registry.metrics_snapshot();
@@ -514,7 +526,7 @@ async fn ipv6_owner_carries_tcp_and_udp_and_releases_endpoint_resources() {
         .unwrap()
         .open_udp_session()
         .unwrap();
-    assert_eq!(udp.connection().stable_id(), tcp.connection().stable_id());
+    assert_ne!(udp.connection().stable_id(), tcp.connection().stable_id());
     exchange_udp(&mut udp, "[2001:db8::53]:53", b"ipv6-udp").await;
     drop(udp);
     drop(tcp);
@@ -646,7 +658,7 @@ async fn simultaneous_auth_failure_waiters_share_one_connection_attempt() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn tcp_only_auth_rejects_udp_without_reauthenticating() {
+async fn tcp_only_auth_rejects_udp_on_the_datagram_connection() {
     let server =
         Hysteria2OwnerTestServer::start_with_auth(Hysteria2OwnerAuthBehavior::TcpOnly).await;
     let generation = 9_905;
@@ -677,14 +689,14 @@ async fn tcp_only_auth_rejects_udp_without_reauthenticating() {
         )
         .await
         .unwrap();
-    assert_eq!(udp_transport.connection().stable_id(), connection_id);
+    assert_ne!(udp_transport.connection().stable_id(), connection_id);
     let error = match udp_transport.open_udp_session() {
         Ok(_) => panic!("TCP-only Hysteria2 auth must reject a UDP session"),
         Err(error) => error,
     };
     assert!(error.contains("did not negotiate UDP support"));
-    assert_eq!(server.auth_count.load(Ordering::Relaxed), 1);
-    assert_eq!(server.connection_count.load(Ordering::Relaxed), 1);
+    assert_eq!(server.auth_count.load(Ordering::Relaxed), 2);
+    assert_eq!(server.connection_count.load(Ordering::Relaxed), 2);
     drop(tcp);
 
     assert!(stop_owner_registry(stop, owner_thread).await < RESIDENT_RUNTIME_RESOURCE_DRAIN_GRACE);

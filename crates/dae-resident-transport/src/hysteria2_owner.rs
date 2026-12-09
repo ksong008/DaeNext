@@ -1114,7 +1114,16 @@ impl Hysteria2OwnerRegistryHandle {
         caller: QuicEndpointCallerClass,
         deadline: AbsoluteDeadline,
     ) -> Result<Hysteria2TransportLease, String> {
-        let key = Hysteria2OwnerKey::for_binding(&binding);
+        let mut key = Hysteria2OwnerKey::for_binding(&binding);
+        // A saturated stream connection can overflow the peer's QUIC
+        // packet queue. All proxied UDP sessions for this binding share a
+        // separate, lazily acquired connection under the same owner budget.
+        if caller == QuicEndpointCallerClass::UdpData {
+            let mut digest = Sha256::new();
+            digest.update(b"dae/hysteria2-datagram-owner/v1");
+            digest.update(key.digest);
+            key.digest = digest.finalize().into();
+        }
         if key.generation != self.generation {
             return Err(format!(
                 "Hysteria2 owner generation mismatch: requested={} active={}",
