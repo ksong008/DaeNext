@@ -687,3 +687,7 @@ mod ech_tests;
 
 #[cfg(test)]
 mod trust_anchor_tests;
+
+#[cfg(all(test, feature = "experiment-rustls-tcp"))]
+#[path = "open_client/rustls_tests.rs"]
+mod rustls_tests;
