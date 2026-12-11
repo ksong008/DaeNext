@@ -224,7 +224,7 @@ async fn craftls_ech_attempt(
     let tcp = TcpStream::connect(address).await.unwrap();
     let client = rustls_tcp::connect_ech(
         &policy,
-        roots,
+        Some(roots),
         AsyncResidentTcpStream::new(tcp, None),
         config_list,
         profile,
@@ -288,6 +288,51 @@ async fn craftls_ech_loopback_uses_authenticated_retry_and_limits_it_to_one() {
     assert_eq!(
         finish_boring_ech_retry_result(result, "test").unwrap_err(),
         "test ECH rejected after one authenticated retry"
+    );
+    server.await.unwrap();
+}
+
+#[cfg(feature = "experiment-rustls-tcp")]
+#[tokio::test]
+async fn craftls_insecure_ech_accepts_the_configured_key_and_rejects_retry() {
+    let identity = test_identity();
+    let policy = ResidentTlsPolicy {
+        server_name: INNER_NAME.into(),
+        alpn: Vec::new(),
+        verification: ResidentPeerVerificationPolicy::ExplicitInsecure,
+        session: ResidentTlsSessionPolicy::ProviderManagedNoEarlyData,
+    };
+    let profile = Some(rustls::client::ClientHelloProfile::Chrome152);
+    let configured = STANDARD.decode(ECH_CONFIG_LIST).unwrap();
+    let (address, server) = spawn_ech_server(ech_acceptor(&identity, ECH_CONFIG, ECH_KEY), 1).await;
+    let tcp = TcpStream::connect(address).await.unwrap();
+    let tls = rustls_tcp::connect_ech(
+        &policy,
+        None,
+        AsyncResidentTcpStream::new(tcp, None),
+        &configured,
+        profile,
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(tls.engine, AsyncVlessTlsEngine::Rustls { .. }));
+    server.await.unwrap();
+
+    let (address, server) =
+        spawn_ech_server(ech_acceptor(&identity, ECH_CONFIG_2, ECH_KEY_2), 1).await;
+    let tcp = TcpStream::connect(address).await.unwrap();
+    let result = rustls_tcp::connect_ech(
+        &policy,
+        None,
+        AsyncResidentTcpStream::new(tcp, None),
+        &configured,
+        profile,
+        None,
+    )
+    .await;
+    assert!(
+        matches!(result, Err(ResidentEchHandshakeError::Failed(detail)) if detail.contains("unauthenticated retry"))
     );
     server.await.unwrap();
 }

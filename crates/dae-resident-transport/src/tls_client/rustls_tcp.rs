@@ -120,7 +120,11 @@ pub(super) fn supports_ech(
     (fingerprint.is_none()
         || hello_profile(fingerprint)
             .is_some_and(ClientHelloProfile::uses_modern_chrome_tcp_extensions))
-        && policy.verification == ResidentPeerVerificationPolicy::SystemRoots
+        && matches!(
+            policy.verification,
+            ResidentPeerVerificationPolicy::SystemRoots
+                | ResidentPeerVerificationPolicy::ExplicitInsecure
+        )
         && policy.session == ResidentTlsSessionPolicy::ProviderManagedNoEarlyData
 }
 
@@ -130,23 +134,21 @@ pub(super) async fn open_ech(
     config_list: &[u8],
     fingerprint: Option<&ResidentUtlsFingerprintPlan>,
 ) -> Result<AsyncVlessTlsClient, ResidentEchHandshakeError> {
-    let snapshot = system_ca_snapshot().map_err(|err| {
-        ResidentEchHandshakeError::Failed(format!("load system CA bundle: {err}"))
-    })?;
+    let snapshot = snapshot_for_policy(policy).map_err(ResidentEchHandshakeError::Failed)?;
     connect_ech(
         policy,
-        snapshot.rustls_roots(),
+        snapshot.as_deref().map(SystemCaSnapshot::rustls_roots),
         stream,
         config_list,
         hello_profile(fingerprint),
-        Some(&snapshot),
+        snapshot.as_deref(),
     )
     .await
 }
 
 pub(super) async fn connect_ech(
     policy: &ResidentTlsPolicy,
-    roots: &RootCertStore,
+    roots: Option<&RootCertStore>,
     stream: AsyncResidentTcpStream,
     config_list: &[u8],
     profile: Option<ClientHelloProfile>,
@@ -164,7 +166,15 @@ pub(super) async fn connect_ech(
         .with_ech(ech.into())
         .map_err(|err| Failed(format!("configure Craftls ECH: {err}")))?;
     let trust_snapshot = snapshot.filter(|_| profile == Some(ClientHelloProfile::Chrome152));
-    let mut config = if let Some(snapshot) = trust_snapshot {
+    let verify_peer = policy.verification == ResidentPeerVerificationPolicy::SystemRoots;
+    let mut config = if policy.verification == ResidentPeerVerificationPolicy::ExplicitInsecure {
+        builder
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(InsecureVerifier {
+                algorithms: provider.signature_verification_algorithms,
+            }))
+            .with_no_client_auth()
+    } else if let Some(snapshot) = trust_snapshot {
         builder
             .dangerous()
             .with_custom_certificate_verifier(
@@ -175,7 +185,11 @@ pub(super) async fn connect_ech(
             .with_no_client_auth()
     } else {
         builder
-            .with_root_certificates(roots.clone())
+            .with_root_certificates(
+                roots
+                    .ok_or_else(|| Failed("missing verified ECH trust roots".to_owned()))?
+                    .clone(),
+            )
             .with_no_client_auth()
     };
     configure_alpn(&mut config, policy).map_err(Failed)?;
@@ -208,7 +222,10 @@ pub(super) async fn connect_ech(
             .and_then(|err| err.downcast_ref::<rustls::Error>())
             && !configs.is_empty()
         {
-            return ResidentEchHandshakeError::Rejected(configs.get_encoding());
+            if verify_peer {
+                return ResidentEchHandshakeError::Rejected(configs.get_encoding());
+            }
+            return Failed("Craftls ECH rejection supplied unauthenticated retry configs while allowInsecure is enabled".to_owned());
         }
         Failed(format!("Craftls ECH handshake: {error}"))
     })?;
