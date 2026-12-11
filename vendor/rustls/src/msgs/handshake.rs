@@ -896,6 +896,10 @@ extension_struct! {
         ExtensionType::Padding =>
             pub(crate) padding: Option<Payload<'a>>,
 
+        /// Number of padding bytes to request from the server.
+        ExtensionType::ServerPadding =>
+            pub(crate) server_padding_request: Option<u16>,
+
         /// Supported groups (RFC4492/RFC8446)
         ExtensionType::EllipticCurves =>
             pub(crate) named_groups: Option<Vec<NamedGroup>>,
@@ -1009,6 +1013,7 @@ impl ClientExtensions<'_> {
             certificate_status_request,
             signed_certificate_timestamps_request,
             padding,
+            server_padding_request,
             named_groups,
             ec_point_formats,
             signature_schemes,
@@ -1042,6 +1047,7 @@ impl ClientExtensions<'_> {
             certificate_status_request,
             signed_certificate_timestamps_request,
             padding: padding.map(|bytes| bytes.into_owned()),
+            server_padding_request,
             named_groups,
             ec_point_formats,
             signature_schemes,
@@ -1281,6 +1287,10 @@ extension_struct! {
         ExtensionType::ApplicationSettings =>
             pub(crate) application_settings: Option<Payload<'a>>,
 
+        /// Acknowledgement of a request for zero server padding.
+        ExtensionType::ServerPadding =>
+            pub(crate) server_padding_ack: Option<()>,
+
         /// Key exchange server share (RFC8446)
         ExtensionType::KeyShare =>
             pub(crate) key_share: Option<KeyShareEntry>,
@@ -1342,6 +1352,7 @@ impl ServerExtensions<'_> {
             renegotiation_info,
             selected_protocol,
             application_settings,
+            server_padding_ack,
             key_share,
             preshared_key,
             client_certificate_type,
@@ -1363,6 +1374,7 @@ impl ServerExtensions<'_> {
             renegotiation_info,
             selected_protocol,
             application_settings: application_settings.map(|settings| settings.into_owned()),
+            server_padding_ack,
             key_share,
             preshared_key,
             client_certificate_type,

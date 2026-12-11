@@ -17,9 +17,19 @@ pub(super) fn supports_proxy(proxy: &ResidentProxyPlan, policy: &ResidentTlsPoli
             | ResidentPeerVerificationPolicy::ExplicitInsecure
     ) && proxy.execution_plan().security.is_standard_tls_stream()
         && (proxy.utls_fingerprint.is_none()
-            || hello_profile(proxy.utls_fingerprint.as_ref()).is_some())
+            || tcp_hello_profile(proxy.utls_fingerprint.as_ref(), policy).is_some())
         && proxy.ech.is_none()
         && policy.session == ResidentTlsSessionPolicy::ProviderManagedNoEarlyData
+}
+
+fn tcp_hello_profile(
+    fingerprint: Option<&ResidentUtlsFingerprintPlan>,
+    policy: &ResidentTlsPolicy,
+) -> Option<ClientHelloProfile> {
+    if policy.verification.allow_insecure() && fingerprint?.canonical == "chrome_152" {
+        return Some(ClientHelloProfile::Chrome152);
+    }
+    hello_profile(fingerprint)
 }
 
 pub(super) fn hello_profile(
@@ -41,7 +51,7 @@ pub(super) fn with_profile(
     let config = config
         .with_client_hello_profile(profile)
         .map_err(|err| format!("configure Craftls profile: {err}"))?;
-    if profile != ClientHelloProfile::Chrome132 {
+    if !profile.uses_modern_chrome_tcp_extensions() {
         return Ok(config);
     }
     use rustls::crypto::aws_lc_rs::hpke::DH_KEM_X25519_HKDF_SHA256_AES_128;
@@ -72,7 +82,7 @@ pub(super) async fn open_proxy(
         policy,
         snapshot.as_deref(),
         key,
-        hello_profile(proxy.utls_fingerprint.as_ref()),
+        tcp_hello_profile(proxy.utls_fingerprint.as_ref(), policy),
         vision && proxy.utls_fingerprint.is_none(),
         if vision && proxy.vless_encryption().ok().flatten().is_none() {
             AsyncResidentTcpStream::new_vision(tcp, proxy.tls_fragment.clone())
@@ -93,7 +103,7 @@ pub(super) fn supports_xhttp_endpoint(
             | ResidentPeerVerificationPolicy::ExplicitInsecure
     ) && endpoint.ech.is_none()
         && (endpoint.utls_fingerprint.is_none()
-            || hello_profile(endpoint.utls_fingerprint.as_ref()).is_some())
+            || tcp_hello_profile(endpoint.utls_fingerprint.as_ref(), policy).is_some())
         && policy.session == ResidentTlsSessionPolicy::ProviderManagedNoEarlyData
 }
 
@@ -108,7 +118,7 @@ pub(super) async fn open_xhttp_endpoint(
         policy,
         snapshot.as_deref(),
         key,
-        hello_profile(endpoint.utls_fingerprint.as_ref()),
+        tcp_hello_profile(endpoint.utls_fingerprint.as_ref(), policy),
         false,
         AsyncResidentTcpStream::new(tcp, endpoint.tls_fragment.clone()),
     )

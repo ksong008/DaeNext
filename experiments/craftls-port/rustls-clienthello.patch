@@ -244,7 +244,7 @@
 +}
 --- /dev/null
 +++ b/src/client/hello_profile.rs
-@@ -0,0 +1,469 @@
+@@ -0,0 +1,490 @@
 +//! Opt-in ClientHello shaping for the DaeNext Craftls port experiment.
 +
 +use alloc::vec;
@@ -267,6 +267,8 @@
 +    Chrome102,
 +    /// Chrome 132 preferences for TLS over TCP, with X25519MLKEM768.
 +    Chrome132,
++    /// Chrome 152 TLS over TCP preferences without trust anchor metadata.
++    Chrome152,
 +    /// Chrome 133 preferences for TLS over TCP, including GREASE.
 +    Chrome133,
 +    /// Chrome 115 preferences for TLS 1.3 over QUIC.
@@ -435,7 +437,7 @@
 +    /// Advertised algorithms remain backed by the provider. The caller supplies
 +    /// its own ALPN list and verification settings. Chrome 132 can use TLS 1.3 ECH.
 +    pub fn with_client_hello_profile(mut self, profile: ClientHelloProfile) -> Result<Self, Error> {
-+        if self.ech_mode.is_some() && profile != ClientHelloProfile::Chrome132 {
++        if self.ech_mode.is_some() && !profile.uses_modern_chrome_tcp_extensions() {
 +            return Err(Error::General(
 +                "experimental ClientHello profiles do not support ECH".into(),
 +            ));
@@ -462,6 +464,7 @@
 +            });
 +        let groups = match profile {
 +            ClientHelloProfile::Chrome132
++            | ClientHelloProfile::Chrome152
 +            | ClientHelloProfile::Chrome133
 +            | ClientHelloProfile::ChromeHybridQuic => CHROME_GROUPS,
 +            ClientHelloProfile::ChromeDefault
@@ -475,6 +478,7 @@
 +            ClientHelloProfile::ChromeDefault
 +                | ClientHelloProfile::Chrome102
 +                | ClientHelloProfile::Chrome132
++                | ClientHelloProfile::Chrome152
 +                | ClientHelloProfile::Firefox105
 +                | ClientHelloProfile::Safari16_0
 +                | ClientHelloProfile::ChromeQuic
@@ -491,7 +495,9 @@
 +        }
 +        if matches!(
 +            profile,
-+            ClientHelloProfile::Chrome132 | ClientHelloProfile::ChromeHybridQuic
++            ClientHelloProfile::Chrome132
++                | ClientHelloProfile::Chrome152
++                | ClientHelloProfile::ChromeHybridQuic
 +        ) && !provider
 +            .kx_groups
 +            .iter()
@@ -510,6 +516,7 @@
 +            }
 +            ClientHelloProfile::Chrome102
 +            | ClientHelloProfile::Chrome132
++            | ClientHelloProfile::Chrome152
 +            | ClientHelloProfile::ChromeQuic
 +            | ClientHelloProfile::ChromeHybridQuic => self
 +                .cert_decompressors
@@ -536,9 +543,14 @@
 +    fn dae_chrome_tcp_ciphers(self) -> Option<&'static [u16]> {
 +        match self {
 +            Self::ChromeDefault => Some(CHROME_DEFAULT_SUITES),
-+            Self::Chrome102 | Self::Chrome132 => Some(CHROME_TCP_SUITES),
++            Self::Chrome102 | Self::Chrome132 | Self::Chrome152 => Some(CHROME_TCP_SUITES),
 +            _ => None,
 +        }
++    }
++
++    /// Whether the TCP profile uses ALPS and supports ECH.
++    pub fn uses_modern_chrome_tcp_extensions(self) -> bool {
++        matches!(self, Self::Chrome132 | Self::Chrome152)
 +    }
 +
 +    pub(super) fn padding_target(self) -> Option<usize> {
@@ -550,6 +562,7 @@
 +            self,
 +            Self::Chrome102
 +                | Self::Chrome132
++                | Self::Chrome152
 +                | Self::ChromeQuic
 +                | Self::ChromeHybridQuic
 +                | Self::Safari16_0
@@ -566,6 +579,7 @@
 +            Self::ChromeDefault
 +                | Self::Chrome102
 +                | Self::Chrome132
++                | Self::Chrome152
 +                | Self::Firefox105
 +                | Self::ChromeQuic
 +                | Self::ChromeHybridQuic
@@ -578,6 +592,7 @@
 +            Self::ChromeDefault
 +                | Self::Chrome102
 +                | Self::Chrome132
++                | Self::Chrome152
 +                | Self::Chrome133
 +                | Self::Safari16_0
 +                | Self::ChromeQuic
@@ -602,7 +617,7 @@
 +    pub(super) fn shape_hello(
 +        self,
 +        hello: &mut ClientHelloPayload,
-+        seed: [u8; 5],
++        seed: [u8; 6],
 +        retry: bool,
 +        authenticated_hello: bool,
 +    ) {
@@ -619,7 +634,7 @@
 +                }
 +                schemes.sort_by_key(|scheme| preference(order, u16::from(*scheme)));
 +            } else {
-+                let order = if self == Self::ChromeDefault {
++                let order = if matches!(self, Self::ChromeDefault | Self::Chrome152) {
 +                    CHROME_DEFAULT_SIGNATURES
 +                } else {
 +                    CHROME_SIGNATURES
@@ -628,6 +643,9 @@
 +                    schemes.retain(|scheme| order.contains(scheme));
 +                }
 +                schemes.sort_by_key(|scheme| preference(order, *scheme));
++            }
++            if self == Self::Chrome152 {
++                schemes.insert(0, SignatureScheme::from(grease(seed[5])));
 +            }
 +        }
 +
@@ -641,7 +659,10 @@
 +        if self == Self::ChromeDefault {
 +            hello.certificate_status_request = None;
 +        }
-+        if self == Self::Chrome132
++        if self == Self::Chrome152 {
++            hello.server_padding_request = Some(0);
++        }
++        if self.uses_modern_chrome_tcp_extensions()
 +            && hello.supported_versions.is_some_and(|versions| versions.tls13)
 +            && hello.protocols.as_ref().is_some_and(|protocols| {
 +                protocols.iter().any(|protocol| protocol.as_ref() == b"h2")
@@ -719,10 +740,10 @@
 @@ -29,0 +30 @@
 +use crate::msgs::codec::Codec;
 @@ -77,0 +79,2 @@
-+    profile_grease_seed: [u8; 5],
++    profile_grease_seed: [u8; 6],
 +    profile_key_share: Option<Box<dyn ActiveKeyExchange>>,
 @@ -128,0 +132,10 @@
-+        let mut profile_grease_seed = [0; 5];
++        let mut profile_grease_seed = [0; 6];
 +        if config
 +            .hello_profile
 +            .is_some_and(super::ClientHelloProfile::uses_grease)
@@ -1735,7 +1756,9 @@
 +    pub use hello_profile::ClientHelloProfile;
 --- a/src/msgs/enums.rs
 +++ b/src/msgs/enums.rs
-@@ -144,0 +145 @@
+@@ -129,0 +130 @@
++        ServerPadding => 0x12e0,
+@@ -144,0 +146 @@
 +        ApplicationSettings => 0x44cd,
 --- a/src/msgs/handshake.rs
 +++ b/src/msgs/handshake.rs
@@ -1743,7 +1766,7 @@
 +    pub(crate) fn from_bytes(data: [u8; 32]) -> Self {
 +        Self { data, len: 32 }
 +    }
-@@ -887,0 +891,8 @@
+@@ -887,0 +891,12 @@
 +        /// Request the signed certificate timestamps list (RFC 6962).
 +        ExtensionType::SCT =>
 +            pub(crate) signed_certificate_timestamps_request: Option<()>,
@@ -1752,35 +1775,41 @@
 +        ExtensionType::Padding =>
 +            pub(crate) padding: Option<Payload<'a>>,
 +
-@@ -903,0 +915,4 @@
++        /// Number of padding bytes to request from the server.
++        ExtensionType::ServerPadding =>
++            pub(crate) server_padding_request: Option<u16>,
++
+@@ -903,0 +919,4 @@
 +        /// Protocols for which the client supports application settings.
 +        ExtensionType::ApplicationSettings =>
 +            pub(crate) application_settings_protocols: Option<Vec<ProtocolName>>,
 +
-@@ -980,0 +996,6 @@
+@@ -980,0 +1000,6 @@
 +
 +        /// Extra GREASE extension values used by opt-in client profiles.
 +        pub(crate) profile_grease: Option<[u16; 3]>,
 +
 +        /// Preferred extension order for an opt-in client profile.
 +        pub(crate) profile_extension_order: &'static [ExtensionType],
-@@ -988,0 +1010,2 @@
+@@ -988,0 +1014,3 @@
 +            signed_certificate_timestamps_request,
 +            padding,
-@@ -992,0 +1016 @@
++            server_padding_request,
+@@ -992,0 +1021 @@
 +            application_settings_protocols,
-@@ -1012,0 +1037,2 @@
+@@ -1012,0 +1042,2 @@
 +            profile_grease,
 +            profile_extension_order,
-@@ -1016,0 +1043,2 @@
+@@ -1016,0 +1048,3 @@
 +            signed_certificate_timestamps_request,
 +            padding: padding.map(|bytes| bytes.into_owned()),
-@@ -1020,0 +1049 @@
++            server_padding_request,
+@@ -1020,0 +1055 @@
 +            application_settings_protocols,
-@@ -1040,0 +1070,2 @@
+@@ -1040,0 +1076,2 @@
 +            profile_grease,
 +            profile_extension_order,
-@@ -1093,0 +1125,9 @@
+@@ -1093,0 +1131,9 @@
 +        if !self.profile_extension_order.is_empty() {
 +            order.sort_by_key(|ext| {
 +                self.profile_extension_order
@@ -1790,14 +1819,14 @@
 +            });
 +        }
 +
-@@ -1097,0 +1138,6 @@
+@@ -1097,0 +1144,6 @@
 +fn encode_profile_grease_tail(id: u16, output: &mut Vec<u8>) {
 +    ExtensionType::from(id).encode(output);
 +    1_u16.encode(output);
 +    0_u8.encode(output);
 +}
 +
-@@ -1106,0 +1153,7 @@
+@@ -1106,0 +1159,7 @@
 +        let mut grease_tail = self
 +            .profile_grease
 +            .map(|[first, last, _]| {
@@ -1805,7 +1834,7 @@
 +                0_u16.encode(body.buf);
 +                last
 +            });
-@@ -1108 +1161,26 @@
+@@ -1108 +1167,26 @@
 -            self.encode_one(item, body.buf);
 +            if matches!(item, ExtensionType::Padding | ExtensionType::PreSharedKey) {
 +                if let Some(last) = grease_tail.take() {
@@ -1833,28 +1862,34 @@
 +        }
 +        if let Some(last) = grease_tail {
 +            encode_profile_grease_tail(last, body.buf);
-@@ -1201,0 +1280,4 @@
+@@ -1201,0 +1286,8 @@
 +        /// Opaque settings for the selected application protocol.
 +        ExtensionType::ApplicationSettings =>
 +            pub(crate) application_settings: Option<Payload<'a>>,
 +
-@@ -1261,0 +1344 @@
++        /// Acknowledgement of a request for zero server padding.
++        ExtensionType::ServerPadding =>
++            pub(crate) server_padding_ack: Option<()>,
++
+@@ -1261,0 +1354,2 @@
 +            application_settings,
-@@ -1281,0 +1365 @@
++            server_padding_ack,
+@@ -1281,0 +1376,2 @@
 +            application_settings: application_settings.map(|settings| settings.into_owned()),
-@@ -1731,0 +1816,2 @@
++            server_padding_ack,
+@@ -1731,0 +1828,2 @@
 +        ExtensionType::SCT =>
 +            pub(crate) signed_certificate_timestamps: Option<PayloadU16<NonEmpty>>,
-@@ -1738,0 +1825 @@
+@@ -1738,0 +1837 @@
 +            signed_certificate_timestamps: self.signed_certificate_timestamps,
-@@ -1906,0 +1994,2 @@
+@@ -1906,0 +2006,2 @@
 +    /// TLS 1.2 client-only RSA key transport with the certified public key.
 +    RSA,
-@@ -1978,0 +2068 @@
+@@ -1978,0 +2080 @@
 +            RSA => return Err(InvalidMessage::MissingKeyExchange),
-@@ -2118,0 +2209 @@
+@@ -2118,0 +2221 @@
 +            KeyExchangeAlgorithm::RSA => unreachable!("a NamedGroup is never an RSA key"),
-@@ -2144,0 +2236 @@
+@@ -2144,0 +2248 @@
 +            RSA => return Err(InvalidMessage::MissingKeyExchange),
 --- a/src/msgs/handshake_test.rs
 +++ b/src/msgs/handshake_test.rs

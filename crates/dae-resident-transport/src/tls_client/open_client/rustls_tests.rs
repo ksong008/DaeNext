@@ -34,6 +34,12 @@ async fn registered_fingerprints_preserve_alpn_and_select_the_expected_tls_engin
             resolve_utls_client_hello_id(fingerprint.name).unwrap(),
             *fingerprint
         );
+        let verified = utls_template_boring::capture_tests::test_tls_proxy(fingerprint);
+        let policy = ResidentTlsPolicy::from_proxy(&verified);
+        assert_eq!(
+            rustls_tcp::supports_proxy(&verified, &policy),
+            fingerprint.name != "chrome_152"
+        );
         for explicit_alpn in [false, true] {
             let mut proxy = utls_template_boring::capture_tests::test_tls_proxy(fingerprint);
             proxy.allow_insecure = true;
@@ -42,20 +48,11 @@ async fn registered_fingerprints_preserve_alpn_and_select_the_expected_tls_engin
                 proxy.alpn = vec!["http/1.1".into()];
             }
             proxy.materialize_execution();
-            let expected_rustls = matches!(
-                fingerprint.name,
-                "chrome"
-                    | "chrome_auto"
-                    | "chrome_132"
-                    | "firefox"
-                    | "firefox_105"
-                    | "safari"
-                    | "safari_16_0"
-            );
             let server = async {
                 let (tcp, _) = listener.accept().await.unwrap();
                 let mut ssl = Ssl::new(acceptor.context()).unwrap();
                 utls_template_boring::configure_alps_h2(&mut ssl, true).unwrap();
+                unsafe { boring_sys::SSL_set_server_padding_enabled(ssl.as_ptr(), 1) };
                 let mut tls = tokio_boring::SslStreamBuilder::new(ssl, tcp)
                     .accept()
                     .await
@@ -75,7 +72,7 @@ async fn registered_fingerprints_preserve_alpn_and_select_the_expected_tls_engin
                 .await
                 .unwrap();
                 let rustls = matches!(tls.engine, AsyncVlessTlsEngine::Rustls { .. });
-                assert_eq!(rustls, expected_rustls, "{}", fingerprint.name);
+                assert!(rustls, "{}", fingerprint.name);
                 let mut body = [0; 11];
                 tls.read_exact(&mut body).await.unwrap();
                 assert_eq!(&body, b"fingerprint");
@@ -130,6 +127,15 @@ async fn craftls_browser_aliases_send_the_same_client_hello_as_their_named_profi
         hybrid.supported_versions.as_deref().unwrap(),
         ["0a0a", "0304", "0303"]
     );
+    let newer = capture_craftls_client_hello("chrome_152").await;
+    for extension in ["44cd", "fe0d", "12e0"] {
+        assert!(newer.extension_types.iter().any(|code| code == extension));
+    }
+    assert!(!newer.extension_types.iter().any(|code| code == "ca34"));
+    assert_eq!(
+        &newer.signature_schemes.unwrap()[..4],
+        ["0a0a", "0904", "0905", "0906"]
+    );
 }
 
 async fn capture_craftls_client_hello(
@@ -174,6 +180,7 @@ async fn capture_craftls_client_hello(
         captured.supported_versions.as_mut(),
         captured.supported_groups.as_mut(),
         captured.key_share_groups.as_mut(),
+        captured.signature_schemes.as_mut(),
     ]
     .into_iter()
     .flatten()

@@ -20,6 +20,8 @@ pub enum ClientHelloProfile {
     Chrome102,
     /// Chrome 132 preferences for TLS over TCP, with X25519MLKEM768.
     Chrome132,
+    /// Chrome 152 TLS over TCP preferences without trust anchor metadata.
+    Chrome152,
     /// Chrome 133 preferences for TLS over TCP, including GREASE.
     Chrome133,
     /// Chrome 115 preferences for TLS 1.3 over QUIC.
@@ -188,7 +190,7 @@ impl ClientConfig {
     /// Advertised algorithms remain backed by the provider. The caller supplies
     /// its own ALPN list and verification settings. Chrome 132 can use TLS 1.3 ECH.
     pub fn with_client_hello_profile(mut self, profile: ClientHelloProfile) -> Result<Self, Error> {
-        if self.ech_mode.is_some() && profile != ClientHelloProfile::Chrome132 {
+        if self.ech_mode.is_some() && !profile.uses_modern_chrome_tcp_extensions() {
             return Err(Error::General(
                 "experimental ClientHello profiles do not support ECH".into(),
             ));
@@ -215,6 +217,7 @@ impl ClientConfig {
             });
         let groups = match profile {
             ClientHelloProfile::Chrome132
+            | ClientHelloProfile::Chrome152
             | ClientHelloProfile::Chrome133
             | ClientHelloProfile::ChromeHybridQuic => CHROME_GROUPS,
             ClientHelloProfile::ChromeDefault
@@ -228,6 +231,7 @@ impl ClientConfig {
             ClientHelloProfile::ChromeDefault
                 | ClientHelloProfile::Chrome102
                 | ClientHelloProfile::Chrome132
+                | ClientHelloProfile::Chrome152
                 | ClientHelloProfile::Firefox105
                 | ClientHelloProfile::Safari16_0
                 | ClientHelloProfile::ChromeQuic
@@ -244,7 +248,9 @@ impl ClientConfig {
         }
         if matches!(
             profile,
-            ClientHelloProfile::Chrome132 | ClientHelloProfile::ChromeHybridQuic
+            ClientHelloProfile::Chrome132
+                | ClientHelloProfile::Chrome152
+                | ClientHelloProfile::ChromeHybridQuic
         ) && !provider
             .kx_groups
             .iter()
@@ -263,6 +269,7 @@ impl ClientConfig {
             }
             ClientHelloProfile::Chrome102
             | ClientHelloProfile::Chrome132
+            | ClientHelloProfile::Chrome152
             | ClientHelloProfile::ChromeQuic
             | ClientHelloProfile::ChromeHybridQuic => self
                 .cert_decompressors
@@ -289,9 +296,14 @@ impl ClientHelloProfile {
     fn dae_chrome_tcp_ciphers(self) -> Option<&'static [u16]> {
         match self {
             Self::ChromeDefault => Some(CHROME_DEFAULT_SUITES),
-            Self::Chrome102 | Self::Chrome132 => Some(CHROME_TCP_SUITES),
+            Self::Chrome102 | Self::Chrome132 | Self::Chrome152 => Some(CHROME_TCP_SUITES),
             _ => None,
         }
+    }
+
+    /// Whether the TCP profile uses ALPS and supports ECH.
+    pub fn uses_modern_chrome_tcp_extensions(self) -> bool {
+        matches!(self, Self::Chrome132 | Self::Chrome152)
     }
 
     pub(super) fn padding_target(self) -> Option<usize> {
@@ -303,6 +315,7 @@ impl ClientHelloProfile {
             self,
             Self::Chrome102
                 | Self::Chrome132
+                | Self::Chrome152
                 | Self::ChromeQuic
                 | Self::ChromeHybridQuic
                 | Self::Safari16_0
@@ -319,6 +332,7 @@ impl ClientHelloProfile {
             Self::ChromeDefault
                 | Self::Chrome102
                 | Self::Chrome132
+                | Self::Chrome152
                 | Self::Firefox105
                 | Self::ChromeQuic
                 | Self::ChromeHybridQuic
@@ -331,6 +345,7 @@ impl ClientHelloProfile {
             Self::ChromeDefault
                 | Self::Chrome102
                 | Self::Chrome132
+                | Self::Chrome152
                 | Self::Chrome133
                 | Self::Safari16_0
                 | Self::ChromeQuic
@@ -355,7 +370,7 @@ impl ClientHelloProfile {
     pub(super) fn shape_hello(
         self,
         hello: &mut ClientHelloPayload,
-        seed: [u8; 5],
+        seed: [u8; 6],
         retry: bool,
         authenticated_hello: bool,
     ) {
@@ -372,7 +387,7 @@ impl ClientHelloProfile {
                 }
                 schemes.sort_by_key(|scheme| preference(order, u16::from(*scheme)));
             } else {
-                let order = if self == Self::ChromeDefault {
+                let order = if matches!(self, Self::ChromeDefault | Self::Chrome152) {
                     CHROME_DEFAULT_SIGNATURES
                 } else {
                     CHROME_SIGNATURES
@@ -381,6 +396,9 @@ impl ClientHelloProfile {
                     schemes.retain(|scheme| order.contains(scheme));
                 }
                 schemes.sort_by_key(|scheme| preference(order, *scheme));
+            }
+            if self == Self::Chrome152 {
+                schemes.insert(0, SignatureScheme::from(grease(seed[5])));
             }
         }
 
@@ -394,7 +412,10 @@ impl ClientHelloProfile {
         if self == Self::ChromeDefault {
             hello.certificate_status_request = None;
         }
-        if self == Self::Chrome132
+        if self == Self::Chrome152 {
+            hello.server_padding_request = Some(0);
+        }
+        if self.uses_modern_chrome_tcp_extensions()
             && hello.supported_versions.is_some_and(|versions| versions.tls13)
             && hello.protocols.as_ref().is_some_and(|protocols| {
                 protocols.iter().any(|protocol| protocol.as_ref() == b"h2")

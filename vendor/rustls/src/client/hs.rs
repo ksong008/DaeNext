@@ -76,7 +76,7 @@ pub(super) struct ClientHelloInput {
     pub(super) session_id: SessionId,
     pub(super) server_name: ServerName<'static>,
     pub(super) prev_ech_ext: Option<EncryptedClientHello>,
-    profile_grease_seed: [u8; 5],
+    profile_grease_seed: [u8; 6],
     profile_key_share: Option<Box<dyn ActiveKeyExchange>>,
 }
 
@@ -129,7 +129,7 @@ impl ClientHelloInput {
                 .unwrap_or_default(),
             crate::rand::random_u16(config.provider.secure_random)?,
         );
-        let mut profile_grease_seed = [0; 5];
+        let mut profile_grease_seed = [0; 6];
         if config
             .hello_profile
             .is_some_and(super::ClientHelloProfile::uses_grease)
