@@ -41,7 +41,7 @@ struct VlessMuxTestServer {
     new_sids: Arc<Mutex<Vec<u16>>>,
     payloads: VlessMuxTestPayloads,
     unknown_ends: Arc<AtomicUsize>,
-    close_connections: Arc<tokio::sync::Notify>,
+    close_connections: SharedResidentStopSignal,
     stop: SharedResidentStopSignal,
     task: tokio::task::JoinHandle<()>,
 }
@@ -59,7 +59,7 @@ impl VlessMuxTestServer {
         let payloads = Arc::new(Mutex::new(Vec::new()));
         let unknown_ends = Arc::new(AtomicUsize::new(0));
         let injection = Arc::new(Mutex::new(injection));
-        let close_connections = Arc::new(tokio::sync::Notify::new());
+        let close_connections = ResidentStopSignal::shared();
         let stop = ResidentStopSignal::shared();
         let task_stop = Arc::clone(&stop);
         let task_connections = Arc::clone(&tcp_connections);
@@ -131,7 +131,7 @@ impl VlessMuxTestServer {
     }
 
     fn close_all_connections(&self) {
-        self.close_connections.notify_waiters();
+        self.close_connections.store(true, Ordering::Release);
     }
 
     async fn stop(self) {
@@ -146,7 +146,7 @@ async fn serve_vless_mux_test_connection(
     payloads: VlessMuxTestPayloads,
     unknown_ends: Arc<AtomicUsize>,
     injection: Arc<Mutex<Option<VlessMuxTestInjection>>>,
-    close_connections: Arc<tokio::sync::Notify>,
+    close_connections: SharedResidentStopSignal,
 ) {
     let mut header = [0_u8; 19];
     if stream.read_exact(&mut header).await.is_err()
@@ -162,9 +162,10 @@ async fn serve_vless_mux_test_connection(
     let mut decoder = MuxFrameDecoder::default();
     let mut active = HashSet::<u16>::new();
     let mut buffer = [0_u8; 4096];
+    let mut close = close_connections.listener();
     loop {
         let read = tokio::select! {
-            _ = close_connections.notified() => {
+            _ = close.cancelled() => {
                 let _ = stream.shutdown().await;
                 return;
             }
