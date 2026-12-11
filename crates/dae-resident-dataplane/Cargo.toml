@@ -8,7 +8,10 @@ repository.workspace = true
 [features]
 default = ["test-boringssl-tcp-tls", "test-boringssl-quic"]
 benchmark-support = []
-experiment-rustls-tcp = ["dae-resident-transport/experiment-rustls-tcp"]
+experiment-rustls-tcp = [
+    "dae-resident-dns/experiment-rustls-tcp",
+    "dae-resident-transport/experiment-rustls-tcp",
+]
 experiment-aws-lc-encryption = ["dae-resident-transport/experiment-aws-lc-encryption"]
 experiment-rustls-h3 = ["dae-resident-transport/experiment-rustls-h3"]
 dns-runtime-tests = []

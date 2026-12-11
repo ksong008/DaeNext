@@ -11,9 +11,13 @@ use super::wire::{
     read_doh_http1_close_response_async, read_http1_response_message_capped_async,
     restore_dns_response_id, validate_doh_content_length,
 };
-use boring::ssl::SslContext;
+#[cfg(not(feature = "experiment-rustls-tcp"))]
+use boring::ssl::SslContext as DnsTlsConfig;
 use dae_outbound_quic::system_ca::{SystemCaIdentity, system_ca_snapshot};
+#[cfg(not(feature = "experiment-rustls-tcp"))]
 use dae_tls::{build_boring_tls_context_with_system_ca, connect_boring_tls_async};
+#[cfg(feature = "experiment-rustls-tcp")]
+use rustls::ClientConfig as DnsTlsConfig;
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
@@ -22,11 +26,11 @@ mod proxy;
 use self::proxy::{forward_dns_https_to_proxy_async, forward_dns_tls_to_proxy_async};
 
 const DNS_HTTPS_H2_RETRY_COOLDOWN: std::time::Duration = RESIDENT_UDP_RESPONSE_TIMEOUT;
-type ResidentDnsTlsContextCache = Mutex<BTreeMap<(SystemCaIdentity, String), Arc<SslContext>>>;
+type ResidentDnsTlsContextCache = Mutex<BTreeMap<(SystemCaIdentity, String), Arc<DnsTlsConfig>>>;
 
-fn lock_boring_context_cache(
+fn lock_tls_context_cache(
     cache: &ResidentDnsTlsContextCache,
-) -> MutexGuard<'_, BTreeMap<(SystemCaIdentity, String), Arc<SslContext>>> {
+) -> MutexGuard<'_, BTreeMap<(SystemCaIdentity, String), Arc<DnsTlsConfig>>> {
     cache.lock().unwrap_or_else(|poisoned| {
         let mut contexts = poisoned.into_inner();
         // Rebuild with the normal CA and ALPN policy; live Arc users survive.
@@ -39,6 +43,8 @@ fn lock_boring_context_cache(
 #[cfg(test)]
 #[path = "tls_https/tests.rs"]
 mod poison_tests;
+#[cfg(all(test, feature = "experiment-rustls-tcp", feature = "dns-runtime-tests"))]
+mod rustls_tests;
 
 pub async fn forward_dns_tls_async(
     upstream: &ResidentDnsUpstream,
@@ -225,52 +231,81 @@ async fn open_dns_tls_stream_async(
     stream: TokioTcpStream,
     context: ProxyDnsRequestContext,
 ) -> Result<ResidentDnsTlsStream, String> {
-    open_dns_boring_tls_stream_async(upstream, stream, &[], context).await
+    open_dns_tls_with_alpn(upstream, stream, &[], context).await
 }
 
-pub async fn open_dns_boring_tls_stream_async(
+async fn open_dns_tls_with_alpn(
     upstream: &ResidentDnsUpstream,
     stream: TokioTcpStream,
     alpn: &[&str],
     context: ProxyDnsRequestContext,
 ) -> Result<ResidentDnsTlsStream, String> {
-    let tls_context = resident_dns_boring_context(alpn)?;
-    let tls = time::timeout_at(
-        context.deadline(),
-        connect_boring_tls_async(&tls_context, &upstream.target.host, stream),
-    )
-    .await
-    .map_err(|_| "DNS BoringSSL handshake timeout".to_owned())?
-    .map_err(|err| {
-        format!(
-            "connect DNS BoringSSL upstream {} {}: {err}",
-            upstream.tag, upstream.target.authority
-        )
-    })?;
+    let tls_context = resident_dns_tls_config(alpn)?;
+    #[cfg(feature = "experiment-rustls-tcp")]
+    let handshake = {
+        let name = rustls::pki_types::ServerName::try_from(upstream.target.host.clone())
+            .map_err(|err| format!("invalid DNS TLS server name: {err}"))?;
+        tokio_rustls::TlsConnector::from(tls_context).connect(name, stream)
+    };
+    #[cfg(not(feature = "experiment-rustls-tcp"))]
+    let handshake = connect_boring_tls_async(&tls_context, &upstream.target.host, stream);
+    let tls = time::timeout_at(context.deadline(), handshake)
+        .await
+        .map_err(|_| "DNS TLS handshake timeout".to_owned())?
+        .map_err(|err| {
+            format!(
+                "connect DNS TLS upstream {} {}: {err}",
+                upstream.tag, upstream.target.authority
+            )
+        })?;
+    #[cfg(feature = "experiment-rustls-tcp")]
+    return Ok(ResidentDnsTlsStream::Rustls(Box::new(tls)));
+    #[cfg(not(feature = "experiment-rustls-tcp"))]
     Ok(ResidentDnsTlsStream::Boring(tls))
 }
 
-fn resident_dns_boring_context(alpn: &[&str]) -> Result<Arc<SslContext>, String> {
+fn resident_dns_tls_config(alpn: &[&str]) -> Result<Arc<DnsTlsConfig>, String> {
     static CACHE: OnceLock<ResidentDnsTlsContextCache> = OnceLock::new();
     let snapshot =
         system_ca_snapshot().map_err(|err| format!("load DNS system CA bundle: {err}"))?;
     let key = (snapshot.identity().clone(), alpn.join("\0"));
     let cache = CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
-    if let Some(context) = lock_boring_context_cache(cache).get(&key).cloned() {
+    if let Some(context) = lock_tls_context_cache(cache).get(&key).cloned() {
         return Ok(context);
     }
+    let context = build_dns_tls_config(&snapshot, alpn)?;
+    let mut guard = lock_tls_context_cache(cache);
+    guard.retain(|(identity, _), _| identity == &key.0);
+    Ok(guard.entry(key).or_insert(context).clone())
+}
+
+fn build_dns_tls_config(
+    snapshot: &dae_tls::SystemCaSnapshot,
+    alpn: &[&str],
+) -> Result<Arc<DnsTlsConfig>, String> {
+    #[cfg(not(feature = "experiment-rustls-tcp"))]
     let protocol_bytes = alpn
         .iter()
         .map(|protocol| protocol.as_bytes())
         .collect::<Vec<_>>();
-    let context = build_boring_tls_context_with_system_ca(&snapshot, &protocol_bytes)
-        .map_err(|err| format!("build DNS BoringSSL context: {err}"))?;
-    let mut guard = lock_boring_context_cache(cache);
-    guard.retain(|(identity, _), _| identity == &key.0);
-    Ok(guard
-        .entry(key)
-        .or_insert_with(|| Arc::clone(&context))
-        .clone())
+    #[cfg(not(feature = "experiment-rustls-tcp"))]
+    return build_boring_tls_context_with_system_ca(snapshot, &protocol_bytes)
+        .map_err(|err| format!("build DNS BoringSSL context: {err}"));
+    #[cfg(feature = "experiment-rustls-tcp")]
+    {
+        let mut config = DnsTlsConfig::builder_with_provider(Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .map_err(|err| format!("configure DNS TLS versions: {err}"))?
+        .with_root_certificates(snapshot.rustls_roots().clone())
+        .with_no_client_auth();
+        config.alpn_protocols = alpn
+            .iter()
+            .map(|protocol| protocol.as_bytes().to_vec())
+            .collect();
+        Ok(Arc::new(config))
+    }
 }
 
 pub async fn forward_dns_https_async(
@@ -611,7 +646,7 @@ async fn open_dns_https_tls_stream_async(
     stream: TokioTcpStream,
     context: ProxyDnsRequestContext,
 ) -> Result<ResidentDnsTlsStream, String> {
-    open_dns_boring_tls_stream_async(upstream, stream, &["http/1.1"], context).await
+    open_dns_tls_with_alpn(upstream, stream, &["http/1.1"], context).await
 }
 
 async fn open_dns_https_h2_forwarder_async(
@@ -649,7 +684,7 @@ async fn open_dns_https_h2_tls_stream_async(
     stream: TokioTcpStream,
     context: ProxyDnsRequestContext,
 ) -> Result<ResidentDnsTlsStream, String> {
-    let tls = open_dns_boring_tls_stream_async(upstream, stream, &["h2"], context).await?;
+    let tls = open_dns_tls_with_alpn(upstream, stream, &["h2"], context).await?;
     let negotiated = tls.alpn_protocol();
     if negotiated.as_deref() != Some(b"h2".as_slice()) {
         return Err(format!(

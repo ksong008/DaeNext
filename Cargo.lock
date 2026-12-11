@@ -1143,10 +1143,12 @@ dependencies = [
  "h3-quinn",
  "http",
  "quinn",
+ "rustls",
  "serde_json",
  "sha2",
  "tokio",
  "tokio-boring",
+ "tokio-rustls",
 ]
 
 [[package]]

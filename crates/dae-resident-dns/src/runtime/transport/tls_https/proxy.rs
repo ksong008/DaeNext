@@ -128,7 +128,7 @@ async fn open_proxy_dns_tls_stream(
         .run(
             ProxyDnsRequestStage::Authenticate,
             ProxyDnsRequestFailure::Network,
-            super::open_dns_boring_tls_stream_async(upstream, stream, alpn, context),
+            super::open_dns_tls_with_alpn(upstream, stream, alpn, context),
         )
         .await
 }
