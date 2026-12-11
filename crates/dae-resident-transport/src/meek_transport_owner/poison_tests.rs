@@ -216,7 +216,10 @@ async fn tls_server() -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
             .accept(tcp)
             .await
             .unwrap();
-        assert_eq!(tls.get_mut().0.read(&mut [0; 1]).await.unwrap(), 0);
+        match tls.get_mut().0.read(&mut [0; 1]).await {
+            Ok(bytes) => assert_eq!(bytes, 0),
+            Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::ConnectionReset),
+        }
     });
     (address, server)
 }

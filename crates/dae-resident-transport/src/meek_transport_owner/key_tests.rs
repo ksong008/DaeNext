@@ -113,10 +113,11 @@ async fn failed_keys_recover_and_live_tls_lease_survives_pruning() {
             .unwrap();
         let mut buffer = [0; 16];
         loop {
-            let n = stream.read(&mut buffer).await.unwrap();
-            if n == 0 {
-                break;
-            }
+            let n = match stream.read(&mut buffer).await {
+                Ok(0) => break,
+                Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                result => result.unwrap(),
+            };
             stream.write_all(&buffer[..n]).await.unwrap();
         }
     });

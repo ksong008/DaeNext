@@ -11,6 +11,7 @@ const XHTTP_H3_PACKET_UP_TEST: &str =
 const SOURCE_GATE_TEST: &str =
     "crates/dae-resident-transport/src/quic_endpoint/tests/source_gate.rs";
 const EXPLICIT_NON_PRODUCTION_CONSTRUCTORS: &[&str] = &[
+    "crates/dae-outbound-quic/src/test_support/rustls_fixture.rs",
     PROXIED_DOH3_TEST_SERVER,
     DNS_QUIC_TEST_SUPPORT,
     "crates/dae-resident-dns/src/runtime/transport/h3/rustls_tests.rs",
@@ -76,6 +77,7 @@ fn quic_fixture_modules_stay_behind_test_support() {
         .canonicalize()
         .unwrap();
     let modules = [
+        ("crates/dae-outbound-quic/src/lib.rs", "test_support"),
         ("crates/dae-outbound/src/hysteria2/mod.rs", "dataplane"),
         ("crates/dae-outbound/src/hysteria2/mod.rs", "quic_loopback"),
         ("crates/dae-outbound/src/tuic/mod.rs", "dataplane"),
