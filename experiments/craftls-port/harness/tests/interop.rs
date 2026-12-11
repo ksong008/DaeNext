@@ -203,12 +203,17 @@ fn firefox_and_safari_match_supported_utls_fields_and_connect() {
         assert_eq!(hello.extension(0xff01), Some(&[0][..]));
         assert_eq!(hello.extension(35).is_some(), !uses_grease);
         assert_eq!(hello.extension(27), uses_grease.then_some(&[2, 0, 1][..]));
+        let groups = u16_list(vector_u16(&mut hello.extension(10).unwrap()));
+        assert!(!groups.contains(&u16::from(NamedGroup::X25519MLKEM768)));
+        let shares: Vec<_> = hello
+            .key_shares()
+            .into_iter()
+            .filter(|(group, _)| !is_grease(*group))
+            .collect();
+        assert_eq!(shares, [(u16::from(NamedGroup::X25519), 32)]);
         assert!(hello.ciphers.len() >= 9);
         assert_reference_order(&hello.ciphers, &fixture_ids(reference, "cipher_suites"));
-        assert_reference_order(
-            &u16_list(vector_u16(&mut hello.extension(10).unwrap())),
-            &fixture_ids(reference, "supported_groups"),
-        );
+        assert_reference_order(&groups, &fixture_ids(reference, "supported_groups"));
         assert_reference_order(
             &u16_list(vector_u16(&mut hello.extension(13).unwrap())),
             &fixture_ids(reference, "signature_schemes"),

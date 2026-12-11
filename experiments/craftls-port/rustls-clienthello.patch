@@ -12,10 +12,10 @@ index 922870f..19ad110 100644
 +    pub(super) hello_profile: Option<super::ClientHelloProfile>,
 diff --git a/src/client/hello_profile.rs b/src/client/hello_profile.rs
 new file mode 100644
-index 0000000..34e7f9d
+index 0000000..e85281f
 --- /dev/null
 +++ b/src/client/hello_profile.rs
-@@ -0,0 +1,246 @@
+@@ -0,0 +1,259 @@
 +//! Opt-in ClientHello shaping for the DaeNext Craftls port experiment.
 +
 +use alloc::vec;
@@ -171,6 +171,19 @@ index 0000000..34e7f9d
 +            ClientHelloProfile::Chrome115Quic => &CHROME_GROUPS[1..],
 +            ClientHelloProfile::Firefox105 | ClientHelloProfile::Safari16_0 => CLASSICAL_GROUPS,
 +        };
++        if matches!(
++            profile,
++            ClientHelloProfile::Firefox105 | ClientHelloProfile::Safari16_0
++        ) {
++            provider
++                .kx_groups
++                .retain(|group| groups.contains(&group.name()));
++            if provider.kx_groups.is_empty() {
++                return Err(Error::General(
++                    "no key exchange group for ClientHello profile".into(),
++                ));
++            }
++        }
 +        provider
 +            .kx_groups
 +            .sort_by_key(|group| preference(groups, group.name()));

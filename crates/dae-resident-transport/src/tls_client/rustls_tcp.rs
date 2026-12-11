@@ -1,5 +1,6 @@
 use super::*;
 use rustls::ClientConfig;
+use rustls::client::ClientHelloProfile;
 use rustls::pki_types::ServerName;
 
 pub(super) static CONNECTORS: OnceLock<Mutex<ResidentTlsConfigCache<ClientConfig>>> =
@@ -11,9 +12,17 @@ pub(super) fn supports_proxy(proxy: &ResidentProxyPlan, policy: &ResidentTlsPoli
         ResidentPeerVerificationPolicy::SystemRoots
     ) && proxy.execution_plan().security.is_standard_tls_stream()
         && proxy.execution_plan().protocol != ResidentProtocolShape::VlessVision
-        && proxy.utls_fingerprint.is_none()
+        && (proxy.utls_fingerprint.is_none() || hello_profile(proxy).is_some())
         && proxy.ech.is_none()
         && policy.session == ResidentTlsSessionPolicy::ProviderManagedNoEarlyData
+}
+
+fn hello_profile(proxy: &ResidentProxyPlan) -> Option<ClientHelloProfile> {
+    match proxy.utls_fingerprint.as_ref()?.name.as_str() {
+        "firefox_105" => Some(ClientHelloProfile::Firefox105),
+        "safari_16_0" => Some(ClientHelloProfile::Safari16_0),
+        _ => None,
+    }
 }
 
 pub(super) async fn open_proxy(
@@ -49,6 +58,11 @@ pub(super) async fn open_proxy(
             .any(|name| name.len() > u8::MAX as usize)
         {
             return Err("TLS ALPN item too long".into());
+        }
+        if let Some(profile) = hello_profile(proxy) {
+            config = config
+                .with_client_hello_profile(profile)
+                .map_err(|err| format!("configure Craftls TCP profile: {err}"))?;
         }
         lock_tls_config_cache(cache).insert_or_get(key, Arc::new(config))
     };
