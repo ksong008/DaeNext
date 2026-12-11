@@ -13,6 +13,8 @@ const SOURCE_GATE_TEST: &str =
 const EXPLICIT_NON_PRODUCTION_CONSTRUCTORS: &[&str] = &[
     PROXIED_DOH3_TEST_SERVER,
     DNS_QUIC_TEST_SUPPORT,
+    "crates/dae-resident-dns/src/runtime/transport/h3/rustls_tests.rs",
+    "crates/dae-resident-dns/src/runtime/transport/wire/quic_tls/tests.rs",
     XHTTP_H3_OWNER_TEST,
     XHTTP_H3_PACKET_UP_TEST,
     SOURCE_GATE_TEST,

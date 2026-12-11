@@ -253,7 +253,13 @@ async fn h3_goaway_retires_the_old_physical_before_rebuild() {
     )
     .await
     {
-        Ok(_) => panic!("HTTP/3 request unexpectedly opened after GOAWAY"),
+        // The peer has sent GOAWAY, but the client driver may still be
+        // processing it. A request opened in that interval must be rejected
+        // when its response is resolved, retiring the same physical owner.
+        Ok(mut response) => match response.resolve().await {
+            Ok(_) => panic!("HTTP/3 request unexpectedly accepted after GOAWAY"),
+            Err(error) => error,
+        },
         Err(error) => error,
     };
     assert!(

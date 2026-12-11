@@ -27,10 +27,11 @@ pub fn new_session_cache() -> QuicSessionCache {
 }
 
 impl QuicSessionCache {
-    pub fn clear(&self) {
+    pub fn clear(&self) -> usize {
         let mut entry = self.0.lock().unwrap_or_else(|error| error.into_inner());
-        entry.take();
+        let removed = usize::from(entry.take().is_some());
         self.0.clear_poison();
+        removed
     }
 }
 
