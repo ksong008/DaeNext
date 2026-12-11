@@ -12,20 +12,22 @@ index 922870f..19ad110 100644
 +    pub(super) hello_profile: Option<super::ClientHelloProfile>,
 diff --git a/src/client/hello_profile.rs b/src/client/hello_profile.rs
 new file mode 100644
-index 0000000..367d19c
+index 0000000..34e7f9d
 --- /dev/null
 +++ b/src/client/hello_profile.rs
-@@ -0,0 +1,138 @@
+@@ -0,0 +1,246 @@
 +//! Opt-in ClientHello shaping for the DaeNext Craftls port experiment.
 +
 +use alloc::vec;
 +
 +use super::ClientConfig;
++use crate::NamedGroup;
 +use crate::enums::{CipherSuite, SignatureScheme};
 +use crate::error::Error;
++use crate::msgs::base::PayloadU8;
++use crate::msgs::enums::ExtensionType;
 +use crate::msgs::handshake::{ClientHelloPayload, ClientSessionTicket, KeyShareEntry};
 +use crate::sync::Arc;
-+use crate::NamedGroup;
 +
 +/// Browser-derived ClientHello preferences for the experimental client.
 +#[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -34,6 +36,10 @@ index 0000000..367d19c
 +    Chrome133,
 +    /// Chrome 115 preferences for TLS 1.3 over QUIC.
 +    Chrome115Quic,
++    /// Firefox 105 preferences for TLS over TCP.
++    Firefox105,
++    /// Safari 16.0 preferences for TLS over TCP, including GREASE.
++    Safari16_0,
 +}
 +
 +const CHROME_SUITES: &[CipherSuite] = &[
@@ -66,6 +72,66 @@ index 0000000..367d19c
 +    NamedGroup::secp384r1,
 +];
 +
++// Projects the ordered lists from DaeNext's uTLS wire fixtures onto the
++// algorithms the configured provider can actually negotiate.
++const FIREFOX_SUITES: &[u16] = &[
++    0x1301, 0x1303, 0x1302, 0xc02b, 0xc02f, 0xcca9, 0xcca8, 0xc02c, 0xc030, 0xc00a, 0xc009, 0xc013,
++    0xc014, 0x009c, 0x009d, 0x002f, 0x0035,
++];
++const SAFARI_SUITES: &[u16] = &[
++    0x1301, 0x1302, 0x1303, 0xc02c, 0xc02b, 0xcca9, 0xc030, 0xc02f, 0xcca8, 0xc00a, 0xc009, 0xc014,
++    0xc013, 0x009d, 0x009c, 0x0035, 0x002f, 0xc008, 0xc012, 0x000a,
++];
++const FIREFOX_SIGNATURES: &[u16] = &[
++    0x0403, 0x0503, 0x0603, 0x0804, 0x0805, 0x0806, 0x0401, 0x0501, 0x0601, 0x0203, 0x0201,
++];
++const SAFARI_SIGNATURES: &[u16] = &[
++    0x0403, 0x0804, 0x0401, 0x0503, 0x0203, 0x0805, 0x0501, 0x0806, 0x0601, 0x0201,
++];
++const CLASSICAL_GROUPS: &[NamedGroup] = &[
++    NamedGroup::X25519,
++    NamedGroup::secp256r1,
++    NamedGroup::secp384r1,
++    NamedGroup::secp521r1,
++    NamedGroup::FFDHE2048,
++    NamedGroup::FFDHE3072,
++];
++
++const FIREFOX_EXTENSIONS: &[ExtensionType] = &{
++    use ExtensionType::*;
++    [
++        ServerName,
++        ExtendedMasterSecret,
++        RenegotiationInfo,
++        EllipticCurves,
++        ECPointFormats,
++        SessionTicket,
++        ALProtocolNegotiation,
++        StatusRequest,
++        KeyShare,
++        SupportedVersions,
++        SignatureAlgorithms,
++        PSKKeyExchangeModes,
++    ]
++};
++const SAFARI_EXTENSIONS: &[ExtensionType] = &{
++    use ExtensionType::*;
++    [
++        ServerName,
++        ExtendedMasterSecret,
++        RenegotiationInfo,
++        EllipticCurves,
++        ECPointFormats,
++        ALProtocolNegotiation,
++        StatusRequest,
++        SignatureAlgorithms,
++        KeyShare,
++        PSKKeyExchangeModes,
++        SupportedVersions,
++        CompressCertificate,
++    ]
++};
++
 +fn preference<T: PartialEq>(order: &[T], value: T) -> usize {
 +    order
 +        .iter()
@@ -91,23 +157,46 @@ index 0000000..367d19c
 +        let provider = Arc::make_mut(&mut self.provider);
 +        provider
 +            .cipher_suites
-+            .sort_by_key(|suite| preference(CHROME_SUITES, suite.suite()));
++            .sort_by_key(|suite| match profile {
++                ClientHelloProfile::Firefox105 => {
++                    preference(FIREFOX_SUITES, u16::from(suite.suite()))
++                }
++                ClientHelloProfile::Safari16_0 => {
++                    preference(SAFARI_SUITES, u16::from(suite.suite()))
++                }
++                _ => preference(CHROME_SUITES, suite.suite()),
++            });
 +        let groups = match profile {
 +            ClientHelloProfile::Chrome133 => CHROME_GROUPS,
 +            ClientHelloProfile::Chrome115Quic => &CHROME_GROUPS[1..],
++            ClientHelloProfile::Firefox105 | ClientHelloProfile::Safari16_0 => CLASSICAL_GROUPS,
 +        };
 +        provider
 +            .kx_groups
 +            .sort_by_key(|group| preference(groups, group.name()));
-+        self.cert_decompressors.sort_by_key(|decoder| {
-+            decoder.algorithm() != crate::CertificateCompressionAlgorithm::Brotli
-+        });
++        match profile {
++            ClientHelloProfile::Firefox105 => self.cert_decompressors.clear(),
++            ClientHelloProfile::Safari16_0 => self
++                .cert_decompressors
++                .retain(|decoder| {
++                    decoder.algorithm() == crate::CertificateCompressionAlgorithm::Zlib
++                }),
++            _ => self
++                .cert_decompressors
++                .sort_by_key(|decoder| {
++                    decoder.algorithm() != crate::CertificateCompressionAlgorithm::Brotli
++                }),
++        }
 +        self.hello_profile = Some(profile);
 +        Ok(self)
 +    }
 +}
 +
 +impl ClientHelloProfile {
++    pub(super) fn uses_grease(self) -> bool {
++        matches!(self, Self::Chrome133 | Self::Safari16_0)
++    }
++
 +    pub(super) fn check_protocol(self, quic: bool) -> Result<(), Error> {
 +        if quic != (self == Self::Chrome115Quic) {
 +            return Err(Error::General(
@@ -119,10 +208,37 @@ index 0000000..367d19c
 +
 +    pub(super) fn shape_hello(self, hello: &mut ClientHelloPayload, seed: [u8; 5], retry: bool) {
 +        if let Some(schemes) = &mut hello.signature_schemes {
-+            schemes.sort_by_key(|scheme| preference(CHROME_SIGNATURES, *scheme));
++            schemes.sort_by_key(|scheme| match self {
++                Self::Firefox105 => preference(FIREFOX_SIGNATURES, u16::from(*scheme)),
++                Self::Safari16_0 => preference(SAFARI_SIGNATURES, u16::from(*scheme)),
++                _ => preference(CHROME_SIGNATURES, *scheme),
++            });
 +        }
 +
 +        if self == Self::Chrome115Quic {
++            return;
++        }
++
++        let tls12 = hello
++            .supported_versions
++            .is_some_and(|versions| versions.tls12);
++        if self == Self::Safari16_0
++            && matches!(hello.session_ticket, Some(ClientSessionTicket::Request))
++        {
++            hello.session_ticket = None;
++        }
++        hello.profile_extension_order = match self {
++            Self::Firefox105 => FIREFOX_EXTENSIONS,
++            Self::Safari16_0 => SAFARI_EXTENSIONS,
++            _ => &[],
++        };
++        if tls12 && !hello.profile_extension_order.is_empty() {
++            hello.renegotiation_info = Some(PayloadU8::empty());
++            hello
++                .cipher_suites
++                .retain(|suite| *suite != CipherSuite::TLS_EMPTY_RENEGOTIATION_INFO_SCSV);
++        }
++        if !self.uses_grease() {
 +            return;
 +        }
 +
@@ -144,25 +260,17 @@ index 0000000..367d19c
 +                shares.insert(0, KeyShareEntry::new(group, vec![0]));
 +            }
 +        }
-+        if hello
-+            .supported_versions
-+            .is_some_and(|versions| versions.tls12)
-+        {
-+            hello
-+                .session_ticket
-+                .get_or_insert(ClientSessionTicket::Request);
-+        }
 +    }
 +}
 diff --git a/src/client/hs.rs b/src/client/hs.rs
-index 5e90b6a..5f1f506 100644
+index 5e90b6a..29fd0b8 100644
 --- a/src/client/hs.rs
 +++ b/src/client/hs.rs
 @@ -77,0 +78 @@ pub(super) struct ClientHelloInput {
 +    profile_grease_seed: [u8; 5],
 @@ -128,0 +130,4 @@ impl ClientHelloInput {
 +        let mut profile_grease_seed = [0; 5];
-+        if config.hello_profile == Some(super::ClientHelloProfile::Chrome133) {
++        if config.hello_profile.is_some_and(super::ClientHelloProfile::uses_grease) {
 +            config.provider.secure_random.fill(&mut profile_grease_seed)?;
 +        }
 @@ -137,0 +143 @@ impl ClientHelloInput {
@@ -189,37 +297,52 @@ index 2a20882..ee0b29d 100644
 @@ -601,0 +603 @@ pub mod client {
 +    pub use hello_profile::ClientHelloProfile;
 diff --git a/src/msgs/handshake.rs b/src/msgs/handshake.rs
-index 63b836a..9e76156 100644
+index 63b836a..06c7406 100644
 --- a/src/msgs/handshake.rs
 +++ b/src/msgs/handshake.rs
-@@ -980,0 +981,3 @@ extension_struct! {
+@@ -980,0 +981,6 @@ extension_struct! {
 +
 +        /// Extra GREASE extension values used by opt-in client profiles.
 +        pub(crate) profile_grease: Option<[u16; 3]>,
-@@ -1012,0 +1016 @@ impl ClientExtensions<'_> {
++
++        /// Preferred extension order for an opt-in client profile.
++        pub(crate) profile_extension_order: &'static [ExtensionType],
+@@ -1012,0 +1019,2 @@ impl ClientExtensions<'_> {
 +            profile_grease,
-@@ -1040,0 +1045 @@ impl ClientExtensions<'_> {
++            profile_extension_order,
+@@ -1040,0 +1049,2 @@ impl ClientExtensions<'_> {
 +            profile_grease,
-@@ -1048,4 +1053 @@ impl ClientExtensions<'_> {
++            profile_extension_order,
+@@ -1048,4 +1058 @@ impl ClientExtensions<'_> {
 -        if self
 -            .encrypted_client_hello_outer
 -            .is_some()
 -        {
 +        if self.encrypted_client_hello_outer.is_some() {
-@@ -1097,0 +1100,6 @@ impl ClientExtensions<'_> {
+@@ -1093,0 +1101,9 @@ impl ClientExtensions<'_> {
++        if !self.profile_extension_order.is_empty() {
++            order.sort_by_key(|ext| {
++                self.profile_extension_order
++                    .iter()
++                    .position(|id| id == ext)
++                    .unwrap_or(self.profile_extension_order.len())
++            });
++        }
++
+@@ -1097,0 +1114,6 @@ impl ClientExtensions<'_> {
 +fn encode_profile_grease_tail(id: u16, output: &mut Vec<u8>) {
 +    ExtensionType::from(id).encode(output);
 +    1_u16.encode(output);
 +    0_u8.encode(output);
 +}
 +
-@@ -1106,0 +1115,5 @@ impl<'a> Codec<'a> for ClientExtensions<'a> {
+@@ -1106,0 +1129,5 @@ impl<'a> Codec<'a> for ClientExtensions<'a> {
 +        let mut grease_tail = self.profile_grease.map(|[first, last, _]| {
 +            ExtensionType::from(first).encode(body.buf);
 +            0_u16.encode(body.buf);
 +            last
 +        });
-@@ -1108 +1121,26 @@ impl<'a> Codec<'a> for ClientExtensions<'a> {
+@@ -1108 +1135,26 @@ impl<'a> Codec<'a> for ClientExtensions<'a> {
 -            self.encode_one(item, body.buf);
 +            if item == ExtensionType::PreSharedKey {
 +                if let Some(last) = grease_tail.take() {

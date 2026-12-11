@@ -144,6 +144,118 @@ fn is_grease(value: u16) -> bool {
     a == b && a & 0xf == 0xa
 }
 
+fn fixture_ids(profile: &serde_json::Value, field: &str) -> Vec<u16> {
+    profile[field]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| u16::from_str_radix(id.as_str().unwrap(), 16).unwrap())
+        .filter(|id| !is_grease(*id))
+        .collect()
+}
+
+fn assert_reference_order(actual: &[u16], reference: &[u16]) {
+    let actual_common: Vec<_> = actual
+        .iter()
+        .copied()
+        .filter(|id| reference.contains(id))
+        .collect();
+    let mut expected: Vec<_> = reference
+        .iter()
+        .copied()
+        .filter(|id| actual.contains(id))
+        .collect();
+    // Some uTLS sample lists repeat a signature scheme.
+    expected.dedup();
+    assert_eq!(actual_common, expected);
+}
+
+#[test]
+fn firefox_and_safari_match_supported_utls_fields_and_connect() {
+    let fixtures: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../testdata/rebuild-golden/outbound/protocol/utls_clienthello_profile.json"
+    ))
+    .unwrap();
+    for (profile, fixture_name, uses_grease) in [
+        (ClientHelloProfile::Firefox105, "firefox_105", false),
+        (ClientHelloProfile::Safari16_0, "safari_16_0", true),
+    ] {
+        let reference = fixtures["samples"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|sample| sample["fingerprint"] == fixture_name)
+            .unwrap();
+        let reference = &reference["profile"];
+        let (client, server) = configs(
+            Some(profile),
+            b"h2",
+            None,
+            true,
+            &[&rustls::version::TLS13, &rustls::version::TLS12],
+        );
+        let (connected, hellos) = handshake(client.clone(), server.clone());
+        assert_eq!(connected.alpn_protocol(), Some(&b"h2"[..]));
+        let hello = WireHello::parse_tcp(&hellos[0]);
+        assert_eq!(is_grease(hello.ciphers[0]), uses_grease);
+        assert_eq!(is_grease(hello.extensions[0].0), uses_grease);
+        assert_eq!(is_grease(hello.extensions.last().unwrap().0), uses_grease);
+        assert_eq!(hello.extension(0xff01), Some(&[0][..]));
+        assert_eq!(hello.extension(35).is_some(), !uses_grease);
+        assert_eq!(hello.extension(27), uses_grease.then_some(&[2, 0, 1][..]));
+        assert!(hello.ciphers.len() >= 9);
+        assert_reference_order(&hello.ciphers, &fixture_ids(reference, "cipher_suites"));
+        assert_reference_order(
+            &u16_list(vector_u16(&mut hello.extension(10).unwrap())),
+            &fixture_ids(reference, "supported_groups"),
+        );
+        assert_reference_order(
+            &u16_list(vector_u16(&mut hello.extension(13).unwrap())),
+            &fixture_ids(reference, "signature_schemes"),
+        );
+        let actual: Vec<_> = hello
+            .extensions
+            .iter()
+            .map(|(id, _)| *id)
+            .filter(|id| !is_grease(*id))
+            .collect();
+        let mut expected = fixture_ids(reference, "extension_types");
+        expected.retain(|id| ![0x12, 0x15, 0x1c, 0x22].contains(id));
+        assert_eq!(actual, expected, "{fixture_name}");
+
+        let (resumed, hellos) = handshake(client, server);
+        assert_eq!(resumed.handshake_kind(), Some(HandshakeKind::Resumed));
+        assert_eq!(
+            WireHello::parse_tcp(&hellos[0])
+                .extensions
+                .last()
+                .unwrap()
+                .0,
+            41
+        );
+
+        let (client, server) =
+            configs(Some(profile), b"h2", None, true, &[&rustls::version::TLS12]);
+        let (connected, _) = handshake(client, server);
+        assert_eq!(
+            connected.protocol_version(),
+            Some(rustls::ProtocolVersion::TLSv1_2)
+        );
+    }
+}
+
+#[test]
+fn profile_keeps_explicit_tls12_ticket_disable() {
+    let (client, server) = configs(None, b"http/1.1", None, true, &[&rustls::version::TLS12]);
+    let mut client = Arc::unwrap_or_clone(client);
+    client.resumption = rustls::client::Resumption::disabled();
+    let client = client
+        .with_client_hello_profile(ClientHelloProfile::Firefox105)
+        .unwrap();
+    let (_, hellos) = handshake(Arc::new(client), server);
+    assert!(WireHello::parse_tcp(&hellos[0]).extension(35).is_none());
+}
+
 fn handshake(
     client: Arc<ClientConfig>,
     server: Arc<ServerConfig>,
