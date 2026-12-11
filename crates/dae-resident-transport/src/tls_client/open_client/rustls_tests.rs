@@ -3,6 +3,7 @@ use dae_outbound::shared_transport::test_support::{
     TestCertificateValidity, signed_tls_certificate_chain,
 };
 use dae_outbound_stream::shared_transport::resolve_utls_client_hello_id;
+use dae_resident_model::ResidentProxyProtocolPlan;
 use rustls::{NamedGroup, pki_types::PrivatePkcs8KeyDer};
 use tokio::net::TcpListener;
 
@@ -15,6 +16,152 @@ fn verified_resident_tcp_negotiates_x25519_mlkem768() {
         ),
         run_hybrid_tcp_exchange,
     );
+}
+
+#[test]
+fn vision_craftls_handoff_preserves_plaintext_and_raw_record_boundaries() {
+    run_with_system_ca(
+        concat!(
+            module_path!(),
+            "::vision_craftls_handoff_preserves_plaintext_and_raw_record_boundaries"
+        ),
+        run_vision_handoff,
+    );
+}
+
+fn run_vision_handoff(ca_path: std::path::PathBuf) {
+    let chain =
+        signed_tls_certificate_chain("localhost", TestCertificateValidity::Current).unwrap();
+    std::fs::write(ca_path, chain.root_pem().unwrap()).unwrap();
+    let identity = chain.leaf_identity;
+    let tls = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_protocol_versions(&[&rustls::version::TLS13])
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(
+        vec![identity.certificate_der().unwrap().into()],
+        PrivatePkcs8KeyDer::from(identity.private_key.private_key_to_der_pkcs8().unwrap()).into(),
+    )
+    .unwrap();
+    let mut proxy = utls_template_boring::capture_tests::test_tls_proxy(
+        &resolve_utls_client_hello_id("chrome").unwrap(),
+    );
+    proxy.protocol = "vless";
+    proxy.handler = ResidentProxyProtocolPlan::VlessVisionTcpTls {
+        key: [0; 16],
+        encryption: None,
+    };
+    proxy.flow = "xtls-rprx-vision".into();
+    proxy.utls_fingerprint = None;
+    proxy.server_name = "localhost".into();
+    proxy.alpn.clear();
+    proxy.materialize_execution();
+    let plain = (0..32769).map(|i| (i % 251) as u8).collect::<Vec<_>>();
+    let raw = [0xff, 0, 0x17, 3, 3, 0, 1, 0x55];
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            time::timeout(std::time::Duration::from_secs(10), async {
+                let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls));
+                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let addr = listener.local_addr().unwrap();
+                for read_size in [1, 17, 1024, 16384] {
+                    let peer = async {
+                        let (tcp, _) = listener.accept().await.unwrap();
+                        let mut tls = acceptor.accept(tcp).await.unwrap();
+                        let mut ready = [0; 5];
+                        tls.read_exact(&mut ready).await.unwrap();
+                        assert_eq!(&ready, b"ready");
+                        tls.write_all(&plain).await.unwrap();
+                        tls.flush().await.unwrap();
+                        // Queue raw data immediately after the encrypted records.
+                        let tcp = tls.get_mut().0;
+                        tcp.write_all(&raw).await.unwrap();
+                        let mut reply = [0; 8];
+                        tcp.read_exact(&mut reply).await.unwrap();
+                        assert_eq!(&reply, b"raw-ping");
+                    };
+                    let dial = async {
+                        let mut client = open_async_vless_tls_client_with_flow_at_candidates(
+                            &proxy,
+                            &[addr],
+                            0,
+                            false,
+                        )
+                        .await
+                        .unwrap();
+                        assert!(matches!(client.engine, AsyncVlessTlsEngine::Rustls { .. }));
+                        client.write_all(b"ready").await.unwrap();
+                        client.flush().await.unwrap();
+                        client.enable_vision_record_handoff();
+                        let mut output = Vec::new();
+                        let mut buffer = vec![0; read_size];
+                        while output.len() < plain.len() {
+                            let count = std::future::poll_fn(|cx| {
+                                let mut buf = ReadBuf::new(&mut buffer);
+                                match client.poll_plain_read(cx, &mut buf) {
+                                    Poll::Ready(result) => {
+                                        Poll::Ready(result.map(|()| buf.filled().len()))
+                                    }
+                                    Poll::Pending => {
+                                        if client.take_vision_record_handoff() {
+                                            cx.waker().wake_by_ref();
+                                        }
+                                        Poll::Pending
+                                    }
+                                }
+                            })
+                            .await
+                            .unwrap();
+                            assert!(count > 0);
+                            output.extend_from_slice(&buffer[..count]);
+                        }
+                        assert_eq!(output, plain);
+                        // Pending plaintext must be drained before the gate permits raw reads.
+                        std::future::poll_fn(|cx| {
+                            let mut buf = ReadBuf::new(&mut buffer);
+                            assert!(client.poll_plain_read(cx, &mut buf).is_pending());
+                            assert!(buf.filled().is_empty());
+                            assert!(client.take_vision_record_handoff());
+                            Poll::Ready(())
+                        })
+                        .await;
+                        let mut received = Vec::new();
+                        while received.len() < raw.len() {
+                            let count = std::future::poll_fn(|cx| {
+                                let mut buf = ReadBuf::new(&mut buffer);
+                                client
+                                    .poll_raw_read(cx, &mut buf)
+                                    .map(|result| result.map(|()| buf.filled().len()))
+                            })
+                            .await
+                            .unwrap();
+                            assert!(count > 0);
+                            received.extend_from_slice(&buffer[..count]);
+                        }
+                        assert_eq!(received, raw);
+                        let mut sent = 0;
+                        while sent < 8 {
+                            sent += std::future::poll_fn(|cx| {
+                                client.poll_raw_write(cx, &b"raw-ping"[sent..])
+                            })
+                            .await
+                            .unwrap();
+                        }
+                        std::future::poll_fn(|cx| client.poll_raw_flush(cx))
+                            .await
+                            .unwrap();
+                    };
+                    tokio::join!(peer, dial);
+                }
+            })
+            .await
+            .unwrap();
+        });
 }
 
 pub(super) fn run_with_system_ca(test_name: &str, run: impl FnOnce(std::path::PathBuf)) {

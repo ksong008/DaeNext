@@ -58,8 +58,8 @@
       "tests": 36781
     },
     "dae-resident-transport": {
-      "production": 38145,
-      "tests": 10983
+      "production": 38150,
+      "tests": 11138
     },
     "dae-resident-tcp": {
       "production": 14295,
@@ -108,5 +108,6 @@
   "allocator_test_isolation_rationale": "2026-11-25: account for the measured test overages from isolating process-wide allocator state in daemon library tests.",
   "interface_recovery_rationale": "2026-12-08: account for measured interface recovery regression coverage.",
   "dns_validation_rationale": "2026-12-08: account for the shared DNS compiler entry and measured DNS regression coverage.",
-  "craftls_https_rationale": "2026-12-11: measured product HTTPS backend integration and isolated CA refresh, HTTP framing, truncation and issuer classification regressions."
+  "craftls_https_rationale": "2026-12-11: measured product HTTPS backend integration and isolated CA refresh, HTTP framing, truncation and issuer classification regressions.",
+  "craftls_vision_rationale": "2026-12-11: measured Craftls Vision record-boundary integration, real raw handoff regression, explicit test-only QUIC constructors and GOAWAY response-stage rejection coverage."
 }

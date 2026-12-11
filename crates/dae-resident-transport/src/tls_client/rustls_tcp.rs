@@ -12,7 +12,6 @@ pub(super) fn supports_proxy(proxy: &ResidentProxyPlan, policy: &ResidentTlsPoli
         policy.verification,
         ResidentPeerVerificationPolicy::SystemRoots
     ) && proxy.execution_plan().security.is_standard_tls_stream()
-        && proxy.execution_plan().protocol != ResidentProtocolShape::VlessVision
         && (proxy.utls_fingerprint.is_none()
             || hello_profile(proxy.utls_fingerprint.as_ref()).is_some())
         && proxy.ech.is_none()
@@ -39,7 +38,13 @@ pub(super) async fn open_proxy(
         &snapshot,
         key,
         hello_profile(proxy.utls_fingerprint.as_ref()),
-        AsyncResidentTcpStream::new(tcp, proxy.tls_fragment.clone()),
+        if proxy.execution_plan().protocol == ResidentProtocolShape::VlessVision
+            && proxy.vless_encryption().ok().flatten().is_none()
+        {
+            AsyncResidentTcpStream::new_vision(tcp, proxy.tls_fragment.clone())
+        } else {
+            AsyncResidentTcpStream::new(tcp, proxy.tls_fragment.clone())
+        },
     )
     .await
 }
