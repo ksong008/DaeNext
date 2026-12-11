@@ -488,6 +488,7 @@ fn chrome_connections_sharing_a_config_refresh_grease_and_extension_order() {
         let mut wire = Vec::new();
         client.write_tls(&mut wire).unwrap();
         let hello = WireHello::parse_tcp(&wire);
+        assert_eq!(hello.extension(0x44cd), Some(&b"\x00\x03\x02h2"[..]));
         assert!(is_grease(hello.ciphers[0]));
         grease_values.insert(hello.ciphers[0]);
         extension_orders.insert(
@@ -503,6 +504,43 @@ fn chrome_connections_sharing_a_config_refresh_grease_and_extension_order() {
 
     assert!(grease_values.len() > 1);
     assert!(extension_orders.len() > 1);
+}
+
+#[test]
+fn chrome_alps_requires_matching_alpn() {
+    let versions = &[&rustls::version::TLS13];
+    let (tcp, _) = configs(
+        Some(ClientHelloProfile::Chrome132),
+        b"http/1.1",
+        None,
+        true,
+        versions,
+    );
+    let mut client = ClientConnection::new(tcp, name()).unwrap();
+    let mut wire = Vec::new();
+    client.write_tls(&mut wire).unwrap();
+    assert_eq!(WireHello::parse_tcp(&wire).extension(0x44cd), None);
+
+    let (quic, _) = configs(
+        Some(ClientHelloProfile::Chrome152Quic),
+        b"h3",
+        None,
+        true,
+        versions,
+    );
+    let mut client = rustls::quic::ClientConnection::new(
+        quic,
+        rustls::quic::Version::V1,
+        name(),
+        vec![0x0f, 0x00],
+    )
+    .unwrap();
+    wire.clear();
+    client.write_hs(&mut wire);
+    assert_eq!(
+        WireHello::parse(&wire).extension(0x44cd),
+        Some(&b"\x00\x03\x02h3"[..])
+    );
 }
 
 #[tokio::test]

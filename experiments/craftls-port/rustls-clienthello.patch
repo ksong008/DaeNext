@@ -2409,3 +2409,63 @@ index d14363b..b88f890 100644
      #[test]
      fn large_partial_record_can_be_completed_in_one_read() {
          let mut buffer = DeframerVecBuffer::default();
+diff --git a/src/client/hello_profile.rs b/src/client/hello_profile.rs
+index 549df08..e087c4c 100644
+--- a/src/client/hello_profile.rs
++++ b/src/client/hello_profile.rs
+@@ -12 +12,3 @@ use crate::msgs::enums::ExtensionType;
+-use crate::msgs::handshake::{ClientHelloPayload, ClientSessionTicket, KeyShareEntry, ProtocolName};
++use crate::msgs::handshake::{
++    ApplicationSettingsProtocols, ClientHelloPayload, ClientSessionTicket, KeyShareEntry,
++};
+@@ -492,4 +494,11 @@ impl ClientHelloProfile {
+-            if hello.supported_versions.is_some_and(|versions| versions.tls13)
+-                && hello.protocols.as_ref().is_some_and(|protocols| {
+-                    protocols.iter().any(|protocol| protocol.as_ref() == alps)
+-                })
++            if hello
++                .supported_versions
++                .is_some_and(|versions| versions.tls13)
++                && hello
++                    .protocols
++                    .as_ref()
++                    .is_some_and(|protocols| {
++                        protocols
++                            .iter()
++                            .any(|protocol| protocol.as_ref() == alps)
++                    })
+@@ -497 +506,2 @@ impl ClientHelloProfile {
+-                hello.application_settings_protocols = Some(vec![ProtocolName::from(alps.to_vec())]);
++                hello.application_settings_protocols =
++                    Some(ApplicationSettingsProtocols::Static(alps));
+diff --git a/src/msgs/handshake.rs b/src/msgs/handshake.rs
+index 912cce2..8407648 100644
+--- a/src/msgs/handshake.rs
++++ b/src/msgs/handshake.rs
+@@ -422,0 +423,23 @@ impl TlsListElement for ProtocolName {
++/// ALPS protocol list. Built-in profiles offer exactly one static name.
++#[derive(Clone, Debug)]
++pub(crate) enum ApplicationSettingsProtocols {
++    Static(&'static [u8]),
++    Received(Vec<ProtocolName>),
++}
++
++impl Codec<'_> for ApplicationSettingsProtocols {
++    fn encode(&self, bytes: &mut Vec<u8>) {
++        match self {
++            Self::Static(protocol) => {
++                let body = LengthPrefixedBuffer::new(ProtocolName::SIZE_LEN, bytes);
++                PayloadU8::<NonEmpty>::encode_slice(protocol, body.buf);
++            }
++            Self::Received(protocols) => protocols.encode(bytes),
++        }
++    }
++
++    fn read(reader: &mut Reader<'_>) -> Result<Self, InvalidMessage> {
++        Ok(Self::Received(Vec::read(reader)?))
++    }
++}
++
+@@ -921 +944 @@ extension_struct! {
+-            pub(crate) application_settings_protocols: Option<Vec<ProtocolName>>,
++            pub(crate) application_settings_protocols: Option<ApplicationSettingsProtocols>,

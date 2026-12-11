@@ -420,6 +420,29 @@ impl TlsListElement for ProtocolName {
     };
 }
 
+/// ALPS protocol list. Built-in profiles offer exactly one static name.
+#[derive(Clone, Debug)]
+pub(crate) enum ApplicationSettingsProtocols {
+    Static(&'static [u8]),
+    Received(Vec<ProtocolName>),
+}
+
+impl Codec<'_> for ApplicationSettingsProtocols {
+    fn encode(&self, bytes: &mut Vec<u8>) {
+        match self {
+            Self::Static(protocol) => {
+                let body = LengthPrefixedBuffer::new(ProtocolName::SIZE_LEN, bytes);
+                PayloadU8::<NonEmpty>::encode_slice(protocol, body.buf);
+            }
+            Self::Received(protocols) => protocols.encode(bytes),
+        }
+    }
+
+    fn read(reader: &mut Reader<'_>) -> Result<Self, InvalidMessage> {
+        Ok(Self::Received(Vec::read(reader)?))
+    }
+}
+
 /// RFC7301 encodes a single protocol name as `Vec<ProtocolName>`
 #[derive(Clone, Debug)]
 pub(crate) struct SingleProtocolName(ProtocolName);
@@ -918,7 +941,7 @@ extension_struct! {
 
         /// Protocols for which the client supports application settings.
         ExtensionType::ApplicationSettings =>
-            pub(crate) application_settings_protocols: Option<Vec<ProtocolName>>,
+            pub(crate) application_settings_protocols: Option<ApplicationSettingsProtocols>,
 
         /// Trust anchor IDs requested from the server.
         ExtensionType::TrustAnchorIds =>

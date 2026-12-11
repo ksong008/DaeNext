@@ -9,7 +9,9 @@ use crate::enums::{CipherSuite, SignatureScheme};
 use crate::error::Error;
 use crate::msgs::base::{PayloadU8, PayloadU16};
 use crate::msgs::enums::ExtensionType;
-use crate::msgs::handshake::{ClientHelloPayload, ClientSessionTicket, KeyShareEntry, ProtocolName};
+use crate::msgs::handshake::{
+    ApplicationSettingsProtocols, ClientHelloPayload, ClientSessionTicket, KeyShareEntry,
+};
 use crate::sync::Arc;
 
 /// Receives alternate trust anchor IDs when certificate verification fails
@@ -489,12 +491,20 @@ impl ClientHelloProfile {
             hello.server_padding_request = Some(0);
         }
         if let Some(alps) = self.application_settings_protocol() {
-            if hello.supported_versions.is_some_and(|versions| versions.tls13)
-                && hello.protocols.as_ref().is_some_and(|protocols| {
-                    protocols.iter().any(|protocol| protocol.as_ref() == alps)
-                })
+            if hello
+                .supported_versions
+                .is_some_and(|versions| versions.tls13)
+                && hello
+                    .protocols
+                    .as_ref()
+                    .is_some_and(|protocols| {
+                        protocols
+                            .iter()
+                            .any(|protocol| protocol.as_ref() == alps)
+                    })
             {
-                hello.application_settings_protocols = Some(vec![ProtocolName::from(alps.to_vec())]);
+                hello.application_settings_protocols =
+                    Some(ApplicationSettingsProtocols::Static(alps));
             }
         }
         if self == Self::Chrome152Quic {
