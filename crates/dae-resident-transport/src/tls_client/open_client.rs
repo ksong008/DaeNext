@@ -268,8 +268,6 @@ async fn connect_boring_with_anchor_retry(
     tcp: AsyncResidentTcpStream,
     retry_peer: Option<(SocketAddr, u32, bool)>,
     label: &str,
-    configure_retry: impl FnOnce(&mut SslRef) -> Result<(), String>,
-    wrap_tcp: impl FnOnce(TokioTcpStream) -> AsyncResidentTcpStream,
 ) -> Result<tokio_boring::SslStream<AsyncResidentTcpStream>, String> {
     use foreign_types::ForeignTypeRef;
 
@@ -295,10 +293,9 @@ async fn connect_boring_with_anchor_retry(
             return Err(format!("connect {label} tokio-boring client: {failure}"));
         };
         drop(failure);
-        let mut config = connector
+        let config = connector
             .configure()
             .map_err(|err| format!("configure {label} trust anchor retry: {err}"))?;
-        configure_retry(&mut config)?;
         if unsafe {
             boring_sys::SSL_set1_requested_trust_anchors(
                 config.as_ptr(),
@@ -316,9 +313,13 @@ async fn connect_boring_with_anchor_retry(
         let tcp = TokioTcpStream::from_std(connected.stream)
             .map_err(|err| format!("adopt {label} trust anchor retry socket: {err}"))?;
         // A new verified handshake must exercise the alternate certificate chain.
-        tokio_boring::connect(config, server_name, wrap_tcp(tcp))
-            .await
-            .map_err(|err| format!("connect {label} after one trust anchor retry: {err}"))
+        tokio_boring::connect(
+            config,
+            server_name,
+            AsyncResidentTcpStream::new_boring(tcp, None),
+        )
+        .await
+        .map_err(|err| format!("connect {label} after one trust anchor retry: {err}"))
     })
     .await
     .map_err(|_| format!("{label} tokio-boring handshake timeout"))?

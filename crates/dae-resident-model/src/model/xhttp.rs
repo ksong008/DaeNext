@@ -80,12 +80,7 @@ impl ResidentXhttpQuicTlsProvider {
     }
 
     pub const fn uses_chrome_152_settings(self) -> bool {
-        match self {
-            Self::Chrome152 => true,
-
-            Self::RustlsChrome152 => true,
-            _ => false,
-        }
+        matches!(self, Self::Chrome152 | Self::RustlsChrome152)
     }
 }
 

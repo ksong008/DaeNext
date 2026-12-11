@@ -106,8 +106,6 @@ async fn trust_anchor_retry_redials_once_and_preserves_verification() {
                         AsyncResidentTcpStream::new_boring(tcp, None),
                         Some((addr, 0, false)),
                         "test",
-                        |_| Ok(()),
-                        |tcp| AsyncResidentTcpStream::new_boring(tcp, None),
                     )
                     .await
                 },
@@ -277,8 +275,6 @@ async fn trust_anchor_group_selects_a_chain_and_recovers_with_individual_id() {
                             AsyncResidentTcpStream::new_boring(tcp, None),
                             Some((addr, 0, false)),
                             "test group",
-                            |_| Ok(()),
-                            |tcp| AsyncResidentTcpStream::new_boring(tcp, None),
                         )
                         .await?;
                         assert_eq!(tls.ssl().verify_result(), Ok(()));
