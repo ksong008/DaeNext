@@ -1,9 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::poll_fn;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::pin::Pin;
 use std::sync::{Arc, Mutex};
-use std::task::{Context, Poll};
 use std::time::Instant;
 
 use bytes::{Buf, Bytes};
@@ -21,7 +19,7 @@ use dae_outbound_core::{L4Proto, NetworkType};
 use dae_routing::{IpPrefix, Query, RoutingMatcher};
 use http::Request;
 use serde_json::Value;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream as TokioTcpStream;
 use tokio::sync::{Mutex as AsyncMutex, Semaphore};
 use tokio::time;
@@ -38,100 +36,11 @@ use dae_resident_transport::{
     scope_quic_endpoint_observation,
 };
 
-/// One bounded DNS TLS stream type keeps framing, pooling, and HTTP/2 ownership
-/// identical across all DNS TLS transports.
-pub enum ResidentDnsTlsStream {
-    #[cfg(not(feature = "experiment-rustls-tcp"))]
-    Boring(tokio_boring::SslStream<TokioTcpStream>),
-    #[cfg(feature = "experiment-rustls-tcp")]
-    Rustls(Box<tokio_rustls::client::TlsStream<TokioTcpStream>>),
-}
+pub type ResidentDnsTlsStream = Box<tokio_rustls::client::TlsStream<TokioTcpStream>>;
 
 pub struct ResidentDnsTlsConnection {
     pub tls: ResidentDnsTlsStream,
     pub reader: DnsTcpFrameReader,
-}
-
-impl AsyncRead for ResidentDnsTlsStream {
-    fn poll_read(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
-    ) -> Poll<std::io::Result<()>> {
-        match self.get_mut() {
-            #[cfg(not(feature = "experiment-rustls-tcp"))]
-            Self::Boring(stream) => Pin::new(stream).poll_read(cx, buf),
-            #[cfg(feature = "experiment-rustls-tcp")]
-            Self::Rustls(stream) => Pin::new(stream).poll_read(cx, buf),
-        }
-    }
-}
-
-impl AsyncWrite for ResidentDnsTlsStream {
-    fn poll_write(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        data: &[u8],
-    ) -> Poll<std::io::Result<usize>> {
-        match self.get_mut() {
-            #[cfg(not(feature = "experiment-rustls-tcp"))]
-            Self::Boring(stream) => Pin::new(stream).poll_write(cx, data),
-            #[cfg(feature = "experiment-rustls-tcp")]
-            Self::Rustls(stream) => Pin::new(stream).poll_write(cx, data),
-        }
-    }
-
-    fn poll_write_vectored(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buffers: &[std::io::IoSlice<'_>],
-    ) -> Poll<std::io::Result<usize>> {
-        match self.get_mut() {
-            #[cfg(not(feature = "experiment-rustls-tcp"))]
-            Self::Boring(stream) => Pin::new(stream).poll_write_vectored(cx, buffers),
-            #[cfg(feature = "experiment-rustls-tcp")]
-            Self::Rustls(stream) => Pin::new(stream).poll_write_vectored(cx, buffers),
-        }
-    }
-
-    fn is_write_vectored(&self) -> bool {
-        match self {
-            #[cfg(not(feature = "experiment-rustls-tcp"))]
-            Self::Boring(stream) => stream.is_write_vectored(),
-            #[cfg(feature = "experiment-rustls-tcp")]
-            Self::Rustls(stream) => stream.is_write_vectored(),
-        }
-    }
-
-    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        match self.get_mut() {
-            #[cfg(not(feature = "experiment-rustls-tcp"))]
-            Self::Boring(stream) => Pin::new(stream).poll_flush(cx),
-            #[cfg(feature = "experiment-rustls-tcp")]
-            Self::Rustls(stream) => Pin::new(stream).poll_flush(cx),
-        }
-    }
-
-    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        match self.get_mut() {
-            #[cfg(not(feature = "experiment-rustls-tcp"))]
-            Self::Boring(stream) => Pin::new(stream).poll_shutdown(cx),
-            #[cfg(feature = "experiment-rustls-tcp")]
-            Self::Rustls(stream) => Pin::new(stream).poll_shutdown(cx),
-        }
-    }
-}
-
-impl ResidentDnsTlsStream {
-    pub fn alpn_protocol(&self) -> Option<Vec<u8>> {
-        match self {
-            #[cfg(not(feature = "experiment-rustls-tcp"))]
-            Self::Boring(stream) => stream.ssl().selected_alpn_protocol(),
-            #[cfg(feature = "experiment-rustls-tcp")]
-            Self::Rustls(stream) => stream.get_ref().1.alpn_protocol(),
-        }
-        .map(ToOwned::to_owned)
-    }
 }
 
 mod flight;

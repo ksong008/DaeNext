@@ -1130,7 +1130,6 @@ dependencies = [
 name = "dae-resident-dns"
 version = "3.1.0"
 dependencies = [
- "boring 5.6.0",
  "bytes",
  "dae-config",
  "dae-datapath",
@@ -1155,7 +1154,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "tokio",
- "tokio-boring",
  "tokio-rustls",
 ]
 

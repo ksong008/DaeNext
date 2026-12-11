@@ -67,7 +67,7 @@ async fn forward_proxy_dns_https(
     context: ProxyDnsRequestContext,
 ) -> Result<Vec<u8>, ProxyDnsRequestError> {
     let mut tls = open_proxy_dns_tls_stream(upstream, stream, &["http/1.1"], context).await?;
-    match tls.alpn_protocol().as_deref() {
+    match tls.get_ref().1.alpn_protocol() {
         None | Some(b"http/1.1") => {}
         Some(_) => {
             return Err(ProxyDnsRequestError::new(

@@ -97,7 +97,7 @@ async fn exchange(ca_path: &Path) {
                 let mut tls = open_dns_tls_with_alpn(&upstream, tcp, protocols, context)
                     .await
                     .unwrap();
-                assert_eq!(tls.alpn_protocol().as_deref(), alpn.map(str::as_bytes));
+                assert_eq!(tls.get_ref().1.alpn_protocol(), alpn.map(str::as_bytes));
                 tls.write_all(b"ping").await.unwrap();
                 tls.flush().await.unwrap();
                 let mut payload = [0; 4];
