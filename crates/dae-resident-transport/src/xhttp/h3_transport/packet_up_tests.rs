@@ -40,6 +40,130 @@ fn packet_up_endpoint(server: SocketAddr) -> ResidentXhttpEndpointPlan {
     }
 }
 
+#[cfg(feature = "experiment-rustls-h3")]
+#[tokio::test]
+async fn verified_xhttp_h3_delivers_body_with_a_hybrid_only_peer() {
+    use dae_outbound::shared_transport::test_support::{
+        TestCertificateValidity, signed_tls_certificate_chain,
+    };
+    use rustls::pki_types::PrivatePkcs8KeyDer;
+
+    let chain =
+        signed_tls_certificate_chain("localhost", TestCertificateValidity::Current).unwrap();
+    let ca_path = std::env::temp_dir().join(format!(
+        "dae-h3-hybrid-ca-{}-{:016x}.pem",
+        std::process::id(),
+        fastrand::u64(..),
+    ));
+    std::fs::write(&ca_path, chain.root_pem().unwrap()).unwrap();
+    let snapshot = dae_tls::SystemCaSnapshot::load_from_path(ca_path.clone());
+    std::fs::remove_file(ca_path).unwrap();
+    let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+    provider
+        .kx_groups
+        .retain(|group| group.name() == rustls::NamedGroup::X25519MLKEM768);
+    let identity = chain.leaf_identity;
+    let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![identity.certificate_der().unwrap().into()],
+            PrivatePkcs8KeyDer::from(identity.private_key.private_key_to_der_pkcs8().unwrap())
+                .into(),
+        )
+        .unwrap();
+    tls.alpn_protocols = vec![b"h3".to_vec()];
+    let crypto = quinn::crypto::rustls::QuicServerConfig::try_from(tls).unwrap();
+    let server = quinn::Endpoint::server(
+        quinn::ServerConfig::with_crypto(Arc::new(crypto)),
+        "127.0.0.1:0".parse().unwrap(),
+    )
+    .unwrap();
+    let address = server.local_addr().unwrap();
+    let mut endpoint = packet_up_endpoint(address);
+    endpoint.allow_insecure = false;
+    let provider =
+        xhttp_h3_tls_provider(&endpoint, QuicEndpointIdentityRole::XhttpPrimary).unwrap();
+    assert_eq!(provider, ResidentXhttpQuicTlsProvider::Rustls);
+    let (config, anchors) = build_xhttp_h3_client_config_with_system_ca(
+        &endpoint,
+        provider,
+        Some(Arc::new(snapshot.unwrap())),
+        None,
+    )
+    .unwrap();
+    assert!(anchors.is_none());
+    let mut client = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
+    client.set_default_client_config(config);
+    let (release, released) = oneshot::channel();
+
+    time::timeout(Duration::from_secs(5), async {
+        let serve = async {
+            let connection = server.accept().await.unwrap().await.unwrap();
+            let mut h3: server::Connection<_, Bytes> =
+                server::Connection::new(h3_quinn::Connection::new(connection))
+                    .await
+                    .unwrap();
+            let (request, mut response) = h3
+                .accept()
+                .await
+                .unwrap()
+                .unwrap()
+                .resolve_request()
+                .await
+                .unwrap();
+            assert_eq!(request.method(), http::Method::GET);
+            response
+                .send_response(http::Response::new(()))
+                .await
+                .unwrap();
+            response
+                .send_data(Bytes::from_static(b"hybrid h3"))
+                .await
+                .unwrap();
+            response.finish().await.unwrap();
+            released.await.unwrap();
+        };
+        let fetch = async {
+            let connection = client.connect(address, "localhost").unwrap().await.unwrap();
+            assert!(
+                connection
+                    .handshake_data()
+                    .unwrap()
+                    .is::<quinn::crypto::rustls::HandshakeData>()
+            );
+            let (mut driver, mut requests) = xhttp_h3_client_builder(provider)
+                .build::<_, _, Bytes>(h3_quinn::Connection::new(connection))
+                .await
+                .unwrap();
+            let driver =
+                tokio::spawn(async move { std::future::poll_fn(|cx| driver.poll_close(cx)).await });
+            let mut response = requests
+                .send_request(xhttp_h3_request(http::Method::GET, &endpoint, "", false).unwrap())
+                .await
+                .unwrap();
+            response.finish().await.unwrap();
+            assert_eq!(
+                response.recv_response().await.unwrap().status(),
+                http::StatusCode::OK
+            );
+            let mut body = Vec::new();
+            while let Some(mut chunk) = response.recv_data().await.unwrap() {
+                let remaining = chunk.remaining();
+                body.extend(chunk.copy_to_bytes(remaining));
+            }
+            assert_eq!(body, b"hybrid h3");
+            release.send(()).unwrap();
+            driver.abort();
+            let _ = driver.await;
+        };
+        tokio::join!(serve, fetch);
+    })
+    .await
+    .unwrap();
+}
+
 async fn delayed_h3_download_headers(stream_one: bool, ua: Option<&'static str>) {
     let server_endpoint =
         dae_outbound::shared_transport::test_support::boring_quic_server_endpoint(
