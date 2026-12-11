@@ -242,7 +242,7 @@ pub fn open_observed_quic_endpoint(
     admission_context: QuicEndpointAdmissionContext<'_>,
 ) -> Result<ObservedQuicEndpoint, String> {
     configure_resident_quic_endpoint_policy()?;
-    let endpoint_config = quinn_boring::helpers::default_endpoint_config();
+    let endpoint_config = quinn::EndpointConfig::default();
     let admission_charge = QuicEndpointCharge::before_socket(
         &endpoint_config,
         underlay,
@@ -272,7 +272,7 @@ pub async fn open_observed_quic_endpoint_waiting(
     admission_context: QuicEndpointAdmissionContext<'_>,
 ) -> Result<ObservedQuicEndpoint, QuicEndpointOpenError> {
     configure_resident_quic_endpoint_policy().map_err(|_| QuicEndpointOpenError::Construction)?;
-    let endpoint_config = quinn_boring::helpers::default_endpoint_config();
+    let endpoint_config = quinn::EndpointConfig::default();
     let admission_charge = QuicEndpointCharge::before_socket(
         &endpoint_config,
         underlay,

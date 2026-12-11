@@ -52,8 +52,7 @@ h3.workspace = true
 h3-quinn.workspace = true
 http.workspace = true
 libc.workspace = true
-quinn.workspace = true
-quinn-boring.workspace = true
+quinn = { workspace = true, features = ["aws-lc-rs"] }
 rustls = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
@@ -67,6 +66,7 @@ udp.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+quinn-boring.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 base64.workspace = true
 dae-outbound = { workspace = true, features = ["test-support"] }

@@ -150,7 +150,7 @@ async fn salamander_endpoint_charge_uses_wrapped_receive_segment_count() {
     assert_eq!(charge["receiveSegments"], 1);
     assert_eq!(
         charge["receiveSlab"],
-        quinn_boring::helpers::default_endpoint_config()
+        quinn::EndpointConfig::default()
             .get_max_udp_payload_size()
             .min(64 * 1024)
             * quinn::udp::BATCH_SIZE as u64
