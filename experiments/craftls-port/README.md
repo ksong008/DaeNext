@@ -6,6 +6,12 @@
 RUSTUP_TOOLCHAIN=1.100.0 bash experiments/craftls-port/run.sh
 ```
 
+将 187 的服务契约、矩阵日志和 ClientHello 摘要放在同一证据目录后，可以重新生成指纹覆盖表。
+
+```sh
+python3 experiments/craftls-port/fingerprint_coverage.py ../187-baseline > ../187-baseline/fingerprint-coverage.tsv
+```
+
 ## 已通过
 
 - TCP 样本采用 Craftls Chrome 133 的部分字段。检查密码套件和组的顺序、密码套件／组／版本／扩展中的 GREASE、真实 X25519MLKEM768 与 X25519 份额、ALPN 和证书压缩扩展。通过 TLS 1.2、TLS 1.3 和 HelloRetryRequest，使用会话票据完成再次握手并校验 PSK 扩展位于末尾。
