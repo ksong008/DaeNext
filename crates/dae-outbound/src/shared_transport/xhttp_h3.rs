@@ -3,7 +3,6 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use boring_v4_compat::ssl::{NameType, SslVerifyMode};
 use bytes::{Buf, Bytes};
 use h3::{client, server};
 use http::{Method, Request, Response, StatusCode};
@@ -134,7 +133,7 @@ async fn run_xhttp_h3_loopback_async(
 ) -> Result<XHttpH3LoopbackReport, OutboundError> {
     let (server_config, cert_der) = build_server_config(&options.xhttp.host)?;
     let certificate_der_len = cert_der.len();
-    let server_endpoint = super::test_support::boring_quic_server_endpoint(
+    let server_endpoint = super::test_support::quic_server_endpoint(
         server_config,
         SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
     )
@@ -147,7 +146,7 @@ async fn run_xhttp_h3_loopback_async(
         tokio::spawn(async move { run_xhttp_h3_server(server_endpoint, server_options).await });
 
     let verifier_state = Arc::new(Mutex::new(CertCallbackState::default()));
-    let mut client_endpoint = super::test_support::boring_quic_client_endpoint(SocketAddr::new(
+    let mut client_endpoint = super::test_support::quic_client_endpoint(SocketAddr::new(
         IpAddr::V4(Ipv4Addr::LOCALHOST),
         0,
     ))
@@ -342,39 +341,31 @@ async fn run_xhttp_h3_server(
 
 fn build_server_config(server_name: &str) -> Result<(quinn::ServerConfig, Vec<u8>), OutboundError> {
     let identity = super::test_support::self_signed_tls_identity(&[server_name])
-        .map_err(|err| bad_xhttp_h3(format!("generate xHTTP H3 BoringSSL cert: {err}")))?;
-    let cert_der = identity
-        .certificate_der()
-        .map_err(|err| bad_xhttp_h3(format!("encode xHTTP H3 BoringSSL cert: {err}")))?;
-    let config = super::test_support::boring_quic_server_config(
+        .map_err(|err| bad_xhttp_h3(format!("generate xHTTP H3 Rustls cert: {err}")))?;
+    let cert_der = identity.certificate_der();
+    let config = super::test_support::quic_server_config(
         &identity,
         &[XHTTP_H3_ALPN.as_bytes().to_vec()],
         Arc::new(transport_config()?),
     )
-    .map_err(|err| bad_xhttp_h3(format!("xHTTP H3 BoringSSL server QUIC TLS: {err}")))?;
+    .map_err(|err| bad_xhttp_h3(format!("xHTTP H3 Rustls server QUIC TLS: {err}")))?;
     Ok((config, cert_der))
 }
 
 fn build_client_config(
     verifier_state: Arc<Mutex<CertCallbackState>>,
 ) -> Result<quinn::ClientConfig, OutboundError> {
-    let policy = super::boring_quic::BoringQuicClientPolicy::new([XHTTP_H3_ALPN.as_bytes()])?
-        .allow_insecure(true);
-    let mut crypto = super::boring_quic::build_boring_quic_client_crypto(&policy)
-        .map_err(|err| bad_xhttp_h3(format!("xHTTP H3 BoringSSL client QUIC TLS: {err}")))?;
-    crypto.set_custom_verify_callback(SslVerifyMode::PEER, move |ssl| {
-        if let Ok(mut state) = verifier_state.lock() {
-            state.observed = true;
-            state.server_name = ssl
-                .servername(NameType::HOST_NAME)
-                .unwrap_or_default()
-                .to_owned();
-        }
-        Ok(())
-    });
-    let mut config = quinn::ClientConfig::new(Arc::new(crypto));
-    config.transport_config(Arc::new(transport_config()?));
-    Ok(config)
+    super::test_support::observing_quic_client_config(
+        XHTTP_H3_ALPN.as_bytes().to_vec(),
+        Arc::new(transport_config()?),
+        move |_, name| {
+            if let Ok(mut state) = verifier_state.lock() {
+                state.observed = true;
+                state.server_name = name.to_str().into_owned();
+            }
+            Ok(())
+        },
+    )
 }
 
 fn transport_config() -> Result<quinn::TransportConfig, OutboundError> {
@@ -391,7 +382,7 @@ fn transport_config() -> Result<quinn::TransportConfig, OutboundError> {
 }
 
 fn selected_alpn(connection: &quinn::Connection) -> String {
-    super::boring_quic::selected_connection_alpn(connection)
+    super::runtime_tls::selected_alpn(connection)
         .map(|protocol| String::from_utf8_lossy(&protocol).to_string())
         .unwrap_or_default()
 }

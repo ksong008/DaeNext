@@ -206,7 +206,7 @@ mod tests {
 
     use crate::ResidentStopSignal;
     use dae_outbound::shared_transport::test_support::{
-        self_signed_tls_identity, tls13_acceptor, tls13_connector,
+        self_signed_tls_identity, tls13_client_config, tls13_server_config,
     };
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::sync::oneshot;
@@ -214,15 +214,18 @@ mod tests {
     use super::*;
 
     #[tokio::test(flavor = "current_thread")]
-    async fn spawned_tunnel_forwards_boringssl_application_read_wake() {
+    async fn spawned_tunnel_forwards_tls_application_read_wake() {
         let identity = self_signed_tls_identity(&["localhost"]).unwrap();
         let alpn = [b"http/1.1".to_vec()];
-        let acceptor = tls13_acceptor(&identity, &alpn).unwrap();
-        let connector = tls13_connector(&identity, &alpn).unwrap();
+        let acceptor = tls13_server_config(&identity, &alpn).unwrap();
+        let connector = tls13_client_config(&identity, &alpn).unwrap();
         let (probe_side, server_side) = tokio::io::duplex(64 * 1024);
         let (first_poll_tx, first_poll_rx) = oneshot::channel();
         let relay_task = tokio::spawn(async move {
-            let mut tls = tokio_boring::accept(&acceptor, server_side).await.unwrap();
+            let mut tls = tokio_rustls::TlsAcceptor::from(acceptor.clone())
+                .accept(server_side)
+                .await
+                .unwrap();
             let mut request = [0_u8; 1];
             tls.read_exact(&mut request).await.unwrap();
             first_poll_rx.await.unwrap();
@@ -231,8 +234,8 @@ mod tests {
         });
         let stop = ResidentStopSignal::shared();
         let mut tunnel = SpawnedNativeTcpTunnel::new(probe_side, relay_task, stop);
-        let config = connector.configure().unwrap();
-        let mut tls = tokio_boring::connect(config, "localhost", &mut tunnel)
+        let mut tls = tokio_rustls::TlsConnector::from(connector)
+            .connect("localhost".try_into().unwrap(), &mut tunnel)
             .await
             .map_err(|error| error.to_string())
             .unwrap();

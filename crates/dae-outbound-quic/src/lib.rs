@@ -1,5 +1,3 @@
-#[cfg(any(test, feature = "test-support"))]
-pub mod boring_quic;
 pub mod congestion;
 pub mod hysteria2;
 pub mod juicity;

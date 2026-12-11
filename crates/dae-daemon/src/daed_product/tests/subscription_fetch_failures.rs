@@ -60,12 +60,12 @@ fn unknown_issuer_tls_fetch_is_classified_before_node_import() {
 
 fn untrusted_subscription_server() -> (u16, thread::JoinHandle<()>) {
     use dae_outbound::shared_transport::test_support::{
-        TestCertificateValidity, signed_tls_certificate_chain, tls13_acceptor,
+        TestCertificateValidity, signed_tls_certificate_chain, tls13_server_config,
     };
 
     let chain =
         signed_tls_certificate_chain("localhost", TestCertificateValidity::Current).unwrap();
-    let acceptor = tls13_acceptor(&chain.leaf_identity, &[b"http/1.1".to_vec()]).unwrap();
+    let acceptor = tls13_server_config(&chain.leaf_identity, &[b"http/1.1".to_vec()]).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = thread::spawn(move || {
@@ -77,7 +77,9 @@ fn untrusted_subscription_server() -> (u16, thread::JoinHandle<()>) {
             .unwrap();
         runtime.block_on(async move {
             let stream = tokio::net::TcpStream::from_std(stream).unwrap();
-            let _ = tokio_boring::accept(&acceptor, stream).await;
+            let _ = tokio_rustls::TlsAcceptor::from(acceptor.clone())
+                .accept(stream)
+                .await;
         });
     });
     (port, server)

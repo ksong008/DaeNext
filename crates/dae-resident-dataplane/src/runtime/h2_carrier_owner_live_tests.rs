@@ -3,9 +3,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use boring::ssl::SslAcceptor;
 use bytes::Bytes;
-use dae_outbound::shared_transport::test_support::{self_signed_tls_identity, tls13_acceptor};
+use dae_outbound::shared_transport::test_support::{self_signed_tls_identity, tls13_server_config};
 use dae_resident_core::{
     RESIDENT_TCP_FLOW_STACK_BYTES_DEFAULT, ResidentStopSignal, SharedResidentStopSignal,
 };
@@ -92,7 +91,7 @@ impl H2TestServer {
                                 };
                                 permit.forget();
                             }
-                            let Ok(stream) = tokio_boring::accept(&connection_acceptor, stream).await else {
+                            let Ok(stream) = tokio_rustls::TlsAcceptor::from(connection_acceptor.clone()).accept(stream).await else {
                                 return;
                             };
                             connection_handshakes.fetch_add(1, Ordering::Relaxed);
@@ -199,9 +198,9 @@ async fn serve_h2_connection<T>(
     while responses.join_next().await.is_some() {}
 }
 
-fn h2_test_tls_acceptor(alpn: &[u8]) -> SslAcceptor {
+fn h2_test_tls_acceptor(alpn: &[u8]) -> std::sync::Arc<rustls::ServerConfig> {
     let identity = self_signed_tls_identity(&["localhost"]).unwrap();
-    tls13_acceptor(&identity, &[alpn.to_vec()]).unwrap()
+    tls13_server_config(&identity, &[alpn.to_vec()]).unwrap()
 }
 
 fn h2_test_proxy(

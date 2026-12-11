@@ -23,7 +23,6 @@ crates/dae-resident-transport/src/quic_endpoint/metrics.rs	16	InternalInvariant	
 crates/dae-resident-transport/src/quic_endpoint/model.rs	1	InternalInvariant	Static QUIC endpoint identity namespace is valid.
 crates/dae-resident-transport/src/quic_endpoint/runtime.rs	2	InternalInvariant	The first endpoint driver spawn owns one abort registration.
 crates/dae-resident-transport/src/quic_transport.rs	4	InternalInvariant	Fixed BLAKE2 width and candidate endpoint ownership are construction invariants.
-crates/dae-resident-transport/src/tls_client/boring_session.rs	1	InternalInvariant	BoringSSL ex-data index is initialized before retrieval.
 crates/dae-resident-transport/src/tls_client/tls_fragment.rs	2	InternalInvariant	Pending TLS fragment delay exists only in the delayed state.
 crates/dae-resident-transport/src/transport_identity.rs	1	InternalInvariant	Static transport identity namespace is valid.
 crates/dae-resident-transport/src/tuic_owner.rs	3	InternalInvariant	Validated TUIC owner state retains limits and queued messages during one owner turn.

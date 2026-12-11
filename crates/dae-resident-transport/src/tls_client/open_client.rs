@@ -260,71 +260,6 @@ fn adopt_direct_tcp_connection(
     TokioTcpStream::from_std(connected.stream).map_err(|err| format!("{adopt_context}: {err}"))
 }
 
-#[cfg(test)]
-async fn connect_boring_with_anchor_retry(
-    connector: &ResidentBoringTlsContextEntry,
-    mut config: ConnectConfiguration,
-    server_name: &str,
-    tcp: AsyncResidentTcpStream,
-    retry_peer: Option<(SocketAddr, u32, bool)>,
-    label: &str,
-) -> Result<tokio_boring::SslStream<AsyncResidentTcpStream>, String> {
-    use foreign_types::ForeignTypeRef;
-
-    let retry =
-        retry_peer.and_then(|_| dae_tls::TrustAnchorRetry::new(connector.trust_anchor_ids.clone()));
-    if let Some(retry) = retry.clone() {
-        config.set_verify_callback(SslVerifyMode::PEER, move |valid, context| {
-            retry.record_verification(valid, context)
-        });
-    }
-    time::timeout(RESIDENT_CONNECT_TIMEOUT, async {
-        let session_key = ResidentBoringTlsSessionKey::new(server_name);
-        let failure = match connector
-            .connect(config, session_key, server_name, tcp)
-            .await
-        {
-            Ok(tls) => return Ok(tls),
-            Err(err) => err,
-        };
-        let Some(((peer, mark, mptcp), retry_id)) =
-            retry_peer.zip(retry.and_then(|retry| retry.take_selected()))
-        else {
-            return Err(format!("connect {label} tokio-boring client: {failure}"));
-        };
-        drop(failure);
-        let config = connector
-            .configure()
-            .map_err(|err| format!("configure {label} trust anchor retry: {err}"))?;
-        if unsafe {
-            boring_sys::SSL_set1_requested_trust_anchors(
-                config.as_ptr(),
-                retry_id.as_ptr(),
-                retry_id.len(),
-            )
-        } != 1
-        {
-            return Err(format!(
-                "set {label} retry trust anchor: {}",
-                boring::error::ErrorStack::get()
-            ));
-        }
-        let connected = open_direct_tcp_connection_async(peer.to_string(), mark, mptcp).await?;
-        let tcp = TokioTcpStream::from_std(connected.stream)
-            .map_err(|err| format!("adopt {label} trust anchor retry socket: {err}"))?;
-        // A new verified handshake must exercise the alternate certificate chain.
-        tokio_boring::connect(
-            config,
-            server_name,
-            AsyncResidentTcpStream::new_boring(tcp, None),
-        )
-        .await
-        .map_err(|err| format!("connect {label} after one trust anchor retry: {err}"))
-    })
-    .await
-    .map_err(|_| format!("{label} tokio-boring handshake timeout"))?
-}
-
 #[derive(Debug)]
 pub(super) enum ResidentEchHandshakeError {
     Rejected(Vec<u8>),
@@ -505,39 +440,10 @@ async fn open_async_ech_xhttp_attempt(
     .await
 }
 
-#[cfg(test)]
-fn classify_boring_ech_handshake_error(
-    error: ResidentBoringTlsConnectError<AsyncResidentTcpStream>,
-    allow_insecure: bool,
-    label: &str,
-) -> ResidentEchHandshakeError {
-    let retry = error
-        .handshake_error()
-        .and_then(tokio_boring::HandshakeError::ssl)
-        .and_then(SslRef::get_ech_retry_configs)
-        .map(ToOwned::to_owned);
-    if let Some(retry) = retry {
-        if allow_insecure {
-            return ResidentEchHandshakeError::Failed(format!(
-                "{label} BoringSSL ECH rejection supplied unauthenticated retry configs while allowInsecure is enabled"
-            ));
-        }
-        return ResidentEchHandshakeError::Rejected(retry);
-    }
-    ResidentEchHandshakeError::Failed(format!("connect {label} BoringSSL ECH client: {error}"))
-}
-
 fn validated_ech_retry_config(bytes: Vec<u8>) -> Result<EchConfigList, String> {
     EchConfigList::from_bytes(bytes)
         .map_err(|err| format!("server returned invalid ECH retry config list: {err}"))
 }
-
-#[cfg(test)]
-#[path = "open_client/ech_tests.rs"]
-mod ech_tests;
-
-#[cfg(test)]
-mod trust_anchor_tests;
 
 #[cfg(test)]
 #[path = "open_client/rustls_tests.rs"]

@@ -38,7 +38,8 @@ where
         .connect(stream, &tls_options.server_name)
         .map_err(|err| OutboundError::BadTrojan(format!("trojan tls connect: {err}")))?;
     let inner = tcp_exchange_over_stream(&mut tls, proxy, password, target, payload)?;
-    let selected_alpn = crate::shared_transport::test_support::selected_tls_alpn(tls.ssl());
+    let selected_alpn =
+        crate::shared_transport::test_support::selected_tls_alpn(tls.conn.alpn_protocol());
     let alpn_validated = selected_alpn == tls_options.alpn_protocol;
     Ok(TrojanTlsTcpExchangeReport {
         proxy: inner.proxy,

@@ -6,9 +6,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use dae_outbound::shared_transport::boring_quic::{
-    BoringQuicClientPolicy, build_boring_quic_client_config,
-};
+use dae_outbound::shared_transport::runtime_tls::{QuicClientPolicy, build_client_config};
 use dae_runtime_control::OwnerGeneration;
 use sha2::{Digest, Sha256};
 
@@ -105,10 +103,10 @@ impl ProxiedDoh3ExchangeTarget for ProductionResourceTarget {
 
 fn trusted_h3_client_config(server: &H3TestServer) -> quinn::ClientConfig {
     let digest: [u8; 32] = Sha256::digest(server.certificate()).into();
-    let policy = BoringQuicClientPolicy::new([DNS_DOH3_ALPN.as_bytes()])
+    let policy = QuicClientPolicy::new([DNS_DOH3_ALPN.as_bytes()])
         .unwrap()
         .pinned_leaf_sha256(digest, false);
-    build_boring_quic_client_config(&policy, Arc::new(quinn::TransportConfig::default())).unwrap()
+    build_client_config(&policy, Arc::new(quinn::TransportConfig::default()), None).unwrap()
 }
 
 fn bridge_test_proxy() -> Arc<ResidentProxyPlan> {

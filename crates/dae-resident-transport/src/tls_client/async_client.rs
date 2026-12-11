@@ -28,13 +28,7 @@ impl AsyncVlessTlsClient {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
-        let before = buf.filled().len();
-        let result = Pin::new(self.tls_mut()).poll_read(cx, buf);
-        record_ssl_read(match &result {
-            Poll::Ready(Ok(())) => Some(buf.filled().len().saturating_sub(before)),
-            Poll::Ready(Err(_)) | Poll::Pending => None,
-        });
-        result
+        Pin::new(self.tls_mut()).poll_read(cx, buf)
     }
 
     pub fn poll_plain_write(
@@ -42,12 +36,7 @@ impl AsyncVlessTlsClient {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
-        let result = Pin::new(self.tls_mut()).poll_write(cx, buf);
-        record_ssl_write(match &result {
-            Poll::Ready(Ok(written)) => Some(*written),
-            Poll::Ready(Err(_)) | Poll::Pending => None,
-        });
-        result
+        Pin::new(self.tls_mut()).poll_write(cx, buf)
     }
 
     pub fn poll_plain_write_vectored(
@@ -55,12 +44,7 @@ impl AsyncVlessTlsClient {
         cx: &mut Context<'_>,
         buffers: &[std::io::IoSlice<'_>],
     ) -> Poll<std::io::Result<usize>> {
-        let result = Pin::new(self.tls_mut()).poll_write_vectored(cx, buffers);
-        record_ssl_write(match &result {
-            Poll::Ready(Ok(written)) => Some(*written),
-            Poll::Ready(Err(_)) | Poll::Pending => None,
-        });
-        result
+        Pin::new(self.tls_mut()).poll_write_vectored(cx, buffers)
     }
 
     pub fn plain_is_write_vectored(&self) -> bool {

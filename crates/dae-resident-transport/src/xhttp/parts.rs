@@ -11,10 +11,10 @@ fn xhttp_primary_tls_underlay_name(proxy: &ResidentProxyPlan) -> &'static str {
         ResidentSecurityUnderlayPlan::None => "none",
         ResidentSecurityUnderlayPlan::RealityBoring
         | ResidentSecurityUnderlayPlan::RealityFingerprint => "reality",
-        ResidentSecurityUnderlayPlan::FingerprintAwareTls => "boringssl",
+        ResidentSecurityUnderlayPlan::FingerprintAwareTls => "rustls",
         ResidentSecurityUnderlayPlan::StandardTls
         | ResidentSecurityUnderlayPlan::InsecureTls
-        | ResidentSecurityUnderlayPlan::FragmentedTls => "boringssl",
+        | ResidentSecurityUnderlayPlan::FragmentedTls => "rustls",
         _ => "unsupported",
     }
 }

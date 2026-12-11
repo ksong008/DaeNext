@@ -50,7 +50,7 @@ async fn exchange(ca_path: &Path) {
     let replacement =
         signed_tls_certificate_chain(&upstream.target.host, TestCertificateValidity::Current)
             .unwrap();
-    std::fs::write(ca_path, chain.root_pem().unwrap()).unwrap();
+    std::fs::write(ca_path, chain.root_pem()).unwrap();
     let initial = resident_dns_tls_config(&["h2"]).unwrap();
     assert!(Arc::ptr_eq(
         &initial,
@@ -68,11 +68,8 @@ async fn exchange(ca_path: &Path) {
     .unwrap()
     .with_no_client_auth()
     .with_single_cert(
-        vec![identity.certificate_der().unwrap().into()],
-        rustls::pki_types::PrivatePkcs8KeyDer::from(
-            identity.private_key.private_key_to_der_pkcs8().unwrap(),
-        )
-        .into(),
+        vec![identity.certificate_der().into()],
+        rustls::pki_types::PrivatePkcs8KeyDer::from(identity.private_key.serialize_der()).into(),
     )
     .unwrap();
     server.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
@@ -106,7 +103,7 @@ async fn exchange(ca_path: &Path) {
             };
             tokio::join!(peer, dial);
         }
-        std::fs::write(ca_path, replacement.root_pem().unwrap()).unwrap();
+        std::fs::write(ca_path, replacement.root_pem()).unwrap();
         dae_tls::refresh_system_ca_snapshot().unwrap();
         assert!(!Arc::ptr_eq(
             &initial,

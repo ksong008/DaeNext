@@ -3,9 +3,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use dae_outbound::shared_transport::test_support::{
-    boring_quic_server_config, self_signed_tls_identity,
-};
+use dae_outbound::shared_transport::test_support::{quic_server_config, self_signed_tls_identity};
 use dae_outbound::tuic::{
     TUIC_MAX_UDP_STREAM_FRAME_LEN, TuicUdpPacket, TuicUdpRelayMode, decode_tuic_udp_packet,
     decode_tuic_udp_stream_packet, encode_tuic_udp_packet, encode_tuic_udp_stream_packet,
@@ -45,7 +43,7 @@ struct TuicTestServer {
 
 impl TuicTestServer {
     async fn start() -> Self {
-        let endpoint = dae_outbound::shared_transport::test_support::boring_quic_server_endpoint(
+        let endpoint = dae_outbound::shared_transport::test_support::quic_server_endpoint(
             tuic_server_config(),
             SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
         )
@@ -226,7 +224,7 @@ fn tuic_server_config() -> quinn::ServerConfig {
     transport.datagram_receive_buffer_size(Some(64 * 1024));
     transport.datagram_send_buffer_size(64 * 1024);
     let identity = self_signed_tls_identity(&["localhost"]).unwrap();
-    boring_quic_server_config(&identity, &[b"h3".to_vec()], Arc::new(transport)).unwrap()
+    quic_server_config(&identity, &[b"h3".to_vec()], Arc::new(transport)).unwrap()
 }
 
 fn tuic_proxy(addr: SocketAddr, generation: u64) -> plan::ResidentProxyBinding {

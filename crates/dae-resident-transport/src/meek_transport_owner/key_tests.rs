@@ -84,7 +84,9 @@ async fn acquisition_and_detached_build_protect_key_until_actual_exit() {
 
 #[tokio::test]
 async fn failed_keys_recover_and_live_tls_lease_survives_pruning() {
-    use dae_outbound::shared_transport::test_support::{self_signed_tls_identity, tls13_acceptor};
+    use dae_outbound::shared_transport::test_support::{
+        self_signed_tls_identity, tls13_server_config,
+    };
     let owner = owner();
     register_meek_transport_generation(&owner).unwrap();
     for _ in 0..5 {
@@ -102,10 +104,13 @@ async fn failed_keys_recover_and_live_tls_lease_survives_pruning() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let identity = self_signed_tls_identity(&["localhost"]).unwrap();
-    let acceptor = tls13_acceptor(&identity, &[b"http/1.1".to_vec()]).unwrap();
+    let acceptor = tls13_server_config(&identity, &[b"http/1.1".to_vec()]).unwrap();
     let server = tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
-        let mut stream = tokio_boring::accept(&acceptor, stream).await.unwrap();
+        let mut stream = tokio_rustls::TlsAcceptor::from(acceptor.clone())
+            .accept(stream)
+            .await
+            .unwrap();
         let mut buffer = [0; 16];
         loop {
             let n = stream.read(&mut buffer).await.unwrap();

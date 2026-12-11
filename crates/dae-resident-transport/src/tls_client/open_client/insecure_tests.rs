@@ -26,7 +26,7 @@ fn run_insecure_exchange(ca_path: std::path::PathBuf) {
             time::timeout(std::time::Duration::from_secs(10), async {
                 for allow_insecure in [true, false] {
                     if !allow_insecure {
-                        std::fs::write(&ca_path, other.root_pem().unwrap()).unwrap();
+                        std::fs::write(&ca_path, other.root_pem()).unwrap();
                     }
                     for version in [&rustls::version::TLS12, &rustls::version::TLS13] {
                         let tls = rustls::ServerConfig::builder_with_provider(Arc::new(
@@ -36,15 +36,12 @@ fn run_insecure_exchange(ca_path: std::path::PathBuf) {
                         .unwrap()
                         .with_no_client_auth()
                         .with_single_cert(
-                            vec![identity.certificate_der().unwrap().into()],
-                            PrivatePkcs8KeyDer::from(
-                                identity.private_key.private_key_to_der_pkcs8().unwrap(),
-                            )
-                            .into(),
+                            vec![identity.certificate_der().into()],
+                            PrivatePkcs8KeyDer::from(identity.private_key.serialize_der()).into(),
                         )
                         .unwrap();
                         let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls));
-                        let mut proxy = utls_template_boring::capture_tests::test_tls_proxy(
+                        let mut proxy = test_fixtures::test_tls_proxy(
                             &resolve_utls_client_hello_id("firefox_105").unwrap(),
                         );
                         proxy.utls_fingerprint = None;

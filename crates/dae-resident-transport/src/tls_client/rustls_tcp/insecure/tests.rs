@@ -9,7 +9,7 @@ fn explicit_insecure_verifier_still_checks_handshake_signatures() {
     let chain =
         signed_tls_certificate_chain("localhost", TestCertificateValidity::Current).unwrap();
     let certificate =
-        rustls::pki_types::CertificateDer::from(chain.leaf_identity.certificate_der().unwrap());
+        rustls::pki_types::CertificateDer::from(chain.leaf_identity.certificate_der());
     let verifier = super::InsecureVerifier {
         algorithms: rustls::crypto::aws_lc_rs::default_provider().signature_verification_algorithms,
     };

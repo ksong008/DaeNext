@@ -180,13 +180,15 @@ fn packet_up_endpoint() -> ResidentXhttpEndpointPlan {
 
 #[tokio::test(flavor = "current_thread")]
 async fn xhttp_h2_emits_profile_receive_windows_and_pseudo_header_order() {
-    use dae_outbound::shared_transport::test_support::{self_signed_tls_identity, tls13_acceptor};
+    use dae_outbound::shared_transport::test_support::{
+        self_signed_tls_identity, tls13_server_config,
+    };
     use tokio::net::TcpListener;
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let identity = self_signed_tls_identity(&["xhttp.test"]).unwrap();
-    let acceptor = tls13_acceptor(&identity, &[b"h2".to_vec()]).unwrap();
+    let acceptor = tls13_server_config(&identity, &[b"h2".to_vec()]).unwrap();
     let mut endpoint = packet_up_endpoint();
     endpoint.server_host = addr.ip().to_string();
     endpoint.server_port = addr.port();
@@ -197,7 +199,10 @@ async fn xhttp_h2_emits_profile_receive_windows_and_pseudo_header_order() {
         tokio::join!(
             async {
                 let (socket, _) = listener.accept().await.unwrap();
-                let mut tls = tokio_boring::accept(&acceptor, socket).await.unwrap();
+                let mut tls = tokio_rustls::TlsAcceptor::from(acceptor.clone())
+                    .accept(socket)
+                    .await
+                    .unwrap();
                 let mut preface = [0; 24];
                 tls.read_exact(&mut preface).await.unwrap();
                 assert_eq!(&preface, b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");

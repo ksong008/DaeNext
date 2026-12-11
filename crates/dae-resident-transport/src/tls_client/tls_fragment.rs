@@ -25,10 +25,7 @@ impl AsyncResidentTcpStream {
     }
 
     #[cfg(test)]
-    pub(super) fn new_boring(tcp: TokioTcpStream, options: Option<TlsFragmentOptions>) -> Self {
-        if cfg!(feature = "test-boringssl-unbuffered-bio") {
-            return Self::new(tcp, options);
-        }
+    pub(super) fn new_buffered(tcp: TokioTcpStream, options: Option<TlsFragmentOptions>) -> Self {
         match options {
             Some(options) => Self::BufferedFragmenting(PooledReader::new(
                 AsyncTlsFragmentingTcpStream::new(tcp, options),
@@ -82,8 +79,7 @@ impl AsyncRead for AsyncResidentTcpStream {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
-        let before = buf.filled().len();
-        let result = match &mut *self {
+        match &mut *self {
             Self::Plain(tcp) => Pin::new(tcp).poll_read(cx, buf),
             Self::Fragmenting(stream) => Pin::new(stream).poll_read(cx, buf),
             #[cfg(test)]
@@ -92,12 +88,7 @@ impl AsyncRead for AsyncResidentTcpStream {
             Self::BufferedFragmenting(stream) => Pin::new(stream).poll_read(cx, buf),
             Self::VisionPlain(stream) => Pin::new(stream).poll_read(cx, buf),
             Self::VisionFragmenting(stream) => Pin::new(stream).poll_read(cx, buf),
-        };
-        record_bio_read(match &result {
-            Poll::Ready(Ok(())) => Some(buf.filled().len().saturating_sub(before)),
-            Poll::Ready(Err(_)) | Poll::Pending => None,
-        });
-        result
+        }
     }
 }
 
@@ -107,7 +98,7 @@ impl AsyncWrite for AsyncResidentTcpStream {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
-        let result = match &mut *self {
+        match &mut *self {
             Self::Plain(tcp) => Pin::new(tcp).poll_write(cx, buf),
             Self::Fragmenting(stream) => Pin::new(stream).poll_write(cx, buf),
             #[cfg(test)]
@@ -116,12 +107,7 @@ impl AsyncWrite for AsyncResidentTcpStream {
             Self::BufferedFragmenting(stream) => Pin::new(stream).poll_write(cx, buf),
             Self::VisionPlain(stream) => Pin::new(stream).poll_write(cx, buf),
             Self::VisionFragmenting(stream) => Pin::new(stream).poll_write(cx, buf),
-        };
-        record_bio_write(match &result {
-            Poll::Ready(Ok(written)) => Some(*written),
-            Poll::Ready(Err(_)) | Poll::Pending => None,
-        });
-        result
+        }
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {

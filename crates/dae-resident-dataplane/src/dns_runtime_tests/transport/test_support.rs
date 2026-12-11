@@ -7,12 +7,8 @@ use std::sync::{
 
 use ::h3::server;
 use bytes::Bytes;
-use dae_outbound::shared_transport::boring_quic::{
-    BoringQuicClientPolicy, build_boring_quic_client_config,
-};
-use dae_outbound::shared_transport::test_support::{
-    boring_quic_server_config, self_signed_tls_identity,
-};
+use dae_outbound::shared_transport::runtime_tls::{QuicClientPolicy, build_client_config};
+use dae_outbound::shared_transport::test_support::{quic_server_config, self_signed_tls_identity};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -361,19 +357,19 @@ impl DnsQuicTestServer {
                 TestCertificateValidity::Current,
             )
             .unwrap();
-            std::fs::write(root, chain.root_pem().unwrap()).unwrap();
+            std::fs::write(root, chain.root_pem()).unwrap();
             chain.leaf_identity
         } else {
             self_signed_tls_identity(&[DNS_TRANSPORT_TEST_SERVER_NAME]).unwrap()
         };
-        let certificate = identity.certificate_der().unwrap();
-        let server_config = boring_quic_server_config(
+        let certificate = identity.certificate_der();
+        let server_config = quic_server_config(
             &identity,
             &[protocol.alpn().as_bytes().to_vec()],
             Arc::new(quinn::TransportConfig::default()),
         )
         .unwrap();
-        let endpoint = dae_outbound::shared_transport::test_support::boring_quic_server_endpoint(
+        let endpoint = dae_outbound::shared_transport::test_support::quic_server_endpoint(
             server_config,
             SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
         )
@@ -455,11 +451,10 @@ impl DnsQuicTestServer {
 
     pub fn client_config(&self) -> quinn::ClientConfig {
         let digest: [u8; 32] = Sha256::digest(&self.certificate).into();
-        let policy = BoringQuicClientPolicy::new([self.protocol.alpn().as_bytes()])
+        let policy = QuicClientPolicy::new([self.protocol.alpn().as_bytes()])
             .unwrap()
             .pinned_leaf_sha256(digest, false);
-        build_boring_quic_client_config(&policy, Arc::new(quinn::TransportConfig::default()))
-            .unwrap()
+        build_client_config(&policy, Arc::new(quinn::TransportConfig::default()), None).unwrap()
     }
 
     pub fn connections(&self) -> usize {

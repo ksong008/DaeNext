@@ -3,9 +3,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use dae_outbound::shared_transport::test_support::{
-    boring_quic_server_config, self_signed_tls_identity,
-};
+use dae_outbound::shared_transport::test_support::{quic_server_config, self_signed_tls_identity};
 use tokio::task::JoinHandle;
 
 const SERVER_NAME: &str = "proxied-doh3.fixture.invalid";
@@ -20,14 +18,14 @@ pub struct H3TestServer {
 impl H3TestServer {
     pub async fn start() -> Self {
         let identity = self_signed_tls_identity(&[SERVER_NAME]).unwrap();
-        let certificate = identity.certificate_der().unwrap();
-        let server_config = boring_quic_server_config(
+        let certificate = identity.certificate_der();
+        let server_config = quic_server_config(
             &identity,
             &[super::super::DNS_DOH3_ALPN.as_bytes().to_vec()],
             Arc::new(quinn::TransportConfig::default()),
         )
         .unwrap();
-        let endpoint = dae_outbound::shared_transport::test_support::boring_quic_server_endpoint(
+        let endpoint = dae_outbound::shared_transport::test_support::quic_server_endpoint(
             server_config,
             (std::net::Ipv4Addr::LOCALHOST, 0).into(),
         )

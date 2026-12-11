@@ -1,7 +1,7 @@
 use super::*;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use dae_outbound::shared_transport::test_support::{
-    TestCertificateValidity, signed_tls_certificate_chain, tls13_acceptor,
+    TestCertificateValidity, signed_tls_certificate_chain, tls13_server_config,
 };
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -60,12 +60,12 @@ async fn tcp_tls_trust_from_link_authenticates_chain_name_and_current_leaf_pin()
         signed_tls_certificate_chain("localhost", TestCertificateValidity::Current).unwrap();
     let wrong_chain =
         signed_tls_certificate_chain("localhost", TestCertificateValidity::Current).unwrap();
-    let acceptor = tls13_acceptor(&chain.leaf_identity, &[]).unwrap();
-    let ca = URL_SAFE_NO_PAD.encode(chain.root_certificate.to_der().unwrap());
-    let wrong_ca = URL_SAFE_NO_PAD.encode(wrong_chain.root_certificate.to_der().unwrap());
+    let acceptor = tls13_server_config(&chain.leaf_identity, &[]).unwrap();
+    let ca = URL_SAFE_NO_PAD.encode(chain.root_certificate.der().to_vec());
+    let wrong_ca = URL_SAFE_NO_PAD.encode(wrong_chain.root_certificate.der().to_vec());
     let leaf_pin = format!(
         "{:x}",
-        Sha256::digest(chain.leaf_identity.certificate_der().unwrap())
+        Sha256::digest(chain.leaf_identity.certificate_der())
     );
     let wrong_pin = "ff".repeat(32);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -101,8 +101,10 @@ async fn tcp_tls_trust_from_link_authenticates_chain_name_and_current_leaf_pin()
         );
         let serve = async {
             let (tcp, _) = listener.accept().await.unwrap();
-            let ssl = boring::ssl::Ssl::new(acceptor.context()).unwrap();
-            if let Ok(mut tls) = tokio_boring::SslStreamBuilder::new(ssl, tcp).accept().await {
+            if let Ok(mut tls) = tokio_rustls::TlsAcceptor::from(acceptor.clone())
+                .accept(tcp)
+                .await
+            {
                 let _ = tls.write_all(b"verified").await;
                 let _ = tls.shutdown().await;
             }

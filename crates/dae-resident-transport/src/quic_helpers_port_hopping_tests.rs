@@ -1,25 +1,22 @@
 use super::*;
 
-use dae_outbound::shared_transport::test_support::{
-    boring_quic_server_config, self_signed_tls_identity,
-};
+use dae_outbound::shared_transport::test_support::{quic_server_config, self_signed_tls_identity};
 use dae_resident_core::ResidentRuntimeProfile;
 
 #[tokio::test]
 async fn port_hopping_preserves_the_live_quic_connection_across_streams() {
     let identity = self_signed_tls_identity(&["localhost"]).unwrap();
-    let server_config = boring_quic_server_config(
+    let server_config = quic_server_config(
         &identity,
         &[b"h3".to_vec()],
         Arc::new(quinn::TransportConfig::default()),
     )
     .unwrap();
-    let server_endpoint =
-        dae_outbound::shared_transport::test_support::boring_quic_server_endpoint(
-            server_config,
-            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
-        )
-        .unwrap();
+    let server_endpoint = dae_outbound::shared_transport::test_support::quic_server_endpoint(
+        server_config,
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
+    )
+    .unwrap();
     let server_addr = server_endpoint.local_addr().unwrap();
     let server_task = tokio::spawn(async move {
         let connection = server_endpoint.accept().await.unwrap().await.unwrap();

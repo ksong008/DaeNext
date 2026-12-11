@@ -1,11 +1,8 @@
 use super::*;
 use crate::runtime::routing::parse_dns_upstream;
-use dae_outbound::shared_transport::boring_quic::{
-    BoringQuicClientPolicy, build_boring_quic_client_config,
-};
+use dae_outbound::shared_transport::runtime_tls::{QuicClientPolicy, build_client_config};
 use dae_outbound::shared_transport::test_support::{
-    boring_quic_client_endpoint, boring_quic_server_config, boring_quic_server_endpoint,
-    self_signed_tls_identity,
+    quic_client_endpoint, quic_server_config, quic_server_endpoint, self_signed_tls_identity,
 };
 use sha2::{Digest, Sha256};
 
@@ -30,15 +27,14 @@ async fn direct_and_proxy_doh3_bound_body_and_reject_large_declared_lengths() {
                 body.resize(length, 0);
             }
             let identity = self_signed_tls_identity(&["localhost"]).unwrap();
-            let digest: [u8; 32] = Sha256::digest(identity.certificate_der().unwrap()).into();
-            let config = boring_quic_server_config(
+            let digest: [u8; 32] = Sha256::digest(identity.certificate_der()).into();
+            let config = quic_server_config(
                 &identity,
                 &[b"h3".to_vec()],
                 Arc::new(quinn::TransportConfig::default()),
             )
             .unwrap();
-            let server =
-                boring_quic_server_endpoint(config, "127.0.0.1:0".parse().unwrap()).unwrap();
+            let server = quic_server_endpoint(config, "127.0.0.1:0".parse().unwrap()).unwrap();
             let accepting = server.clone();
             let server_task = tokio::spawn(async move {
                 let connection = accepting.accept().await.unwrap().await.unwrap();
@@ -73,15 +69,13 @@ async fn direct_and_proxy_doh3_bound_body_and_reject_large_declared_lengths() {
                 // The declared oversize case sends no DATA and keeps the stream open.
                 let _ = incoming.accept().await;
             });
-            let policy = BoringQuicClientPolicy::new([b"h3".as_slice()])
+            let policy = QuicClientPolicy::new([b"h3".as_slice()])
                 .unwrap()
                 .pinned_leaf_sha256(digest, false);
-            let config = build_boring_quic_client_config(
-                &policy,
-                Arc::new(quinn::TransportConfig::default()),
-            )
-            .unwrap();
-            let mut endpoint = boring_quic_client_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
+            let config =
+                build_client_config(&policy, Arc::new(quinn::TransportConfig::default()), None)
+                    .unwrap();
+            let mut endpoint = quic_client_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
             endpoint.set_default_client_config(config);
             let connection = endpoint
                 .connect(server.local_addr().unwrap(), "localhost")

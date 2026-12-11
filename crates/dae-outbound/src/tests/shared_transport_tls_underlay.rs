@@ -34,7 +34,7 @@ fn case_shared_tls_underlay_echoes_payload_and_validates_alpn() {
     let server = handle.join().unwrap();
 
     assert!(report.true_dataplane);
-    assert!(report.boringssl_underlay);
+    assert!(report.rustls_underlay);
     assert_eq!(
         report.server_name,
         shared_transport::DEFAULT_TLS_SERVER_NAME

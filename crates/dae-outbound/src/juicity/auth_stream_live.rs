@@ -103,7 +103,7 @@ async fn run_live_auth_stream_smoke_async(
     let expected_transcript = transcript.transcript.clone();
 
     let server_config = build_live_server_config(&options.server_name)?;
-    let server_endpoint = crate::shared_transport::test_support::boring_quic_server_endpoint(
+    let server_endpoint = crate::shared_transport::test_support::quic_server_endpoint(
         server_config,
         SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
     )
@@ -116,7 +116,7 @@ async fn run_live_auth_stream_smoke_async(
         run_live_auth_stream_server(server_endpoint, expected_transcript, server_iterations).await
     });
 
-    let mut client_endpoint = crate::shared_transport::test_support::boring_quic_client_endpoint(
+    let mut client_endpoint = crate::shared_transport::test_support::quic_client_endpoint(
         SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
     )
     .map_err(|err| bad_live_auth_stream(format!("create client endpoint: {err}")))?;
@@ -274,25 +274,25 @@ pub(super) fn build_live_server_config(
     server_name: &str,
 ) -> Result<quinn::ServerConfig, OutboundError> {
     let identity = crate::shared_transport::test_support::self_signed_tls_identity(&[server_name])
-        .map_err(|err| bad_live_auth_stream(format!("generate h3 BoringSSL cert: {err}")))?;
-    crate::shared_transport::test_support::boring_quic_server_config(
+        .map_err(|err| bad_live_auth_stream(format!("generate h3 Rustls cert: {err}")))?;
+    crate::shared_transport::test_support::quic_server_config(
         &identity,
         &[DEFAULT_H3_ALPN.as_bytes().to_vec()],
         Arc::new(transport_config()?),
     )
-    .map_err(|err| bad_live_auth_stream(format!("BoringSSL server QUIC TLS: {err}")))
+    .map_err(|err| bad_live_auth_stream(format!("Rustls server QUIC TLS: {err}")))
 }
 
 pub(super) fn build_live_client_config() -> Result<quinn::ClientConfig, OutboundError> {
-    let policy = crate::shared_transport::boring_quic::BoringQuicClientPolicy::new([
-        DEFAULT_H3_ALPN.as_bytes(),
-    ])?
-    .allow_insecure(true);
-    crate::shared_transport::boring_quic::build_boring_quic_client_config(
+    let policy =
+        crate::shared_transport::runtime_tls::QuicClientPolicy::new([DEFAULT_H3_ALPN.as_bytes()])?
+            .allow_insecure(true);
+    crate::shared_transport::runtime_tls::build_client_config(
         &policy,
         Arc::new(transport_config()?),
+        None,
     )
-    .map_err(|err| bad_live_auth_stream(format!("BoringSSL client QUIC TLS: {err}")))
+    .map_err(|err| bad_live_auth_stream(format!("Rustls client QUIC TLS: {err}")))
 }
 
 fn transport_config() -> Result<quinn::TransportConfig, OutboundError> {
@@ -309,7 +309,7 @@ fn transport_config() -> Result<quinn::TransportConfig, OutboundError> {
 }
 
 pub(super) fn selected_alpn(connection: &quinn::Connection) -> String {
-    crate::shared_transport::boring_quic::selected_connection_alpn(connection)
+    crate::shared_transport::runtime_tls::selected_alpn(connection)
         .map(|protocol| String::from_utf8_lossy(&protocol).into_owned())
         .unwrap_or_default()
 }

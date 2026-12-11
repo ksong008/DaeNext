@@ -4,7 +4,6 @@ use dae_outbound::shared_transport::test_support::{
 };
 use dae_outbound_stream::shared_transport::resolve_utls_client_hello_id;
 use dae_resident_model::ResidentProxyProtocolPlan;
-use foreign_types::ForeignTypeRef;
 use rustls::{NamedGroup, pki_types::PrivatePkcs8KeyDer};
 use tokio::net::TcpListener;
 
@@ -17,15 +16,11 @@ async fn registered_fingerprints_preserve_alpn_and_select_the_expected_tls_engin
     };
 
     let identity = self_signed_tls_identity(&["localhost"]).unwrap();
-    let mut acceptor =
-        boring::ssl::SslAcceptor::mozilla_intermediate_v5(boring::ssl::SslMethod::tls()).unwrap();
-    acceptor.set_certificate(&identity.certificate).unwrap();
-    acceptor.set_private_key(&identity.private_key).unwrap();
-    acceptor.set_alpn_select_callback(|_, offered| {
-        boring::ssl::select_next_proto(b"\x02h2\x08http/1.1", offered)
-            .ok_or(boring::ssl::AlpnError::NOACK)
-    });
-    let acceptor = acceptor.build();
+    let acceptor = dae_outbound::shared_transport::test_support::tls13_server_config(
+        &identity,
+        &[b"h2".to_vec(), b"http/1.1".to_vec()],
+    )
+    .unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
 
@@ -35,7 +30,7 @@ async fn registered_fingerprints_preserve_alpn_and_select_the_expected_tls_engin
             *fingerprint
         );
         for explicit_alpn in [false, true] {
-            let mut proxy = utls_template_boring::capture_tests::test_tls_proxy(fingerprint);
+            let mut proxy = test_fixtures::test_tls_proxy(fingerprint);
             proxy.allow_insecure = true;
             proxy.server_name = "localhost".into();
             if explicit_alpn {
@@ -44,17 +39,13 @@ async fn registered_fingerprints_preserve_alpn_and_select_the_expected_tls_engin
             proxy.materialize_execution();
             let server = async {
                 let (tcp, _) = listener.accept().await.unwrap();
-                let mut ssl = Ssl::new(acceptor.context()).unwrap();
-                utls_template_boring::configure_alps_h2(&mut ssl, true).unwrap();
-                unsafe { boring_sys::SSL_set_server_padding_enabled(ssl.as_ptr(), 1) };
-                let mut tls = tokio_boring::SslStreamBuilder::new(ssl, tcp)
-                    .accept()
+                let mut tls = tokio_rustls::TlsAcceptor::from(acceptor.clone())
+                    .accept(tcp)
                     .await
                     .unwrap();
-                let alpn = tls.ssl().selected_alpn_protocol().map(<[u8]>::to_vec);
-                let alps = unsafe { boring_sys::SSL_has_application_settings(tls.ssl().as_ptr()) };
+                let alpn = tls.get_ref().1.alpn_protocol().map(<[u8]>::to_vec);
                 tls.write_all(b"fingerprint").await.unwrap();
-                (alpn, alps)
+                alpn
             };
             let client = async {
                 let mut tls = open_async_vless_tls_client_with_flow_at_candidates(
@@ -71,7 +62,7 @@ async fn registered_fingerprints_preserve_alpn_and_select_the_expected_tls_engin
                 tls.read_exact(&mut body).await.unwrap();
                 assert_eq!(&body, b"fingerprint");
             };
-            let ((alpn, alps), ()) = time::timeout(std::time::Duration::from_secs(5), async {
+            let (alpn, ()) = time::timeout(std::time::Duration::from_secs(5), async {
                 tokio::join!(server, client)
             })
             .await
@@ -83,9 +74,6 @@ async fn registered_fingerprints_preserve_alpn_and_select_the_expected_tls_engin
                 "{} (explicit ALPN: {explicit_alpn})",
                 fingerprint.name
             );
-            let expected_alps =
-                !explicit_alpn && matches!(fingerprint.name, "chrome_132" | "chrome_152");
-            assert_eq!(alps, i32::from(expected_alps), "{}", fingerprint.name);
         }
     }
 }
@@ -139,9 +127,7 @@ async fn capture_craftls_client_hello(
 ) -> dae_outbound_stream::shared_transport::UtlsClientHelloProfile {
     use dae_outbound_stream::shared_transport::parse_utls_client_hello_record;
 
-    let mut proxy = utls_template_boring::capture_tests::test_tls_proxy(
-        &resolve_utls_client_hello_id(name).unwrap(),
-    );
+    let mut proxy = test_fixtures::test_tls_proxy(&resolve_utls_client_hello_id(name).unwrap());
     proxy.allow_insecure = true;
     proxy.materialize_execution();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -170,7 +156,7 @@ async fn capture_craftls_client_hello(
         "{name}"
     );
     if matches!(name, "chrome_132" | "chrome_152") {
-        let grease = utls_template_boring::capture_tests::extension_body(&record, 0xfe0d);
+        let grease = test_fixtures::extension_body(&record, 0xfe0d);
         assert_eq!(grease[0], 0);
         assert_eq!(u16::from_be_bytes([grease[6], grease[7]]), 32);
         let length = u16::from_be_bytes([grease[40], grease[41]]);
@@ -227,7 +213,7 @@ fn vision_craftls_handoff_preserves_plaintext_and_raw_record_boundaries() {
 fn run_vision_handoff(ca_path: std::path::PathBuf) {
     let chain =
         signed_tls_certificate_chain("localhost", TestCertificateValidity::Current).unwrap();
-    std::fs::write(ca_path, chain.root_pem().unwrap()).unwrap();
+    std::fs::write(ca_path, chain.root_pem()).unwrap();
     let identity = chain.leaf_identity;
     let tls = rustls::ServerConfig::builder_with_provider(Arc::new(
         rustls::crypto::aws_lc_rs::default_provider(),
@@ -236,13 +222,11 @@ fn run_vision_handoff(ca_path: std::path::PathBuf) {
     .unwrap()
     .with_no_client_auth()
     .with_single_cert(
-        vec![identity.certificate_der().unwrap().into()],
-        PrivatePkcs8KeyDer::from(identity.private_key.private_key_to_der_pkcs8().unwrap()).into(),
+        vec![identity.certificate_der().into()],
+        PrivatePkcs8KeyDer::from(identity.private_key.serialize_der()).into(),
     )
     .unwrap();
-    let mut proxy = utls_template_boring::capture_tests::test_tls_proxy(
-        &resolve_utls_client_hello_id("chrome").unwrap(),
-    );
+    let mut proxy = test_fixtures::test_tls_proxy(&resolve_utls_client_hello_id("chrome").unwrap());
     proxy.protocol = "vless";
     proxy.handler = ResidentProxyProtocolPlan::VlessVisionTcpTls {
         key: [0; 16],
@@ -393,7 +377,7 @@ pub(super) fn run_with_system_ca(test_name: &str, run: impl FnOnce(std::path::Pa
 fn run_hybrid_tcp_exchange(ca_path: std::path::PathBuf) {
     let chain =
         signed_tls_certificate_chain("localhost", TestCertificateValidity::Current).unwrap();
-    std::fs::write(ca_path, chain.root_pem().unwrap()).unwrap();
+    std::fs::write(ca_path, chain.root_pem()).unwrap();
     let identity = chain.leaf_identity;
     let mut provider = rustls::crypto::aws_lc_rs::default_provider();
     provider
@@ -404,15 +388,12 @@ fn run_hybrid_tcp_exchange(ca_path: std::path::PathBuf) {
         .unwrap()
         .with_no_client_auth()
         .with_single_cert(
-            vec![identity.certificate_der().unwrap().into()],
-            PrivatePkcs8KeyDer::from(identity.private_key.private_key_to_der_pkcs8().unwrap())
-                .into(),
+            vec![identity.certificate_der().into()],
+            PrivatePkcs8KeyDer::from(identity.private_key.serialize_der()).into(),
         )
         .unwrap();
     tls.alpn_protocols = vec![b"h2".to_vec()];
-    let mut proxy = utls_template_boring::capture_tests::test_tls_proxy(
-        &resolve_utls_client_hello_id("chrome").unwrap(),
-    );
+    let mut proxy = test_fixtures::test_tls_proxy(&resolve_utls_client_hello_id("chrome").unwrap());
     proxy.utls_fingerprint = None;
     proxy.server_name = "localhost".into();
     proxy.alpn = vec!["h2".to_owned()];
@@ -481,121 +462,6 @@ fn run_hybrid_tcp_exchange(ca_path: std::path::PathBuf) {
 }
 
 #[test]
-fn craftls_browser_profiles_complete_legacy_tls12_with_boringssl() {
-    run_with_system_ca(
-        concat!(
-            module_path!(),
-            "::craftls_browser_profiles_complete_legacy_tls12_with_boringssl"
-        ),
-        |ca_path| {
-            let chain = signed_tls_certificate_chain("localhost", TestCertificateValidity::Current)
-                .unwrap();
-            std::fs::write(ca_path, chain.root_pem().unwrap()).unwrap();
-            tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap()
-                .block_on(async {
-                    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-                    let address = listener.local_addr().unwrap();
-                    for (cipher, suite) in [
-                        (
-                            "ECDHE-RSA-AES128-SHA",
-                            rustls::CipherSuite::TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA,
-                        ),
-                        (
-                            "ECDHE-RSA-AES256-SHA",
-                            rustls::CipherSuite::TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,
-                        ),
-                        (
-                            "AES128-GCM-SHA256",
-                            rustls::CipherSuite::TLS_RSA_WITH_AES_128_GCM_SHA256,
-                        ),
-                        (
-                            "AES256-GCM-SHA384",
-                            rustls::CipherSuite::TLS_RSA_WITH_AES_256_GCM_SHA384,
-                        ),
-                        (
-                            "AES128-SHA",
-                            rustls::CipherSuite::TLS_RSA_WITH_AES_128_CBC_SHA,
-                        ),
-                        (
-                            "AES256-SHA",
-                            rustls::CipherSuite::TLS_RSA_WITH_AES_256_CBC_SHA,
-                        ),
-                    ] {
-                        let mut acceptor = boring::ssl::SslAcceptor::mozilla_intermediate_v5(
-                            boring::ssl::SslMethod::tls(),
-                        )
-                        .unwrap();
-                        acceptor
-                            .set_min_proto_version(Some(boring::ssl::SslVersion::TLS1_2))
-                            .unwrap();
-                        acceptor
-                            .set_max_proto_version(Some(boring::ssl::SslVersion::TLS1_2))
-                            .unwrap();
-                        acceptor.set_cipher_list(cipher).unwrap();
-                        acceptor
-                            .set_certificate(&chain.leaf_identity.certificate)
-                            .unwrap();
-                        acceptor
-                            .set_private_key(&chain.leaf_identity.private_key)
-                            .unwrap();
-                        let acceptor = acceptor.build();
-                        for profile in ["firefox_105", "safari_16_0", "chrome_132"] {
-                            let mut proxy = utls_template_boring::capture_tests::test_tls_proxy(
-                                &resolve_utls_client_hello_id(profile).unwrap(),
-                            );
-                            proxy.server_name = "localhost".into();
-                            proxy.materialize_execution();
-                            time::timeout(std::time::Duration::from_secs(5), async {
-                                let serve = async {
-                                    let (tcp, _) = listener.accept().await.unwrap();
-                                    let mut tls =
-                                        tokio_boring::accept(&acceptor, tcp).await.unwrap();
-                                    assert_eq!(tls.ssl().current_cipher().unwrap().name(), cipher);
-                                    let mut body = vec![0; 32769];
-                                    tls.read_exact(&mut body).await.unwrap();
-                                    tls.write_all(&body).await.unwrap();
-                                    tls.flush().await.unwrap();
-                                };
-                                let dial = async {
-                                    let mut client =
-                                        open_async_vless_tls_client_with_flow_at_candidates(
-                                            &proxy,
-                                            &[address],
-                                            0,
-                                            false,
-                                        )
-                                        .await
-                                        .unwrap_or_else(
-                                            |error| panic!("{profile} {cipher}: {error}"),
-                                        );
-                                    let AsyncVlessTlsEngine::Rustls { tls } = &client.engine;
-                                    assert_eq!(
-                                        tls.get_ref().1.negotiated_cipher_suite().unwrap().suite(),
-                                        suite
-                                    );
-                                    let expected =
-                                        (0..32769).map(|i| (i % 251) as u8).collect::<Vec<_>>();
-                                    client.write_all(&expected).await.unwrap();
-                                    client.flush().await.unwrap();
-                                    let mut echo = vec![0; expected.len()];
-                                    client.read_exact(&mut echo).await.unwrap();
-                                    assert_eq!(echo, expected);
-                                };
-                                tokio::join!(serve, dial);
-                            })
-                            .await
-                            .unwrap();
-                        }
-                    }
-                });
-        },
-    );
-}
-
-#[test]
 fn unprofiled_vision_preserves_the_tls13_requirement() {
     run_with_system_ca(
         concat!(
@@ -605,7 +471,7 @@ fn unprofiled_vision_preserves_the_tls13_requirement() {
         |ca_path| {
             let chain = signed_tls_certificate_chain("localhost", TestCertificateValidity::Current)
                 .unwrap();
-            std::fs::write(ca_path, chain.root_pem().unwrap()).unwrap();
+            std::fs::write(ca_path, chain.root_pem()).unwrap();
             let tls = rustls::ServerConfig::builder_with_provider(Arc::new(
                 rustls::crypto::aws_lc_rs::default_provider(),
             ))
@@ -613,20 +479,12 @@ fn unprofiled_vision_preserves_the_tls13_requirement() {
             .unwrap()
             .with_no_client_auth()
             .with_single_cert(
-                vec![chain.leaf_identity.certificate_der().unwrap().into()],
-                PrivatePkcs8KeyDer::from(
-                    chain
-                        .leaf_identity
-                        .private_key
-                        .private_key_to_der_pkcs8()
-                        .unwrap(),
-                )
-                .into(),
+                vec![chain.leaf_identity.certificate_der().into()],
+                PrivatePkcs8KeyDer::from(chain.leaf_identity.private_key.serialize_der()).into(),
             )
             .unwrap();
-            let mut proxy = utls_template_boring::capture_tests::test_tls_proxy(
-                &resolve_utls_client_hello_id("chrome").unwrap(),
-            );
+            let mut proxy =
+                test_fixtures::test_tls_proxy(&resolve_utls_client_hello_id("chrome").unwrap());
             proxy.utls_fingerprint = None;
             proxy.server_name = "localhost".into();
             let mut vision = proxy.clone();
@@ -693,7 +551,7 @@ fn craftls_tcp_resumption_uses_the_current_trust_snapshot() {
         |ca_path| {
             let chain = signed_tls_certificate_chain("localhost", TestCertificateValidity::Current)
                 .unwrap();
-            let old_root = chain.root_pem().unwrap();
+            let old_root = chain.root_pem();
             let new_root =
                 include_bytes!("../../../../../testdata/utls_clienthello/isrg-root-x2.pem");
             std::fs::write(&ca_path, &old_root).unwrap();
@@ -704,20 +562,12 @@ fn craftls_tcp_resumption_uses_the_current_trust_snapshot() {
             .unwrap()
             .with_no_client_auth()
             .with_single_cert(
-                vec![chain.leaf_identity.certificate_der().unwrap().into()],
-                PrivatePkcs8KeyDer::from(
-                    chain
-                        .leaf_identity
-                        .private_key
-                        .private_key_to_der_pkcs8()
-                        .unwrap(),
-                )
-                .into(),
+                vec![chain.leaf_identity.certificate_der().into()],
+                PrivatePkcs8KeyDer::from(chain.leaf_identity.private_key.serialize_der()).into(),
             )
             .unwrap();
-            let mut proxy = utls_template_boring::capture_tests::test_tls_proxy(
-                &resolve_utls_client_hello_id("chrome").unwrap(),
-            );
+            let mut proxy =
+                test_fixtures::test_tls_proxy(&resolve_utls_client_hello_id("chrome").unwrap());
             proxy.utls_fingerprint = None;
             proxy.server_name = "localhost".into();
             proxy.materialize_execution();

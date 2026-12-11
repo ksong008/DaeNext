@@ -4,7 +4,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::{Engine as _, engine::general_purpose};
-use boring_v4_compat::ssl::{NameType, SslAlert, SslVerifyError, SslVerifyMode};
 use bytes::{Buf, Bytes};
 use h3::{client, server};
 use http::{Request, Response, StatusCode};
@@ -120,7 +119,7 @@ async fn run_h3_loopback_smoke_async(
     let pinned_certchain_sha256 = options
         .verify_pinned_certchain
         .then(|| encode_live_certchain_pin_url_base64(&cert_der));
-    let server_endpoint = crate::shared_transport::test_support::boring_quic_server_endpoint(
+    let server_endpoint = crate::shared_transport::test_support::quic_server_endpoint(
         server_config,
         SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
     )
@@ -137,7 +136,7 @@ async fn run_h3_loopback_smoke_async(
     let verifier_state = Arc::new(Mutex::new(CertCallbackState::default()));
     let client_config =
         build_client_config(Arc::clone(&verifier_state), pinned_certchain_sha256.clone())?;
-    let mut client_endpoint = crate::shared_transport::test_support::boring_quic_client_endpoint(
+    let mut client_endpoint = crate::shared_transport::test_support::quic_client_endpoint(
         SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
     )
     .map_err(|err| bad_loopback(format!("create client endpoint: {err}")))?;
@@ -324,16 +323,14 @@ async fn run_h3_loopback_server(
 
 fn build_server_config(server_name: &str) -> Result<(quinn::ServerConfig, Vec<u8>), OutboundError> {
     let identity = crate::shared_transport::test_support::self_signed_tls_identity(&[server_name])
-        .map_err(|err| bad_loopback(format!("generate h3 BoringSSL cert: {err}")))?;
-    let cert_der = identity
-        .certificate_der()
-        .map_err(|err| bad_loopback(format!("encode h3 BoringSSL cert: {err}")))?;
-    let config = crate::shared_transport::test_support::boring_quic_server_config(
+        .map_err(|err| bad_loopback(format!("generate h3 Rustls cert: {err}")))?;
+    let cert_der = identity.certificate_der();
+    let config = crate::shared_transport::test_support::quic_server_config(
         &identity,
         &[DEFAULT_H3_ALPN.as_bytes().to_vec()],
         Arc::new(transport_config()?),
     )
-    .map_err(|err| bad_loopback(format!("BoringSSL server QUIC TLS: {err}")))?;
+    .map_err(|err| bad_loopback(format!("Rustls server QUIC TLS: {err}")))?;
     Ok((config, cert_der))
 }
 
@@ -341,63 +338,42 @@ fn build_client_config(
     verifier_state: Arc<Mutex<CertCallbackState>>,
     pinned_certchain_sha256: Option<String>,
 ) -> Result<quinn::ClientConfig, OutboundError> {
-    let policy = crate::shared_transport::boring_quic::BoringQuicClientPolicy::new([
-        DEFAULT_H3_ALPN.as_bytes(),
-    ])?
-    .allow_insecure(true);
-    let mut crypto = crate::shared_transport::boring_quic::build_boring_quic_client_crypto(&policy)
-        .map_err(|err| bad_loopback(format!("BoringSSL client QUIC TLS: {err}")))?;
-    crypto.set_custom_verify_callback(SslVerifyMode::PEER, move |ssl| {
-        let raw_certs = if let Some(chain) = ssl.peer_cert_chain() {
-            chain
-                .iter()
-                .map(|cert| cert.to_der())
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|_| SslVerifyError::Invalid(SslAlert::CERTIFICATE_UNKNOWN))?
-        } else if let Some(cert) = ssl.peer_certificate() {
-            vec![
-                cert.to_der()
-                    .map_err(|_| SslVerifyError::Invalid(SslAlert::CERTIFICATE_UNKNOWN))?,
-            ]
-        } else {
-            return Err(SslVerifyError::Invalid(SslAlert::CERTIFICATE_UNKNOWN));
-        };
-        let raw_cert_refs = raw_certs.iter().map(Vec::as_slice).collect::<Vec<_>>();
-        let chain_hash = generate_cert_chain_hash(&raw_cert_refs);
-        let pin_check = pinned_certchain_sha256
-            .as_deref()
-            .map(|pin| verify_pinned_certchain(&raw_cert_refs, pin));
-        if let Ok(mut state) = verifier_state.lock() {
-            state.observed = true;
-            state.cert_count = raw_cert_refs.len();
-            state.chain_hash_hex = hex_encode(&chain_hash);
-            state.server_name = ssl
-                .servername(NameType::HOST_NAME)
-                .unwrap_or_default()
-                .to_owned();
-            if let Some(check) = &pin_check {
-                match check {
-                    Ok(check) => {
-                        state.pin_format = Some(check.pin_format.clone());
-                        state.pin_matched = check.matched;
-                        state.pin_error = None;
-                    }
-                    Err(err) => {
-                        state.pin_format = None;
-                        state.pin_matched = false;
-                        state.pin_error = Some(err.to_string());
+    crate::shared_transport::test_support::observing_quic_client_config(
+        DEFAULT_H3_ALPN.as_bytes().to_vec(),
+        Arc::new(transport_config()?),
+        move |raw_cert_refs, name| {
+            let chain_hash = generate_cert_chain_hash(raw_cert_refs);
+            let pin_check = pinned_certchain_sha256
+                .as_deref()
+                .map(|pin| verify_pinned_certchain(raw_cert_refs, pin));
+            if let Ok(mut state) = verifier_state.lock() {
+                state.observed = true;
+                state.cert_count = raw_cert_refs.len();
+                state.chain_hash_hex = hex_encode(&chain_hash);
+                state.server_name = name.to_str().into_owned();
+                if let Some(check) = &pin_check {
+                    match check {
+                        Ok(check) => {
+                            state.pin_format = Some(check.pin_format.clone());
+                            state.pin_matched = check.matched;
+                            state.pin_error = None;
+                        }
+                        Err(err) => {
+                            state.pin_format = None;
+                            state.pin_matched = false;
+                            state.pin_error = Some(err.to_string());
+                        }
                     }
                 }
             }
-        }
-        if pin_check.is_some_and(|check| check.is_err()) {
-            return Err(SslVerifyError::Invalid(SslAlert::CERTIFICATE_UNKNOWN));
-        }
-        Ok(())
-    });
-    let mut config = quinn::ClientConfig::new(Arc::new(crypto));
-    config.transport_config(Arc::new(transport_config()?));
-    Ok(config)
+            if pin_check.is_some_and(|check| check.is_err()) {
+                return Err(rustls::Error::InvalidCertificate(
+                    rustls::CertificateError::ApplicationVerificationFailure,
+                ));
+            }
+            Ok(())
+        },
+    )
 }
 
 fn encode_live_certchain_pin_url_base64(cert_der: &[u8]) -> String {
@@ -420,7 +396,7 @@ fn transport_config() -> Result<quinn::TransportConfig, OutboundError> {
 }
 
 pub(super) fn selected_alpn(connection: &quinn::Connection) -> String {
-    crate::shared_transport::boring_quic::selected_connection_alpn(connection)
+    crate::shared_transport::runtime_tls::selected_alpn(connection)
         .map(|protocol| String::from_utf8_lossy(&protocol).into_owned())
         .unwrap_or_default()
 }

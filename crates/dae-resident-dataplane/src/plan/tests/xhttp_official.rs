@@ -320,16 +320,8 @@ async fn xhttp_official_server_zero_post_and_reality_password() {
         "127.0.0.1",
     ])
     .unwrap();
-    std::fs::write(
-        root.join("cert.pem"),
-        identity.certificate.to_pem().unwrap(),
-    )
-    .unwrap();
-    std::fs::write(
-        root.join("key.pem"),
-        identity.private_key.private_key_to_pem_pkcs8().unwrap(),
-    )
-    .unwrap();
+    std::fs::write(root.join("cert.pem"), identity.certificate.pem()).unwrap();
+    std::fs::write(root.join("key.pem"), identity.private_key.serialize_pem()).unwrap();
     let (echo_port, _echo) = echo_server().await;
     let mut results = Vec::new();
     for alpn in ["http/1.1", "h2", "h3"] {
@@ -429,16 +421,8 @@ async fn xhttp_official_server_matrix_and_h1_reuse_ab() {
         "127.0.0.1",
     ])
     .unwrap();
-    std::fs::write(
-        root.join("cert.pem"),
-        identity.certificate.to_pem().unwrap(),
-    )
-    .unwrap();
-    std::fs::write(
-        root.join("key.pem"),
-        identity.private_key.private_key_to_pem_pkcs8().unwrap(),
-    )
-    .unwrap();
+    std::fs::write(root.join("cert.pem"), identity.certificate.pem()).unwrap();
+    std::fs::write(root.join("key.pem"), identity.private_key.serialize_pem()).unwrap();
     let (echo_port, _echo) = echo_server().await;
     let mut results = Vec::new();
     let ab_only = std::env::var_os("DAENEXT_XHTTP_AB_ONLY").is_some();

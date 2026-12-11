@@ -143,7 +143,8 @@ where
         ));
     }
 
-    let selected_alpn = crate::shared_transport::test_support::selected_tls_alpn(tls.ssl());
+    let selected_alpn =
+        crate::shared_transport::test_support::selected_tls_alpn(tls.conn.alpn_protocol());
     let alpn_validated = selected_alpn == tls_options.alpn_protocol;
     let original_udp_target = Socks5Address::parse(original_udp_target)?.authority();
     let udp_magic_domain_validated =

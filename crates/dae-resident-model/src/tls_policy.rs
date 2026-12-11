@@ -116,7 +116,7 @@ impl ResidentTlsProvider {
 }
 
 /// Provider-independent certificate/authentication policy consumed by the
-/// resident TLS factory. Keeping this separate from BoringSSL configuration
+/// resident TLS factory. Keeping this separate from TLS provider configuration
 /// objects keeps every transport on the same typed intent.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ResidentPeerVerificationPolicy {
@@ -201,7 +201,7 @@ impl ResidentTlsSessionPolicy {
 }
 
 /// Protocol-generic TLS policy. This is deliberately free of provider types
-/// so BoringSSL transport shapes cannot diverge in SNI, ALPN, verification,
+/// so transport shapes cannot diverge in SNI, ALPN, verification,
 /// Reality authentication, resumption, or 0-RTT intent.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResidentTlsPolicy {

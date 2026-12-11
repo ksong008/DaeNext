@@ -2,6 +2,8 @@
 
 本地 Craftls fork 当前为 `6bdf930`，以官方 rustls `v/0.23.48` 为基线，按提交维护 ClientHello 集成和指纹模板。DaeNext 实验使用独立 Cargo 工作区。脚本校验官方 crate 的 SHA256，再应用从 fork 导出的补丁。 [本地 fork 维护说明](/root/project/Craftls/CRAFTLS.md) · [SockRocket 模板源码](https://github.com/sockrockets/sockrocket/blob/a2761b2631976caab2fcad23cb545424072ec9c3/crates/craftls/src/craft/fingerprints.rs)
 
+TLS 和 QUIC 回环使用 Rustls、Quinn 与测试专用 rcgen。要重跑跨引擎 ECH、Trust Anchor、旧 TLS 套件或 ClientHello 对照，在独立工作树检出本地 `craftls-boringssl-reference` 或提交 `a4ced6dca`。原 rb100 产品性能对照使用 `work/boringssl`。
+
 ```sh
 RUSTUP_TOOLCHAIN=1.100.0 bash experiments/craftls-port/run.sh
 ```

@@ -215,49 +215,6 @@ mod tests {
         "AD7+DQA6AAAgACC7Lynj4wV+BBnVL8X0QRh3b422HOpP33YHm5NgbFpiSAAIAAEAAQABAAMAB2VjaC5jb20AAA==";
 
     #[test]
-    fn config_list_framing_matches_boringssl() {
-        use boring::ssl::{Ssl, SslContextBuilder, SslMethod};
-
-        let fixture = STANDARD.decode(BORINGSSL_ECH_CONFIG_LIST_BASE64).unwrap();
-        let context = SslContextBuilder::new(SslMethod::tls()).unwrap().build();
-        let check = |bytes: &[u8]| {
-            let mut ssl = Ssl::new(&context).unwrap();
-            assert_eq!(
-                validate_ech_config_list(bytes).is_some(),
-                ssl.set_ech_config_list(bytes).is_ok(),
-                "ECHConfigList {bytes:?}",
-            );
-        };
-        for end in 0..=fixture.len() {
-            check(&fixture[..end]);
-        }
-        for offset in 0..fixture.len() {
-            let mut mutated = fixture.clone();
-            for byte in 0..=u8::MAX {
-                mutated[offset] = byte;
-                check(&mutated);
-            }
-        }
-        let mut trailing = fixture.clone();
-        trailing.push(0);
-        check(&trailing);
-        check(&[0, 4, 0xaa, 0xaa, 0, 0]);
-
-        let mut malformed_extensions = fixture.clone();
-        malformed_extensions[1] += 1;
-        malformed_extensions[5] += 1;
-        *malformed_extensions.last_mut().unwrap() = 1;
-        malformed_extensions.push(0);
-        check(&malformed_extensions);
-        let start = malformed_extensions
-            .windows(7)
-            .position(|part| part == b"ech.com")
-            .unwrap();
-        malformed_extensions[start] = b'-';
-        check(&malformed_extensions);
-    }
-
-    #[test]
     fn parses_and_canonicalizes_official_ech_config_list_bytes() {
         let parsed = EchConfigList::parse_base64(BORINGSSL_ECH_CONFIG_LIST_BASE64).unwrap();
 

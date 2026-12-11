@@ -3,9 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bytes::Bytes;
-use dae_outbound::shared_transport::test_support::{
-    boring_quic_server_config, self_signed_tls_identity,
-};
+use dae_outbound::shared_transport::test_support::{quic_server_config, self_signed_tls_identity};
 use h3::server;
 use http::{Response, StatusCode};
 
@@ -17,12 +15,11 @@ const XHTTP_H3_OWNER_TEST_STACK_BYTES: usize = 1024 * 1024;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn poisoned_endpoint_inventory_still_closes_the_live_quic_driver() {
-    let server_endpoint =
-        dae_outbound::shared_transport::test_support::boring_quic_server_endpoint(
-            h3_server_config(),
-            "127.0.0.1:0".parse().unwrap(),
-        )
-        .unwrap();
+    let server_endpoint = dae_outbound::shared_transport::test_support::quic_server_endpoint(
+        h3_server_config(),
+        "127.0.0.1:0".parse().unwrap(),
+    )
+    .unwrap();
     let address = server_endpoint.local_addr().unwrap();
     let accepting = server_endpoint.clone();
     let (ready_sender, ready) = tokio::sync::oneshot::channel();
@@ -80,7 +77,7 @@ async fn poisoned_endpoint_inventory_still_closes_the_live_quic_driver() {
 
 fn h3_server_config() -> quinn::ServerConfig {
     let identity = self_signed_tls_identity(&["localhost"]).unwrap();
-    boring_quic_server_config(
+    quic_server_config(
         &identity,
         &[b"h3".to_vec()],
         Arc::new(quinn::TransportConfig::default()),
@@ -110,7 +107,7 @@ fn xhttp_h3_owner_plan(
         stream_host: "localhost".to_owned(),
         stream_path: "/xhttp".to_owned(),
         mode: ResidentXhttpMode::PacketUp,
-        settings: super::super::h3_boring_tls::tests::endpoint_plan().settings,
+        settings: super::super::h3_tls::tests::endpoint_plan().settings,
         xmux: Some(xmux.clone()),
         allow_insecure: true,
         tls_fragment: None,
@@ -143,6 +140,7 @@ fn xhttp_h3_owner_plan(
         vless_hysteria: None,
         tls: "tls".to_owned(),
         allow_insecure: true,
+        tcp_tls_trust: None,
         tls_fragment: None,
         utls_fingerprint: None,
         ech: endpoint.ech.clone(),
@@ -172,12 +170,11 @@ async fn serve_h3_request(incoming: &mut server::Connection<h3_quinn::Connection
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn h3_goaway_retires_the_old_physical_before_rebuild() {
-    let server_endpoint =
-        dae_outbound::shared_transport::test_support::boring_quic_server_endpoint(
-            h3_server_config(),
-            "127.0.0.1:0".parse().unwrap(),
-        )
-        .unwrap();
+    let server_endpoint = dae_outbound::shared_transport::test_support::quic_server_endpoint(
+        h3_server_config(),
+        "127.0.0.1:0".parse().unwrap(),
+    )
+    .unwrap();
     let server_address = server_endpoint.local_addr().unwrap();
     let accepting_endpoint = server_endpoint.clone();
     let accepted_connections = Arc::new(AtomicUsize::new(0));

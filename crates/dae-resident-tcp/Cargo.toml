@@ -8,11 +8,7 @@ repository.workspace = true
 [features]
 default = []
 test-support = []
-test-boringssl-tcp-tls = []
-test-boringssl-tls-profile = ["dae-resident-transport/test-boringssl-tls-profile"]
-test-boringssl-unbuffered-bio = ["dae-resident-transport/test-boringssl-unbuffered-bio"]
 # Compatibility selector; QUIC fixtures are enabled only by development dependencies.
-test-boringssl-quic = []
 
 [dependencies]
 dae-core-types.workspace = true

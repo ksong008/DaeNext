@@ -46,7 +46,7 @@ fn case_trojan_wss_tcp_dataplane_echoes_payload() {
             shared_transport::websocket_server_binary_frame(&request.request.payload).unwrap();
         tls.write_all(&response).unwrap();
         (
-            shared_transport::test_support::selected_tls_alpn(tls.ssl()),
+            shared_transport::test_support::selected_tls_alpn(tls.conn.alpn_protocol()),
             request.websocket_request_frame_len,
         )
     });

@@ -203,20 +203,20 @@ async fn poisoned_meek_idle_pool_closes_tls_socket_and_releases_every_charge() {
 }
 
 async fn tls_server() -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
-    use boring::ssl::{SslAcceptor, SslMethod};
     use dae_outbound::shared_transport::test_support::self_signed_tls_identity;
     use tokio::io::AsyncReadExt;
     let identity = self_signed_tls_identity(&["localhost"]).unwrap();
-    let mut acceptor = SslAcceptor::mozilla_intermediate_v5(SslMethod::tls()).unwrap();
-    acceptor.set_certificate(&identity.certificate).unwrap();
-    acceptor.set_private_key(&identity.private_key).unwrap();
-    let acceptor = acceptor.build();
+    let acceptor =
+        dae_outbound::shared_transport::test_support::tls13_server_config(&identity, &[]).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
         let (tcp, _) = listener.accept().await.unwrap();
-        let mut tls = tokio_boring::accept(&acceptor, tcp).await.unwrap();
-        assert_eq!(tls.get_mut().read(&mut [0; 1]).await.unwrap(), 0);
+        let mut tls = tokio_rustls::TlsAcceptor::from(acceptor.clone())
+            .accept(tcp)
+            .await
+            .unwrap();
+        assert_eq!(tls.get_mut().0.read(&mut [0; 1]).await.unwrap(), 0);
     });
     (address, server)
 }

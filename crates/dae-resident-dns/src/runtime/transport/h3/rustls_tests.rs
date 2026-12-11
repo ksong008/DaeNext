@@ -48,7 +48,7 @@ fn dns_h3_uses_hybrid_tls_roots_and_preserves_dns_payloads() {
 async fn exchange(ca_path: &Path) {
     const NAME: &str = "doh3-fixture.invalid";
     let chain = signed_tls_certificate_chain(NAME, TestCertificateValidity::Current).unwrap();
-    std::fs::write(ca_path, chain.root_pem().unwrap()).unwrap();
+    std::fs::write(ca_path, chain.root_pem()).unwrap();
     let leaf = chain.leaf_identity;
     let mut provider = rustls::crypto::aws_lc_rs::default_provider();
     provider
@@ -60,11 +60,8 @@ async fn exchange(ca_path: &Path) {
         .unwrap()
         .with_no_client_auth()
         .with_single_cert(
-            vec![leaf.certificate_der().unwrap().into()],
-            rustls::pki_types::PrivatePkcs8KeyDer::from(
-                leaf.private_key.private_key_to_der_pkcs8().unwrap(),
-            )
-            .into(),
+            vec![leaf.certificate_der().into()],
+            rustls::pki_types::PrivatePkcs8KeyDer::from(leaf.private_key.serialize_der()).into(),
         )
         .unwrap();
     tls.alpn_protocols = vec![b"h3".to_vec()];
@@ -155,7 +152,7 @@ async fn exchange(ca_path: &Path) {
 
         let replacement =
             signed_tls_certificate_chain(NAME, TestCertificateValidity::Current).unwrap();
-        std::fs::write(ca_path, replacement.root_pem().unwrap()).unwrap();
+        std::fs::write(ca_path, replacement.root_pem()).unwrap();
         dae_tls::refresh_system_ca_snapshot().unwrap();
         endpoint.set_default_client_config(
             resident_dns_quic_client_config("h3", cache.clone()).unwrap(),

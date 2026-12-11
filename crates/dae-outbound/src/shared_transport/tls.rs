@@ -1,12 +1,12 @@
 use std::io::{Read, Write};
 use std::sync::Arc;
 
-use boring::ssl::{SslAcceptor, SslConnector, SslStream};
+use rustls::{ClientConfig, ClientConnection, ServerConfig, ServerConnection, StreamOwned};
 
 use crate::error::OutboundError;
 use crate::shared_transport::test_support::{
-    connect_tls_stream, selected_tls_alpn, self_signed_tls_identity, tls13_acceptor,
-    tls13_connector,
+    connect_tls_stream, selected_tls_alpn, self_signed_tls_identity, tls13_client_config,
+    tls13_server_config,
 };
 
 pub const DEFAULT_TLS_SERVER_NAME: &str = "shared-tls.fixture.invalid";
@@ -45,15 +45,15 @@ impl TlsUnderlayOptions {
 }
 
 pub struct TlsLoopbackMaterial {
-    pub client_connector: Arc<SslConnector>,
-    pub server_acceptor: Arc<SslAcceptor>,
+    pub client_connector: Arc<ClientConfig>,
+    pub server_acceptor: Arc<ServerConfig>,
     pub certificate_der_len: usize,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TlsUnderlayReport {
     pub true_dataplane: bool,
-    pub boringssl_underlay: bool,
+    pub rustls_underlay: bool,
     pub server_name: String,
     pub alpn_protocol: String,
     pub selected_alpn: String,
@@ -84,22 +84,26 @@ pub fn tls_loopback_material(
     options: &TlsUnderlayOptions,
 ) -> Result<TlsLoopbackMaterial, OutboundError> {
     let identity = self_signed_tls_identity(&[options.server_name.as_str()])?;
-    let certificate_der_len = identity.certificate_der()?.len();
+    let certificate_der_len = identity.certificate_der().len();
     let alpn = vec![options.alpn_protocol.as_bytes().to_vec()];
 
     Ok(TlsLoopbackMaterial {
-        client_connector: Arc::new(tls13_connector(&identity, &alpn)?),
-        server_acceptor: Arc::new(tls13_acceptor(&identity, &alpn)?),
+        client_connector: tls13_client_config(&identity, &alpn)?,
+        server_acceptor: tls13_server_config(&identity, &alpn)?,
         certificate_der_len,
     })
 }
 
 impl TlsLoopbackMaterial {
-    pub fn connect<S>(&self, stream: S, server_name: &str) -> Result<SslStream<S>, OutboundError>
+    pub fn connect<S>(
+        &self,
+        stream: S,
+        server_name: &str,
+    ) -> Result<StreamOwned<ClientConnection, S>, OutboundError>
     where
         S: Read + Write,
     {
-        connect_tls_stream(&self.client_connector, server_name, stream)
+        connect_tls_stream(self.client_connector.clone(), server_name, stream)
     }
 }
 
@@ -120,11 +124,11 @@ where
     let mut echoed_payload = vec![0_u8; payload.len()];
     tls.read_exact(&mut echoed_payload)
         .map_err(|err| OutboundError::BadSharedTransport(format!("tls client read: {err}")))?;
-    let selected_alpn = selected_tls_alpn(tls.ssl());
+    let selected_alpn = selected_tls_alpn(tls.conn.alpn_protocol());
     let alpn_validated = selected_alpn == options.alpn_protocol;
     Ok(TlsUnderlayReport {
         true_dataplane: echoed_payload == payload,
-        boringssl_underlay: true,
+        rustls_underlay: true,
         server_name: options.server_name.clone(),
         alpn_protocol: options.alpn_protocol.clone(),
         selected_alpn,
@@ -144,15 +148,15 @@ where
 
 pub fn tls_server_echo<S>(
     stream: S,
-    server_acceptor: Arc<SslAcceptor>,
+    server_acceptor: Arc<ServerConfig>,
     expected_payload_len: usize,
 ) -> Result<TlsServerObservation, OutboundError>
 where
     S: Read + Write,
 {
-    let mut tls = server_acceptor
-        .accept(stream)
+    let connection = ServerConnection::new(server_acceptor)
         .map_err(|err| OutboundError::BadSharedTransport(format!("server tls accept: {err}")))?;
+    let mut tls = StreamOwned::new(connection, stream);
     let mut payload = vec![0_u8; expected_payload_len];
     tls.read_exact(&mut payload)
         .map_err(|err| OutboundError::BadSharedTransport(format!("tls server read: {err}")))?;
@@ -161,7 +165,7 @@ where
     tls.flush()
         .map_err(|err| OutboundError::BadSharedTransport(format!("tls server flush: {err}")))?;
     Ok(TlsServerObservation {
-        selected_alpn: selected_tls_alpn(tls.ssl()),
+        selected_alpn: selected_tls_alpn(tls.conn.alpn_protocol()),
         payload_len: payload.len(),
         echoed_payload: payload,
         tls_handshake_validated: true,

@@ -168,7 +168,7 @@ async fn run_hysteria2_quic_loopback_smoke_async(
         &configured_pin_sha256,
     )?;
 
-    let server_endpoint = crate::shared_transport::test_support::boring_quic_server_endpoint(
+    let server_endpoint = crate::shared_transport::test_support::quic_server_endpoint(
         server_config,
         SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
     )
@@ -189,7 +189,7 @@ async fn run_hysteria2_quic_loopback_smoke_async(
         .await
     });
 
-    let mut client_endpoint = crate::shared_transport::test_support::boring_quic_client_endpoint(
+    let mut client_endpoint = crate::shared_transport::test_support::quic_client_endpoint(
         SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
     )
     .map_err(|err| bad_quic_loopback(format!("create Hysteria2 client endpoint: {err}")))?;

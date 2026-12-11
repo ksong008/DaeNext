@@ -20,17 +20,7 @@ experiment-rustls-h3 = [
 dns-runtime-tests = []
 test-scalar-udp-recv = ["dae-datapath/test-scalar-udp-recv"]
 test-scalar-udp-send = ["dae-datapath/test-scalar-udp-send", "dae-resident-dns/test-scalar-udp-send", "dae-resident-udp/test-scalar-udp-send"]
-test-boringssl-tcp-tls = []
-test-boringssl-tls-profile = [
-    "test-boringssl-tcp-tls",
-    "dae-resident-transport/test-boringssl-tls-profile",
-]
-test-boringssl-unbuffered-bio = [
-    "test-boringssl-tcp-tls",
-    "dae-resident-transport/test-boringssl-unbuffered-bio",
-]
 # Compatibility selector; QUIC fixtures are enabled only by development dependencies.
-test-boringssl-quic = []
 test-anytls-legacy-frame-reader = ["dae-resident-transport/test-anytls-legacy-frame-reader"]
 test-support = [
     "dae-resident-dns/test-support",
@@ -78,8 +68,8 @@ udp.workspace = true
 url.workspace = true
 
 [dev-dependencies]
-boring.workspace = true
-tokio-boring.workspace = true
+rustls.workspace = true
+tokio-rustls.workspace = true
 dae-datapath = { workspace = true, features = ["test-support"] }
 dae-outbound = { workspace = true, features = ["test-support"] }
 dae-resident-core = { workspace = true, features = ["test-support"] }

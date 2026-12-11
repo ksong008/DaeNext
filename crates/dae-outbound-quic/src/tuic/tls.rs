@@ -24,13 +24,13 @@ pub fn build_tuic_server_config(
     alpn: &[String],
 ) -> Result<quinn::ServerConfig, OutboundError> {
     let identity = crate::test_support::self_signed_tls_identity(&[server_name])
-        .map_err(|err| bad_tls(format!("generate TUIC BoringSSL cert: {err}")))?;
-    crate::test_support::boring_quic_server_config(
+        .map_err(|err| bad_tls(format!("generate TUIC Rustls cert: {err}")))?;
+    crate::test_support::quic_server_config(
         &identity,
         &alpn_protocols(alpn),
         Arc::new(tuic_transport_config(None)?),
     )
-    .map_err(|err| bad_tls(format!("TUIC BoringSSL server QUIC TLS: {err}")))
+    .map_err(|err| bad_tls(format!("TUIC Rustls server QUIC TLS: {err}")))
 }
 
 pub fn build_tuic_client_config(

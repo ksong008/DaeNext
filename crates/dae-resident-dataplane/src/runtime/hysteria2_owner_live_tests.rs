@@ -5,9 +5,7 @@ use std::sync::atomic::AtomicUsize;
 use std::time::Duration;
 
 use bytes::Bytes;
-use dae_outbound::shared_transport::test_support::{
-    boring_quic_server_config, self_signed_tls_identity,
-};
+use dae_outbound::shared_transport::test_support::{quic_server_config, self_signed_tls_identity};
 use h3::server;
 use http::{Response, StatusCode};
 use tokio::sync::{Barrier, Notify, oneshot};
@@ -63,13 +61,13 @@ impl Hysteria2OwnerTestServer {
         ip: std::net::IpAddr,
     ) -> Self {
         let identity = self_signed_tls_identity(&[SERVER_NAME]).unwrap();
-        let server_config = boring_quic_server_config(
+        let server_config = quic_server_config(
             &identity,
             &[b"h3".to_vec()],
             Arc::new(quinn::TransportConfig::default()),
         )
         .unwrap();
-        let endpoint = dae_outbound::shared_transport::test_support::boring_quic_server_endpoint(
+        let endpoint = dae_outbound::shared_transport::test_support::quic_server_endpoint(
             server_config,
             SocketAddr::new(ip, 0),
         )

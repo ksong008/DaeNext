@@ -109,7 +109,8 @@ where
         ));
     }
 
-    let selected_alpn = crate::shared_transport::test_support::selected_tls_alpn(tls.ssl());
+    let selected_alpn =
+        crate::shared_transport::test_support::selected_tls_alpn(tls.conn.alpn_protocol());
     let alpn_validated = selected_alpn == tls_options.alpn_protocol;
     let target = Socks5Address::parse(target)?.authority();
 

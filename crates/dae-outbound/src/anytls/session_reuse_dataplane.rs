@@ -110,7 +110,8 @@ where
     let first_stream = exchange_logical_stream(&mut tls, 1, first_target, first_payload)?;
     let second_stream = exchange_logical_stream(&mut tls, 2, second_target, second_payload)?;
 
-    let selected_alpn = crate::shared_transport::test_support::selected_tls_alpn(tls.ssl());
+    let selected_alpn =
+        crate::shared_transport::test_support::selected_tls_alpn(tls.conn.alpn_protocol());
     let alpn_validated = selected_alpn == tls_options.alpn_protocol;
     let sid_increment_validated = first_stream.sid == 1 && second_stream.sid == 2;
     let fin_lifecycle_validated = first_stream.fin_sent && second_stream.fin_sent;

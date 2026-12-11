@@ -149,7 +149,8 @@ where
     let mut decoder = AeadStreamCodec::new(cipher, password, server_salt)?;
     let mut encrypted_reader = Cursor::new(encrypted);
     let echoed_payload = read_encrypted_chunk_from_stream(&mut encrypted_reader, &mut decoder)?;
-    let selected_alpn = crate::shared_transport::test_support::selected_tls_alpn(tls.ssl());
+    let selected_alpn =
+        crate::shared_transport::test_support::selected_tls_alpn(tls.conn.alpn_protocol());
     let alpn_validated = selected_alpn == options.tls.alpn_protocol;
 
     Ok(Sip003V2rayPluginExchangeReport {

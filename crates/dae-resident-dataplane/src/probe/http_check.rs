@@ -209,7 +209,7 @@ mod tests {
     use std::task::Poll;
 
     use dae_outbound::shared_transport::test_support::{
-        self_signed_tls_identity, tls13_acceptor, tls13_connector,
+        self_signed_tls_identity, tls13_client_config, tls13_server_config,
     };
     use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, ReadBuf};
     use tokio::sync::oneshot;
@@ -218,16 +218,19 @@ mod tests {
     /// TLS application read is polled before the peer has written its first
     /// application record, then the peer writes and the same read must wake.
     #[tokio::test(flavor = "current_thread")]
-    async fn boringssl_application_read_wakes_after_duplex_peer_write() {
+    async fn tls_application_read_wakes_after_duplex_peer_write() {
         let identity = self_signed_tls_identity(&["localhost"]).unwrap();
         let alpn = [b"http/1.1".to_vec()];
-        let acceptor = tls13_acceptor(&identity, &alpn).unwrap();
-        let connector = tls13_connector(&identity, &alpn).unwrap();
+        let acceptor = tls13_server_config(&identity, &alpn).unwrap();
+        let connector = tls13_client_config(&identity, &alpn).unwrap();
         let (client_io, server_io) = tokio::io::duplex(64 * 1024);
         let (first_poll_tx, first_poll_rx) = oneshot::channel();
 
         let server = tokio::spawn(async move {
-            let mut tls = tokio_boring::accept(&acceptor, server_io).await.unwrap();
+            let mut tls = tokio_rustls::TlsAcceptor::from(acceptor.clone())
+                .accept(server_io)
+                .await
+                .unwrap();
             let mut request = [0_u8; 1];
             tls.read_exact(&mut request).await.unwrap();
             first_poll_rx.await.unwrap();
@@ -235,8 +238,8 @@ mod tests {
             tls.flush().await.unwrap();
         });
 
-        let config = connector.configure().unwrap();
-        let mut tls = tokio_boring::connect(config, "localhost", client_io)
+        let mut tls = tokio_rustls::TlsConnector::from(connector)
+            .connect("localhost".try_into().unwrap(), client_io)
             .await
             .unwrap();
         tls.write_all(b"x").await.unwrap();

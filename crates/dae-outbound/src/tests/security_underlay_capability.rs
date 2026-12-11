@@ -52,14 +52,14 @@ fn security_underlay_capability_closes_non_xhttp_boundaries() {
 }
 
 #[test]
-fn security_underlay_capability_keeps_fingerprint_on_boringssl() {
+fn security_underlay_capability_reports_the_rustls_fingerprint_factory() {
     let rows = security_underlay_capability_rows();
     let fingerprint = rows
         .iter()
         .find(|row| row.capability_id == "fingerprint-aware-tls-common-underlay")
         .unwrap();
 
-    assert_eq!(fingerprint.provider, "boringssl");
+    assert_eq!(fingerprint.provider, "rustls");
     assert_eq!(fingerprint.security_underlay, "fingerprint-aware-tls");
     assert!(fingerprint.no_silent_downgrade);
 

@@ -36,6 +36,4 @@ x25519-dalek.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
-boring.workspace = true
-boring-sys.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

@@ -154,19 +154,19 @@ async fn download_headers_waiting_for_upload_do_not_block_h1_packet_up() {
 }
 
 async fn delayed_h1_download_headers(ua: Option<&'static str>) {
-    use boring::ssl::{SslAcceptor, SslMethod};
     use dae_outbound::shared_transport::test_support::self_signed_tls_identity;
 
     let identity = self_signed_tls_identity(&["xhttp.test"]).unwrap();
-    let mut acceptor = SslAcceptor::mozilla_intermediate_v5(SslMethod::tls()).unwrap();
-    acceptor.set_certificate(&identity.certificate).unwrap();
-    acceptor.set_private_key(&identity.private_key).unwrap();
-    let acceptor = acceptor.build();
+    let acceptor =
+        dae_outbound::shared_transport::test_support::tls13_server_config(&identity, &[]).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
-        let mut download = tokio_boring::accept(&acceptor, stream).await.unwrap();
+        let mut download = tokio_rustls::TlsAcceptor::from(acceptor.clone())
+            .accept(stream)
+            .await
+            .unwrap();
         assert!(
             read_h1_request(&mut download)
                 .await
@@ -174,7 +174,10 @@ async fn delayed_h1_download_headers(ua: Option<&'static str>) {
         );
         // Simulate a CDN which forwards response headers only with origin data.
         let (stream, _) = listener.accept().await.unwrap();
-        let mut upload = tokio_boring::accept(&acceptor, stream).await.unwrap();
+        let mut upload = tokio_rustls::TlsAcceptor::from(acceptor.clone())
+            .accept(stream)
+            .await
+            .unwrap();
         let request = read_h1_request(&mut upload).await;
         assert!(request.starts_with(b"POST /xhttp/session/0 "));
         let head = std::str::from_utf8(&request[..header_end(&request).unwrap()]).unwrap();

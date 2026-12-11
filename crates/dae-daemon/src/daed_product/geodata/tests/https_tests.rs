@@ -1,6 +1,6 @@
 use super::*;
 use dae_outbound::shared_transport::test_support::{
-    TestCertificateValidity, signed_tls_certificate_chain, tls13_acceptor,
+    TestCertificateValidity, signed_tls_certificate_chain, tls13_server_config,
 };
 use std::net::TcpListener;
 use std::process::Command;
@@ -40,8 +40,8 @@ fn exchange(path: &Path) {
         signed_tls_certificate_chain("localhost", TestCertificateValidity::Current).unwrap();
     let replacement =
         signed_tls_certificate_chain("localhost", TestCertificateValidity::Current).unwrap();
-    fs::write(path.join("roots.pem"), chain.root_pem().unwrap()).unwrap();
-    let acceptor = tls13_acceptor(&chain.leaf_identity, &[b"http/1.1".to_vec()]).unwrap();
+    fs::write(path.join("roots.pem"), chain.root_pem()).unwrap();
+    let acceptor = tls13_server_config(&chain.leaf_identity, &[b"http/1.1".to_vec()]).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = url::Url::parse(&format!(
         "https://localhost:{}/data",
@@ -54,13 +54,18 @@ fn exchange(path: &Path) {
             let (tcp, _) = listener.accept().unwrap();
             tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             tcp.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
-            let tls = acceptor.accept(tcp);
+            let tls = rustls::ServerConnection::new(acceptor.clone()).and_then(|mut conn| {
+                let mut tcp = tcp;
+                conn.complete_io(&mut tcp)
+                    .map_err(|err| rustls::Error::General(err.to_string()))?;
+                Ok(rustls::StreamOwned::new(conn, tcp))
+            });
             if attempt >= 10 {
                 assert!(tls.is_err(), "old signer accepted after CA refresh");
                 continue;
             }
             let mut tls = tls.unwrap();
-            assert_eq!(tls.ssl().selected_alpn_protocol(), None);
+            assert_eq!(tls.conn.alpn_protocol(), None);
             let mut request = Vec::new();
             let mut byte = [0];
             while !request.ends_with(b"\r\n\r\n") {
@@ -78,7 +83,8 @@ fn exchange(path: &Path) {
             tls.write_all(response.as_bytes()).unwrap();
             tls.flush().unwrap();
             if attempt < 3 {
-                tls.shutdown().unwrap();
+                tls.conn.send_close_notify();
+                tls.conn.complete_io(&mut tls.sock).unwrap();
             }
         }
     });
@@ -110,7 +116,7 @@ fn exchange(path: &Path) {
     assert!(unframed.is_err());
     #[cfg(not(feature = "experiment-rustls-tcp"))]
     assert_eq!(unframed.unwrap(), "test");
-    fs::write(path.join("roots.pem"), replacement.root_pem().unwrap()).unwrap();
+    fs::write(path.join("roots.pem"), replacement.root_pem()).unwrap();
     dae_tls::refresh_system_ca_snapshot().unwrap();
     assert!(super::super::http::fetch_geodata_url(&runtime, &url).is_err());
     assert!(

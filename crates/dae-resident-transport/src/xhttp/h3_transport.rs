@@ -1,4 +1,4 @@
-use super::h3_boring_tls::xhttp_h3_tls_policy;
+use super::h3_tls::xhttp_h3_tls_policy;
 use super::request::{xhttp_h3_packet_up_request, xhttp_h3_request, xhttp_session_path_suffix};
 use super::xmux::{
     XhttpXmuxClientLease, XhttpXmuxKey, XhttpXmuxRequestHandle, note_xhttp_xmux_request,
@@ -9,8 +9,6 @@ use dae_runtime_control::OwnerGeneration;
 use sha2::{Digest, Sha256};
 
 use crate::RESIDENT_RUNTIME_RESOURCE_DRAIN_GRACE;
-#[cfg(test)]
-use dae_outbound_quic::boring_quic::BoringQuicTrustAnchorConfig;
 use dae_outbound_quic::runtime_tls::{QuicSessionCache, QuicTrustAnchorConfig};
 use dae_resident_model::ResidentXhttpQuicTlsProvider;
 
@@ -216,7 +214,9 @@ async fn open_xhttp_h3_connection(
         |remote, deadline, cancellation| {
             let config = match &anchor_configs {
                 Some(configs) => {
-                    let (config, observed) = configs.observe_selection_failure()?;
+                    let (config, observed) = configs
+                        .observe_selection_failure()
+                        .map_err(|error| error.to_string())?;
                     observed_selection.push((remote, observed));
                     config
                 }
@@ -238,7 +238,7 @@ async fn open_xhttp_h3_connection(
             if deadline.remaining_at(Instant::now()).is_none() {
                 return Err(first_failure);
             }
-            let retry = configs.retry(id)?;
+            let retry = configs.retry(id).map_err(|error| error.to_string())?;
             connect_quic_endpoint_candidates_async(
                 &[remote],
                 &endpoint.server_name,
@@ -765,40 +765,12 @@ pub(super) fn build_xhttp_h3_client_config(
         .map(|(config, _)| config)
 }
 
-enum XhttpH3TrustAnchorConfig {
-    #[cfg(test)]
-    Boring(BoringQuicTrustAnchorConfig),
-    Craftls(QuicTrustAnchorConfig),
-}
-
-impl XhttpH3TrustAnchorConfig {
-    fn observe_selection_failure(
-        &self,
-    ) -> Result<(quinn::ClientConfig, dae_tls::TrustAnchorRetry), String> {
-        match self {
-            #[cfg(test)]
-            Self::Boring(config) => Ok(config.observe_selection_failure()),
-            Self::Craftls(config) => config
-                .observe_selection_failure()
-                .map_err(|error| error.to_string()),
-        }
-    }
-
-    fn retry(&self, id: Vec<u8>) -> Result<quinn::ClientConfig, String> {
-        match self {
-            #[cfg(test)]
-            Self::Boring(config) => Ok(config.retry(id)),
-            Self::Craftls(config) => config.retry(id).map_err(|error| error.to_string()),
-        }
-    }
-}
-
 fn build_xhttp_h3_client_config_with_system_ca(
     endpoint: &ResidentXhttpEndpointPlan,
     tls_provider: ResidentXhttpQuicTlsProvider,
     system_ca: Option<Arc<dae_outbound_quic::system_ca::SystemCaSnapshot>>,
     session_cache: Option<QuicSessionCache>,
-) -> Result<(quinn::ClientConfig, Option<XhttpH3TrustAnchorConfig>), String> {
+) -> Result<(quinn::ClientConfig, Option<QuicTrustAnchorConfig>), String> {
     if endpoint.ech.is_some() {
         return Err(format!(
             "xHTTP H3 ECH is unavailable with {}: the QUIC TLS provider does not expose per-connection ECH acceptance and authenticated retry configs",
@@ -816,20 +788,7 @@ fn build_xhttp_h3_client_config_with_system_ca(
         tls_provider,
     )?);
     let policy = xhttp_h3_tls_policy(endpoint, tls_provider)?;
-    #[cfg(test)]
-    if matches!(
-        tls_provider,
-        ResidentXhttpQuicTlsProvider::Boring
-            | ResidentXhttpQuicTlsProvider::ChromeBoring
-            | ResidentXhttpQuicTlsProvider::ChromeBoringHybrid
-            | ResidentXhttpQuicTlsProvider::Chrome152
-    ) {
-        return BoringQuicTrustAnchorConfig::build(&policy, transport, None, system_ca)
-            .map(|(client, retry)| (client, retry.map(XhttpH3TrustAnchorConfig::Boring)))
-            .map_err(|err| format!("build xHTTP H3 BoringSSL reference config: {err}"));
-    }
     QuicTrustAnchorConfig::build(&policy, transport, session_cache, system_ca)
-        .map(|(client, retry)| (client, retry.map(XhttpH3TrustAnchorConfig::Craftls)))
         .map_err(|err| format!("build xHTTP H3 Craftls QUIC config: {err}"))
 }
 

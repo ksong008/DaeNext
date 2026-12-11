@@ -26,7 +26,7 @@ fn case_vless_wss_tls_lifecycle_roundtrips_tcp_payload() {
         let response = vless::response_payload_bytes(&request.request.payload);
         let response = shared_transport::websocket_server_binary_frame(&response).unwrap();
         tls.write_all(&response).unwrap();
-        shared_transport::test_support::selected_tls_alpn(tls.ssl())
+        shared_transport::test_support::selected_tls_alpn(tls.conn.alpn_protocol())
     });
 
     let report = vless::tcp_exchange_over_wss_tls_stream(
@@ -44,7 +44,7 @@ fn case_vless_wss_tls_lifecycle_roundtrips_tcp_payload() {
     let server_alpn = handle.join().unwrap();
 
     assert!(report.true_dataplane);
-    assert!(report.boringssl_tls_lifecycle);
+    assert!(report.rustls_tls_lifecycle);
     assert!(report.full_utls_deferred);
     assert!(report.reality_deferred);
     assert!(report.tls_fragment_deferred);
@@ -87,7 +87,7 @@ fn case_vless_https_httpupgrade_tls_lifecycle_roundtrips_tcp_payload() {
         assert_eq!(request.payload, server_payload);
         let response = vless::response_payload_bytes(&request.payload);
         tls.write_all(&response).unwrap();
-        shared_transport::test_support::selected_tls_alpn(tls.ssl())
+        shared_transport::test_support::selected_tls_alpn(tls.conn.alpn_protocol())
     });
 
     let report = vless::tcp_exchange_over_https_httpupgrade_tls_stream(
@@ -105,7 +105,7 @@ fn case_vless_https_httpupgrade_tls_lifecycle_roundtrips_tcp_payload() {
     let server_alpn = handle.join().unwrap();
 
     assert!(report.true_dataplane);
-    assert!(report.boringssl_tls_lifecycle);
+    assert!(report.rustls_tls_lifecycle);
     assert_eq!(report.command, vmess::VMessNetwork::Tcp.byte());
     assert_eq!(report.target, target);
     assert_eq!(report.httpupgrade_host, host);
@@ -144,7 +144,7 @@ fn case_vmess_wss_tls_lifecycle_roundtrips_aead_tcp_payload() {
             vmess::aead_tcp_response_packet(&request.request, &request.request.payload).unwrap();
         let response = shared_transport::websocket_server_binary_frame(&response).unwrap();
         tls.write_all(&response).unwrap();
-        shared_transport::test_support::selected_tls_alpn(tls.ssl())
+        shared_transport::test_support::selected_tls_alpn(tls.conn.alpn_protocol())
     });
 
     let report = vmess::aead_tcp_exchange_over_wss_tls_stream(
@@ -162,7 +162,7 @@ fn case_vmess_wss_tls_lifecycle_roundtrips_aead_tcp_payload() {
     let server_alpn = handle.join().unwrap();
 
     assert!(report.true_dataplane);
-    assert!(report.boringssl_tls_lifecycle);
+    assert!(report.rustls_tls_lifecycle);
     assert!(report.full_utls_deferred);
     assert!(report.reality_rejected_for_vmess);
     assert_eq!(report.security, vmess::VMESS_AEAD_SECURITY_AES_128_GCM);
@@ -200,7 +200,7 @@ fn case_vmess_https_httpupgrade_tls_lifecycle_roundtrips_aead_tcp_payload() {
         assert_eq!(request.payload, server_payload);
         let response = vmess::aead_tcp_response_packet(&request, &request.payload).unwrap();
         tls.write_all(&response).unwrap();
-        shared_transport::test_support::selected_tls_alpn(tls.ssl())
+        shared_transport::test_support::selected_tls_alpn(tls.conn.alpn_protocol())
     });
 
     let report = vmess::aead_tcp_exchange_over_https_httpupgrade_tls_stream(
@@ -218,7 +218,7 @@ fn case_vmess_https_httpupgrade_tls_lifecycle_roundtrips_aead_tcp_payload() {
     let server_alpn = handle.join().unwrap();
 
     assert!(report.true_dataplane);
-    assert!(report.boringssl_tls_lifecycle);
+    assert!(report.rustls_tls_lifecycle);
     assert_eq!(report.security, vmess::VMESS_AEAD_SECURITY_AES_128_GCM);
     assert_eq!(report.target, target);
     assert_eq!(report.httpupgrade_host, host);

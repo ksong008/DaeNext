@@ -8,27 +8,22 @@ where
     F: Fn(quinn::Connection, Bytes) -> Fut,
     Fut: Future<Output = Result<(), String>>,
 {
-    use dae_outbound_quic::{boring_quic, test_support};
+    use dae_outbound_quic::{runtime_tls, test_support};
     let mut transport = quinn::TransportConfig::default();
     transport.datagram_send_buffer_size(64 * 1024);
     transport.datagram_receive_buffer_size(Some(256 * 1024));
     let transport = Arc::new(transport);
     let identity = test_support::self_signed_tls_identity(&["localhost"]).unwrap();
-    let server_config = test_support::boring_quic_server_config(
-        &identity,
-        &[b"h3".to_vec()],
-        Arc::clone(&transport),
-    )
-    .unwrap();
-    let policy = boring_quic::BoringQuicClientPolicy::new([b"h3".as_slice()])
+    let server_config =
+        test_support::quic_server_config(&identity, &[b"h3".to_vec()], Arc::clone(&transport))
+            .unwrap();
+    let policy = runtime_tls::QuicClientPolicy::new([b"h3".as_slice()])
         .unwrap()
         .allow_insecure(true);
-    let client_config = boring_quic::build_boring_quic_client_config(&policy, transport).unwrap();
+    let client_config = runtime_tls::build_client_config(&policy, transport, None).unwrap();
     let server =
-        test_support::boring_quic_server_endpoint(server_config, "127.0.0.1:0".parse().unwrap())
-            .unwrap();
-    let mut client =
-        test_support::boring_quic_client_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
+        test_support::quic_server_endpoint(server_config, "127.0.0.1:0".parse().unwrap()).unwrap();
+    let mut client = test_support::quic_client_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
     client.set_default_client_config(client_config);
     let (connection, peer) = tokio::join!(
         client

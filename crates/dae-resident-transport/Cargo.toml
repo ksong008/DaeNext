@@ -14,9 +14,6 @@ test-support = [
     "dae-resident-core/test-support",
     "dae-resident-model/test-support",
 ]
-test-boringssl-tls-profile = []
-test-boringssl-unbuffered-bio = []
-test-boringssl-quic = []
 test-anytls-legacy-frame-reader = []
 
 [dependencies]
@@ -56,11 +53,6 @@ udp.workspace = true
 url.workspace = true
 
 [dev-dependencies]
-boring.workspace = true
-boring-sys.workspace = true
-foreign-types.workspace = true
-tokio-boring.workspace = true
-quinn-boring.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 base64.workspace = true
 dae-outbound = { workspace = true, features = ["test-support"] }

@@ -120,11 +120,11 @@ pub use craftls::{
 };
 
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn selected_alpn(connection: &quinn::Connection) -> Option<Vec<u8>> {
+pub fn selected_alpn(connection: &quinn::Connection) -> Option<Vec<u8>> {
     if let Some(data) = connection.handshake_data()
         && let Some(rustls) = data.downcast_ref::<quinn::crypto::rustls::HandshakeData>()
     {
         return rustls.protocol.clone();
     }
-    crate::boring_quic::selected_connection_alpn(connection)
+    None
 }

@@ -14,7 +14,7 @@ fn dns_quic_cache_isolates_ca_and_alpn_and_recovers_after_clear() {
         std::process::id(),
         fastrand::u64(..)
     ));
-    std::fs::write(&roots, chain.root_pem().unwrap()).unwrap();
+    std::fs::write(&roots, chain.root_pem()).unwrap();
     let snapshot = SystemCaSnapshot::load_from_path(roots.clone()).unwrap();
     let cache = new_dns_quic_session_cache();
     cache.client_config("doq", &snapshot).unwrap();
@@ -25,7 +25,7 @@ fn dns_quic_cache_isolates_ca_and_alpn_and_recovers_after_clear() {
     assert!(cache.client_config(&"a".repeat(256), &snapshot).is_err());
     let replacement =
         signed_tls_certificate_chain("cache.invalid", TestCertificateValidity::Current).unwrap();
-    std::fs::write(&roots, replacement.root_pem().unwrap()).unwrap();
+    std::fs::write(&roots, replacement.root_pem()).unwrap();
     let replacement = SystemCaSnapshot::load_from_path(roots.clone()).unwrap();
     std::fs::remove_file(roots).unwrap();
     assert_ne!(snapshot.identity(), replacement.identity());
@@ -56,7 +56,7 @@ async fn dns_quic_authenticates_hybrid_only_peer_and_exchanges_doq_messages() {
         std::process::id(),
         fastrand::u64(..),
     ));
-    std::fs::write(&roots, chain.root_pem().unwrap()).unwrap();
+    std::fs::write(&roots, chain.root_pem()).unwrap();
     let snapshot = SystemCaSnapshot::load_from_path(roots.clone());
     std::fs::remove_file(&roots).unwrap();
     let snapshot = snapshot.unwrap();
@@ -71,11 +71,8 @@ async fn dns_quic_authenticates_hybrid_only_peer_and_exchanges_doq_messages() {
         .unwrap()
         .with_no_client_auth()
         .with_single_cert(
-            vec![leaf.certificate_der().unwrap().into()],
-            rustls::pki_types::PrivatePkcs8KeyDer::from(
-                leaf.private_key.private_key_to_der_pkcs8().unwrap(),
-            )
-            .into(),
+            vec![leaf.certificate_der().into()],
+            rustls::pki_types::PrivatePkcs8KeyDer::from(leaf.private_key.serialize_der()).into(),
         )
         .unwrap();
     tls.alpn_protocols = vec![b"doq".to_vec()];

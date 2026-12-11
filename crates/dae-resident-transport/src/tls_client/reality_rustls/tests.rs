@@ -20,7 +20,7 @@ fn product_reality_authenticates_actual_classical_and_hybrid_client_hellos() {
                 for use_endpoint in [false, true] {
                     let private = PrivateKey::generate(&agreement::X25519).unwrap();
                     let public = private.compute_public_key().unwrap();
-                    let mut proxy = utls_template_boring::capture_tests::test_tls_proxy(
+                    let mut proxy = test_fixtures::test_tls_proxy(
                         &resolve_utls_client_hello_id(profile.unwrap_or("chrome")).unwrap(),
                     );
                     if profile.is_none() {

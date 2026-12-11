@@ -5,24 +5,21 @@ pub(crate) async fn assert_receive_burst(transport: quinn::TransportConfig) {
     // This exposes internal queue eviction independently of socket loss.
     let transport = Arc::new(transport);
     let identity = crate::test_support::self_signed_tls_identity(&["localhost"]).unwrap();
-    let server_config = crate::test_support::boring_quic_server_config(
+    let server_config = crate::test_support::quic_server_config(
         &identity,
         &[b"h3".to_vec()],
         Arc::clone(&transport),
     )
     .unwrap();
-    let policy = crate::boring_quic::BoringQuicClientPolicy::new([b"h3".as_slice()])
+    let policy = crate::runtime_tls::QuicClientPolicy::new([b"h3".as_slice()])
         .unwrap()
         .allow_insecure(true);
-    let client_config =
-        crate::boring_quic::build_boring_quic_client_config(&policy, transport).unwrap();
-    let server = crate::test_support::boring_quic_server_endpoint(
-        server_config,
-        "127.0.0.1:0".parse().unwrap(),
-    )
-    .unwrap();
+    let client_config = crate::runtime_tls::build_client_config(&policy, transport, None).unwrap();
+    let server =
+        crate::test_support::quic_server_endpoint(server_config, "127.0.0.1:0".parse().unwrap())
+            .unwrap();
     let mut client =
-        crate::test_support::boring_quic_client_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
+        crate::test_support::quic_client_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
     client.set_default_client_config(client_config);
     let (sender, receiver) = tokio::join!(
         client

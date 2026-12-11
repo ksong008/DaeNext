@@ -19,8 +19,6 @@ pub struct ResidentUtlsFingerprintPlan {
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ResidentXhttpQuicTlsProvider {
-    Boring,
-
     Rustls,
 
     RustlsChrome,
@@ -28,9 +26,6 @@ pub enum ResidentXhttpQuicTlsProvider {
     RustlsChromeHybrid,
 
     RustlsChrome152,
-    ChromeBoring,
-    ChromeBoringHybrid,
-    Chrome152,
 }
 
 impl ResidentXhttpQuicTlsProvider {
@@ -64,8 +59,6 @@ impl ResidentXhttpQuicTlsProvider {
 
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Boring => "quinn-boringssl",
-
             Self::Rustls => "quinn-rustls",
 
             Self::RustlsChrome => "quinn-rustls-chrome",
@@ -73,14 +66,11 @@ impl ResidentXhttpQuicTlsProvider {
             Self::RustlsChromeHybrid => "quinn-rustls-chrome-hybrid",
 
             Self::RustlsChrome152 => "quinn-rustls-chrome-152",
-            Self::ChromeBoring => "quinn-boringssl-chrome",
-            Self::ChromeBoringHybrid => "quinn-boringssl-chrome-hybrid",
-            Self::Chrome152 => "quinn-boringssl-chrome-152",
         }
     }
 
     pub const fn uses_chrome_152_settings(self) -> bool {
-        matches!(self, Self::Chrome152 | Self::RustlsChrome152)
+        matches!(self, Self::RustlsChrome152)
     }
 }
 

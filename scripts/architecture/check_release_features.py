@@ -12,7 +12,8 @@ import re
 import subprocess
 import sys
 
-PROVIDERS = {"boring", "boring-sys", "tokio-boring", "quinn-boring", "rcgen"}
+LEGACY_PROVIDERS = {"boring", "boring-sys", "tokio-boring", "quinn-boring"}
+PROVIDERS = LEGACY_PROVIDERS | {"rcgen"}
 SUPPORT = {
     "test-support", "benchmark-support", "dns-runtime-tests",
     "test-scalar-udp-recv", "test-scalar-udp-send", "test-anytls-legacy-frame-reader",
@@ -43,8 +44,8 @@ def parse_tree(output):
 def violations(selected, product=True):
     errors = []
     for identity, (name, features) in sorted(selected.items()):
-        if product and name in PROVIDERS:
-            errors.append(f"{identity}: forbidden production TLS/test provider")
+        if name in LEGACY_PROVIDERS or (product and name in PROVIDERS):
+            errors.append(f"{identity}: forbidden TLS dependency")
         if product and (hits := {feature for feature in features if feature in SUPPORT or feature.startswith("test-boringssl-")}):
             errors.append(f"{identity}: forbidden product features {','.join(sorted(hits))}")
     return errors
@@ -88,7 +89,7 @@ def main():
                 args.root, ["--workspace"], target, "normal,build,dev",
                 ["--all-features"] if args.all_features else [],
             )
-            errors = []
+            errors = violations(development, product=False)
             supported = sum("test-support" in features for _, features in development.values())
             if not supported:
                 errors.append("development graph does not exercise test-support")

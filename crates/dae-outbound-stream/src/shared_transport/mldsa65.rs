@@ -1,6 +1,4 @@
 use std::fmt;
-#[cfg(test)]
-use std::mem::MaybeUninit;
 
 use aws_lc_rs::signature::{ML_DSA_65, ParsedPublicKey};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -166,21 +164,12 @@ fn parse_mldsa65_public_key(bytes: &[u8; MLDSA65_PUBLIC_KEY_BYTES]) -> Option<Pa
 mod tests {
     use super::*;
 
-    fn generated_key() -> (Mldsa65VerifyKey, boring_sys::MLDSA65_private_key) {
-        let mut encoded = vec![0_u8; MLDSA65_PUBLIC_KEY_BYTES];
-        let mut seed = [0_u8; 32];
-        let mut private_key = MaybeUninit::<boring_sys::MLDSA65_private_key>::uninit();
-        let generated = unsafe {
-            boring_sys::MLDSA65_generate_key(
-                encoded.as_mut_ptr(),
-                seed.as_mut_ptr(),
-                private_key.as_mut_ptr(),
-            )
-        };
-        assert_eq!(generated, 1);
-        (Mldsa65VerifyKey::from_bytes(encoded).unwrap(), unsafe {
-            private_key.assume_init()
-        })
+    fn generated_key() -> (Mldsa65VerifyKey, aws_lc_rs::signature::PqdsaKeyPair) {
+        use aws_lc_rs::signature::{KeyPair, ML_DSA_65_SIGNING, PqdsaKeyPair};
+        let private_key = PqdsaKeyPair::generate(&ML_DSA_65_SIGNING).unwrap();
+        let public_key =
+            Mldsa65VerifyKey::from_bytes(private_key.public_key().as_ref().to_vec()).unwrap();
+        (public_key, private_key)
     }
 
     #[test]
@@ -215,17 +204,10 @@ mod tests {
         let (key, private_key) = generated_key();
         let message = b"Reality transcript authentication";
         let mut signature = vec![0_u8; MLDSA65_SIGNATURE_BYTES];
-        let signed = unsafe {
-            boring_sys::MLDSA65_sign(
-                signature.as_mut_ptr(),
-                &private_key,
-                message.as_ptr(),
-                message.len(),
-                std::ptr::null(),
-                0,
-            )
-        };
-        assert_eq!(signed, 1);
+        assert_eq!(
+            private_key.sign(message, &mut signature).unwrap(),
+            signature.len()
+        );
         assert!(key.verify(message, &signature));
 
         signature[0] ^= 1;

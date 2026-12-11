@@ -4,12 +4,11 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use boring::ssl::SslAcceptor;
 use dae_outbound::shared_transport::mux::{
     MuxFrameDecoder, MuxFrameOptions, SESSION_STATUS_END, SESSION_STATUS_KEEP, SESSION_STATUS_NEW,
     mux_data_frame, mux_new_frame,
 };
-use dae_outbound::shared_transport::test_support::{self_signed_tls_identity, tls13_acceptor};
+use dae_outbound::shared_transport::test_support::{self_signed_tls_identity, tls13_server_config};
 use dae_resident_core::{
     RESIDENT_TCP_FLOW_STACK_BYTES_DEFAULT, ResidentRuntimeProfile, ResidentStopSignal,
     SharedResidentStopSignal,
@@ -88,7 +87,7 @@ impl VlessMuxTestServer {
                         let connection_injection = Arc::clone(&task_injection);
                         let connection_close = Arc::clone(&task_close_connections);
                         connections.spawn(async move {
-                            let Ok(stream) = tokio_boring::accept(&connection_acceptor, stream).await else {
+                            let Ok(stream) = tokio_rustls::TlsAcceptor::from(connection_acceptor.clone()).accept(stream).await else {
                                 return;
                             };
                             let stall = matches!(
@@ -142,7 +141,7 @@ impl VlessMuxTestServer {
 }
 
 async fn serve_vless_mux_test_connection(
-    mut stream: tokio_boring::SslStream<tokio::net::TcpStream>,
+    mut stream: tokio_rustls::server::TlsStream<tokio::net::TcpStream>,
     new_sids: Arc<Mutex<Vec<u16>>>,
     payloads: VlessMuxTestPayloads,
     unknown_ends: Arc<AtomicUsize>,
@@ -234,9 +233,9 @@ async fn serve_vless_mux_test_connection(
     }
 }
 
-fn vless_mux_test_tls_acceptor() -> SslAcceptor {
+fn vless_mux_test_tls_acceptor() -> std::sync::Arc<rustls::ServerConfig> {
     let identity = self_signed_tls_identity(&["localhost"]).unwrap();
-    tls13_acceptor(&identity, &[b"http/1.1".to_vec()]).unwrap()
+    tls13_server_config(&identity, &[b"http/1.1".to_vec()]).unwrap()
 }
 
 fn vless_mux_test_proxy(

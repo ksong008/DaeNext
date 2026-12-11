@@ -50,6 +50,16 @@ class ReleaseFeaturesTests(unittest.TestCase):
                 selected = self.fixture(f'[dependencies]\n{name}={{path="../helper"}}', name=name)
                 self.assertEqual(bool(gate.violations(selected)), name in gate.PROVIDERS)
 
+    def test_legacy_provider_is_rejected_in_development_graph(self):
+        for name in sorted(gate.PROVIDERS):
+            with self.subTest(name=name):
+                selected = self.fixture(
+                    f'[dev-dependencies]\n{name}={{path="../helper"}}',
+                    name=name,
+                    edges="normal,build,dev",
+                )
+                self.assertEqual(bool(gate.violations(selected, product=False)), name in gate.LEGACY_PROVIDERS)
+
     def test_parser_fails_closed_and_preserves_identity(self):
         for value in ("", "\n", "helper v1.0.0", "helper v1.0.0|bad feature", "helper v1.0.0|a||b"):
             with self.subTest(value=value), self.assertRaises(ValueError):

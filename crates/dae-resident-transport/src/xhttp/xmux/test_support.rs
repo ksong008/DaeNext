@@ -71,6 +71,7 @@ pub fn download_test_key(
         vless_hysteria: None,
         tls: "reality".to_owned(),
         allow_insecure: false,
+        tcp_tls_trust: None,
         tls_fragment: None,
         utls_fingerprint: None,
         ech: endpoint.ech.clone(),

@@ -215,7 +215,7 @@ pub(crate) fn assert_datapath_and_outbound_underlay_contract(report: &Value) {
             .iter()
             .any(|row| row["capabilityId"].as_str().unwrap()
                 == "fingerprint-aware-tls-common-underlay"
-                && row["provider"].as_str().unwrap() == "boringssl"
+                && row["provider"].as_str().unwrap() == "rustls"
                 && row["status"].as_str().unwrap() == "admitted")
     );
     assert!(

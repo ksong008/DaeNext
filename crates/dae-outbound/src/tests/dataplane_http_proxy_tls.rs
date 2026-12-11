@@ -20,7 +20,7 @@ fn case_https_proxy_tls_connect_dataplane_echoes_payload() {
         let (stream, _) = listener.accept().unwrap();
         let mut tls = server_acceptor.accept(stream).unwrap();
         handle_https_connect_proxy(&mut tls, authority, &expected_auth, &server_payload).unwrap();
-        shared_transport::test_support::selected_tls_alpn(tls.ssl())
+        shared_transport::test_support::selected_tls_alpn(tls.conn.alpn_protocol())
     });
     let mut options = http_proxy::HttpConnectOptions::connect(target);
     options.host_override = authority.to_owned();

@@ -1,8 +1,6 @@
 use super::*;
 use bytes::Buf;
-use dae_outbound::shared_transport::test_support::{
-    boring_quic_server_config, self_signed_tls_identity,
-};
+use dae_outbound::shared_transport::test_support::{quic_server_config, self_signed_tls_identity};
 use dae_resident_model::{ResidentEchPlan, ResidentUtlsFingerprintPlan};
 use h3::server;
 use std::collections::BTreeMap;
@@ -13,7 +11,7 @@ use super::super::xmux::xhttp_xmux_test_lease;
 
 fn server_config() -> quinn::ServerConfig {
     let identity = self_signed_tls_identity(&["localhost"]).unwrap();
-    boring_quic_server_config(
+    quic_server_config(
         &identity,
         &[b"h3".to_vec()],
         Arc::new(quinn::TransportConfig::default()),
@@ -62,7 +60,7 @@ fn hybrid_h3_fixture() -> (quinn::Endpoint, Arc<dae_tls::SystemCaSnapshot>) {
 
     let chain =
         signed_tls_certificate_chain("localhost", TestCertificateValidity::Current).unwrap();
-    let snapshot = h3_snapshot(&chain.root_pem().unwrap());
+    let snapshot = h3_snapshot(&chain.root_pem());
     let mut provider = rustls::crypto::aws_lc_rs::default_provider();
     provider
         .kx_groups
@@ -73,9 +71,8 @@ fn hybrid_h3_fixture() -> (quinn::Endpoint, Arc<dae_tls::SystemCaSnapshot>) {
         .unwrap()
         .with_no_client_auth()
         .with_single_cert(
-            vec![identity.certificate_der().unwrap().into()],
-            PrivatePkcs8KeyDer::from(identity.private_key.private_key_to_der_pkcs8().unwrap())
-                .into(),
+            vec![identity.certificate_der().into()],
+            PrivatePkcs8KeyDer::from(identity.private_key.serialize_der()).into(),
         )
         .unwrap();
     tls.alpn_protocols = vec![b"h3".to_vec()];
@@ -184,12 +181,11 @@ async fn check_craftls_hybrid_h3_response(allow_insecure: bool) {
 }
 
 async fn delayed_h3_download_headers(stream_one: bool, ua: Option<&'static str>) {
-    let server_endpoint =
-        dae_outbound::shared_transport::test_support::boring_quic_server_endpoint(
-            server_config(),
-            "127.0.0.1:0".parse().unwrap(),
-        )
-        .unwrap();
+    let server_endpoint = dae_outbound::shared_transport::test_support::quic_server_endpoint(
+        server_config(),
+        "127.0.0.1:0".parse().unwrap(),
+    )
+    .unwrap();
     let address = server_endpoint.local_addr().unwrap();
     let accepting = server_endpoint.clone();
     let (release, released) = oneshot::channel();
@@ -271,13 +267,12 @@ async fn delayed_h3_download_headers(stream_one: bool, ua: Option<&'static str>)
             .headers
             .insert("user-agent".into(), ua.into());
     }
-    let mut client_endpoint =
-        dae_outbound::shared_transport::test_support::boring_quic_client_endpoint(
-            "0.0.0.0:0".parse().unwrap(),
-        )
-        .unwrap();
+    let mut client_endpoint = dae_outbound::shared_transport::test_support::quic_client_endpoint(
+        "0.0.0.0:0".parse().unwrap(),
+    )
+    .unwrap();
     client_endpoint.set_default_client_config(
-        build_xhttp_h3_client_config(&endpoint, ResidentXhttpQuicTlsProvider::Boring, None)
+        build_xhttp_h3_client_config(&endpoint, ResidentXhttpQuicTlsProvider::Rustls, None)
             .unwrap(),
     );
     let connection = client_endpoint
@@ -395,17 +390,16 @@ async fn stream_one_headers_are_read_after_further_h3_upload() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn h3_keep_alive_parameter_reaches_both_tls_providers() {
     for (provider, period) in [
-        (ResidentXhttpQuicTlsProvider::Boring, 1),
-        (ResidentXhttpQuicTlsProvider::ChromeBoring, 1),
-        (ResidentXhttpQuicTlsProvider::Boring, 0),
-        (ResidentXhttpQuicTlsProvider::ChromeBoring, 0),
+        (ResidentXhttpQuicTlsProvider::Rustls, 1),
+        (ResidentXhttpQuicTlsProvider::RustlsChrome, 1),
+        (ResidentXhttpQuicTlsProvider::Rustls, 0),
+        (ResidentXhttpQuicTlsProvider::RustlsChrome, 0),
     ] {
-        let server_endpoint =
-            dae_outbound::shared_transport::test_support::boring_quic_server_endpoint(
-                server_config(),
-                "127.0.0.1:0".parse().unwrap(),
-            )
-            .unwrap();
+        let server_endpoint = dae_outbound::shared_transport::test_support::quic_server_endpoint(
+            server_config(),
+            "127.0.0.1:0".parse().unwrap(),
+        )
+        .unwrap();
         let address = server_endpoint.local_addr().unwrap();
         let accepting = server_endpoint.clone();
         let (release, released) = oneshot::channel();
@@ -419,7 +413,7 @@ async fn h3_keep_alive_parameter_reaches_both_tls_providers() {
         xmux.h_keep_alive_period = period;
         endpoint.xmux = Some(xmux);
         let mut client_endpoint =
-            dae_outbound::shared_transport::test_support::boring_quic_client_endpoint(
+            dae_outbound::shared_transport::test_support::quic_client_endpoint(
                 "0.0.0.0:0".parse().unwrap(),
             )
             .unwrap();
@@ -466,9 +460,9 @@ fn h3_ech_fails_closed_for_every_quic_tls_provider() {
     ));
 
     for provider in [
-        ResidentXhttpQuicTlsProvider::Boring,
-        ResidentXhttpQuicTlsProvider::ChromeBoring,
-        ResidentXhttpQuicTlsProvider::ChromeBoringHybrid,
+        ResidentXhttpQuicTlsProvider::Rustls,
+        ResidentXhttpQuicTlsProvider::RustlsChrome,
+        ResidentXhttpQuicTlsProvider::RustlsChromeHybrid,
     ] {
         let error = match build_xhttp_h3_client_config(&endpoint, provider, None) {
             Ok(_) => panic!("{} silently accepted ECH", provider.as_str()),
@@ -515,12 +509,11 @@ fn h3_download_provider_and_session_namespace_follow_the_endpoint_plan() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn delayed_h3_responses_do_not_serialize_packet_up_requests() {
-    let server_endpoint =
-        dae_outbound::shared_transport::test_support::boring_quic_server_endpoint(
-            server_config(),
-            "127.0.0.1:0".parse().unwrap(),
-        )
-        .unwrap();
+    let server_endpoint = dae_outbound::shared_transport::test_support::quic_server_endpoint(
+        server_config(),
+        "127.0.0.1:0".parse().unwrap(),
+    )
+    .unwrap();
     let server_address = server_endpoint.local_addr().unwrap();
     let accepting_endpoint = server_endpoint.clone();
     let (accepted_tx, accepted_rx) = oneshot::channel();
@@ -563,13 +556,12 @@ async fn delayed_h3_responses_do_not_serialize_packet_up_requests() {
     });
 
     let endpoint = packet_up_endpoint(server_address);
-    let mut client_endpoint =
-        dae_outbound::shared_transport::test_support::boring_quic_client_endpoint(
-            "0.0.0.0:0".parse().unwrap(),
-        )
-        .unwrap();
+    let mut client_endpoint = dae_outbound::shared_transport::test_support::quic_client_endpoint(
+        "0.0.0.0:0".parse().unwrap(),
+    )
+    .unwrap();
     client_endpoint.set_default_client_config(
-        build_xhttp_h3_client_config(&endpoint, ResidentXhttpQuicTlsProvider::Boring, None)
+        build_xhttp_h3_client_config(&endpoint, ResidentXhttpQuicTlsProvider::Rustls, None)
             .unwrap(),
     );
     let connection = client_endpoint
@@ -640,12 +632,11 @@ async fn delayed_h3_responses_do_not_serialize_packet_up_requests() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn low_request_budget_h3_rotation_keeps_the_replacement_lease() {
-    let server_endpoint =
-        dae_outbound::shared_transport::test_support::boring_quic_server_endpoint(
-            server_config(),
-            "127.0.0.1:0".parse().unwrap(),
-        )
-        .unwrap();
+    let server_endpoint = dae_outbound::shared_transport::test_support::quic_server_endpoint(
+        server_config(),
+        "127.0.0.1:0".parse().unwrap(),
+    )
+    .unwrap();
     let server_address = server_endpoint.local_addr().unwrap();
     let accepting_endpoint = server_endpoint.clone();
     let (accepted_tx, accepted_rx) = oneshot::channel();
@@ -659,13 +650,12 @@ async fn low_request_budget_h3_rotation_keeps_the_replacement_lease() {
     });
 
     let endpoint = packet_up_endpoint(server_address);
-    let mut client_endpoint =
-        dae_outbound::shared_transport::test_support::boring_quic_client_endpoint(
-            "0.0.0.0:0".parse().unwrap(),
-        )
-        .unwrap();
+    let mut client_endpoint = dae_outbound::shared_transport::test_support::quic_client_endpoint(
+        "0.0.0.0:0".parse().unwrap(),
+    )
+    .unwrap();
     client_endpoint.set_default_client_config(
-        build_xhttp_h3_client_config(&endpoint, ResidentXhttpQuicTlsProvider::Boring, None)
+        build_xhttp_h3_client_config(&endpoint, ResidentXhttpQuicTlsProvider::Rustls, None)
             .unwrap(),
     );
     let connection = client_endpoint
@@ -860,18 +850,18 @@ async fn craftls_h3_resumes_only_with_the_same_cache_and_trust_snapshot() {
 
     let chain =
         signed_tls_certificate_chain("localhost", TestCertificateValidity::Current).unwrap();
-    let pem = chain.root_pem().unwrap();
+    let pem = chain.root_pem();
     let snapshot = h3_snapshot(&pem);
     let refreshed = h3_snapshot(&pem);
     let make_server_config = || {
-        boring_quic_server_config(
+        quic_server_config(
             &chain.leaf_identity,
             &[b"h3".to_vec()],
             Arc::new(quinn::TransportConfig::default()),
         )
         .unwrap()
     };
-    let server = dae_outbound::shared_transport::test_support::boring_quic_server_endpoint(
+    let server = dae_outbound::shared_transport::test_support::quic_server_endpoint(
         make_server_config(),
         "127.0.0.1:0".parse().unwrap(),
     )
@@ -916,7 +906,7 @@ async fn craftls_h3_resumes_only_with_the_same_cache_and_trust_snapshot() {
                 let tls = connection
                     .handshake_data()
                     .unwrap()
-                    .downcast::<quinn_boring::HandshakeData>()
+                    .downcast::<quinn::crypto::rustls::HandshakeData>()
                     .unwrap();
                 assert_eq!(tls.session_reused, resumed);
                 let mut h3: server::Connection<_, Bytes> =

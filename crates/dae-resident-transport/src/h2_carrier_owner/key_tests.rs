@@ -50,21 +50,26 @@ fn binding(
 
 #[tokio::test]
 async fn grpc_h2_emits_profile_receive_windows_and_pseudo_header_order() {
-    use dae_outbound::shared_transport::test_support::{self_signed_tls_identity, tls13_acceptor};
+    use dae_outbound::shared_transport::test_support::{
+        self_signed_tls_identity, tls13_server_config,
+    };
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     let owner = owner();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let binding = binding(&owner, listener.local_addr().unwrap());
     let identity = self_signed_tls_identity(&["localhost"]).unwrap();
-    let acceptor = tls13_acceptor(&identity, &[b"h2".to_vec()]).unwrap();
+    let acceptor = tls13_server_config(&identity, &[b"h2".to_vec()]).unwrap();
     register_h2_carrier_generation(&owner).unwrap();
 
     time::timeout(Duration::from_secs(5), async {
         let (_, (send, response, lease)) = tokio::join!(
             async {
                 let (socket, _) = listener.accept().await.unwrap();
-                let mut tls = tokio_boring::accept(&acceptor, socket).await.unwrap();
+                let mut tls = tokio_rustls::TlsAcceptor::from(acceptor.clone())
+                    .accept(socket)
+                    .await
+                    .unwrap();
                 let mut preface = [0; 24];
                 tls.read_exact(&mut preface).await.unwrap();
                 assert_eq!(&preface, b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
@@ -219,7 +224,9 @@ async fn failed_loopback_keys_restore_capacity_repeatedly() {
 
 #[tokio::test]
 async fn closing_old_driver_cannot_invalidate_rebuilt_stream_after_lease_drop() {
-    use dae_outbound::shared_transport::test_support::{self_signed_tls_identity, tls13_acceptor};
+    use dae_outbound::shared_transport::test_support::{
+        self_signed_tls_identity, tls13_server_config,
+    };
     let mut owner = owner();
     Arc::get_mut(&mut owner).unwrap().resources =
         H2CarrierOwnerResourceProfile::selected().with_owner_limit(2);
@@ -238,7 +245,7 @@ async fn closing_old_driver_cannot_invalidate_rebuilt_stream_after_lease_drop() 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let identity = self_signed_tls_identity(&["localhost"]).unwrap();
-    let acceptor = tls13_acceptor(&identity, &[b"h2".to_vec()]).unwrap();
+    let acceptor = tls13_server_config(&identity, &[b"h2".to_vec()]).unwrap();
     let server = tokio::spawn(async move {
         let mut tasks = tokio::task::JoinSet::new();
         loop {
@@ -247,7 +254,7 @@ async fn closing_old_driver_cannot_invalidate_rebuilt_stream_after_lease_drop() 
                     let (stream, _) = accepted.unwrap();
                     let acceptor = acceptor.clone();
                     tasks.spawn(async move {
-                        let stream = tokio_boring::accept(&acceptor, stream).await.unwrap();
+                        let stream = tokio_rustls::TlsAcceptor::from(acceptor.clone()).accept(stream).await.unwrap();
                         let mut connection = h2::server::handshake(stream).await.unwrap();
                         while let Some(Ok((_, mut respond))) = connection.accept().await {
                             let mut body = respond.send_response(http::Response::new(()), false).unwrap();

@@ -43,7 +43,7 @@ fn https_proxy_rejects_negotiated_h2_before_connect_bytes() {
         let mut tls = server_acceptor.accept(stream).unwrap();
         let mut application_byte = [0_u8; 1];
         let application_bytes = tls.read(&mut application_byte).unwrap_or_default();
-        let selected = shared_transport::test_support::selected_tls_alpn(tls.ssl());
+        let selected = shared_transport::test_support::selected_tls_alpn(tls.conn.alpn_protocol());
         (selected, application_bytes)
     });
 

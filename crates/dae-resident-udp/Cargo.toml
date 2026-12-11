@@ -9,10 +9,6 @@ repository.workspace = true
 default = []
 test-support = []
 test-scalar-udp-send = ["dae-datapath/test-scalar-udp-send"]
-test-boringssl-tcp-tls = []
-test-boringssl-tls-profile = ["dae-resident-transport/test-boringssl-tls-profile"]
-test-boringssl-unbuffered-bio = ["dae-resident-transport/test-boringssl-unbuffered-bio"]
-test-boringssl-quic = []
 test-anytls-legacy-frame-reader = ["dae-resident-transport/test-anytls-legacy-frame-reader"]
 
 [dependencies]

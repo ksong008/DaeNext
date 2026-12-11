@@ -6,16 +6,6 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
-#[cfg(any(test, feature = "test-support"))]
-use boring::error::ErrorStack;
-#[cfg(any(test, feature = "test-support"))]
-use boring::ssl::{SslContext, SslContextBuilder};
-#[cfg(any(test, feature = "test-support"))]
-use boring::x509::X509;
-#[cfg(any(test, feature = "test-support"))]
-use boring::x509::store::{X509Store, X509StoreBuilder};
-#[cfg(any(test, feature = "test-support"))]
-use foreign_types::ForeignType;
 use rustls::pki_types::{CertificateDer, pem::PemObject};
 use sha2::{Digest, Sha256};
 
@@ -48,9 +38,6 @@ pub struct SystemCaIdentity {
 
 pub struct SystemCaSnapshot {
     identity: SystemCaIdentity,
-    #[cfg(any(test, feature = "test-support"))]
-    boring_store: X509Store,
-
     rustls_roots: rustls::RootCertStore,
 
     rustls_mtc: mtc::MtcTrust,
@@ -60,11 +47,6 @@ pub struct SystemCaSnapshot {
 impl SystemCaSnapshot {
     pub fn identity(&self) -> &SystemCaIdentity {
         &self.identity
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn boring_store(&self) -> X509Store {
-        self.boring_store.clone()
     }
 
     pub fn rustls_roots(&self) -> &rustls::RootCertStore {
@@ -107,55 +89,6 @@ impl SystemCaSnapshot {
 
     pub fn has_mtc_trust(&self) -> bool {
         !self.trust_metadata.mtc.is_empty()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn install_chrome_152_trust_in_builder(
-        &self,
-        builder: &mut SslContextBuilder,
-    ) -> Result<(), ErrorStack> {
-        unsafe { self.install_chrome_152_trust(builder.as_ptr()) }
-    }
-
-    /// Install the trust extensions on a BoringSSL client context.
-    ///
-    /// # Safety
-    /// The caller must provide a live context from this BoringSSL build and
-    /// hold exclusive access before constructing any connections from it.
-    #[cfg(any(test, feature = "test-support"))]
-    pub unsafe fn install_chrome_152_trust(
-        &self,
-        ctx: *mut boring_sys::SSL_CTX,
-    ) -> Result<(), ErrorStack> {
-        let ids = &self.trust_metadata.requested_x509_ids;
-        let mtc = &self.trust_metadata.mtc;
-        let ok = unsafe {
-            (ids.is_empty()
-                || boring_sys::SSL_CTX_set1_requested_trust_anchors(ctx, ids.as_ptr(), ids.len())
-                    == 1)
-                && (mtc.is_empty()
-                    || boring_sys::DAE_SSL_CTX_set1_mtc_trust(ctx, mtc.as_ptr(), mtc.len()) == 1)
-        };
-        if ok { Ok(()) } else { Err(ErrorStack::get()) }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn install_boring_builder(&self, builder: &mut SslContextBuilder) {
-        builder.set_cert_store_ref(&self.boring_store);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn install_boring_context(&self, context: &mut SslContext) -> Result<(), SystemCaError> {
-        let up_ref_result = unsafe { boring_sys::X509_STORE_up_ref(self.boring_store.as_ptr()) };
-        if up_ref_result != 1 {
-            return Err(SystemCaError::BoringStore {
-                message: ErrorStack::get().to_string(),
-            });
-        }
-        unsafe {
-            boring_sys::SSL_CTX_set_cert_store(context.as_ptr(), self.boring_store.as_ptr());
-        }
-        Ok(())
     }
 
     fn load_from_environment() -> Result<Self, SystemCaError> {
@@ -210,12 +143,6 @@ impl SystemCaSnapshot {
 
         let mut rustls_roots = rustls::RootCertStore::empty();
         let mut trusted_digests = HashSet::new();
-        #[cfg(any(test, feature = "test-support"))]
-        let mut boring_builder =
-            X509StoreBuilder::new().map_err(|error| SystemCaError::BoringStore {
-                message: error.to_string(),
-            })?;
-
         for certificate in CertificateDer::pem_slice_iter(bytes) {
             let certificate = certificate.map_err(|error| SystemCaError::Parse {
                 path: path.clone(),
@@ -228,19 +155,6 @@ impl SystemCaSnapshot {
                     .is_err()
             {
                 continue;
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            {
-                let reference =
-                    X509::from_der(certificate.as_ref()).map_err(|error| SystemCaError::Parse {
-                        path: path.clone(),
-                        message: error.to_string(),
-                    })?;
-                boring_builder.add_cert(&reference).map_err(|error| {
-                    SystemCaError::BoringStore {
-                        message: error.to_string(),
-                    }
-                })?;
             }
             trusted_digests.insert(digest);
         }
@@ -279,8 +193,6 @@ impl SystemCaSnapshot {
                 certificate_count,
                 trust_metadata_sha256: metadata.map(|source| source.sha256.clone()),
             },
-            #[cfg(any(test, feature = "test-support"))]
-            boring_store: boring_builder.build(),
             trust_metadata,
         })
     }
@@ -340,9 +252,6 @@ pub enum SystemCaError {
         path: PathBuf,
     },
     #[cfg(any(test, feature = "test-support"))]
-    BoringStore {
-        message: String,
-    },
     TrustMetadata {
         path: PathBuf,
         message: String,
@@ -386,9 +295,6 @@ impl fmt::Display for SystemCaError {
                 path.display()
             ),
             #[cfg(any(test, feature = "test-support"))]
-            Self::BoringStore { message } => {
-                write!(formatter, "build BoringSSL system CA store: {message}")
-            }
             Self::TrustMetadata { path, message } => {
                 write!(
                     formatter,
@@ -526,18 +432,6 @@ fn encode_hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use boring::asn1::Asn1Time;
-    use boring::bn::{BigNum, MsbOption};
-    use boring::hash::MessageDigest;
-    use boring::pkey::PKey;
-    use boring::rsa::Rsa;
-    use boring::stack::Stack;
-    use boring::x509::extension::{
-        AuthorityKeyIdentifier, BasicConstraints, ExtendedKeyUsage, KeyUsage,
-        SubjectAlternativeName, SubjectKeyIdentifier,
-    };
-    use boring::x509::{X509Builder, X509NameBuilder, X509StoreContext};
-    use foreign_types::ForeignTypeRef;
     use sha2::{Digest, Sha256};
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -569,124 +463,49 @@ mod tests {
 
     struct CertificateChain {
         root_pem: Vec<u8>,
-        leaf: X509,
-    }
-
-    fn random_serial(builder: &mut X509Builder) {
-        let mut serial = BigNum::new().unwrap();
-        serial.rand(159, MsbOption::MAYBE_ZERO, false).unwrap();
-        builder
-            .set_serial_number(&serial.to_asn1_integer().unwrap())
-            .unwrap();
-    }
-
-    fn certificate_name(common_name: &str) -> boring::x509::X509Name {
-        let mut name = X509NameBuilder::new().unwrap();
-        name.append_entry_by_text("CN", common_name).unwrap();
-        name.build()
+        leaf: rcgen::Certificate,
     }
 
     fn signed_certificate_chain(server_name: &str, expired: bool) -> CertificateChain {
-        let root_key = PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
-        let root_name = certificate_name("DaeNext system CA test root");
-        let mut root = X509::builder().unwrap();
-        root.set_version(2).unwrap();
-        random_serial(&mut root);
-        root.set_subject_name(&root_name).unwrap();
-        root.set_issuer_name(&root_name).unwrap();
-        root.set_pubkey(&root_key).unwrap();
-        root.set_not_before(&Asn1Time::days_from_now(0).unwrap())
-            .unwrap();
-        root.set_not_after(&Asn1Time::days_from_now(3650).unwrap())
-            .unwrap();
-        root.append_extension(&BasicConstraints::new().critical().ca().build().unwrap())
-            .unwrap();
-        root.append_extension(
-            &KeyUsage::new()
-                .critical()
-                .digital_signature()
-                .key_cert_sign()
-                .crl_sign()
-                .build()
-                .unwrap(),
-        )
-        .unwrap();
-        let root_key_identifier = SubjectKeyIdentifier::new()
-            .build(&root.x509v3_context(None, None))
-            .unwrap();
-        root.append_extension(&root_key_identifier).unwrap();
-        root.sign(&root_key, MessageDigest::sha256()).unwrap();
-        let root = root.build();
-
-        let leaf_key = PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
-        let leaf_name = certificate_name(server_name);
-        let mut leaf = X509::builder().unwrap();
-        leaf.set_version(2).unwrap();
-        random_serial(&mut leaf);
-        leaf.set_subject_name(&leaf_name).unwrap();
-        leaf.set_issuer_name(root.subject_name()).unwrap();
-        leaf.set_pubkey(&leaf_key).unwrap();
-        let not_before = if expired {
-            Asn1Time::from_unix(1_262_304_000).unwrap()
-        } else {
-            Asn1Time::days_from_now(0).unwrap()
-        };
-        let not_after = if expired {
-            Asn1Time::from_unix(1_293_840_000).unwrap()
-        } else {
-            Asn1Time::days_from_now(30).unwrap()
-        };
-        leaf.set_not_before(&not_before).unwrap();
-        leaf.set_not_after(&not_after).unwrap();
-        leaf.append_extension(&BasicConstraints::new().critical().build().unwrap())
-            .unwrap();
-        leaf.append_extension(
-            &KeyUsage::new()
-                .critical()
-                .digital_signature()
-                .key_encipherment()
-                .build()
-                .unwrap(),
-        )
-        .unwrap();
-        leaf.append_extension(&ExtendedKeyUsage::new().server_auth().build().unwrap())
-            .unwrap();
-        let authority_key_identifier = AuthorityKeyIdentifier::new()
-            .keyid(true)
-            .build(&leaf.x509v3_context(Some(&root), None))
-            .unwrap();
-        leaf.append_extension(&authority_key_identifier).unwrap();
-        let alternative_names = SubjectAlternativeName::new()
-            .dns(server_name)
-            .build(&leaf.x509v3_context(Some(&root), None))
-            .unwrap();
-        leaf.append_extension(&alternative_names).unwrap();
-        leaf.sign(&root_key, MessageDigest::sha256()).unwrap();
-
+        let mut root = rcgen::CertificateParams::default();
+        root.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        let key = rcgen::KeyPair::generate().unwrap();
+        let cert = root.self_signed(&key).unwrap();
+        let issuer = rcgen::Issuer::new(root, key);
+        let leaf_key = rcgen::KeyPair::generate().unwrap();
+        let mut leaf = rcgen::CertificateParams::new(vec![server_name.to_owned()]).unwrap();
+        if expired {
+            leaf.not_after = rcgen::date_time_ymd(2000, 1, 1);
+        }
+        let leaf = leaf.signed_by(&leaf_key, &issuer).unwrap();
         CertificateChain {
-            root_pem: root.to_pem().unwrap(),
-            leaf: leaf.build(),
+            root_pem: cert.pem().into_bytes(),
+            leaf,
         }
     }
 
     fn ca_pem() -> Vec<u8> {
-        signed_certificate_chain("root-only.system-ca.test", false).root_pem
+        signed_certificate_chain("fixture.test", false).root_pem
     }
 
     fn verify(snapshot: &SystemCaSnapshot, chain: &CertificateChain, host: &str) -> bool {
-        let intermediates = Stack::new().unwrap();
-        let mut context = X509StoreContext::new().unwrap();
-        context
-            .init(
-                &snapshot.boring_store,
-                &chain.leaf,
-                &intermediates,
-                |context| {
-                    context.verify_param_mut().set_host(host)?;
-                    context.verify_cert()
-                },
+        use rustls::client::danger::ServerCertVerifier;
+        use rustls::pki_types::{ServerName, UnixTime};
+        let verifier = rustls::client::WebPkiServerVerifier::builder_with_provider(
+            Arc::new(snapshot.rustls_roots().clone()),
+            Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
+        )
+        .build()
+        .unwrap();
+        verifier
+            .verify_server_cert(
+                chain.leaf.der(),
+                &[],
+                &ServerName::try_from(host).unwrap(),
+                &[],
+                UnixTime::now(),
             )
-            .unwrap_or(false)
+            .is_ok()
     }
 
     #[test]
@@ -731,7 +550,7 @@ mod tests {
     }
 
     #[test]
-    fn valid_bundle_builds_boringssl_store_and_identity() {
+    fn valid_bundle_builds_root_store_and_identity() {
         let directory = TestDirectory::new("valid");
         let path = directory.path("roots.pem");
         let pem = ca_pem();
@@ -744,16 +563,10 @@ mod tests {
             snapshot.identity().sha256,
             encode_hex(Sha256::digest(&pem).as_ref())
         );
-        let mut builder = SslContextBuilder::new(boring::ssl::SslMethod::tls()).unwrap();
-        snapshot.install_boring_builder(&mut builder);
-        assert_eq!(
-            builder.build().cert_store().as_ptr(),
-            snapshot.boring_store.as_ptr()
-        );
     }
 
     #[test]
-    fn boringssl_enforces_trust_validity_and_hostname_contract() {
+    fn webpki_enforces_trust_validity_and_hostname_contract() {
         const SERVER_NAME: &str = "trusted.system-ca.test";
 
         let directory = TestDirectory::new("provider-contract");
@@ -787,23 +600,6 @@ mod tests {
                 .identity()
                 .certificate_count,
             1
-        );
-    }
-
-    #[test]
-    fn install_boring_context_replaces_its_certificate_store() {
-        let directory = TestDirectory::new("boring-context");
-        let path = directory.path("roots.pem");
-        fs::write(&path, ca_pem()).unwrap();
-        let snapshot = SystemCaSnapshot::load_from_path(path).unwrap();
-        let mut context = SslContextBuilder::new(boring::ssl::SslMethod::tls())
-            .unwrap()
-            .build();
-
-        snapshot.install_boring_context(&mut context).unwrap();
-        assert_eq!(
-            context.cert_store().as_ptr(),
-            snapshot.boring_store.as_ptr()
         );
     }
 
@@ -963,7 +759,7 @@ mod tests {
     }
 
     #[test]
-    fn system_snapshot_builds_a_nonempty_boringssl_store() {
+    fn system_snapshot_builds_a_nonempty_root_store() {
         let snapshot = system_ca_snapshot().unwrap();
         assert!(snapshot.identity().path.is_file());
         assert!(!snapshot.identity().sha256.is_empty());

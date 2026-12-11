@@ -31,7 +31,7 @@ pub struct VlessWssTlsExchangeReport {
     pub alpn_validated: bool,
     pub websocket_handshake_validated: bool,
     pub websocket_binary_frame_validated: bool,
-    pub boringssl_tls_lifecycle: bool,
+    pub rustls_tls_lifecycle: bool,
     pub full_utls_deferred: bool,
     pub reality_deferred: bool,
     pub tls_fragment_deferred: bool,
@@ -58,7 +58,7 @@ pub struct VlessHttpsHttpUpgradeTlsExchangeReport {
     pub server_name_validated: bool,
     pub alpn_validated: bool,
     pub httpupgrade_handshake_validated: bool,
-    pub boringssl_tls_lifecycle: bool,
+    pub rustls_tls_lifecycle: bool,
     pub full_utls_deferred: bool,
     pub reality_deferred: bool,
     pub tls_fragment_deferred: bool,
@@ -106,7 +106,8 @@ where
             "VLESS WSS payload response mismatch".to_owned(),
         ));
     }
-    let selected_alpn = crate::shared_transport::test_support::selected_tls_alpn(tls.ssl());
+    let selected_alpn =
+        crate::shared_transport::test_support::selected_tls_alpn(tls.conn.alpn_protocol());
     let alpn_validated = selected_alpn == tls_options.alpn_protocol;
 
     Ok(VlessWssTlsExchangeReport {
@@ -129,7 +130,7 @@ where
         alpn_validated,
         websocket_handshake_validated: true,
         websocket_binary_frame_validated: true,
-        boringssl_tls_lifecycle: true,
+        rustls_tls_lifecycle: true,
         full_utls_deferred: true,
         reality_deferred: true,
         tls_fragment_deferred: true,
@@ -173,7 +174,8 @@ where
             "VLESS HTTPS HTTPUpgrade payload response mismatch".to_owned(),
         ));
     }
-    let selected_alpn = crate::shared_transport::test_support::selected_tls_alpn(tls.ssl());
+    let selected_alpn =
+        crate::shared_transport::test_support::selected_tls_alpn(tls.conn.alpn_protocol());
     let alpn_validated = selected_alpn == tls_options.alpn_protocol;
 
     Ok(VlessHttpsHttpUpgradeTlsExchangeReport {
@@ -195,7 +197,7 @@ where
         server_name_validated: true,
         alpn_validated,
         httpupgrade_handshake_validated: true,
-        boringssl_tls_lifecycle: true,
+        rustls_tls_lifecycle: true,
         full_utls_deferred: true,
         reality_deferred: true,
         tls_fragment_deferred: true,
@@ -208,7 +210,7 @@ fn tls_client_stream<S>(
     material: &TlsLoopbackMaterial,
     tls_options: &TlsUnderlayOptions,
     label: &str,
-) -> Result<boring::ssl::SslStream<S>, OutboundError>
+) -> Result<rustls::StreamOwned<rustls::ClientConnection, S>, OutboundError>
 where
     S: Read + Write,
 {

@@ -9,6 +9,7 @@ fn poisoned_connector_cache_is_rebuilt_while_active_contexts_remain_owned() {
         alpn: vec!["h2".to_owned()],
         allow_insecure: false,
         system_ca: None,
+        tcp_tls_trust: None,
         utls_fingerprint: None,
         ech: None,
         reality: None,
@@ -28,8 +29,5 @@ fn poisoned_connector_cache_is_rebuilt_while_active_contexts_remain_owned() {
     assert_eq!(*active, 7);
     let replacement = cache.insert_or_get(key.clone(), Arc::new(9));
     assert_eq!(*cache.get(&key).unwrap(), 9);
-    assert!(Arc::ptr_eq(
-        &replacement,
-        &cache.get_matching(|candidate| candidate == &key).unwrap()
-    ));
+    assert!(Arc::ptr_eq(&replacement, &cache.get(&key).unwrap()));
 }

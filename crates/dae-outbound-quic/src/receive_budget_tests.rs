@@ -103,12 +103,11 @@ async fn tuic_and_juicity_survive_the_old_eight_second_idle_limit() {
         crate::juicity::runtime::transport_config(crate::QuicCongestionController::Bbr).unwrap(),
     ] {
         transport.keep_alive_interval(None);
-        let policy = crate::boring_quic::BoringQuicClientPolicy::new([b"h3".as_slice()])
+        let policy = crate::runtime_tls::QuicClientPolicy::new([b"h3".as_slice()])
             .unwrap()
             .allow_insecure(true);
         let config =
-            crate::boring_quic::build_boring_quic_client_config(&policy, Arc::new(transport))
-                .unwrap();
+            crate::runtime_tls::build_client_config(&policy, Arc::new(transport), None).unwrap();
         let (client, server, receiver, sender) = pair(config).await;
         tokio::time::sleep(Duration::from_secs(9)).await;
         let mut send = sender.open_uni().await.unwrap();
@@ -136,19 +135,17 @@ async fn pair(
     let identity = crate::test_support::self_signed_tls_identity(&["localhost"]).unwrap();
     let mut server_transport = quinn::TransportConfig::default();
     server_transport.send_window(64 * 1024);
-    let server_config = crate::test_support::boring_quic_server_config(
+    let server_config = crate::test_support::quic_server_config(
         &identity,
         &[b"h3".to_vec()],
         Arc::new(server_transport),
     )
     .unwrap();
-    let server = crate::test_support::boring_quic_server_endpoint(
-        server_config,
-        "127.0.0.1:0".parse().unwrap(),
-    )
-    .unwrap();
+    let server =
+        crate::test_support::quic_server_endpoint(server_config, "127.0.0.1:0".parse().unwrap())
+            .unwrap();
     let mut client =
-        crate::test_support::boring_quic_client_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
+        crate::test_support::quic_client_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
     client.set_default_client_config(config);
     let (receiver, sender) = tokio::join!(
         client

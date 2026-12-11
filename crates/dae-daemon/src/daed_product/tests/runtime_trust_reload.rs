@@ -12,7 +12,7 @@ fn changed_external_ca_prevents_unchanged_reload_coalescing() {
         let identity =
             dae_outbound::shared_transport::test_support::self_signed_tls_identity(&["localhost"])
                 .unwrap();
-        fs::write(&bundle, identity.certificate.to_pem().unwrap()).unwrap();
+        fs::write(&bundle, identity.certificate.pem()).unwrap();
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",

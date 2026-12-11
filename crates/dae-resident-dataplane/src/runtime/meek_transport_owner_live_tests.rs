@@ -4,9 +4,8 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use boring::ssl::SslAcceptor;
 use dae_outbound::shared_transport::MeekRoundTripOptions;
-use dae_outbound::shared_transport::test_support::{self_signed_tls_identity, tls13_acceptor};
+use dae_outbound::shared_transport::test_support::{self_signed_tls_identity, tls13_server_config};
 use dae_resident_core::{
     RESIDENT_TCP_FLOW_STACK_BYTES_DEFAULT, ResidentRuntimeProfile, ResidentStopSignal,
     SharedResidentStopSignal,
@@ -79,7 +78,7 @@ impl MeekTestServer {
                         let connection_bodies = Arc::clone(&task_bodies);
                         let connection_replies = Arc::clone(&task_replies);
                         connections.spawn(async move {
-                            let Ok(stream) = tokio_boring::accept(&connection_acceptor, stream).await else {
+                            let Ok(stream) = tokio_rustls::TlsAcceptor::from(connection_acceptor.clone()).accept(stream).await else {
                                 return;
                             };
                             connection_handshakes.fetch_add(1, Ordering::Relaxed);
@@ -130,7 +129,7 @@ impl MeekTestServer {
 }
 
 async fn serve_meek_test_connection(
-    mut stream: tokio_boring::SslStream<tokio::net::TcpStream>,
+    mut stream: tokio_rustls::server::TlsStream<tokio::net::TcpStream>,
     requests: Arc<AtomicUsize>,
     session_ids: Arc<Mutex<Vec<String>>>,
     bodies: Arc<Mutex<Vec<Vec<u8>>>>,
@@ -194,7 +193,7 @@ async fn serve_meek_test_connection(
 }
 
 async fn read_meek_test_request(
-    stream: &mut tokio_boring::SslStream<tokio::net::TcpStream>,
+    stream: &mut tokio_rustls::server::TlsStream<tokio::net::TcpStream>,
     buffered: &mut Vec<u8>,
 ) -> Option<(String, Vec<u8>)> {
     let head_end = loop {
@@ -233,7 +232,7 @@ fn test_header_value<'a>(head: &'a str, wanted: &str) -> Option<&'a str> {
 }
 
 async fn write_meek_test_response(
-    stream: &mut tokio_boring::SslStream<tokio::net::TcpStream>,
+    stream: &mut tokio_rustls::server::TlsStream<tokio::net::TcpStream>,
     body: &[u8],
     close: bool,
 ) -> std::io::Result<()> {
@@ -247,9 +246,9 @@ async fn write_meek_test_response(
     stream.flush().await
 }
 
-fn meek_test_tls_acceptor() -> SslAcceptor {
+fn meek_test_tls_acceptor() -> std::sync::Arc<rustls::ServerConfig> {
     let identity = self_signed_tls_identity(&["localhost"]).unwrap();
-    tls13_acceptor(&identity, &[b"http/1.1".to_vec()]).unwrap()
+    tls13_server_config(&identity, &[b"http/1.1".to_vec()]).unwrap()
 }
 
 fn meek_test_proxy(

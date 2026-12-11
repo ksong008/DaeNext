@@ -168,7 +168,7 @@ async fn run_auth_lifecycle_smoke_async(
     let uuid = seed_header.uuid;
     let records = build_dialauth_records(&options.targets)?;
 
-    let server_endpoint = crate::shared_transport::test_support::boring_quic_server_endpoint(
+    let server_endpoint = crate::shared_transport::test_support::quic_server_endpoint(
         build_live_server_config(&options.server_name)?,
         SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
     )
@@ -190,7 +190,7 @@ async fn run_auth_lifecycle_smoke_async(
         .await
     });
 
-    let mut client_endpoint = crate::shared_transport::test_support::boring_quic_client_endpoint(
+    let mut client_endpoint = crate::shared_transport::test_support::quic_client_endpoint(
         SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
     )
     .map_err(|err| bad_auth_lifecycle(format!("create client endpoint: {err}")))?;

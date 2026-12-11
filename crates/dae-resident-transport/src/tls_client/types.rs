@@ -47,11 +47,6 @@ pub(crate) struct ResidentRealityConfigKey {
     pub(super) mldsa65_verify: Option<[u8; 32]>,
 }
 
-#[cfg(test)]
-pub(super) static BORING_CONNECTOR_CACHE: OnceLock<
-    Mutex<ResidentTlsConfigCache<ResidentBoringTlsContextEntry>>,
-> = OnceLock::new();
-
 const RESIDENT_TLS_CONFIG_CACHE_MAX_ENTRIES: usize = 64;
 
 pub(super) fn lock_tls_config_cache<T>(
@@ -70,12 +65,6 @@ pub(super) fn lock_tls_config_cache<T>(
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ResidentTlsConfigCacheClearReport {
     pub rustls: usize,
-    pub boring: usize,
-    pub boring_sessions: usize,
-    pub boring_session_attempts: u64,
-    pub boring_session_reused: u64,
-    pub boring_session_rejected: u64,
-    pub boring_session_stored: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -117,17 +106,6 @@ impl<T> Default for ResidentTlsConfigCache<T> {
 }
 
 impl<T> ResidentTlsConfigCache<T> {
-    #[cfg(test)]
-    pub(super) fn get_matching(
-        &mut self,
-        matches: impl Fn(&ResidentTlsClientConfigKey) -> bool,
-    ) -> Option<Arc<T>> {
-        let generation = self.touch_generation();
-        let (_, entry) = self.entries.iter_mut().find(|(key, _)| matches(key))?;
-        entry.generation = generation;
-        Some(Arc::clone(&entry.value))
-    }
-
     pub(super) fn get(&mut self, key: &ResidentTlsClientConfigKey) -> Option<Arc<T>> {
         let generation = self.touch_generation();
         let entry = self.entries.get_mut(key)?;
@@ -223,47 +201,15 @@ impl<T> ResidentTlsConfigCache<T> {
     }
 }
 
-#[cfg(test)]
-impl ResidentTlsConfigCache<ResidentBoringTlsContextEntry> {
-    fn clear_boring(&mut self) -> (usize, ResidentBoringTlsSessionStats) {
-        let mut sessions = ResidentBoringTlsSessionStats::default();
-        for entry in self.entries.values() {
-            sessions.merge(entry.value.clear_sessions());
-        }
-        (self.clear(), sessions)
-    }
-}
-
 pub fn clear_resident_tls_config_caches() -> ResidentTlsConfigCacheClearReport {
     let rustls = rustls_tcp::CONNECTORS
         .get()
         .map(|cache| lock_tls_config_cache(cache).clear())
         .unwrap_or_default();
-    #[cfg(test)]
-    let (boring, boring_sessions) = BORING_CONNECTOR_CACHE
-        .get()
-        .map(|cache| lock_tls_config_cache(cache).clear_boring())
-        .unwrap_or_default();
     let _ = dae_outbound_quic::system_ca::invalidate_system_ca_snapshot();
-    #[cfg(not(test))]
-    {
-        ResidentTlsConfigCacheClearReport {
-            rustls,
-            ..ResidentTlsConfigCacheClearReport::default()
-        }
-    }
-
-    #[cfg(test)]
-    {
-        ResidentTlsConfigCacheClearReport {
-            rustls,
-            boring,
-            boring_sessions: boring_sessions.entries,
-            boring_session_attempts: boring_sessions.attempted,
-            boring_session_reused: boring_sessions.reused,
-            boring_session_rejected: boring_sessions.rejected,
-            boring_session_stored: boring_sessions.stored,
-        }
+    ResidentTlsConfigCacheClearReport {
+        rustls,
+        ..ResidentTlsConfigCacheClearReport::default()
     }
 }
 
@@ -282,10 +228,6 @@ pub fn retain_resident_tls_config_cache_for_plans<'a>(
             &mut exact,
             &mut ca_agnostic,
         );
-    }
-    #[cfg(test)]
-    if let Some(cache) = BORING_CONNECTOR_CACHE.get() {
-        lock_tls_config_cache(cache).retain_active(&exact, &ca_agnostic);
     }
     rustls_tcp::CONNECTORS
         .get()
@@ -395,6 +337,7 @@ mod tests {
             alpn: Vec::new(),
             allow_insecure: false,
             system_ca: None,
+            tcp_tls_trust: None,
             utls_fingerprint: None,
             ech: None,
             reality: None,

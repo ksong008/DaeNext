@@ -21,7 +21,7 @@ mod request;
 mod response;
 pub use self::response::XhttpResponseBody;
 
-mod h3_boring_tls;
+mod h3_tls;
 
 mod h3_transport;
 use self::h3_transport::{XhttpH3Connection, XhttpH3EndpointClient};

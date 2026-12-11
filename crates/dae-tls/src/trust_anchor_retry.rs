@@ -1,10 +1,5 @@
 use std::sync::{Arc, Mutex};
 
-#[cfg(any(test, feature = "test-support"))]
-use boring::x509::{X509StoreContext, X509StoreContextRef, X509VerifyError};
-#[cfg(any(test, feature = "test-support"))]
-use foreign_types::ForeignTypeRef;
-
 /// Certificate selection feedback for a single, normally verified TLS handshake.
 #[derive(Clone, Debug)]
 pub struct TrustAnchorRetry {
@@ -18,39 +13,6 @@ impl TrustAnchorRetry {
             trusted_ids,
             selected: Arc::default(),
         })
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn record_verification(&self, valid: bool, context: &X509StoreContextRef) -> bool {
-        if valid
-            || !matches!(
-                context.verify_result(),
-                Err(X509VerifyError::UNABLE_TO_GET_ISSUER_CERT_LOCALLY
-                    | X509VerifyError::UNABLE_TO_VERIFY_LEAF_SIGNATURE
-                    | X509VerifyError::SELF_SIGNED_CERT_IN_CHAIN
-                    | X509VerifyError::DEPTH_ZERO_SELF_SIGNED_CERT
-                    | X509VerifyError::CERT_UNTRUSTED)
-            )
-        {
-            return valid;
-        }
-        let Ok(index) = X509StoreContext::ssl_idx() else {
-            return false;
-        };
-        let Some(ssl) = context.ex_data(index) else {
-            return false;
-        };
-        let mut list = std::ptr::null();
-        let mut len = 0;
-        // BoringSSL owns this buffer until the verification callback returns.
-        unsafe {
-            boring_sys::SSL_get0_peer_available_trust_anchors(ssl.as_ptr(), &mut list, &mut len);
-        }
-        if !list.is_null() && len != 0 {
-            let offered = unsafe { std::slice::from_raw_parts(list, len) };
-            self.record_offered(offered);
-        }
-        false
     }
 
     /// The first locally trusted ID in the peer's order, with its wire length.

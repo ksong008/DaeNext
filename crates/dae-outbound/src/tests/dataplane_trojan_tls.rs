@@ -27,7 +27,7 @@ fn case_trojan_tls_tcp_dataplane_echoes_payload() {
         assert_eq!(request.target, target);
         assert_eq!(request.payload, server_payload);
         tls.write_all(&request.payload).unwrap();
-        shared_transport::test_support::selected_tls_alpn(tls.ssl())
+        shared_transport::test_support::selected_tls_alpn(tls.conn.alpn_protocol())
     });
 
     let report = trojan::tcp_exchange_over_tls_stream(

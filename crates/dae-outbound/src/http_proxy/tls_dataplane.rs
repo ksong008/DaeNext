@@ -38,9 +38,10 @@ where
         .connect(stream, &tls_options.server_name)
         .map_err(|err| OutboundError::BadHttpProxy(format!("https proxy tls connect: {err}")))?;
     EffectiveHttpProxyApplicationProtocol::Http1
-        .validate_negotiated_alpn(tls.ssl().selected_alpn_protocol())?;
+        .validate_negotiated_alpn(tls.conn.alpn_protocol())?;
     let connect = connect_exchange_over_stream(&mut tls, proxy, options, payload)?;
-    let selected_alpn = crate::shared_transport::test_support::selected_tls_alpn(tls.ssl());
+    let selected_alpn =
+        crate::shared_transport::test_support::selected_tls_alpn(tls.conn.alpn_protocol());
     let alpn_validated = selected_alpn == tls_options.alpn_protocol;
     Ok(HttpsProxyTlsExchangeReport {
         proxy: connect.proxy,

@@ -7,12 +7,9 @@ repository.workspace = true
 
 [features]
 experiment-rustls-tcp = []
-test-support = ["dep:boring", "dep:boring-sys", "dep:foreign-types"]
+test-support = []
 
 [dependencies]
-boring = { workspace = true, optional = true }
-boring-sys = { workspace = true, optional = true }
-foreign-types = { workspace = true, optional = true }
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -21,7 +18,5 @@ tokio.workspace = true
 tokio-rustls.workspace = true
 
 [dev-dependencies]
-boring.workspace = true
-boring-sys.workspace = true
-foreign-types.workspace = true
+rcgen.workspace = true
 sha2.workspace = true

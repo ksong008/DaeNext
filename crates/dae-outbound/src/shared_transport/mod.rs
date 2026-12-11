@@ -2,8 +2,8 @@ pub const XHTTP_H3_ALPN: &str = "h3";
 pub const XHTTP_H3_KEEPALIVE_SECS: u64 = 10;
 pub const XHTTP_H3_HANDSHAKE_IDLE_TIMEOUT_SECS: u64 = 8;
 
-pub mod boring_quic {
-    pub use dae_outbound_quic::boring_quic::*;
+pub mod runtime_tls {
+    pub use dae_outbound_quic::runtime_tls::*;
 }
 pub use dae_outbound_stream::shared_transport::contract;
 #[cfg(any(test, feature = "test-support"))]

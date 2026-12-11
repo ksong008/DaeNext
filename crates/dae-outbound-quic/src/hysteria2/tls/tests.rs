@@ -6,7 +6,7 @@ use super::*;
 use crate::hysteria2::Hysteria2TlsIdentity;
 use crate::hysteria2::underlay::raw_cert_sha256_hex;
 use crate::test_support::{
-    TestCertificateValidity, TestTlsCertificateChain, boring_quic_server_config,
+    TestCertificateValidity, TestTlsCertificateChain, quic_server_config,
     signed_tls_certificate_chain,
 };
 
@@ -26,7 +26,7 @@ impl CertificateChain {
     }
 
     fn leaf_pin(&self) -> String {
-        raw_cert_sha256_hex(&self.material.leaf_identity.certificate_der().unwrap())
+        raw_cert_sha256_hex(&self.material.leaf_identity.certificate_der())
     }
 
     fn wrong_leaf_pin(&self) -> String {
@@ -36,7 +36,7 @@ impl CertificateChain {
     }
 
     fn server_config(&self) -> quinn::ServerConfig {
-        boring_quic_server_config(
+        quic_server_config(
             &self.material.leaf_identity,
             &[DEFAULT_HYSTERIA2_ALPN.as_bytes().to_vec()],
             Arc::new(hysteria2_transport_config(0, None).unwrap()),
@@ -50,7 +50,7 @@ impl CertificateChain {
             std::process::id(),
             fastrand::u64(..)
         ));
-        std::fs::write(&path, self.material.root_pem().unwrap()).unwrap();
+        std::fs::write(&path, self.material.root_pem()).unwrap();
         let snapshot = crate::system_ca::SystemCaSnapshot::load_from_path(path.clone())
             .map(Arc::new)
             .unwrap();
@@ -79,7 +79,7 @@ async fn completes_handshake(
     identity: &Hysteria2TlsIdentity,
     trust_fixture_root: bool,
 ) -> bool {
-    let server_endpoint = crate::test_support::boring_quic_server_endpoint(
+    let server_endpoint = crate::test_support::quic_server_endpoint(
         chain.server_config(),
         SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
     )
@@ -100,7 +100,7 @@ async fn completes_handshake(
         server_task.abort();
         return false;
     };
-    let mut client_endpoint = crate::test_support::boring_quic_client_endpoint(SocketAddr::new(
+    let mut client_endpoint = crate::test_support::quic_client_endpoint(SocketAddr::new(
         IpAddr::V4(Ipv4Addr::LOCALHOST),
         0,
     ))

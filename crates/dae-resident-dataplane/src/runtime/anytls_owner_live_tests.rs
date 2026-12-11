@@ -4,9 +4,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use boring::ssl::SslAcceptor;
 use dae_outbound::anytls::{AnyTlsPaddingScheme, contract as anytls_contract, link as anytls_link};
-use dae_outbound::shared_transport::test_support::{self_signed_tls_identity, tls13_acceptor};
+use dae_outbound::shared_transport::test_support::{self_signed_tls_identity, tls13_server_config};
 use dae_outbound::socks5::Socks5Address;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot};
@@ -140,7 +139,7 @@ impl AnyTlsTestServer {
                         let observation = Arc::clone(&task_observation);
                         let respond_to_heartbeats = Arc::clone(&task_heartbeat_policy);
                         connections.spawn(async move {
-                            let Ok(stream) = tokio_boring::accept(&acceptor, stream).await else {
+                            let Ok(stream) = tokio_rustls::TlsAcceptor::from(acceptor.clone()).accept(stream).await else {
                                 return;
                             };
                             run_anytls_test_connection(
@@ -419,9 +418,9 @@ async fn write_anytls_test_frame(
         .map_err(|error| format!("write AnyTLS test frame: {error}"))
 }
 
-fn anytls_test_tls_acceptor() -> SslAcceptor {
+fn anytls_test_tls_acceptor() -> std::sync::Arc<rustls::ServerConfig> {
     let identity = self_signed_tls_identity(&["localhost"]).unwrap();
-    tls13_acceptor(&identity, &[b"http/1.1".to_vec()]).unwrap()
+    tls13_server_config(&identity, &[b"http/1.1".to_vec()]).unwrap()
 }
 
 fn anytls_proxy(addr: SocketAddr, generation: u64) -> plan::ResidentProxyBinding {
