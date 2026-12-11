@@ -211,7 +211,12 @@ fn firefox_and_safari_match_supported_utls_fields_and_connect() {
             .into_iter()
             .filter(|(group, _)| !is_grease(*group))
             .collect();
-        assert_eq!(shares, [(u16::from(NamedGroup::X25519), 32)]);
+        let expected: &[(u16, usize)] = if profile == ClientHelloProfile::Firefox105 {
+            &[(0x001d, 32), (0x0017, 65)]
+        } else {
+            &[(0x001d, 32)]
+        };
+        assert_eq!(shares, expected);
         assert!(hello.ciphers.len() >= 9);
         assert_reference_order(&hello.ciphers, &fixture_ids(reference, "cipher_suites"));
         assert_reference_order(&groups, &fixture_ids(reference, "supported_groups"));
@@ -611,4 +616,52 @@ async fn http3_negotiates_x25519_mlkem768_and_delivers_body() {
     })
     .await
     .unwrap();
+}
+
+#[test]
+fn firefox105_negotiates_its_second_share_and_retries_only_unoffered_groups() {
+    for (group, kind) in [
+        (NamedGroup::secp256r1, HandshakeKind::Full),
+        (
+            NamedGroup::secp384r1,
+            HandshakeKind::FullWithHelloRetryRequest,
+        ),
+    ] {
+        let (client, server) = configs(
+            Some(ClientHelloProfile::Firefox105),
+            b"h2",
+            Some(group),
+            true,
+            &[&rustls::version::TLS13],
+        );
+        let (connected, hellos) = handshake(client.clone(), server.clone());
+        assert_eq!(connected.handshake_kind(), Some(kind));
+        assert_eq!(
+            connected.negotiated_key_exchange_group().unwrap().name(),
+            group
+        );
+        assert_eq!(
+            WireHello::parse_tcp(&hellos[0]).key_shares(),
+            [(0x001d, 32), (0x0017, 65)]
+        );
+        if kind == HandshakeKind::FullWithHelloRetryRequest {
+            assert_eq!(hellos.len(), 2);
+            assert_eq!(
+                WireHello::parse_tcp(&hellos[1]).key_shares(),
+                [(0x0018, 97)]
+            );
+        } else {
+            assert_eq!(hellos.len(), 1);
+            let (resumed, hellos) = handshake(client, server);
+            assert_eq!(resumed.handshake_kind(), Some(HandshakeKind::Resumed));
+            assert_eq!(
+                resumed.negotiated_key_exchange_group().unwrap().name(),
+                group
+            );
+            assert_eq!(
+                WireHello::parse_tcp(&hellos[0]).key_shares(),
+                [(0x001d, 32), (0x0017, 65)]
+            );
+        }
+    }
 }

@@ -312,6 +312,11 @@ pub(super) fn initial_key_share(
         .resumption
         .store
         .kx_hint(server_name)
+        .filter(|_| {
+            config
+                .hello_profile
+                .map_or(true, super::ClientHelloProfile::uses_cached_key_share_hint)
+        })
         .and_then(|group_name| config.find_kx_group(group_name, ProtocolVersion::TLSv1_3))
         .unwrap_or_else(|| {
             config

@@ -188,6 +188,14 @@ impl ClientConfig {
 }
 
 impl ClientHelloProfile {
+    pub(super) fn additional_key_share_group(self, primary: NamedGroup) -> Option<NamedGroup> {
+        (self == Self::Firefox105 && primary == NamedGroup::X25519).then_some(NamedGroup::secp256r1)
+    }
+
+    pub(super) fn uses_cached_key_share_hint(self) -> bool {
+        self != Self::Firefox105
+    }
+
     pub(super) fn uses_grease(self) -> bool {
         matches!(self, Self::Chrome133 | Self::Safari16_0)
     }

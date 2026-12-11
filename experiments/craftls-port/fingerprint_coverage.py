@@ -60,6 +60,14 @@ def main():
     tls13 = {row["case"]: row for row in matrix(evidence / "fingerprint-matrix.log")}
     tls12 = {row["case"]: row for row in matrix(evidence / "fingerprint-tls12.log")}
     candidate_rows = {row["case"]: row for row in matrix(evidence / "classical-matrix.log")}
+    latest_capture = evidence / "firefox-alias-hellos.json"
+    if latest_capture.exists():
+        candidates.update(json.loads(latest_capture.read_text()))
+        candidate_rows.update({
+            row["case"]: row
+            for row in matrix(evidence / "craftls-firefox-alias-matrix.log")
+            if row["product"] == "dae-craftls-fp"
+        })
     writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
     writer.writerow([
         "name", "canonical", "alias", "family", "template_mode", "effective_tcp_template",

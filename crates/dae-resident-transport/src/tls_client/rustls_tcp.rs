@@ -26,7 +26,10 @@ pub(super) fn hello_profile(
     fingerprint: Option<&ResidentUtlsFingerprintPlan>,
 ) -> Option<ClientHelloProfile> {
     match fingerprint?.name.as_str() {
-        "firefox_105" => Some(ClientHelloProfile::Firefox105),
+        // These names use the same ordered TLS options in the runtime registry.
+        "firefox" | "firefox_auto" | "firefox_102" | "firefox_105" => {
+            Some(ClientHelloProfile::Firefox105)
+        }
         "safari_16_0" => Some(ClientHelloProfile::Safari16_0),
         _ => None,
     }
