@@ -192,8 +192,15 @@ fn primary_h3_quic_tls_provider_partitions_xmux_key() {
     let standard = primary_key(&standard_proxy, &endpoint, &resolved, 0, false);
     let chrome = primary_key(&chrome_proxy, &chrome_endpoint, &resolved, 0, false);
     assert_ne!(standard, chrome);
-    assert!(format!("{standard:?}").contains("quic_tls_provider: Some(Boring)"));
-    assert!(format!("{chrome:?}").contains("quic_tls_provider: Some(ChromeBoring)"));
+    #[cfg(feature = "experiment-rustls-h3")]
+    let expected = ResidentXhttpQuicTlsProvider::Rustls;
+    #[cfg(not(feature = "experiment-rustls-h3"))]
+    let expected = ResidentXhttpQuicTlsProvider::Boring;
+    assert_eq!(standard.security.quic_tls_provider, Some(expected));
+    assert_eq!(
+        chrome.security.quic_tls_provider,
+        Some(ResidentXhttpQuicTlsProvider::ChromeBoring)
+    );
 }
 
 #[test]
