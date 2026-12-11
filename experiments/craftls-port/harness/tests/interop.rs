@@ -2,6 +2,7 @@ use std::io::{Cursor, Read, Write};
 use std::sync::Arc;
 use std::time::Duration;
 
+use bytes::{Buf, Bytes};
 use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
 use rustls::client::ClientHelloProfile;
 use rustls::crypto::{CryptoProvider, aws_lc_rs};
@@ -316,13 +317,17 @@ fn chrome133_shapes_wire_and_resumes_with_psk_last() {
     let (client, server) = configs(
         Some(ClientHelloProfile::Chrome133),
         b"http/1.1",
-        None,
+        Some(NamedGroup::X25519MLKEM768),
         true,
         &[&rustls::version::TLS13, &rustls::version::TLS12],
     );
     let (full, hellos) = handshake(client.clone(), server.clone());
     let hello = WireHello::parse_tcp(&hellos[0]);
     assert_eq!(full.handshake_kind(), Some(HandshakeKind::Full));
+    assert_eq!(
+        full.negotiated_key_exchange_group().unwrap().name(),
+        NamedGroup::X25519MLKEM768,
+    );
     assert!(is_grease(hello.ciphers[0]));
     assert_eq!(&hello.ciphers[1..4], &[0x1301, 0x1302, 0x1303]);
     let mut raw_versions = hello.extension(43).unwrap();
@@ -512,6 +517,97 @@ async fn quinn_udp_echo_and_quic_clienthello() {
             conn
         };
         let (_, _client) = tokio::join!(server_echo, client_echo);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn http3_negotiates_x25519_mlkem768_and_delivers_body() {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let group = NamedGroup::X25519MLKEM768;
+        let (client, server) = configs(None, b"h3", Some(group), true, &[&rustls::version::TLS13]);
+        let server_config =
+            quinn::ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(server).unwrap()));
+        let server =
+            quinn::Endpoint::server(server_config, "127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = server.local_addr().unwrap();
+        let mut endpoint = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
+        endpoint.set_default_client_config(quinn::ClientConfig::new(Arc::new(
+            QuicClientConfig::try_from(client).unwrap(),
+        )));
+        let (release, released) = tokio::sync::oneshot::channel();
+        let peer = async {
+            let connection = server.accept().await.unwrap().await.unwrap();
+            let mut h3: h3::server::Connection<_, Bytes> =
+                h3::server::Connection::new(h3_quinn::Connection::new(connection))
+                    .await
+                    .unwrap();
+            let (request, mut stream) = h3
+                .accept()
+                .await
+                .unwrap()
+                .unwrap()
+                .resolve_request()
+                .await
+                .unwrap();
+            assert_eq!(request.method(), http::Method::POST);
+            assert_eq!(request.uri().path(), "/hybrid");
+            let mut received = Vec::new();
+            while let Some(mut chunk) = stream.recv_data().await.unwrap() {
+                let length = chunk.remaining();
+                received.extend_from_slice(&chunk.copy_to_bytes(length));
+            }
+            assert_eq!(received, b"hybrid request");
+            stream.send_response(http::Response::new(())).await.unwrap();
+            stream
+                .send_data(Bytes::from_static(b"hybrid response"))
+                .await
+                .unwrap();
+            stream.finish().await.unwrap();
+            released.await.unwrap();
+        };
+        let exchange = async {
+            let connection = endpoint
+                .connect(address, "localhost")
+                .unwrap()
+                .await
+                .unwrap();
+            let tls = connection
+                .handshake_data()
+                .unwrap()
+                .downcast::<quinn::crypto::rustls::HandshakeData>()
+                .unwrap();
+            assert_eq!(tls.negotiated_key_exchange_group, group);
+            assert_eq!(tls.protocol.as_deref(), Some(&b"h3"[..]));
+            let (mut driver, mut h3) = h3::client::new(h3_quinn::Connection::new(connection))
+                .await
+                .unwrap();
+            let driver_task =
+                tokio::spawn(async move { std::future::poll_fn(|cx| driver.poll_close(cx)).await });
+            let request = http::Request::post("https://localhost/hybrid")
+                .body(())
+                .unwrap();
+            let mut stream = h3.send_request(request).await.unwrap();
+            stream
+                .send_data(Bytes::from_static(b"hybrid request"))
+                .await
+                .unwrap();
+            stream.finish().await.unwrap();
+            assert_eq!(
+                stream.recv_response().await.unwrap().status(),
+                http::StatusCode::OK
+            );
+            let mut received = Vec::new();
+            while let Some(mut chunk) = stream.recv_data().await.unwrap() {
+                let length = chunk.remaining();
+                received.extend_from_slice(&chunk.copy_to_bytes(length));
+            }
+            assert_eq!(received, b"hybrid response");
+            release.send(()).unwrap();
+            driver_task.abort();
+        };
+        tokio::join!(peer, exchange);
     })
     .await
     .unwrap();

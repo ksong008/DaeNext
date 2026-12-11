@@ -7,7 +7,12 @@ publish = false
 [workspace]
 
 [dependencies]
+bytes = "1"
+h3 = "=0.0.8"
+h3-quinn = "=0.0.10"
+http = "1"
 quinn = { version = "=0.11.9", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
+quinn-proto = { version = "=0.11.16", default-features = false, features = ["__rustls-post-quantum-test"] }
 rcgen = "=0.14.7"
 rustls = { version = "=0.23.48", features = ["brotli", "zlib"] }
 serde_json = "1"
