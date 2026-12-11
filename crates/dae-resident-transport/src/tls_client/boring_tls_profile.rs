@@ -1,3 +1,4 @@
+#[cfg(test)]
 use super::*;
 
 #[cfg(feature = "test-boringssl-tls-profile")]
@@ -163,6 +164,7 @@ pub(super) fn record_bio_write(bytes: Option<usize>) {
     let _ = bytes;
 }
 
+#[cfg(test)]
 pub(super) fn configure_boring_tls_profile(builder: &mut SslConnectorBuilder) {
     #[cfg(feature = "test-boringssl-tls-profile")]
     unsafe {

@@ -75,11 +75,7 @@ fn xhttp_h3_execution_uses_quic_tls_without_opening_a_network_owner() {
         assert_eq!(graph["securityUnderlay"], "quic-tls");
         assert_eq!(
             graph["runtimeComponents"]["underlayFactory"]["provider"],
-            if cfg!(feature = "experiment-rustls-h3") {
-                "quinn-rustls"
-            } else {
-                "quinn-boringssl"
-            }
+            "quinn-rustls"
         );
         assert_eq!(
             graph["runtimeComponents"]["underlayFactory"]["verificationPolicy"],
@@ -89,11 +85,7 @@ fn xhttp_h3_execution_uses_quic_tls_without_opening_a_network_owner() {
             graph["runtimeComponents"]["underlayFactory"]["sessionPolicy"],
             serde_json::json!({
                 "resumption": "quic-session-cache",
-                "cacheScope": if cfg!(feature = "test-boringssl-quic") {
-                    "reload-generation"
-                } else {
-                    "provider-config"
-                },
+                "cacheScope": "reload-generation",
                 "zeroRtt": false,
             })
         );
@@ -114,7 +106,7 @@ fn xhttp_h3_execution_uses_quic_tls_without_opening_a_network_owner() {
                 .unwrap()
                 .iter()
                 .any(|provider| provider == "quic-session-cache"),
-            cfg!(feature = "test-boringssl-quic")
+            true
         );
         assert_eq!(
             graph["runtimeComponents"]["generationCache"]["perFlowProviders"],
@@ -147,11 +139,7 @@ fn xhttp_h3_xmux_evidence_matches_provider_session_cache_ownership() {
     assert_eq!(lifecycle["crossFlowConnectionReuse"], true);
     assert_eq!(
         graph["runtimeComponents"]["underlayFactory"]["sessionPolicy"]["cacheScope"],
-        if cfg!(feature = "test-boringssl-quic") {
-            "reload-generation"
-        } else {
-            "provider-config"
-        }
+        "reload-generation"
     );
     assert_eq!(
         graph["runtimeComponents"]["generationCache"]["sharedProviderCaches"]
@@ -159,7 +147,7 @@ fn xhttp_h3_xmux_evidence_matches_provider_session_cache_ownership() {
             .unwrap()
             .iter()
             .any(|provider| provider == "quic-session-cache"),
-        cfg!(feature = "test-boringssl-quic")
+        true
     );
     assert_eq!(
         graph["runtimeComponents"]["generationCache"]["perFlowProviders"],
@@ -183,11 +171,7 @@ fn xhttp_h3_xmux_evidence_matches_provider_session_cache_ownership() {
     let chrome_graph = chrome.executable_graph_value();
     assert_eq!(
         chrome_graph["runtimeComponents"]["underlayFactory"]["provider"],
-        if cfg!(feature = "experiment-rustls-h3") {
-            "quinn-rustls-chrome"
-        } else {
-            "quinn-boringssl-chrome"
-        }
+        "quinn-rustls-chrome"
     );
     assert_eq!(
         chrome_graph["runtimeComponents"]["underlayFactory"]["sessionPolicy"],

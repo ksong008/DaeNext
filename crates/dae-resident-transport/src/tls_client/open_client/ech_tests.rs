@@ -170,7 +170,7 @@ async fn boring_ech_loopback_uses_one_authenticated_retry() {
         result => panic!("expected authenticated ECH rejection, got {result:?}"),
     };
     assert_ne!(retry.bytes(), stale);
-    finish_boring_ech_retry_result(
+    finish_ech_retry_result(
         client_attempt(address, &connector, retry.bytes()).await,
         "test",
     )
@@ -194,7 +194,7 @@ async fn boring_ech_loopback_rejects_a_second_retry() {
 
     let (second_address, second_server) =
         spawn_ech_server(ech_acceptor(&identity, ECH_CONFIG, ECH_KEY), 1).await;
-    let error = finish_boring_ech_retry_result(
+    let error = finish_ech_retry_result(
         client_attempt(second_address, &connector, retry.bytes()).await,
         "test",
     )
@@ -203,12 +203,10 @@ async fn boring_ech_loopback_rejects_a_second_retry() {
     second_server.await.unwrap();
 }
 
-#[cfg(feature = "experiment-rustls-tcp")]
 use dae_outbound::shared_transport::test_support::{
     TestCertificateValidity, signed_tls_certificate_chain,
 };
 
-#[cfg(feature = "experiment-rustls-tcp")]
 async fn craftls_ech_attempt(
     address: std::net::SocketAddr,
     roots: &rustls::RootCertStore,
@@ -235,7 +233,6 @@ async fn craftls_ech_attempt(
     Ok(())
 }
 
-#[cfg(feature = "experiment-rustls-tcp")]
 #[tokio::test]
 async fn craftls_ech_loopback_uses_authenticated_retry_and_limits_it_to_one() {
     let public = signed_tls_certificate_chain("ech.com", TestCertificateValidity::Current).unwrap();
@@ -271,7 +268,7 @@ async fn craftls_ech_loopback_uses_authenticated_retry_and_limits_it_to_one() {
         1,
     )
     .await;
-    finish_boring_ech_retry_result(
+    finish_ech_retry_result(
         craftls_ech_attempt(address, &roots, retry.bytes(), None).await,
         "test",
     )
@@ -286,13 +283,12 @@ async fn craftls_ech_loopback_uses_authenticated_retry_and_limits_it_to_one() {
         Err(ResidentEchHandshakeError::Rejected(_))
     ));
     assert_eq!(
-        finish_boring_ech_retry_result(result, "test").unwrap_err(),
+        finish_ech_retry_result(result, "test").unwrap_err(),
         "test ECH rejected after one authenticated retry"
     );
     server.await.unwrap();
 }
 
-#[cfg(feature = "experiment-rustls-tcp")]
 #[tokio::test]
 async fn craftls_insecure_ech_accepts_the_configured_key_and_rejects_retry() {
     let identity = test_identity();
@@ -337,7 +333,6 @@ async fn craftls_insecure_ech_accepts_the_configured_key_and_rejects_retry() {
     server.await.unwrap();
 }
 
-#[cfg(feature = "experiment-rustls-tcp")]
 #[tokio::test]
 async fn craftls_ech_loopback_rejects_unauthenticated_retry_configs() {
     let stale = STANDARD.decode(ECH_CONFIG_LIST).unwrap();
@@ -373,7 +368,6 @@ async fn craftls_ech_loopback_rejects_unauthenticated_retry_configs() {
     }
 }
 
-#[cfg(feature = "experiment-rustls-tcp")]
 #[test]
 fn verified_resident_ech_redials_once_and_delivers_data() {
     super::rustls_tests::run_with_system_ca(
@@ -385,7 +379,6 @@ fn verified_resident_ech_redials_once_and_delivers_data() {
     );
 }
 
-#[cfg(feature = "experiment-rustls-tcp")]
 fn run_resident_ech_exchange(ca_path: std::path::PathBuf) {
     use dae_outbound_stream::shared_transport::resolve_utls_client_hello_id;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -415,7 +408,14 @@ fn run_resident_ech_exchange(ca_path: std::path::PathBuf) {
             time::timeout(std::time::Duration::from_secs(5), async {
                 let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
                 let address = listener.local_addr().unwrap();
-                for fingerprint in [None, Some("chrome_132"), Some("chrome_152")] {
+                for fingerprint in [
+                    None,
+                    Some("chrome"),
+                    Some("chrome_132"),
+                    Some("chrome_152"),
+                    Some("firefox_105"),
+                    Some("safari_16_0"),
+                ] {
                     proxy.utls_fingerprint = fingerprint.map(|name| {
                         let fingerprint = resolve_utls_client_hello_id(name).unwrap();
                         utls_template_boring::capture_tests::test_tls_proxy(&fingerprint)

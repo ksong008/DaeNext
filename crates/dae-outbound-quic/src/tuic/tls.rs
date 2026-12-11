@@ -73,7 +73,7 @@ pub fn build_tuic_client_config_with_receive_budget(
     let mut transport = tuic_transport_config(Some(congestion))?;
     receive_budget.apply(&mut transport);
     let transport = Arc::new(transport);
-    let policy = crate::boring_quic::BoringQuicClientPolicy::new(alpn_protocols(alpn))?
+    let policy = crate::runtime_tls::QuicClientPolicy::new(alpn_protocols(alpn))?
         .allow_insecure(allow_insecure)
         .zero_rtt(false);
     crate::runtime_tls::build_client_config(&policy, transport, session_cache)

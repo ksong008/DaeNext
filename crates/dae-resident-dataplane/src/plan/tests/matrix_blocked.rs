@@ -503,7 +503,7 @@ pub(super) fn resident_dataplane_plan_keeps_deferred_unsupported_shapes_blocked(
             "https_utls",
             https_proxy_utls_fixture_url(&primary_host, fixture_port(1)),
             "fingerprint-aware-tls",
-            "boringssl",
+            expected_resident_tls_provider(),
             false,
         ),
         (
@@ -1407,7 +1407,7 @@ pub(super) fn resident_dataplane_plan_admits_vless_xhttp_reality_download_settin
     let graph = proxy.executable_graph_value();
     assert_eq!(
         graph["runtimeComponents"]["underlayFactory"]["provider"],
-        "reality-boringssl"
+        "rustls"
     );
     assert_eq!(
         graph["runtimeComponents"]["underlayFactory"]["realityPqv"]["keySha256"],

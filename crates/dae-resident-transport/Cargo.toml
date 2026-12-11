@@ -7,15 +7,9 @@ repository.workspace = true
 
 [features]
 default = []
-experiment-rustls-tcp = ["dep:rustls", "rustls/brotli", "rustls/craftls-tls12-compat", "dep:tokio-rustls", "dep:aws-lc-rs", "dep:zeroize", "dae-tls/experiment-rustls-tcp"]
+experiment-rustls-tcp = []
 experiment-aws-lc-encryption = ["dae-outbound-stream/experiment-aws-lc-encryption"]
-experiment-rustls-h3 = [
-    "dae-outbound-quic/experiment-rustls-h3",
-    "dep:rustls",
-    "dae-resident-model/experiment-rustls-h3",
-    "dae-tls/experiment-rustls-tcp",
-    "quinn/rustls-aws-lc-rs",
-]
+experiment-rustls-h3 = []
 test-support = [
     "dae-resident-core/test-support",
     "dae-resident-model/test-support",
@@ -36,14 +30,11 @@ dae-resident-model.workspace = true
 dae-runtime-control.workspace = true
 dae-tls.workspace = true
 base64.workspace = true
-aws-lc-rs = { workspace = true, optional = true }
-zeroize = { workspace = true, optional = true }
-boring.workspace = true
-boring-sys.workspace = true
+aws-lc-rs.workspace = true
+zeroize.workspace = true
 blake2.workspace = true
 brotli.workspace = true
 bytes.workspace = true
-foreign-types.workspace = true
 futures-util.workspace = true
 fastrand.workspace = true
 getrandom.workspace = true
@@ -52,20 +43,23 @@ h3.workspace = true
 h3-quinn.workspace = true
 http.workspace = true
 libc.workspace = true
-quinn = { workspace = true, features = ["aws-lc-rs"] }
-rustls = { workspace = true, optional = true }
+quinn = { workspace = true, features = ["rustls-aws-lc-rs"] }
+rustls = { workspace = true, features = ["brotli", "craftls-tls12-compat"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tokio = { workspace = true, features = ["fs", "rt-multi-thread"] }
-tokio-boring.workspace = true
-tokio-rustls = { workspace = true, optional = true }
+tokio-rustls.workspace = true
 tokio-util.workspace = true
 tls-parser.workspace = true
 udp.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+boring.workspace = true
+boring-sys.workspace = true
+foreign-types.workspace = true
+tokio-boring.workspace = true
 quinn-boring.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 base64.workspace = true

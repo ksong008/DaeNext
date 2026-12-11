@@ -90,7 +90,7 @@ pub(crate) fn assert_datapath_and_outbound_underlay_contract(report: &Value) {
             .unwrap()
     );
     assert!(
-        report["boring_fingerprint_underlay_ready"]
+        report["reality_fingerprint_authentication_ready"]
             .as_bool()
             .unwrap()
     );

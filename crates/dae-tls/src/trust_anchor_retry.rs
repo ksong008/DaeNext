@@ -1,6 +1,8 @@
 use std::sync::{Arc, Mutex};
 
+#[cfg(any(test, feature = "test-support"))]
 use boring::x509::{X509StoreContext, X509StoreContextRef, X509VerifyError};
+#[cfg(any(test, feature = "test-support"))]
 use foreign_types::ForeignTypeRef;
 
 /// Certificate selection feedback for a single, normally verified TLS handshake.
@@ -18,6 +20,7 @@ impl TrustAnchorRetry {
         })
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn record_verification(&self, valid: bool, context: &X509StoreContextRef) -> bool {
         if valid
             || !matches!(
@@ -64,7 +67,6 @@ impl TrustAnchorRetry {
     }
 }
 
-#[cfg(feature = "experiment-rustls-tcp")]
 impl rustls::client::TrustAnchorOfferObserver for TrustAnchorRetry {
     fn unknown_issuer(&self, ids: &[u8]) {
         self.record_offered(ids);

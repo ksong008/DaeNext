@@ -154,22 +154,6 @@ pub(super) fn configure_utls_template_boring_ssl(
     )
 }
 
-pub(super) fn configure_utls_template_boring_ssl_for_xhttp_endpoint(
-    ssl: &mut SslRef,
-    endpoint: &ResidentXhttpEndpointPlan,
-) -> Result<(), String> {
-    let Some(fingerprint) = endpoint.utls_fingerprint.as_ref() else {
-        return Ok(());
-    };
-    configure_utls_template_boring_ssl_for_fingerprint(
-        ssl,
-        fingerprint,
-        &endpoint.alpn,
-        endpoint.reality.is_some(),
-        "xHTTP",
-    )
-}
-
 fn configure_utls_template_boring_ssl_for_fingerprint(
     ssl: &mut SslRef,
     fingerprint: &ResidentUtlsFingerprintPlan,

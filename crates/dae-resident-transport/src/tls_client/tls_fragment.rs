@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(test)]
 use crate::PooledReader;
 use dae_outbound_stream::shared_transport::{TlsFragmentPlan, TlsFragmentPlanner};
 use std::future::Future;
@@ -7,7 +8,9 @@ use std::time::Duration;
 pub(crate) enum AsyncResidentTcpStream {
     Plain(TokioTcpStream),
     Fragmenting(AsyncTlsFragmentingTcpStream),
+    #[cfg(test)]
     BufferedPlain(PooledReader<TokioTcpStream>),
+    #[cfg(test)]
     BufferedFragmenting(PooledReader<AsyncTlsFragmentingTcpStream>),
     VisionPlain(TlsRecordBoundedReader<TokioTcpStream>),
     VisionFragmenting(TlsRecordBoundedReader<AsyncTlsFragmentingTcpStream>),
@@ -21,6 +24,7 @@ impl AsyncResidentTcpStream {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn new_boring(tcp: TokioTcpStream, options: Option<TlsFragmentOptions>) -> Self {
         if cfg!(feature = "test-boringssl-unbuffered-bio") {
             return Self::new(tcp, options);
@@ -46,7 +50,9 @@ impl AsyncResidentTcpStream {
         match self {
             Self::Plain(tcp) => tcp,
             Self::Fragmenting(stream) => stream.raw_mut(),
+            #[cfg(test)]
             Self::BufferedPlain(stream) => stream.get_mut(),
+            #[cfg(test)]
             Self::BufferedFragmenting(stream) => stream.get_mut().raw_mut(),
             Self::VisionPlain(stream) => stream.inner_mut(),
             Self::VisionFragmenting(stream) => stream.inner_mut().raw_mut(),
@@ -57,10 +63,7 @@ impl AsyncResidentTcpStream {
         match self {
             Self::VisionPlain(stream) => stream.enable_record_handoff(),
             Self::VisionFragmenting(stream) => stream.enable_record_handoff(),
-            Self::Plain(_)
-            | Self::Fragmenting(_)
-            | Self::BufferedPlain(_)
-            | Self::BufferedFragmenting(_) => {}
+            _ => {}
         }
     }
 
@@ -68,10 +71,7 @@ impl AsyncResidentTcpStream {
         match self {
             Self::VisionPlain(stream) => stream.take_record_handoff(),
             Self::VisionFragmenting(stream) => stream.take_record_handoff(),
-            Self::Plain(_)
-            | Self::Fragmenting(_)
-            | Self::BufferedPlain(_)
-            | Self::BufferedFragmenting(_) => false,
+            _ => false,
         }
     }
 }
@@ -86,7 +86,9 @@ impl AsyncRead for AsyncResidentTcpStream {
         let result = match &mut *self {
             Self::Plain(tcp) => Pin::new(tcp).poll_read(cx, buf),
             Self::Fragmenting(stream) => Pin::new(stream).poll_read(cx, buf),
+            #[cfg(test)]
             Self::BufferedPlain(stream) => Pin::new(stream).poll_read(cx, buf),
+            #[cfg(test)]
             Self::BufferedFragmenting(stream) => Pin::new(stream).poll_read(cx, buf),
             Self::VisionPlain(stream) => Pin::new(stream).poll_read(cx, buf),
             Self::VisionFragmenting(stream) => Pin::new(stream).poll_read(cx, buf),
@@ -108,7 +110,9 @@ impl AsyncWrite for AsyncResidentTcpStream {
         let result = match &mut *self {
             Self::Plain(tcp) => Pin::new(tcp).poll_write(cx, buf),
             Self::Fragmenting(stream) => Pin::new(stream).poll_write(cx, buf),
+            #[cfg(test)]
             Self::BufferedPlain(stream) => Pin::new(stream).poll_write(cx, buf),
+            #[cfg(test)]
             Self::BufferedFragmenting(stream) => Pin::new(stream).poll_write(cx, buf),
             Self::VisionPlain(stream) => Pin::new(stream).poll_write(cx, buf),
             Self::VisionFragmenting(stream) => Pin::new(stream).poll_write(cx, buf),
@@ -124,7 +128,9 @@ impl AsyncWrite for AsyncResidentTcpStream {
         match &mut *self {
             Self::Plain(tcp) => Pin::new(tcp).poll_flush(cx),
             Self::Fragmenting(stream) => Pin::new(stream).poll_flush(cx),
+            #[cfg(test)]
             Self::BufferedPlain(stream) => Pin::new(stream).poll_flush(cx),
+            #[cfg(test)]
             Self::BufferedFragmenting(stream) => Pin::new(stream).poll_flush(cx),
             Self::VisionPlain(stream) => Pin::new(stream).poll_flush(cx),
             Self::VisionFragmenting(stream) => Pin::new(stream).poll_flush(cx),
@@ -135,7 +141,9 @@ impl AsyncWrite for AsyncResidentTcpStream {
         match &mut *self {
             Self::Plain(tcp) => Pin::new(tcp).poll_shutdown(cx),
             Self::Fragmenting(stream) => Pin::new(stream).poll_shutdown(cx),
+            #[cfg(test)]
             Self::BufferedPlain(stream) => Pin::new(stream).poll_shutdown(cx),
+            #[cfg(test)]
             Self::BufferedFragmenting(stream) => Pin::new(stream).poll_shutdown(cx),
             Self::VisionPlain(stream) => Pin::new(stream).poll_shutdown(cx),
             Self::VisionFragmenting(stream) => Pin::new(stream).poll_shutdown(cx),

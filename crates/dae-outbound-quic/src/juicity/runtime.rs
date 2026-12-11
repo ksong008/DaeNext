@@ -98,7 +98,7 @@ pub fn build_juicity_runtime_client_config_with_receive_budget(
     let mut transport = transport_config(congestion)?;
     receive_budget.apply(&mut transport);
     let transport = Arc::new(transport);
-    let mut policy = crate::boring_quic::BoringQuicClientPolicy::new([RUNTIME_ALPN.as_bytes()])?
+    let mut policy = crate::runtime_tls::QuicClientPolicy::new([RUNTIME_ALPN.as_bytes()])?
         .allow_insecure(allow_insecure)
         .zero_rtt(false);
     if !pinned_certchain_sha256.is_empty() {

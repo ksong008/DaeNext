@@ -6,7 +6,7 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-default = ["test-boringssl-tcp-tls", "test-boringssl-quic"]
+default = []
 benchmark-support = []
 experiment-rustls-tcp = [
     "dae-resident-dns/experiment-rustls-tcp",

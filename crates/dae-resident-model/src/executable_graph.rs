@@ -307,31 +307,20 @@ impl ResidentExecutableGraphDescriptor {
                 )
                 .map(ResidentXhttpQuicTlsProvider::as_str)
                 .unwrap_or("unsupported")
-            } else if cfg!(feature = "experiment-rustls-h3") {
-                "quinn-rustls"
             } else {
-                "quinn-boringssl"
+                "quinn-rustls"
             }
         });
-        let reality_with_boring_features = self.security_underlay == "reality"
-            && (self.utls_fingerprint.is_some() || self.reality_mldsa65_sha256.is_some());
-        let provider =
-            if self.ech_config_list_sha256.is_some() && self.security_underlay != "quic-tls" {
-                "boringssl-ech"
-            } else if reality_with_boring_features {
-                "reality-boringssl"
-            } else if let Some(tls_provider) = self.tls_provider {
-                tls_provider
-            } else {
-                match self.security_underlay.as_str() {
-                    "quic-tls" => quic_provider.unwrap_or("unsupported"),
-                    "aead" => "protocol-aead-codec",
-                    "aead-2022" => "protocol-aead-2022-codec",
-                    "legacy-cipher" => "protocol-legacy-stream-codec",
-                    "none" => "plain",
-                    _ => "unsupported",
-                }
-            };
+        let provider = self
+            .tls_provider
+            .unwrap_or_else(|| match self.security_underlay.as_str() {
+                "quic-tls" => quic_provider.unwrap_or("unsupported"),
+                "aead" => "protocol-aead-codec",
+                "aead-2022" => "protocol-aead-2022-codec",
+                "legacy-cipher" => "protocol-legacy-stream-codec",
+                "none" => "plain",
+                _ => "unsupported",
+            });
         let (tls_provider, quic_crypto_provider) = if self.security_underlay == "quic-tls" {
             (Value::Null, Value::from(provider))
         } else if matches!(

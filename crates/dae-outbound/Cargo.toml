@@ -12,7 +12,7 @@ test-boringssl-quic = []
 
 [dependencies]
 dae-outbound-core.workspace = true
-dae-outbound-quic.workspace = true
+dae-outbound-quic = { workspace = true, features = ["test-support"] }
 dae-outbound-stream.workspace = true
 dae-tls.workspace = true
 aes.workspace = true
@@ -52,4 +52,3 @@ x25519-dalek.workspace = true
 
 [dev-dependencies]
 dae-golden.workspace = true
-dae-outbound-quic = { workspace = true, features = ["test-support"] }

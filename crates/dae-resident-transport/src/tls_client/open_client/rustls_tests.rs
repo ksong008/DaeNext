@@ -457,9 +457,7 @@ fn run_hybrid_tcp_exchange(ca_path: std::path::PathBuf) {
                         }
                         .unwrap();
                         assert_eq!(client.negotiated_alpn(), Some(b"h2".as_slice()));
-                        let AsyncVlessTlsEngine::Rustls { tls } = &client.engine else {
-                            panic!("expected the rustls TCP underlay");
-                        };
+                        let AsyncVlessTlsEngine::Rustls { tls } = &client.engine;
                         assert_eq!(
                             tls.get_ref()
                                 .1
@@ -573,9 +571,7 @@ fn craftls_browser_profiles_complete_legacy_tls12_with_boringssl() {
                                         .unwrap_or_else(
                                             |error| panic!("{profile} {cipher}: {error}"),
                                         );
-                                    let AsyncVlessTlsEngine::Rustls { tls } = &client.engine else {
-                                        panic!("expected Craftls for {profile}");
-                                    };
+                                    let AsyncVlessTlsEngine::Rustls { tls } = &client.engine;
                                     assert_eq!(
                                         tls.get_ref().1.negotiated_cipher_suite().unwrap().suite(),
                                         suite
@@ -669,9 +665,7 @@ fn unprofiled_vision_preserves_the_tls13_requirement() {
                         if allowed {
                             assert!(peer.is_ok());
                             let client = client.unwrap();
-                            let AsyncVlessTlsEngine::Rustls { tls } = client.engine else {
-                                panic!("expected Rustls TCP underlay");
-                            };
+                            let AsyncVlessTlsEngine::Rustls { tls } = client.engine;
                             assert_eq!(
                                 tls.get_ref().1.protocol_version(),
                                 Some(rustls::ProtocolVersion::TLSv1_2)
@@ -768,9 +762,7 @@ fn craftls_tcp_resumption_uses_the_current_trust_snapshot() {
                                     assert!(error.contains("UnknownIssuer"), "{error}")
                                 }
                                 (Some(kind), Ok(mut client)) => {
-                                    let AsyncVlessTlsEngine::Rustls { tls } = &client.engine else {
-                                        panic!("expected the Craftls underlay");
-                                    };
+                                    let AsyncVlessTlsEngine::Rustls { tls } = &client.engine;
                                     assert_eq!(tls.get_ref().1.handshake_kind(), Some(kind));
                                     let mut received = [0; 4];
                                     client.read_exact(&mut received).await.unwrap();

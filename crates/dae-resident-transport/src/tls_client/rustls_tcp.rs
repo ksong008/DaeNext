@@ -117,9 +117,7 @@ pub(super) fn supports_ech(
     policy: &ResidentTlsPolicy,
     fingerprint: Option<&ResidentUtlsFingerprintPlan>,
 ) -> bool {
-    (fingerprint.is_none()
-        || hello_profile(fingerprint)
-            .is_some_and(ClientHelloProfile::uses_modern_chrome_tcp_extensions))
+    (fingerprint.is_none() || hello_profile(fingerprint).is_some())
         && matches!(
             policy.verification,
             ResidentPeerVerificationPolicy::SystemRoots

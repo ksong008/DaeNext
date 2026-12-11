@@ -8,15 +8,8 @@ pub struct AsyncVlessTlsClient {
 pub type AsyncResidentTlsClient = AsyncVlessTlsClient;
 
 pub(crate) enum AsyncVlessTlsEngine {
-    #[cfg(feature = "experiment-rustls-tcp")]
     Rustls {
         tls: Box<tokio_rustls::client::TlsStream<AsyncResidentTcpStream>>,
-    },
-    RealityBoring {
-        tls: tokio_boring::SslStream<AsyncResidentTcpStream>,
-    },
-    Boring {
-        tls: tokio_boring::SslStream<AsyncResidentTcpStream>,
     },
 }
 
@@ -53,6 +46,7 @@ pub(crate) struct ResidentRealityConfigKey {
     pub(super) mldsa65_verify: Option<[u8; 32]>,
 }
 
+#[cfg(test)]
 pub(super) static BORING_CONNECTOR_CACHE: OnceLock<
     Mutex<ResidentTlsConfigCache<ResidentBoringTlsContextEntry>>,
 > = OnceLock::new();
@@ -74,6 +68,7 @@ pub(super) fn lock_tls_config_cache<T>(
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ResidentTlsConfigCacheClearReport {
+    pub rustls: usize,
     pub boring: usize,
     pub boring_sessions: usize,
     pub boring_session_attempts: u64,
@@ -121,6 +116,7 @@ impl<T> Default for ResidentTlsConfigCache<T> {
 }
 
 impl<T> ResidentTlsConfigCache<T> {
+    #[cfg(test)]
     pub(super) fn get_matching(
         &mut self,
         matches: impl Fn(&ResidentTlsClientConfigKey) -> bool,
@@ -226,6 +222,7 @@ impl<T> ResidentTlsConfigCache<T> {
     }
 }
 
+#[cfg(test)]
 impl ResidentTlsConfigCache<ResidentBoringTlsContextEntry> {
     fn clear_boring(&mut self) -> (usize, ResidentBoringTlsSessionStats) {
         let mut sessions = ResidentBoringTlsSessionStats::default();
@@ -237,22 +234,35 @@ impl ResidentTlsConfigCache<ResidentBoringTlsContextEntry> {
 }
 
 pub fn clear_resident_tls_config_caches() -> ResidentTlsConfigCacheClearReport {
-    #[cfg(feature = "experiment-rustls-tcp")]
-    if let Some(cache) = rustls_tcp::CONNECTORS.get() {
-        lock_tls_config_cache(cache).clear();
-    }
+    let rustls = rustls_tcp::CONNECTORS
+        .get()
+        .map(|cache| lock_tls_config_cache(cache).clear())
+        .unwrap_or_default();
+    #[cfg(test)]
     let (boring, boring_sessions) = BORING_CONNECTOR_CACHE
         .get()
         .map(|cache| lock_tls_config_cache(cache).clear_boring())
         .unwrap_or_default();
     let _ = dae_outbound_quic::system_ca::invalidate_system_ca_snapshot();
-    ResidentTlsConfigCacheClearReport {
-        boring,
-        boring_sessions: boring_sessions.entries,
-        boring_session_attempts: boring_sessions.attempted,
-        boring_session_reused: boring_sessions.reused,
-        boring_session_rejected: boring_sessions.rejected,
-        boring_session_stored: boring_sessions.stored,
+    #[cfg(not(test))]
+    {
+        ResidentTlsConfigCacheClearReport {
+            rustls,
+            ..ResidentTlsConfigCacheClearReport::default()
+        }
+    }
+
+    #[cfg(test)]
+    {
+        ResidentTlsConfigCacheClearReport {
+            rustls,
+            boring,
+            boring_sessions: boring_sessions.entries,
+            boring_session_attempts: boring_sessions.attempted,
+            boring_session_reused: boring_sessions.reused,
+            boring_session_rejected: boring_sessions.rejected,
+            boring_session_stored: boring_sessions.stored,
+        }
     }
 }
 
@@ -272,11 +282,11 @@ pub fn retain_resident_tls_config_cache_for_plans<'a>(
             &mut ca_agnostic,
         );
     }
-    #[cfg(feature = "experiment-rustls-tcp")]
-    if let Some(cache) = rustls_tcp::CONNECTORS.get() {
+    #[cfg(test)]
+    if let Some(cache) = BORING_CONNECTOR_CACHE.get() {
         lock_tls_config_cache(cache).retain_active(&exact, &ca_agnostic);
     }
-    BORING_CONNECTOR_CACHE
+    rustls_tcp::CONNECTORS
         .get()
         .map(|cache| lock_tls_config_cache(cache).retain_active(&exact, &ca_agnostic))
         .unwrap_or(ResidentTlsConfigCacheRetainReport {
@@ -341,7 +351,7 @@ fn collect_active_tls_key(
 }
 
 pub fn resident_tls_config_cache_metrics() -> Value {
-    let cache = BORING_CONNECTOR_CACHE
+    let cache = rustls_tcp::CONNECTORS
         .get()
         .map(lock_tls_config_cache)
         .map(|cache| {
@@ -355,7 +365,7 @@ pub fn resident_tls_config_cache_metrics() -> Value {
         })
         .unwrap_or_default();
     json!({
-        "boringEntries": cache.0,
+        "rustlsEntries": cache.0,
         "maxEntries": RESIDENT_TLS_CONFIG_CACHE_MAX_ENTRIES,
         "retainRuns": cache.1,
         "prunedEntries": cache.2,

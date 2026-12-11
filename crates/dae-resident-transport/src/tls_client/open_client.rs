@@ -6,7 +6,7 @@ pub async fn open_async_resident_tls_client_with_binding(
 ) -> Result<AsyncResidentTlsClient, String> {
     let tcp = open_proxy_tcp_stream_with_binding(binding, mptcp).await?;
     if binding.plan().ech.is_some() {
-        return open_async_boring_ech_resident_tls_client_with_binding(binding, mptcp, tcp).await;
+        return open_async_ech_resident_tls_client_with_binding(binding, mptcp, tcp).await;
     }
     let retry_dial = binding
         .plan()
@@ -30,7 +30,7 @@ pub async fn open_async_vless_tls_client_with_flow_at_candidates(
     }
     let tcp = open_proxy_tcp_stream_at_candidates(proxy, candidates, mark, mptcp).await?;
     if proxy.ech.is_some() {
-        return open_async_boring_ech_resident_tls_client_at_candidates(
+        return open_async_ech_resident_tls_client_at_candidates(
             proxy, candidates, mark, mptcp, tcp,
         )
         .await;
@@ -45,34 +45,16 @@ async fn open_async_resident_tls_client_over_stream(
 ) -> Result<AsyncResidentTlsClient, String> {
     let selection = ResidentTlsFactorySelection::from_proxy(proxy)?;
     let policy = &selection.policy;
-    #[cfg(feature = "experiment-rustls-tcp")]
     if reality_rustls::supports(proxy, policy) {
         return reality_rustls::open(proxy, policy, tcp).await;
     }
-    #[cfg(feature = "experiment-rustls-tcp")]
     if rustls_tcp::supports_proxy(proxy, policy) {
         return rustls_tcp::open_proxy(proxy, policy, tcp, retry_dial).await;
     }
-    match selection.provider {
-        ResidentTlsProvider::FingerprintAwareBoring => {
-            open_async_boring_resident_tls_client(proxy, policy, tcp, retry_dial).await
-        }
-        ResidentTlsProvider::RealityFingerprintBoring => {
-            open_async_reality_boring_resident_tls_client(proxy, policy, tcp).await
-        }
-    }
-}
-
-pub(super) fn async_boring_resident_tcp_stream_for_proxy(
-    proxy: &ResidentProxyPlan,
-    tcp: TokioTcpStream,
-) -> AsyncResidentTcpStream {
-    let vision_encryption = proxy.vless_encryption().ok().flatten().is_some();
-    if proxy.execution_plan().protocol == ResidentProtocolShape::VlessVision && !vision_encryption {
-        AsyncResidentTcpStream::new_vision(tcp, proxy.tls_fragment.clone())
-    } else {
-        AsyncResidentTcpStream::new_boring(tcp, proxy.tls_fragment.clone())
-    }
+    Err(format!(
+        "Craftls cannot open the requested TLS underlay for {}",
+        proxy.protocol
+    ))
 }
 
 pub async fn open_async_xhttp_endpoint_tls_client(
@@ -82,7 +64,7 @@ pub async fn open_async_xhttp_endpoint_tls_client(
 ) -> Result<AsyncResidentTlsClient, String> {
     let tcp = open_xhttp_endpoint_tcp_stream_async(endpoint, mark, mptcp).await?;
     if endpoint.ech.is_some() {
-        return open_async_boring_ech_xhttp_client(endpoint, mark, mptcp, tcp).await;
+        return open_async_ech_xhttp_client(endpoint, mark, mptcp, tcp).await;
     }
     open_async_xhttp_endpoint_tls_client_over_stream(endpoint, tcp, (mark, mptcp)).await
 }
@@ -96,10 +78,8 @@ pub async fn open_async_xhttp_endpoint_tls_client_at_candidates(
     let tcp =
         open_xhttp_endpoint_tcp_stream_at_candidates(endpoint, candidates, mark, mptcp).await?;
     if endpoint.ech.is_some() {
-        return open_async_boring_ech_xhttp_client_at_candidates(
-            endpoint, candidates, mark, mptcp, tcp,
-        )
-        .await;
+        return open_async_ech_xhttp_client_at_candidates(endpoint, candidates, mark, mptcp, tcp)
+            .await;
     }
     open_async_xhttp_endpoint_tls_client_over_stream(endpoint, tcp, (mark, mptcp)).await
 }
@@ -110,77 +90,13 @@ async fn open_async_xhttp_endpoint_tls_client_over_stream(
     retry_dial: (u32, bool),
 ) -> Result<AsyncResidentTlsClient, String> {
     let selection = ResidentTlsFactorySelection::from_xhttp_endpoint(endpoint)?;
-    #[cfg(feature = "experiment-rustls-tcp")]
     if reality_rustls::supports_xhttp_endpoint(endpoint, &selection.policy) {
         return reality_rustls::open_xhttp_endpoint(endpoint, &selection.policy, tcp).await;
     }
-    #[cfg(feature = "experiment-rustls-tcp")]
     if rustls_tcp::supports_xhttp_endpoint(endpoint, &selection.policy) {
         return rustls_tcp::open_xhttp_endpoint(endpoint, &selection.policy, tcp, retry_dial).await;
     }
-    match selection.provider {
-        ResidentTlsProvider::FingerprintAwareBoring
-        | ResidentTlsProvider::RealityFingerprintBoring => {
-            open_async_boring_xhttp_endpoint_tls_client_over_stream(
-                endpoint,
-                &selection.policy,
-                tcp,
-                retry_dial,
-            )
-            .await
-        }
-    }
-}
-
-async fn open_async_boring_xhttp_endpoint_tls_client_over_stream(
-    endpoint: &ResidentXhttpEndpointPlan,
-    policy: &ResidentTlsPolicy,
-    tcp: TokioTcpStream,
-    retry_dial: (u32, bool),
-) -> Result<AsyncResidentTlsClient, String> {
-    let connector = boring_xhttp_endpoint_connector(endpoint)?;
-    let mut config = connector
-        .configure()
-        .map_err(|err| format!("configure xHTTP BoringSSL client: {err}"))?;
-    configure_utls_template_boring_ssl_for_xhttp_endpoint(&mut config, endpoint)?;
-    let reality = policy.verification.reality_material().is_some();
-    let retry_peer = if reality || connector.trust_anchor_ids.is_empty() {
-        None
-    } else {
-        tcp.peer_addr()
-            .ok()
-            .map(|peer| (peer, retry_dial.0, retry_dial.1))
-    };
-    if reality {
-        config.set_verify_hostname(false);
-        let mldsa65_verify = endpoint
-            .reality
-            .as_ref()
-            .and_then(|reality| reality.mldsa65_verify.clone());
-        config.set_custom_verify_callback(SslVerifyMode::PEER, move |ssl| {
-            verify_reality_boring_server_cert(ssl, mldsa65_verify.as_ref())
-        });
-        configure_reality_boring_ssl(&mut config, &policy.verification)?;
-    }
-    let tcp = AsyncResidentTcpStream::new_boring(tcp, endpoint.tls_fragment.clone());
-    let tls = connect_boring_with_anchor_retry(
-        &connector,
-        config,
-        &policy.server_name,
-        tcp,
-        retry_peer,
-        "xHTTP",
-        |config| configure_utls_template_boring_ssl_for_xhttp_endpoint(config, endpoint),
-        |tcp| AsyncResidentTcpStream::new_boring(tcp, endpoint.tls_fragment.clone()),
-    )
-    .await?;
-    Ok(AsyncVlessTlsClient {
-        engine: if reality {
-            AsyncVlessTlsEngine::RealityBoring { tls }
-        } else {
-            AsyncVlessTlsEngine::Boring { tls }
-        },
-    })
+    Err("Craftls cannot open the requested xHTTP TLS underlay".to_owned())
 }
 
 #[cfg(test)]
@@ -344,38 +260,7 @@ fn adopt_direct_tcp_connection(
     TokioTcpStream::from_std(connected.stream).map_err(|err| format!("{adopt_context}: {err}"))
 }
 
-async fn open_async_boring_resident_tls_client(
-    proxy: &ResidentProxyPlan,
-    policy: &ResidentTlsPolicy,
-    tcp: TokioTcpStream,
-    retry_dial: Option<(u32, bool)>,
-) -> Result<AsyncVlessTlsClient, String> {
-    let connector = boring_vless_connector(proxy, policy)?;
-    let mut config = connector
-        .configure()
-        .map_err(|err| format!("configure VLESS BoringSSL client: {err}"))?;
-    configure_utls_template_boring_ssl(&mut config, proxy)?;
-    let retry_peer = retry_dial
-        .filter(|_| !connector.trust_anchor_ids.is_empty())
-        .and_then(|(mark, mptcp)| tcp.peer_addr().ok().map(|peer| (peer, mark, mptcp)));
-    let tcp = async_boring_resident_tcp_stream_for_proxy(proxy, tcp);
-    let tls = connect_boring_with_anchor_retry(
-        &connector,
-        config,
-        &policy.server_name,
-        tcp,
-        retry_peer,
-        proxy.protocol,
-        |config| configure_utls_template_boring_ssl(config, proxy),
-        |tcp| async_boring_resident_tcp_stream_for_proxy(proxy, tcp),
-    )
-    .await?;
-    Ok(AsyncVlessTlsClient {
-        engine: AsyncVlessTlsEngine::Boring { tls },
-    })
-}
-
-#[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 async fn connect_boring_with_anchor_retry(
     connector: &ResidentBoringTlsContextEntry,
     mut config: ConnectConfiguration,
@@ -445,7 +330,7 @@ pub(super) enum ResidentEchHandshakeError {
     Failed(String),
 }
 
-async fn open_async_boring_ech_resident_tls_client_with_binding(
+async fn open_async_ech_resident_tls_client_with_binding(
     binding: &ResidentProxyBinding,
     mptcp: bool,
     initial_tcp: TokioTcpStream,
@@ -455,24 +340,19 @@ async fn open_async_boring_ech_resident_tls_client_with_binding(
         .ech
         .as_ref()
         .ok_or_else(|| "resident ECH plan missing config list".to_owned())?;
-    match open_async_boring_ech_resident_tls_attempt(
-        proxy,
-        initial_tcp,
-        initial.config_list_bytes(),
-    )
-    .await
+    match open_async_ech_resident_tls_attempt(proxy, initial_tcp, initial.config_list_bytes()).await
     {
         Ok(client) => Ok(client),
         Err(ResidentEchHandshakeError::Rejected(retry)) => {
             let retry = validated_ech_retry_config(retry)?;
             let tcp = open_proxy_tcp_stream_with_binding(binding, mptcp).await?;
-            finish_boring_ech_resident_retry(proxy, tcp, &retry).await
+            finish_ech_resident_retry(proxy, tcp, &retry).await
         }
         Err(ResidentEchHandshakeError::Failed(error)) => Err(error),
     }
 }
 
-async fn open_async_boring_ech_resident_tls_client_at_candidates(
+async fn open_async_ech_resident_tls_client_at_candidates(
     proxy: &ResidentProxyPlan,
     candidates: &[SocketAddr],
     mark: u32,
@@ -483,90 +363,59 @@ async fn open_async_boring_ech_resident_tls_client_at_candidates(
         .ech
         .as_ref()
         .ok_or_else(|| "resident ECH plan missing config list".to_owned())?;
-    match open_async_boring_ech_resident_tls_attempt(
-        proxy,
-        initial_tcp,
-        initial.config_list_bytes(),
-    )
-    .await
+    match open_async_ech_resident_tls_attempt(proxy, initial_tcp, initial.config_list_bytes()).await
     {
         Ok(client) => Ok(client),
         Err(ResidentEchHandshakeError::Rejected(retry)) => {
             let retry = validated_ech_retry_config(retry)?;
             let tcp = open_proxy_tcp_stream_at_candidates(proxy, candidates, mark, mptcp).await?;
-            finish_boring_ech_resident_retry(proxy, tcp, &retry).await
+            finish_ech_resident_retry(proxy, tcp, &retry).await
         }
         Err(ResidentEchHandshakeError::Failed(error)) => Err(error),
     }
 }
 
-async fn finish_boring_ech_resident_retry(
+async fn finish_ech_resident_retry(
     proxy: &ResidentProxyPlan,
     tcp: TokioTcpStream,
     retry: &EchConfigList,
 ) -> Result<AsyncResidentTlsClient, String> {
-    finish_boring_ech_retry_result(
-        open_async_boring_ech_resident_tls_attempt(proxy, tcp, retry.bytes()).await,
+    finish_ech_retry_result(
+        open_async_ech_resident_tls_attempt(proxy, tcp, retry.bytes()).await,
         "VLESS",
     )
 }
 
-async fn open_async_boring_ech_resident_tls_attempt(
+async fn open_async_ech_resident_tls_attempt(
     proxy: &ResidentProxyPlan,
     tcp: TokioTcpStream,
     ech_config_list: &[u8],
 ) -> Result<AsyncResidentTlsClient, ResidentEchHandshakeError> {
     let policy = ResidentTlsPolicy::from_proxy(proxy);
-    #[cfg(feature = "experiment-rustls-tcp")]
     if proxy.execution_plan().security.is_standard_tls_stream()
-        && proxy.execution_plan().protocol != ResidentProtocolShape::VlessVision
         && rustls_tcp::supports_ech(&policy, proxy.utls_fingerprint.as_ref())
     {
+        let tcp = if proxy.execution_plan().protocol == ResidentProtocolShape::VlessVision
+            && proxy.vless_encryption().ok().flatten().is_none()
+        {
+            AsyncResidentTcpStream::new_vision(tcp, proxy.tls_fragment.clone())
+        } else {
+            AsyncResidentTcpStream::new(tcp, proxy.tls_fragment.clone())
+        };
         return rustls_tcp::open_ech(
             &policy,
-            AsyncResidentTcpStream::new(tcp, proxy.tls_fragment.clone()),
+            tcp,
             ech_config_list,
             proxy.utls_fingerprint.as_ref(),
         )
         .await;
     }
-    let connector =
-        boring_vless_connector(proxy, &policy).map_err(ResidentEchHandshakeError::Failed)?;
-    let mut config = connector.configure().map_err(|err| {
-        ResidentEchHandshakeError::Failed(format!("configure VLESS ECH BoringSSL client: {err}"))
-    })?;
-    configure_utls_template_boring_ssl(&mut config, proxy)
-        .map_err(ResidentEchHandshakeError::Failed)?;
-    config.set_ech_config_list(ech_config_list).map_err(|err| {
-        ResidentEchHandshakeError::Failed(format!("set VLESS BoringSSL ECHConfigList: {err}"))
-    })?;
-    let tcp = async_boring_resident_tcp_stream_for_proxy(proxy, tcp);
-    let session_key =
-        ResidentBoringTlsSessionKey::with_ech_config_list(&proxy.server_name, ech_config_list);
-    let result = time::timeout(
-        RESIDENT_CONNECT_TIMEOUT,
-        connector.connect(config, session_key, &proxy.server_name, tcp),
-    )
-    .await
-    .map_err(|_| {
-        ResidentEchHandshakeError::Failed("VLESS BoringSSL ECH handshake timeout".to_owned())
-    })?;
-    match result {
-        Ok(tls) if tls.ssl().ech_accepted() => Ok(AsyncVlessTlsClient {
-            engine: AsyncVlessTlsEngine::Boring { tls },
-        }),
-        Ok(_) => Err(ResidentEchHandshakeError::Failed(
-            "VLESS BoringSSL handshake completed without accepting required ECH".to_owned(),
-        )),
-        Err(error) => Err(classify_boring_ech_handshake_error(
-            error,
-            proxy.allow_insecure,
-            "VLESS",
-        )),
-    }
+    Err(ResidentEchHandshakeError::Failed(
+        "Craftls cannot open the requested ECH underlay".to_owned(),
+    ))
 }
 
-async fn open_async_boring_ech_xhttp_client(
+async fn open_async_ech_xhttp_client(
     endpoint: &ResidentXhttpEndpointPlan,
     mark: u32,
     mptcp: bool,
@@ -576,20 +425,18 @@ async fn open_async_boring_ech_xhttp_client(
         .ech
         .as_ref()
         .ok_or_else(|| "xHTTP ECH plan missing config list".to_owned())?;
-    match open_async_boring_ech_xhttp_attempt(endpoint, initial_tcp, initial.config_list_bytes())
-        .await
-    {
+    match open_async_ech_xhttp_attempt(endpoint, initial_tcp, initial.config_list_bytes()).await {
         Ok(client) => Ok(client),
         Err(ResidentEchHandshakeError::Rejected(retry)) => {
             let retry = validated_ech_retry_config(retry)?;
             let tcp = open_xhttp_endpoint_tcp_stream_async(endpoint, mark, mptcp).await?;
-            finish_boring_ech_xhttp_retry(endpoint, tcp, &retry).await
+            finish_ech_xhttp_retry(endpoint, tcp, &retry).await
         }
         Err(ResidentEchHandshakeError::Failed(error)) => Err(error),
     }
 }
 
-async fn open_async_boring_ech_xhttp_client_at_candidates(
+async fn open_async_ech_xhttp_client_at_candidates(
     endpoint: &ResidentXhttpEndpointPlan,
     candidates: &[SocketAddr],
     mark: u32,
@@ -600,33 +447,31 @@ async fn open_async_boring_ech_xhttp_client_at_candidates(
         .ech
         .as_ref()
         .ok_or_else(|| "xHTTP ECH plan missing config list".to_owned())?;
-    match open_async_boring_ech_xhttp_attempt(endpoint, initial_tcp, initial.config_list_bytes())
-        .await
-    {
+    match open_async_ech_xhttp_attempt(endpoint, initial_tcp, initial.config_list_bytes()).await {
         Ok(client) => Ok(client),
         Err(ResidentEchHandshakeError::Rejected(retry)) => {
             let retry = validated_ech_retry_config(retry)?;
             let tcp =
                 open_xhttp_endpoint_tcp_stream_at_candidates(endpoint, candidates, mark, mptcp)
                     .await?;
-            finish_boring_ech_xhttp_retry(endpoint, tcp, &retry).await
+            finish_ech_xhttp_retry(endpoint, tcp, &retry).await
         }
         Err(ResidentEchHandshakeError::Failed(error)) => Err(error),
     }
 }
 
-async fn finish_boring_ech_xhttp_retry(
+async fn finish_ech_xhttp_retry(
     endpoint: &ResidentXhttpEndpointPlan,
     tcp: TokioTcpStream,
     retry: &EchConfigList,
 ) -> Result<AsyncResidentTlsClient, String> {
-    finish_boring_ech_retry_result(
-        open_async_boring_ech_xhttp_attempt(endpoint, tcp, retry.bytes()).await,
+    finish_ech_retry_result(
+        open_async_ech_xhttp_attempt(endpoint, tcp, retry.bytes()).await,
         "xHTTP",
     )
 }
 
-fn finish_boring_ech_retry_result<T>(
+fn finish_ech_retry_result<T>(
     result: Result<T, ResidentEchHandshakeError>,
     label: &str,
 ) -> Result<T, String> {
@@ -639,60 +484,27 @@ fn finish_boring_ech_retry_result<T>(
     }
 }
 
-async fn open_async_boring_ech_xhttp_attempt(
+async fn open_async_ech_xhttp_attempt(
     endpoint: &ResidentXhttpEndpointPlan,
     tcp: TokioTcpStream,
     ech_config_list: &[u8],
 ) -> Result<AsyncResidentTlsClient, ResidentEchHandshakeError> {
-    #[cfg(feature = "experiment-rustls-tcp")]
-    {
-        let policy = ResidentTlsPolicy::from_xhttp_endpoint(endpoint);
-        if rustls_tcp::supports_ech(&policy, endpoint.utls_fingerprint.as_ref()) {
-            return rustls_tcp::open_ech(
-                &policy,
-                AsyncResidentTcpStream::new(tcp, endpoint.tls_fragment.clone()),
-                ech_config_list,
-                endpoint.utls_fingerprint.as_ref(),
-            )
-            .await;
-        }
+    let policy = ResidentTlsPolicy::from_xhttp_endpoint(endpoint);
+    if !rustls_tcp::supports_ech(&policy, endpoint.utls_fingerprint.as_ref()) {
+        return Err(ResidentEchHandshakeError::Failed(
+            "Craftls cannot open the requested xHTTP ECH underlay".to_owned(),
+        ));
     }
-    let connector =
-        boring_xhttp_endpoint_connector(endpoint).map_err(ResidentEchHandshakeError::Failed)?;
-    let mut config = connector.configure().map_err(|err| {
-        ResidentEchHandshakeError::Failed(format!("configure xHTTP ECH BoringSSL client: {err}"))
-    })?;
-    configure_utls_template_boring_ssl_for_xhttp_endpoint(&mut config, endpoint)
-        .map_err(ResidentEchHandshakeError::Failed)?;
-    config.set_ech_config_list(ech_config_list).map_err(|err| {
-        ResidentEchHandshakeError::Failed(format!("set xHTTP BoringSSL ECHConfigList: {err}"))
-    })?;
-    let tcp = AsyncResidentTcpStream::new_boring(tcp, endpoint.tls_fragment.clone());
-    let session_key =
-        ResidentBoringTlsSessionKey::with_ech_config_list(&endpoint.server_name, ech_config_list);
-    let result = time::timeout(
-        RESIDENT_CONNECT_TIMEOUT,
-        connector.connect(config, session_key, &endpoint.server_name, tcp),
+    rustls_tcp::open_ech(
+        &policy,
+        AsyncResidentTcpStream::new(tcp, endpoint.tls_fragment.clone()),
+        ech_config_list,
+        endpoint.utls_fingerprint.as_ref(),
     )
     .await
-    .map_err(|_| {
-        ResidentEchHandshakeError::Failed("xHTTP BoringSSL ECH handshake timeout".to_owned())
-    })?;
-    match result {
-        Ok(tls) if tls.ssl().ech_accepted() => Ok(AsyncVlessTlsClient {
-            engine: AsyncVlessTlsEngine::Boring { tls },
-        }),
-        Ok(_) => Err(ResidentEchHandshakeError::Failed(
-            "xHTTP BoringSSL handshake completed without accepting required ECH".to_owned(),
-        )),
-        Err(error) => Err(classify_boring_ech_handshake_error(
-            error,
-            endpoint.allow_insecure,
-            "xHTTP",
-        )),
-    }
 }
 
+#[cfg(test)]
 fn classify_boring_ech_handshake_error(
     error: ResidentBoringTlsConnectError<AsyncResidentTcpStream>,
     allow_insecure: bool,
@@ -726,6 +538,6 @@ mod ech_tests;
 #[cfg(test)]
 mod trust_anchor_tests;
 
-#[cfg(all(test, feature = "experiment-rustls-tcp"))]
+#[cfg(test)]
 #[path = "open_client/rustls_tests.rs"]
 mod rustls_tests;

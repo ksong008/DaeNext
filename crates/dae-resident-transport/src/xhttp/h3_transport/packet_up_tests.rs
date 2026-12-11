@@ -496,10 +496,7 @@ fn h3_download_provider_and_session_namespace_follow_the_endpoint_plan() {
     });
     let provider =
         xhttp_h3_tls_provider(&endpoint, QuicEndpointIdentityRole::XhttpDownload).unwrap();
-    #[cfg(feature = "experiment-rustls-h3")]
     assert_eq!(provider, ResidentXhttpQuicTlsProvider::RustlsChrome);
-    #[cfg(not(feature = "experiment-rustls-h3"))]
-    assert_eq!(provider, ResidentXhttpQuicTlsProvider::ChromeBoring);
 
     let primary = xhttp_h3_session_namespace(
         &endpoint,
@@ -886,7 +883,6 @@ async fn craftls_h3_resumes_only_with_the_same_cache_and_trust_snapshot() {
         xhttp_h3_tls_provider(&endpoint, QuicEndpointIdentityRole::XhttpPrimary).unwrap();
     assert_eq!(provider, ResidentXhttpQuicTlsProvider::Rustls);
     let cache = dae_outbound_quic::runtime_tls::new_session_cache();
-    let boring = dae_outbound_quic::boring_quic::new_boring_quic_session_cache();
     // Each attempt uses a new local QUIC endpoint and performs an H3 exchange.
     for (snapshot, cached, clear, restart, resumed) in [
         (&snapshot, true, false, false, false),
@@ -904,10 +900,7 @@ async fn craftls_h3_resumes_only_with_the_same_cache_and_trust_snapshot() {
         if restart {
             server.set_server_config(Some(make_server_config()));
         }
-        let sessions = cached.then(|| XhttpH3SessionCaches {
-            boring: Arc::clone(&boring),
-            craftls: cache.clone(),
-        });
+        let sessions = cached.then(|| cache.clone());
         let (config, _) = build_xhttp_h3_client_config_with_system_ca(
             &endpoint,
             provider,

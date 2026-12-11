@@ -3,27 +3,19 @@ use super::*;
 impl AsyncVlessTlsClient {
     fn tls(&self) -> &dyn crate::VlessCarrierIo {
         match &self.engine {
-            #[cfg(feature = "experiment-rustls-tcp")]
             AsyncVlessTlsEngine::Rustls { tls } => tls.as_ref(),
-            AsyncVlessTlsEngine::Boring { tls } | AsyncVlessTlsEngine::RealityBoring { tls } => tls,
         }
     }
 
     fn tls_mut(&mut self) -> &mut dyn crate::VlessCarrierIo {
         match &mut self.engine {
-            #[cfg(feature = "experiment-rustls-tcp")]
             AsyncVlessTlsEngine::Rustls { tls } => tls.as_mut(),
-            AsyncVlessTlsEngine::Boring { tls } | AsyncVlessTlsEngine::RealityBoring { tls } => tls,
         }
     }
 
     fn tcp_mut(&mut self) -> &mut AsyncResidentTcpStream {
         match &mut self.engine {
-            #[cfg(feature = "experiment-rustls-tcp")]
             AsyncVlessTlsEngine::Rustls { tls } => tls.get_mut().0,
-            AsyncVlessTlsEngine::Boring { tls } | AsyncVlessTlsEngine::RealityBoring { tls } => {
-                tls.get_mut()
-            }
         }
     }
 
@@ -117,11 +109,7 @@ impl AsyncVlessTlsClient {
 
     pub fn negotiated_alpn(&self) -> Option<&[u8]> {
         match &self.engine {
-            #[cfg(feature = "experiment-rustls-tcp")]
             AsyncVlessTlsEngine::Rustls { tls } => tls.get_ref().1.alpn_protocol(),
-            AsyncVlessTlsEngine::Boring { tls } | AsyncVlessTlsEngine::RealityBoring { tls } => {
-                tls.ssl().selected_alpn_protocol()
-            }
         }
     }
 

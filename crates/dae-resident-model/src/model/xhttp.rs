@@ -20,13 +20,13 @@ pub struct ResidentUtlsFingerprintPlan {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ResidentXhttpQuicTlsProvider {
     Boring,
-    #[cfg(feature = "experiment-rustls-h3")]
+
     Rustls,
-    #[cfg(feature = "experiment-rustls-h3")]
+
     RustlsChrome,
-    #[cfg(feature = "experiment-rustls-h3")]
+
     RustlsChromeHybrid,
-    #[cfg(feature = "experiment-rustls-h3")]
+
     RustlsChrome152,
     ChromeBoring,
     ChromeBoringHybrid,
@@ -39,29 +39,20 @@ impl ResidentXhttpQuicTlsProvider {
         allow_insecure: bool,
     ) -> Result<Self, String> {
         let _ = allow_insecure;
-        let provider = Self::for_endpoint(fingerprint)?;
-        #[cfg(feature = "experiment-rustls-h3")]
-        let provider = match provider {
-            Self::Boring => Self::Rustls,
-            Self::ChromeBoring => Self::RustlsChrome,
-            Self::ChromeBoringHybrid => Self::RustlsChromeHybrid,
-            Self::Chrome152 => Self::RustlsChrome152,
-            other => other,
-        };
-        Ok(provider)
+        Self::for_endpoint(fingerprint)
     }
 
     pub fn for_endpoint(fingerprint: Option<&ResidentUtlsFingerprintPlan>) -> Result<Self, String> {
         let Some(fingerprint) = fingerprint else {
-            return Ok(Self::Boring);
+            return Ok(Self::Rustls);
         };
         if fingerprint.family == dae_outbound_stream::shared_transport::UTLS_FAMILY_CHROME
             && !fingerprint.randomized
         {
             match (fingerprint.canonical.as_str(), fingerprint.name.as_str()) {
-                ("chrome_auto", "chrome" | "chrome_auto") => return Ok(Self::ChromeBoring),
-                ("chrome_132", "chrome_132") => return Ok(Self::ChromeBoringHybrid),
-                ("chrome_152", "chrome_152") => return Ok(Self::Chrome152),
+                ("chrome_auto", "chrome" | "chrome_auto") => return Ok(Self::RustlsChrome),
+                ("chrome_132", "chrome_132") => return Ok(Self::RustlsChromeHybrid),
+                ("chrome_152", "chrome_152") => return Ok(Self::RustlsChrome152),
                 _ => {}
             }
         }
@@ -74,13 +65,13 @@ impl ResidentXhttpQuicTlsProvider {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Boring => "quinn-boringssl",
-            #[cfg(feature = "experiment-rustls-h3")]
+
             Self::Rustls => "quinn-rustls",
-            #[cfg(feature = "experiment-rustls-h3")]
+
             Self::RustlsChrome => "quinn-rustls-chrome",
-            #[cfg(feature = "experiment-rustls-h3")]
+
             Self::RustlsChromeHybrid => "quinn-rustls-chrome-hybrid",
-            #[cfg(feature = "experiment-rustls-h3")]
+
             Self::RustlsChrome152 => "quinn-rustls-chrome-152",
             Self::ChromeBoring => "quinn-boringssl-chrome",
             Self::ChromeBoringHybrid => "quinn-boringssl-chrome-hybrid",
@@ -91,7 +82,7 @@ impl ResidentXhttpQuicTlsProvider {
     pub const fn uses_chrome_152_settings(self) -> bool {
         match self {
             Self::Chrome152 => true,
-            #[cfg(feature = "experiment-rustls-h3")]
+
             Self::RustlsChrome152 => true,
             _ => false,
         }

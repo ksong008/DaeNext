@@ -152,11 +152,7 @@ pub(super) fn assert_quic_handlers(config: &Config) -> Vec<ResidentProxyPlan> {
             graph["runtimeComponents"]["underlayFactory"]["sessionPolicy"],
             serde_json::json!({
                 "resumption": "quic-session-cache",
-                "cacheScope": if cfg!(feature = "test-boringssl-quic") {
-                    "reload-generation"
-                } else {
-                    "provider-config"
-                },
+                "cacheScope": "reload-generation",
                 "zeroRtt": false,
             })
         );
@@ -182,13 +178,12 @@ pub(super) fn assert_quic_handlers(config: &Config) -> Vec<ResidentProxyPlan> {
                 .iter()
                 .any(|provider| provider == "quic-client-config")
         );
-        assert_eq!(
+        assert!(
             graph["runtimeComponents"]["generationCache"]["sharedProviderCaches"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|provider| provider == "quic-session-cache"),
-            cfg!(feature = "test-boringssl-quic")
+                .any(|provider| provider == "quic-session-cache")
         );
     }
 
@@ -197,11 +192,7 @@ pub(super) fn assert_quic_handlers(config: &Config) -> Vec<ResidentProxyPlan> {
         juicity_graph["runtimeComponents"]["underlayFactory"]["sessionPolicy"],
         serde_json::json!({
             "resumption": "quic-session-cache",
-            "cacheScope": if cfg!(feature = "test-boringssl-quic") {
-                "reload-generation"
-            } else {
-                "provider-config"
-            },
+            "cacheScope": "reload-generation",
             "zeroRtt": false,
         })
     );
@@ -223,13 +214,12 @@ pub(super) fn assert_quic_handlers(config: &Config) -> Vec<ResidentProxyPlan> {
         juicity_graph["runtimeComponents"]["generationCache"]["perFlowProviders"],
         serde_json::json!([])
     );
-    assert_eq!(
+    assert!(
         juicity_graph["runtimeComponents"]["generationCache"]["sharedProviderCaches"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|provider| provider == "quic-session-cache"),
-        cfg!(feature = "test-boringssl-quic")
+            .any(|provider| provider == "quic-session-cache")
     );
 
     vec![hysteria2, tuic, juicity]

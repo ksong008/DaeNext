@@ -9,15 +9,13 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{CertificateError, DigitallySignedStruct, Error, SignatureScheme};
 use sha2::{Digest, Sha256};
 
-use crate::boring_quic::{
-    BoringQuicClientHelloProfile, BoringQuicClientPolicy, BoringQuicVerificationPolicy,
-};
+use super::{QuicClientHelloProfile, QuicClientPolicy, QuicVerificationPolicy};
 
 #[derive(Clone, Default)]
 pub struct QuicSessionCache(Arc<Mutex<Option<CachedConfig>>>);
 
 struct CachedConfig {
-    policy: BoringQuicClientPolicy,
+    policy: QuicClientPolicy,
     ca: Option<SystemCaIdentity>,
     config: ClientConfig,
 }
@@ -42,7 +40,7 @@ impl QuicSessionCache {
 }
 
 pub fn build_client_config(
-    policy: &BoringQuicClientPolicy,
+    policy: &QuicClientPolicy,
     transport: Arc<quinn::TransportConfig>,
     sessions: Option<QuicSessionCache>,
 ) -> Result<quinn::ClientConfig, OutboundError> {
@@ -50,7 +48,7 @@ pub fn build_client_config(
 }
 
 pub fn build_client_config_with_snapshot(
-    policy: &BoringQuicClientPolicy,
+    policy: &QuicClientPolicy,
     transport: Arc<quinn::TransportConfig>,
     sessions: Option<QuicSessionCache>,
     snapshot: Option<Arc<SystemCaSnapshot>>,
@@ -62,13 +60,13 @@ pub fn build_client_config_with_snapshot(
 }
 
 fn snapshot_for_policy(
-    policy: &BoringQuicClientPolicy,
+    policy: &QuicClientPolicy,
     snapshot: Option<Arc<SystemCaSnapshot>>,
 ) -> Result<Option<Arc<SystemCaSnapshot>>, OutboundError> {
     matches!(
         policy.verification,
-        BoringQuicVerificationPolicy::SystemRoots
-            | BoringQuicVerificationPolicy::PinnedLeafSha256 {
+        QuicVerificationPolicy::SystemRoots
+            | QuicVerificationPolicy::PinnedLeafSha256 {
                 require_webpki: true,
                 ..
             }
@@ -79,7 +77,7 @@ fn snapshot_for_policy(
 }
 
 fn build_client_configs(
-    policy: &BoringQuicClientPolicy,
+    policy: &QuicClientPolicy,
     sessions: Option<QuicSessionCache>,
     snapshot: Option<&SystemCaSnapshot>,
 ) -> Result<ClientConfig, OutboundError> {
@@ -95,7 +93,7 @@ fn build_client_configs(
         return Err(bad_tls("invalid runtime QUIC ALPN"));
     }
     let ca = snapshot.map(SystemCaSnapshot::identity);
-    let mtc = policy.client_hello == BoringQuicClientHelloProfile::Chrome152
+    let mtc = policy.client_hello == QuicClientHelloProfile::Chrome152
         && snapshot.is_some_and(SystemCaSnapshot::has_mtc_trust);
     if let Some(sessions) = sessions.filter(|_| !mtc) {
         let mut entry = sessions
@@ -122,7 +120,7 @@ fn build_client_configs(
 }
 
 fn make_config(
-    policy: &BoringQuicClientPolicy,
+    policy: &QuicClientPolicy,
     snapshot: Option<&SystemCaSnapshot>,
     resume: bool,
 ) -> Result<ClientConfig, OutboundError> {
@@ -138,18 +136,18 @@ fn wrap_tls(tls: Arc<rustls::ClientConfig>) -> Result<quinn::ClientConfig, Outbo
 }
 
 fn make_tls_config(
-    policy: &BoringQuicClientPolicy,
+    policy: &QuicClientPolicy,
     snapshot: Option<&SystemCaSnapshot>,
     resume: bool,
 ) -> Result<rustls::ClientConfig, OutboundError> {
+    super::validate_alpn(&policy.alpn)?;
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let roots = snapshot.map(|snapshot| Arc::new(snapshot.rustls_roots().clone()));
     let builder = rustls::ClientConfig::builder_with_provider(Arc::clone(&provider))
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|error| bad_tls(error.to_string()))?;
-    let chrome_152 = policy.client_hello == BoringQuicClientHelloProfile::Chrome152;
-    let mut tls = if chrome_152 && policy.verification == BoringQuicVerificationPolicy::SystemRoots
-    {
+    let chrome_152 = policy.client_hello == QuicClientHelloProfile::Chrome152;
+    let mut tls = if chrome_152 && policy.verification == QuicVerificationPolicy::SystemRoots {
         let snapshot = snapshot.ok_or_else(|| bad_tls("missing system roots"))?;
         builder
             .dangerous()
@@ -159,7 +157,7 @@ fn make_tls_config(
                     .map_err(|error| bad_tls(error.to_string()))?,
             )
             .with_no_client_auth()
-    } else if policy.verification == BoringQuicVerificationPolicy::SystemRoots {
+    } else if policy.verification == QuicVerificationPolicy::SystemRoots {
         builder
             .with_root_certificates(roots.ok_or_else(|| bad_tls("missing system roots"))?)
             .with_no_client_auth()
@@ -181,10 +179,10 @@ fn make_tls_config(
     };
     tls.alpn_protocols.clone_from(&policy.alpn);
     let profile = match policy.client_hello {
-        BoringQuicClientHelloProfile::Generic => None,
-        BoringQuicClientHelloProfile::Chrome => Some(ClientHelloProfile::ChromeQuic),
-        BoringQuicClientHelloProfile::ChromeHybrid => Some(ClientHelloProfile::ChromeHybridQuic),
-        BoringQuicClientHelloProfile::Chrome152 => Some(ClientHelloProfile::Chrome152Quic),
+        QuicClientHelloProfile::Generic => None,
+        QuicClientHelloProfile::Chrome => Some(ClientHelloProfile::ChromeQuic),
+        QuicClientHelloProfile::ChromeHybrid => Some(ClientHelloProfile::ChromeHybridQuic),
+        QuicClientHelloProfile::Chrome152 => Some(ClientHelloProfile::Chrome152Quic),
     };
     if let Some(profile) = profile {
         tls = tls
@@ -193,7 +191,7 @@ fn make_tls_config(
     }
     if chrome_152 {
         tls = dae_tls::with_chrome_ech_grease(tls).map_err(|error| bad_tls(error.to_string()))?;
-        if policy.verification == BoringQuicVerificationPolicy::SystemRoots {
+        if policy.verification == QuicVerificationPolicy::SystemRoots {
             let ids = snapshot
                 .unwrap()
                 .chrome_152_requested_trust_anchor_ids(UnixTime::now());
@@ -218,7 +216,7 @@ pub struct QuicTrustAnchorConfig {
 
 impl QuicTrustAnchorConfig {
     pub fn build(
-        policy: &BoringQuicClientPolicy,
+        policy: &QuicClientPolicy,
         transport: Arc<quinn::TransportConfig>,
         sessions: Option<QuicSessionCache>,
         snapshot: Option<Arc<SystemCaSnapshot>>,
@@ -228,8 +226,8 @@ impl QuicTrustAnchorConfig {
             build_client_configs(policy, sessions, snapshot.as_deref())?;
         quinn.transport_config(transport.clone());
         let retry = snapshot.as_ref().filter(|snapshot| {
-            policy.client_hello == BoringQuicClientHelloProfile::Chrome152
-                && policy.verification == BoringQuicVerificationPolicy::SystemRoots
+            policy.client_hello == QuicClientHelloProfile::Chrome152
+                && policy.verification == QuicVerificationPolicy::SystemRoots
                 && !snapshot.chrome_152_trust_anchor_ids().is_empty()
         });
         let retry = retry.map(|snapshot| Self {
@@ -272,7 +270,7 @@ impl QuicTrustAnchorConfig {
 
 #[derive(Debug)]
 struct Verifier {
-    policy: BoringQuicVerificationPolicy,
+    policy: QuicVerificationPolicy,
     webpki: Option<Arc<WebPkiServerVerifier>>,
     algorithms: WebPkiSupportedAlgorithms,
 }
@@ -287,8 +285,8 @@ impl ServerCertVerifier for Verifier {
         now: UnixTime,
     ) -> Result<ServerCertVerified, Error> {
         let matched = match &self.policy {
-            BoringQuicVerificationPolicy::ExplicitInsecure => true,
-            BoringQuicVerificationPolicy::PinnedLeafSha256 {
+            QuicVerificationPolicy::ExplicitInsecure => true,
+            QuicVerificationPolicy::PinnedLeafSha256 {
                 digest,
                 require_webpki,
             } => {
@@ -300,14 +298,14 @@ impl ServerCertVerifier for Verifier {
                 }
                 <[u8; 32]>::from(Sha256::digest(leaf.as_ref())) == *digest
             }
-            BoringQuicVerificationPolicy::PinnedCertChainSha256(pin) => {
+            QuicVerificationPolicy::PinnedCertChainSha256(pin) => {
                 let chain = std::iter::once(leaf)
                     .chain(intermediates)
                     .map(AsRef::as_ref)
                     .collect::<Vec<_>>();
                 crate::juicity::verify_pinned_certchain(&chain, pin).is_ok()
             }
-            BoringQuicVerificationPolicy::SystemRoots => false,
+            QuicVerificationPolicy::SystemRoots => false,
         };
         if matched {
             Ok(ServerCertVerified::assertion())

@@ -126,7 +126,6 @@ async fn quic_retries_with_only_the_selected_trusted_anchor() {
     server.wait_idle().await;
 }
 
-#[cfg(feature = "experiment-rustls-h3")]
 #[tokio::test(flavor = "current_thread")]
 async fn craftls_quic_redials_with_a_locally_trusted_anchor_after_issuer_failure() {
     use crate::runtime_tls::QuicTrustAnchorConfig;
@@ -279,14 +278,10 @@ async fn quic_verifies_mtc_and_requires_a_fresh_handshake() {
         .unwrap()
         .client_hello_profile(BoringQuicClientHelloProfile::Chrome152)
         .zero_rtt(true);
-    #[cfg(feature = "experiment-rustls-h3")]
+
     let craftls_cache = crate::runtime_tls::new_session_cache();
     let cache = new_boring_quic_session_cache();
-    for craftls in [
-        false,
-        #[cfg(feature = "experiment-rustls-h3")]
-        true,
-    ] {
+    for craftls in [false, true] {
         for (snapshot, host, valid) in [
             (&configured, "a.example", true),
             (&configured, "a.example", true),
@@ -295,7 +290,6 @@ async fn quic_verifies_mtc_and_requires_a_fresh_handshake() {
         ] {
             let transport = Arc::new(quinn::TransportConfig::default());
             let config = if craftls {
-                #[cfg(feature = "experiment-rustls-h3")]
                 {
                     crate::runtime_tls::build_client_config_with_snapshot(
                         &policy.clone().zero_rtt(false),
@@ -305,8 +299,6 @@ async fn quic_verifies_mtc_and_requires_a_fresh_handshake() {
                     )
                     .unwrap()
                 }
-                #[cfg(not(feature = "experiment-rustls-h3"))]
-                unreachable!()
             } else {
                 build_boring_quic_client_config_with_session_cache_and_system_ca_snapshot(
                     &policy,
@@ -373,7 +365,6 @@ async fn quic_verifies_mtc_and_requires_a_fresh_handshake() {
     server.wait_idle().await;
 }
 
-#[cfg(feature = "experiment-rustls-h3")]
 #[tokio::test(flavor = "current_thread")]
 async fn craftls_quic_pins_the_leaf_and_checks_explicit_roots_independently() {
     let chain = signed_tls_certificate_chain(NAME, TestCertificateValidity::Current).unwrap();

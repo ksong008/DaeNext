@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg(test)]
 pub(super) fn boring_vless_connector(
     proxy: &ResidentProxyPlan,
     policy: &ResidentTlsPolicy,
@@ -38,6 +39,7 @@ pub(super) fn boring_vless_connector(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 fn boring_connector_cached(
     key: ResidentTlsClientConfigKey,
     context: &'static str,
@@ -86,67 +88,7 @@ fn boring_connector_cached(
     Ok(cache.insert_or_get(key, Arc::new(connector)))
 }
 
-pub(super) fn boring_xhttp_endpoint_connector(
-    endpoint: &ResidentXhttpEndpointPlan,
-) -> Result<Arc<ResidentBoringTlsContextEntry>, String> {
-    let system_ca = xhttp_endpoint_system_ca_snapshot(endpoint)?;
-    if let Some(connector) = cached_connector_matching(|key| {
-        key.protocol_namespace == "xhttp-endpoint"
-            && key.server_name == endpoint.server_name
-            && key.flow.is_empty()
-            && key.alpn == endpoint.alpn
-            && key.matches_security(
-                endpoint.allow_insecure,
-                system_ca.as_deref(),
-                endpoint.utls_fingerprint.as_ref(),
-                endpoint.ech.as_ref(),
-                endpoint.reality.as_ref(),
-            )
-    })? {
-        return Ok(connector);
-    }
-    let key = ResidentTlsClientConfigKey::from_xhttp_endpoint(endpoint, system_ca.as_deref());
-    let cache =
-        BORING_CONNECTOR_CACHE.get_or_init(|| Mutex::new(ResidentTlsConfigCache::default()));
-    {
-        let mut cache = lock_tls_config_cache(cache);
-        if let Some(connector) = cache.get(&key) {
-            return Ok(connector);
-        }
-    }
-    let mut builder = SslConnector::builder(SslMethod::tls())
-        .map_err(|err| format!("create xHTTP BoringSSL connector: {err}"))?;
-    if let Some(system_ca) = system_ca.as_deref() {
-        system_ca.install_boring_builder(&mut builder);
-    }
-    configure_boring_certificate_verification(&mut builder, endpoint.allow_insecure);
-    if endpoint.ech.is_some() || endpoint.reality.is_some() {
-        builder
-            .set_min_proto_version(Some(SslVersion::TLS1_3))
-            .map_err(|err| format!("set xHTTP BoringSSL min TLS version: {err}"))?;
-        builder
-            .set_max_proto_version(Some(SslVersion::TLS1_3))
-            .map_err(|err| format!("set xHTTP BoringSSL max TLS version: {err}"))?;
-    }
-    if let Some(fingerprint) = &endpoint.utls_fingerprint {
-        configure_boring_fingerprint(&mut builder, fingerprint)?;
-        configure_utls_template_boring_context(&mut builder, fingerprint, system_ca.as_deref())?;
-    }
-    let alpn = encode_boring_alpn_wire(&endpoint.alpn, "xHTTP")?;
-    if !alpn.is_empty() {
-        builder
-            .set_alpn_protos(&alpn)
-            .map_err(|err| format!("set xHTTP BoringSSL ALPN: {err}"))?;
-    }
-    let mut connector = ResidentBoringTlsContextEntry::build(builder, "xHTTP")?;
-    connector.trust_anchor_ids = Arc::from(chrome_152_trust_anchors(
-        endpoint.utls_fingerprint.as_ref(),
-        system_ca.as_deref(),
-    ));
-    let mut cache = lock_tls_config_cache(cache);
-    Ok(cache.insert_or_get(key, Arc::new(connector)))
-}
-
+#[cfg(test)]
 pub(super) fn configure_boring_certificate_verification(
     builder: &mut SslConnectorBuilder,
     allow_insecure: bool,
@@ -184,6 +126,7 @@ pub(super) fn configure_boring_certificate_verification(
 }
 
 impl ResidentTlsClientConfigKey {
+    #[cfg(test)]
     fn matches_security(
         &self,
         insecure: bool,
@@ -271,6 +214,7 @@ impl ResidentTlsClientConfigKey {
     }
 }
 
+#[cfg(test)]
 fn cached_connector_matching(
     matches: impl Fn(&ResidentTlsClientConfigKey) -> bool,
 ) -> Result<Option<Arc<ResidentBoringTlsContextEntry>>, String> {
@@ -305,6 +249,7 @@ impl ResidentRealityConfigKey {
     }
 }
 
+#[cfg(test)]
 fn proxy_system_ca_snapshot(
     proxy: &ResidentProxyPlan,
 ) -> Result<Option<Arc<SystemCaSnapshot>>, String> {
@@ -316,17 +261,7 @@ fn proxy_system_ca_snapshot(
         .map_err(|err| format!("load VLESS system CA bundle: {err}"))
 }
 
-fn xhttp_endpoint_system_ca_snapshot(
-    endpoint: &ResidentXhttpEndpointPlan,
-) -> Result<Option<Arc<SystemCaSnapshot>>, String> {
-    if endpoint.allow_insecure || endpoint.reality.is_some() {
-        return Ok(None);
-    }
-    system_ca_snapshot()
-        .map(Some)
-        .map_err(|err| format!("load xHTTP system CA bundle: {err}"))
-}
-
+#[cfg(test)]
 pub(super) fn configure_boring_fingerprint(
     builder: &mut boring::ssl::SslConnectorBuilder,
     fingerprint: &ResidentUtlsFingerprintPlan,
@@ -363,6 +298,7 @@ pub(super) fn configure_boring_fingerprint(
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) fn boring_alpn_wire(
     proxy: &ResidentProxyPlan,
     policy: &ResidentTlsPolicy,
@@ -384,6 +320,7 @@ pub(super) fn boring_alpn_wire(
     encode_boring_alpn_wire(&protocols, "VLESS")
 }
 
+#[cfg(test)]
 fn encode_boring_alpn_wire(protocols: &[String], label: &str) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     for protocol in protocols {
@@ -400,10 +337,12 @@ fn encode_boring_alpn_wire(protocols: &[String], label: &str) -> Result<Vec<u8>,
     Ok(out)
 }
 
+#[cfg(test)]
 pub(super) fn boring_read_ahead_enabled(proxy: &ResidentProxyPlan) -> bool {
     proxy.execution_plan().protocol != ResidentProtocolShape::VlessVision
 }
 
+#[cfg(test)]
 fn require_tcp_tls_session_policy(policy: &ResidentTlsPolicy) -> Result<(), String> {
     if policy.session == ResidentTlsSessionPolicy::ProviderManagedNoEarlyData {
         Ok(())
@@ -468,7 +407,7 @@ mod tests {
 
         assert_eq!(
             ResidentTlsProvider::from_proxy(&proxy).unwrap(),
-            ResidentTlsProvider::RealityFingerprintBoring
+            ResidentTlsProvider::Reality
         );
     }
 
@@ -489,7 +428,7 @@ mod tests {
 
         assert_eq!(
             ResidentTlsProvider::from_proxy(&proxy).unwrap(),
-            ResidentTlsProvider::RealityFingerprintBoring
+            ResidentTlsProvider::Reality
         );
     }
 
@@ -503,7 +442,7 @@ mod tests {
         let default_key = ResidentTlsClientConfigKey::from_xhttp_endpoint(&endpoint, None);
         assert_eq!(
             ResidentTlsProvider::from_xhttp_endpoint(&endpoint).unwrap(),
-            ResidentTlsProvider::FingerprintAwareBoring
+            ResidentTlsProvider::Tls
         );
 
         endpoint.utls_fingerprint = Some(test_fingerprint_plan(
@@ -512,7 +451,7 @@ mod tests {
         let boring_key = ResidentTlsClientConfigKey::from_xhttp_endpoint(&endpoint, None);
         assert_eq!(
             ResidentTlsProvider::from_xhttp_endpoint(&endpoint).unwrap(),
-            ResidentTlsProvider::FingerprintAwareBoring
+            ResidentTlsProvider::Tls
         );
         assert_ne!(default_key, boring_key);
         assert!(boring_key.utls_fingerprint.is_some());
@@ -528,7 +467,7 @@ mod tests {
 
         assert_eq!(
             ResidentTlsProvider::from_proxy(&proxy).unwrap(),
-            ResidentTlsProvider::FingerprintAwareBoring
+            ResidentTlsProvider::Tls
         );
     }
 

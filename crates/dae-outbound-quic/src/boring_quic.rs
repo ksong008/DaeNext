@@ -14,6 +14,7 @@ use foreign_types::ForeignType;
 use quinn_boring::QuicSslContext;
 use sha2::{Digest, Sha256};
 
+use crate::runtime_tls::validate_alpn;
 use crate::system_ca::{SystemCaIdentity, SystemCaSnapshot, system_ca_snapshot};
 use dae_outbound_core::OutboundError;
 
@@ -31,99 +32,11 @@ pub fn new_boring_quic_session_cache() -> BoringQuicSessionCache {
     ))
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub enum BoringQuicClientHelloProfile {
-    #[default]
-    Generic,
-    Chrome,
-    ChromeHybrid,
-    Chrome152,
-}
-
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub enum BoringQuicVerificationPolicy {
-    SystemRoots,
-    ExplicitInsecure,
-    PinnedCertChainSha256(String),
-    PinnedLeafSha256 {
-        digest: [u8; 32],
-        require_webpki: bool,
-    },
-}
-
-impl BoringQuicVerificationPolicy {
-    pub const fn evidence_label(&self) -> &'static str {
-        match self {
-            Self::SystemRoots => "system-roots",
-            Self::ExplicitInsecure => "explicit-insecure",
-            Self::PinnedCertChainSha256(_) => "pinned-certchain-sha256",
-            Self::PinnedLeafSha256 {
-                require_webpki: true,
-                ..
-            } => "webpki-and-pinned-raw-cert-sha256",
-            Self::PinnedLeafSha256 {
-                require_webpki: false,
-                ..
-            } => "pinned-raw-cert-sha256",
-        }
-    }
-}
-
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub struct BoringQuicClientPolicy {
-    pub alpn: Vec<Vec<u8>>,
-    pub verification: BoringQuicVerificationPolicy,
-    pub zero_rtt: bool,
-    pub client_hello: BoringQuicClientHelloProfile,
-}
-
-impl BoringQuicClientPolicy {
-    pub fn new(alpn: impl IntoIterator<Item = impl AsRef<[u8]>>) -> Result<Self, OutboundError> {
-        let alpn = alpn
-            .into_iter()
-            .map(|protocol| protocol.as_ref().to_vec())
-            .collect::<Vec<_>>();
-        validate_alpn(&alpn)?;
-        Ok(Self {
-            alpn,
-            verification: BoringQuicVerificationPolicy::SystemRoots,
-            zero_rtt: false,
-            client_hello: BoringQuicClientHelloProfile::Generic,
-        })
-    }
-
-    pub fn allow_insecure(mut self, allow: bool) -> Self {
-        self.verification = if allow {
-            BoringQuicVerificationPolicy::ExplicitInsecure
-        } else {
-            BoringQuicVerificationPolicy::SystemRoots
-        };
-        self
-    }
-
-    pub fn zero_rtt(mut self, enabled: bool) -> Self {
-        self.zero_rtt = enabled;
-        self
-    }
-
-    pub fn client_hello_profile(mut self, profile: BoringQuicClientHelloProfile) -> Self {
-        self.client_hello = profile;
-        self
-    }
-
-    pub fn pinned_certchain_sha256(mut self, pin: &str) -> Self {
-        self.verification = BoringQuicVerificationPolicy::PinnedCertChainSha256(pin.to_owned());
-        self
-    }
-
-    pub fn pinned_leaf_sha256(mut self, digest: [u8; 32], require_webpki: bool) -> Self {
-        self.verification = BoringQuicVerificationPolicy::PinnedLeafSha256 {
-            digest,
-            require_webpki,
-        };
-        self
-    }
-}
+pub use crate::runtime_tls::{
+    QuicClientHelloProfile as BoringQuicClientHelloProfile,
+    QuicClientPolicy as BoringQuicClientPolicy,
+    QuicVerificationPolicy as BoringQuicVerificationPolicy,
+};
 
 /// Reads the negotiated ALPN from a live BoringSSL-backed Quinn connection.
 pub fn selected_connection_alpn(connection: &quinn::Connection) -> Option<Vec<u8>> {
@@ -583,24 +496,6 @@ unsafe extern "C" fn decompress_brotli_certificate(
         *out = buffer;
     }
     1
-}
-
-fn validate_alpn(alpn: &[Vec<u8>]) -> Result<(), OutboundError> {
-    if alpn.is_empty() {
-        return Err(OutboundError::BadSharedTransport(
-            "BoringSSL QUIC requires at least one ALPN protocol".to_owned(),
-        ));
-    }
-    if let Some(protocol) = alpn
-        .iter()
-        .find(|protocol| protocol.is_empty() || protocol.len() > u8::MAX as usize)
-    {
-        return Err(OutboundError::BadSharedTransport(format!(
-            "invalid BoringSSL QUIC ALPN length {}",
-            protocol.len()
-        )));
-    }
-    Ok(())
 }
 
 #[cfg(test)]

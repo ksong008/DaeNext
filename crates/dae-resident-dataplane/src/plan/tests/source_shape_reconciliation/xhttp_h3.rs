@@ -71,13 +71,13 @@ fn builder_xhttp_h3_materializes_quic_tls_and_normalizes_global_fragment() {
 fn builder_xhttp_h3_admits_chrome_profiles() {
     let source = vless_xhttp_parser_fixture_url("packet-up", XHTTP_H3_ALPN, "");
     for (fingerprint, provider) in [
-        ("chrome", ResidentXhttpQuicTlsProvider::ChromeBoring),
-        ("chrome_auto", ResidentXhttpQuicTlsProvider::ChromeBoring),
+        ("chrome", ResidentXhttpQuicTlsProvider::RustlsChrome),
+        ("chrome_auto", ResidentXhttpQuicTlsProvider::RustlsChrome),
         (
             "chrome_132",
-            ResidentXhttpQuicTlsProvider::ChromeBoringHybrid,
+            ResidentXhttpQuicTlsProvider::RustlsChromeHybrid,
         ),
-        ("chrome_152", ResidentXhttpQuicTlsProvider::Chrome152),
+        ("chrome_152", ResidentXhttpQuicTlsProvider::RustlsChrome152),
     ] {
         let mut link = VLESSLink::parse(&source).unwrap();
         link.fingerprint = fingerprint.to_owned();
@@ -86,14 +86,7 @@ fn builder_xhttp_h3_admits_chrome_profiles() {
             ResidentXhttpQuicTlsProvider::for_endpoint(proxy.utls_fingerprint.as_ref()).unwrap(),
             provider
         );
-        let name = match (cfg!(feature = "experiment-rustls-h3"), provider) {
-            (true, ResidentXhttpQuicTlsProvider::ChromeBoring) => "quinn-rustls-chrome",
-            (true, ResidentXhttpQuicTlsProvider::ChromeBoringHybrid) => {
-                "quinn-rustls-chrome-hybrid"
-            }
-            (true, ResidentXhttpQuicTlsProvider::Chrome152) => "quinn-rustls-chrome-152",
-            _ => provider.as_str(),
-        };
+        let name = provider.as_str();
         let graph = proxy.executable_graph_value();
         assert_eq!(
             graph["runtimeComponents"]["underlayFactory"]["provider"],
@@ -121,11 +114,7 @@ fn builder_xhttp_h3_download_uses_its_own_fingerprint_provider() {
         ["download"];
     assert_eq!(evidence["endpointRole"], "download");
     assert_eq!(evidence["httpVersion"], "h3");
-    let provider = if cfg!(feature = "experiment-rustls-h3") {
-        "quinn-rustls-chrome-hybrid"
-    } else {
-        "quinn-boringssl-chrome-hybrid"
-    };
+    let provider = "quinn-rustls-chrome-hybrid";
     assert_eq!(evidence["declaredTlsProvider"], provider);
     assert_eq!(evidence["factoryTlsProvider"], provider);
 }

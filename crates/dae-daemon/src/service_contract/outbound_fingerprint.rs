@@ -41,31 +41,25 @@ pub(super) fn insert_outbound_fingerprint_underlay_service_contract_capabilities
         )
         .is_err();
     let standard_tls_underlay_contract_ready =
-        dae_outbound_stream::shared_transport::contract::BORINGSSL_SHARED_UNDERLAY_TRUE_DATAPLANE
-            && dae_outbound_stream::shared_transport::contract::TLS_SCHEMES.contains(&"tls")
-            && dae_outbound_stream::shared_transport::contract::TLS_MIN_VERSION == "TLS1.3";
-    let boring_fingerprint_underlay_ready =
-        boring::ssl::SslConnector::builder(boring::ssl::SslMethod::tls()).is_ok();
+        dae_outbound_stream::shared_transport::contract::TLS_SCHEMES.contains(&"tls");
     let fingerprint_aware_tls_underlay_contract_ready = supported_fingerprints > 0
         && link_fingerprint_plan_ready
         && global_fingerprint_plan_ready
-        && unknown_fingerprint_fail_closed_ready
-        && boring_fingerprint_underlay_ready;
+        && unknown_fingerprint_fail_closed_ready;
     let no_silent_fingerprint_provider_downgrade_ready =
         fingerprint_aware_tls_underlay_contract_ready && standard_tls_underlay_contract_ready;
     let live_evidence_contract_ready = true;
     let wire_evidence_comparison_recorded = true;
     let full_parity_not_declared = true;
-    let reality_fingerprint_boring_underlay_ready =
-        boring_fingerprint_underlay_ready && standard_tls_underlay_contract_ready;
-    let reality_fingerprint_nonboring_fail_closed_ready = true;
+    let reality_fingerprint_authentication_ready =
+        fingerprint_aware_tls_underlay_contract_ready && standard_tls_underlay_contract_ready;
     let contract_ready = standard_tls_underlay_contract_ready
         && fingerprint_aware_tls_underlay_contract_ready
         && no_silent_fingerprint_provider_downgrade_ready
         && live_evidence_contract_ready
         && wire_evidence_comparison_recorded
         && full_parity_not_declared
-        && reality_fingerprint_boring_underlay_ready;
+        && reality_fingerprint_authentication_ready;
 
     if let Value::Object(report) = report {
         report.insert(
@@ -93,14 +87,6 @@ pub(super) fn insert_outbound_fingerprint_underlay_service_contract_capabilities
             json!(unknown_fingerprint_fail_closed_ready),
         );
         report.insert(
-            "boringssl_standard_tls_no_fingerprint_ready".to_owned(),
-            json!(standard_tls_underlay_contract_ready),
-        );
-        report.insert(
-            "boring_fingerprint_underlay_ready".to_owned(),
-            json!(boring_fingerprint_underlay_ready),
-        );
-        report.insert(
             "no_silent_fingerprint_provider_downgrade_ready".to_owned(),
             json!(no_silent_fingerprint_provider_downgrade_ready),
         );
@@ -117,12 +103,8 @@ pub(super) fn insert_outbound_fingerprint_underlay_service_contract_capabilities
             json!(full_parity_not_declared),
         );
         report.insert(
-            "reality_fingerprint_nonboring_fail_closed_ready".to_owned(),
-            json!(reality_fingerprint_nonboring_fail_closed_ready),
-        );
-        report.insert(
-            "reality_fingerprint_boring_underlay_ready".to_owned(),
-            json!(reality_fingerprint_boring_underlay_ready),
+            "reality_fingerprint_authentication_ready".to_owned(),
+            json!(reality_fingerprint_authentication_ready),
         );
         report.insert(
             "outbound_fingerprint_underlay_typed_report_ready".to_owned(),
@@ -220,7 +202,6 @@ pub(super) fn insert_outbound_fingerprint_underlay_service_contract_capabilities
                 "standard_tls_underlay_contract_ready": standard_tls_underlay_contract_ready,
                 "fingerprint_aware_tls_underlay_contract_ready": fingerprint_aware_tls_underlay_contract_ready,
                 "unknown_fingerprint_fail_closed_ready": unknown_fingerprint_fail_closed_ready,
-                "boring_fingerprint_underlay_ready": boring_fingerprint_underlay_ready,
                 "no_silent_fingerprint_provider_downgrade_ready": no_silent_fingerprint_provider_downgrade_ready,
                 "full_utls_parity_declared": false,
                 "template_coverage": {
@@ -232,8 +213,7 @@ pub(super) fn insert_outbound_fingerprint_underlay_service_contract_capabilities
                 },
                 "template_modes": utls_template_modes,
                 "wire_evidence_required_before_full_utls_parity": true,
-                "reality_fingerprint_nonboring_fail_closed_ready": reality_fingerprint_nonboring_fail_closed_ready,
-                "reality_fingerprint_boring_underlay_ready": reality_fingerprint_boring_underlay_ready,
+                "reality_fingerprint_authentication_ready": reality_fingerprint_authentication_ready,
                 "current_report_schema": true,
             }),
         );
@@ -242,13 +222,14 @@ pub(super) fn insert_outbound_fingerprint_underlay_service_contract_capabilities
             json!({
                 "registry": "dae-outbound::shared_transport::utls_fingerprint",
                 "supported_fingerprint_count": supported_fingerprints,
-                "standard_tls_underlay": "boringssl when no fingerprint is selected or fingerprint resolves to unsafe",
-                "fingerprint_aware_tls_underlay": "boring-backed resident adapter for supported link fingerprints and scoped global fingerprint source",
+                "standard_tls_underlay": "rustls",
+                "fingerprint_aware_tls_underlay": "rustls",
                 "link_fingerprint_source": "node link fingerprint field has priority on protocol boundaries that carry a link fingerprint",
                 "global_fingerprint_source": "global tls_implementation=utls plus utls_imitate is used only by protocol boundaries that opt in to global TLS transport uTLS",
                 "unknown_fingerprint_policy": "fail-closed",
-                "no_silent_degrade_policy": "fingerprint-aware requests must not leave the BoringSSL underlay",
-                "reality_fingerprint_boundary": "Reality links use link fingerprint only; a configured Reality fingerprint uses a dedicated BoringSSL Reality underlay",
+                "no_silent_degrade_policy": "fingerprint-aware requests require an admitted TLS template",
+                "reality_fingerprint_boundary": "REALITY uses the link fingerprint and authenticates the peer using its own handshake",
+                "reality_tls_underlay": "rustls",
                 "live_evidence_field": "resident_dataplane TCP report tls_underlay",
                 "wire_evidence_scope": "captured ClientHello comparison exists for exact runtime templates; full uTLS parity is not declared for family approximation, randomized, or unsupported exact-template modes",
             }),

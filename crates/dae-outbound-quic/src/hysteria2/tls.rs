@@ -82,7 +82,7 @@ pub fn build_hysteria2_runtime_client_config_with_receive_budget(
     let mut transport = hysteria2_transport_config(udp_packet_overhead, congestion.clone())?;
     receive_budget.apply(&mut transport);
     let transport = Arc::new(transport);
-    let mut policy = crate::boring_quic::BoringQuicClientPolicy::new([identity
+    let mut policy = crate::runtime_tls::QuicClientPolicy::new([identity
         .application_protocol()
         .wire_value()
         .as_bytes()])?
@@ -101,7 +101,7 @@ fn build_hysteria2_test_client_config(
     system_ca: Option<Arc<crate::system_ca::SystemCaSnapshot>>,
 ) -> Result<quinn::ClientConfig, OutboundError> {
     let transport = Arc::new(hysteria2_transport_config(0, None)?);
-    let mut policy = crate::boring_quic::BoringQuicClientPolicy::new([identity
+    let mut policy = crate::runtime_tls::QuicClientPolicy::new([identity
         .application_protocol()
         .wire_value()
         .as_bytes()])?
@@ -110,18 +110,8 @@ fn build_hysteria2_test_client_config(
     if let Some(pin) = identity.policy().leaf_certificate_sha256_digest() {
         policy = policy.pinned_leaf_sha256(pin, identity.policy().requires_webpki());
     }
-    #[cfg(feature = "experiment-rustls-h3")]
     let config =
         crate::runtime_tls::build_client_config_with_snapshot(&policy, transport, None, system_ca);
-    #[cfg(not(feature = "experiment-rustls-h3"))]
-    let config = match system_ca {
-        Some(system_ca) => {
-            crate::boring_quic::build_boring_quic_client_config_with_system_ca_snapshot(
-                &policy, transport, system_ca,
-            )
-        }
-        None => crate::boring_quic::build_boring_quic_client_config(&policy, transport),
-    };
     config.map_err(|err| bad_tls(format!("Hysteria2 QUIC TLS test: {err}")))
 }
 

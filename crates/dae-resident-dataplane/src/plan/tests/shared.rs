@@ -20,9 +20,9 @@ pub(super) use self::vmess_fixtures::*;
 mod source_fixture_contract;
 
 pub(super) const fn expected_resident_tls_provider() -> &'static str {
-    "boringssl"
+    "rustls"
 }
 
 pub(super) const fn expected_resident_reality_provider() -> &'static str {
-    "reality-boringssl"
+    "rustls"
 }

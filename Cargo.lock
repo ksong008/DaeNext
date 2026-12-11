@@ -698,7 +698,6 @@ name = "dae-daemon"
 version = "3.1.0"
 dependencies = [
  "base64",
- "boring 5.6.0",
  "brotli",
  "bytes",
  "dae-config",
@@ -1355,7 +1354,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "tokio",
- "tokio-boring",
  "tokio-rustls",
 ]
 

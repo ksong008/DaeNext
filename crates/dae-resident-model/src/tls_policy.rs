@@ -2,16 +2,13 @@ use super::*;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ResidentTlsProvider {
-    RealityFingerprintBoring,
-    FingerprintAwareBoring,
+    Reality,
+    Tls,
 }
 
 impl ResidentTlsProvider {
     pub const fn evidence_label(self) -> &'static str {
-        match self {
-            Self::RealityFingerprintBoring => "reality-boringssl",
-            Self::FingerprintAwareBoring => "boringssl",
-        }
+        "rustls"
     }
 
     pub fn from_proxy(proxy: &ResidentProxyPlan) -> Result<Self, String> {
@@ -23,9 +20,7 @@ impl ResidentTlsProvider {
                 ResidentSecurityUnderlayPlan::StandardTls
                 | ResidentSecurityUnderlayPlan::InsecureTls
                 | ResidentSecurityUnderlayPlan::FragmentedTls
-                | ResidentSecurityUnderlayPlan::FingerprintAwareTls => {
-                    Ok(Self::FingerprintAwareBoring)
-                }
+                | ResidentSecurityUnderlayPlan::FingerprintAwareTls => Ok(Self::Tls),
                 other => Err(format!(
                     "resident ECH factory cannot open security underlay {} for protocol {}",
                     other.graph_label(),
@@ -37,9 +32,9 @@ impl ResidentTlsProvider {
             ResidentSecurityUnderlayPlan::StandardTls
             | ResidentSecurityUnderlayPlan::InsecureTls
             | ResidentSecurityUnderlayPlan::FragmentedTls
-            | ResidentSecurityUnderlayPlan::FingerprintAwareTls => Ok(Self::FingerprintAwareBoring),
+            | ResidentSecurityUnderlayPlan::FingerprintAwareTls => Ok(Self::Tls),
             ResidentSecurityUnderlayPlan::RealityFingerprint
-            | ResidentSecurityUnderlayPlan::RealityBoring => Ok(Self::RealityFingerprintBoring),
+            | ResidentSecurityUnderlayPlan::RealityBoring => Ok(Self::Reality),
             other => Err(format!(
                 "resident TLS factory cannot open security underlay {} for protocol {}",
                 other.graph_label(),
@@ -55,12 +50,12 @@ impl ResidentTlsProvider {
                     "xHTTP endpoint ECH and Reality cannot share one TLS underlay".to_owned(),
                 );
             }
-            return Ok(Self::FingerprintAwareBoring);
+            return Ok(Self::Tls);
         }
         if endpoint.reality.is_some() {
-            return Ok(Self::RealityFingerprintBoring);
+            return Ok(Self::Reality);
         }
-        Ok(Self::FingerprintAwareBoring)
+        Ok(Self::Tls)
     }
 }
 
@@ -230,10 +225,7 @@ mod tests {
         });
         let selection = ResidentTlsFactorySelection::from_proxy(&proxy).unwrap();
 
-        assert_eq!(
-            selection.provider,
-            ResidentTlsProvider::FingerprintAwareBoring
-        );
+        assert_eq!(selection.provider, ResidentTlsProvider::Tls);
         assert_eq!(selection.policy.server_name, proxy.server_name);
         assert_eq!(selection.policy.alpn, proxy.alpn);
         assert_eq!(
@@ -263,10 +255,7 @@ mod tests {
         proxy.materialize_execution();
 
         let selection = ResidentTlsFactorySelection::from_proxy(&proxy).unwrap();
-        assert_eq!(
-            selection.provider,
-            ResidentTlsProvider::RealityFingerprintBoring
-        );
+        assert_eq!(selection.provider, ResidentTlsProvider::Reality);
         assert_eq!(
             selection.policy.verification,
             ResidentPeerVerificationPolicy::Reality {
@@ -296,10 +285,7 @@ mod tests {
             selection.policy.verification,
             ResidentPeerVerificationPolicy::ExplicitInsecure
         );
-        assert_eq!(
-            selection.provider,
-            ResidentTlsProvider::FingerprintAwareBoring
-        );
+        assert_eq!(selection.provider, ResidentTlsProvider::Tls);
     }
 
     fn test_proxy_plan(handler: ResidentProxyProtocolPlan) -> ResidentProxyPlan {

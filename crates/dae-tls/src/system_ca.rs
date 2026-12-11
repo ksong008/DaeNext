@@ -6,12 +6,18 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
+#[cfg(any(test, feature = "test-support"))]
 use boring::error::ErrorStack;
-use boring::sha::sha256;
+#[cfg(any(test, feature = "test-support"))]
 use boring::ssl::{SslContext, SslContextBuilder};
+#[cfg(any(test, feature = "test-support"))]
 use boring::x509::X509;
+#[cfg(any(test, feature = "test-support"))]
 use boring::x509::store::{X509Store, X509StoreBuilder};
+#[cfg(any(test, feature = "test-support"))]
 use foreign_types::ForeignType;
+use rustls::pki_types::{CertificateDer, pem::PemObject};
+use sha2::{Digest, Sha256};
 
 mod chrome_trust_anchors;
 
@@ -42,6 +48,7 @@ pub struct SystemCaIdentity {
 
 pub struct SystemCaSnapshot {
     identity: SystemCaIdentity,
+    #[cfg(any(test, feature = "test-support"))]
     boring_store: X509Store,
 
     rustls_roots: rustls::RootCertStore,
@@ -55,6 +62,7 @@ impl SystemCaSnapshot {
         &self.identity
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn boring_store(&self) -> X509Store {
         self.boring_store.clone()
     }
@@ -101,6 +109,7 @@ impl SystemCaSnapshot {
         !self.trust_metadata.mtc.is_empty()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn install_chrome_152_trust_in_builder(
         &self,
         builder: &mut SslContextBuilder,
@@ -113,6 +122,7 @@ impl SystemCaSnapshot {
     /// # Safety
     /// The caller must provide a live context from this BoringSSL build and
     /// hold exclusive access before constructing any connections from it.
+    #[cfg(any(test, feature = "test-support"))]
     pub unsafe fn install_chrome_152_trust(
         &self,
         ctx: *mut boring_sys::SSL_CTX,
@@ -129,10 +139,12 @@ impl SystemCaSnapshot {
         if ok { Ok(()) } else { Err(ErrorStack::get()) }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn install_boring_builder(&self, builder: &mut SslContextBuilder) {
         builder.set_cert_store_ref(&self.boring_store);
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn install_boring_context(&self, context: &mut SslContext) -> Result<(), SystemCaError> {
         let up_ref_result = unsafe { boring_sys::X509_STORE_up_ref(self.boring_store.as_ptr()) };
         if up_ref_result != 1 {
@@ -181,7 +193,7 @@ impl SystemCaSnapshot {
             path: path.clone(),
             message: error.to_string(),
         })?;
-        let sha256 = encode_hex(&sha256(&bytes));
+        let sha256 = encode_hex(&Sha256::digest(&bytes));
         let metadata = read_trust_metadata(metadata)?;
         Self::parse_bundle(path, &bytes, sha256, metadata.as_ref())
     }
@@ -196,39 +208,44 @@ impl SystemCaSnapshot {
             return Err(SystemCaError::Empty { path });
         }
 
-        let certificates = X509::stack_from_pem(bytes).map_err(|error| SystemCaError::Parse {
-            path: path.clone(),
-            message: error.to_string(),
-        })?;
-        if certificates.is_empty() {
-            return Err(SystemCaError::NoUsableCertificates { path });
-        }
-
+        let mut rustls_roots = rustls::RootCertStore::empty();
+        let mut trusted_digests = HashSet::new();
+        #[cfg(any(test, feature = "test-support"))]
         let mut boring_builder =
             X509StoreBuilder::new().map_err(|error| SystemCaError::BoringStore {
                 message: error.to_string(),
             })?;
-        let mut unique_der = HashSet::new();
-        let mut trusted_digests = HashSet::new();
 
-        for certificate in certificates {
-            let der = certificate.to_der().map_err(|error| SystemCaError::Parse {
+        for certificate in CertificateDer::pem_slice_iter(bytes) {
+            let certificate = certificate.map_err(|error| SystemCaError::Parse {
                 path: path.clone(),
                 message: error.to_string(),
             })?;
-            let digest = sha256(&der);
-            if !unique_der.insert(der) {
+            let digest: [u8; 32] = Sha256::digest(certificate.as_ref()).into();
+            if trusted_digests.contains(&digest)
+                || rustls_roots
+                    .add(CertificateDer::from(certificate.as_ref()))
+                    .is_err()
+            {
                 continue;
             }
-            boring_builder
-                .add_cert(&certificate)
-                .map_err(|error| SystemCaError::BoringStore {
-                    message: error.to_string(),
+            #[cfg(any(test, feature = "test-support"))]
+            {
+                let reference =
+                    X509::from_der(certificate.as_ref()).map_err(|error| SystemCaError::Parse {
+                        path: path.clone(),
+                        message: error.to_string(),
+                    })?;
+                boring_builder.add_cert(&reference).map_err(|error| {
+                    SystemCaError::BoringStore {
+                        message: error.to_string(),
+                    }
                 })?;
+            }
             trusted_digests.insert(digest);
         }
 
-        let certificate_count = unique_der.len();
+        let certificate_count = rustls_roots.len();
         if certificate_count == 0 {
             return Err(SystemCaError::NoUsableCertificates { path });
         }
@@ -255,17 +272,14 @@ impl SystemCaSnapshot {
         Ok(Self {
             rustls_mtc,
 
-            rustls_roots: {
-                let mut roots = rustls::RootCertStore::empty();
-                roots.add_parsable_certificates(unique_der.into_iter().map(Into::into));
-                roots
-            },
+            rustls_roots,
             identity: SystemCaIdentity {
                 path,
                 sha256: bundle_sha256,
                 certificate_count,
                 trust_metadata_sha256: metadata.map(|source| source.sha256.clone()),
             },
+            #[cfg(any(test, feature = "test-support"))]
             boring_store: boring_builder.build(),
             trust_metadata,
         })
@@ -293,7 +307,7 @@ fn read_trust_metadata(
                 path: path.clone(),
                 message,
             })?;
-        let sha256 = encode_hex(&sha256(&bytes));
+        let sha256 = encode_hex(&Sha256::digest(&bytes));
         Ok(TrustMetadataSource {
             path,
             bytes,
@@ -305,14 +319,34 @@ fn read_trust_metadata(
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SystemCaError {
-    ExplicitPathMissing { path: PathBuf },
-    NoBundleFound { candidates: Vec<PathBuf> },
-    Read { path: PathBuf, message: String },
-    Empty { path: PathBuf },
-    Parse { path: PathBuf, message: String },
-    NoUsableCertificates { path: PathBuf },
-    BoringStore { message: String },
-    TrustMetadata { path: PathBuf, message: String },
+    ExplicitPathMissing {
+        path: PathBuf,
+    },
+    NoBundleFound {
+        candidates: Vec<PathBuf>,
+    },
+    Read {
+        path: PathBuf,
+        message: String,
+    },
+    Empty {
+        path: PathBuf,
+    },
+    Parse {
+        path: PathBuf,
+        message: String,
+    },
+    NoUsableCertificates {
+        path: PathBuf,
+    },
+    #[cfg(any(test, feature = "test-support"))]
+    BoringStore {
+        message: String,
+    },
+    TrustMetadata {
+        path: PathBuf,
+        message: String,
+    },
     CachePoisoned,
 }
 
@@ -351,6 +385,7 @@ impl fmt::Display for SystemCaError {
                 "system CA bundle contains no usable certificates: {}",
                 path.display()
             ),
+            #[cfg(any(test, feature = "test-support"))]
             Self::BoringStore { message } => {
                 write!(formatter, "build BoringSSL system CA store: {message}")
             }
@@ -411,7 +446,7 @@ fn refresh_system_ca_snapshot_from(
         path: path.clone(),
         message: error.to_string(),
     })?;
-    let sha256 = encode_hex(&sha256(&bytes));
+    let sha256 = encode_hex(&Sha256::digest(&bytes));
     let metadata = read_trust_metadata(metadata_path)?;
     let snapshot = match previous {
         Some(snapshot)

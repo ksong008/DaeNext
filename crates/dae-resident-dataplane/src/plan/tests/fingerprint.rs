@@ -365,7 +365,7 @@ pub(super) fn resident_dataplane_plan_carries_reality_link_fingerprint_without_l
     assert_eq!(graph["admission"]["status"], "admitted");
     let underlay = &graph["runtimeComponents"]["underlayFactory"];
     assert_eq!(underlay["status"], "admitted");
-    assert_eq!(underlay["provider"], "reality-boringssl");
+    assert_eq!(underlay["provider"], "rustls");
     assert_eq!(underlay["securityUnderlay"], "reality");
     assert!(underlay["unsupportedReason"].is_null());
     assert_eq!(underlay["fingerprint"]["requested"], "safari_16_0");

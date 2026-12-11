@@ -1,5 +1,5 @@
-use super::super::h3_transport::XhttpH3SessionCaches;
 use super::*;
+use dae_outbound_quic::runtime_tls::{QuicSessionCache, new_session_cache};
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -8,14 +8,12 @@ use std::time::{Duration, Instant};
 
 pub struct XhttpH3GenerationManagers {
     managers: Mutex<HashMap<XhttpXmuxKey, XhttpXmuxManagerHandle<XhttpXmuxH3Manager>>>,
-    session_cache: dae_outbound_quic::boring_quic::BoringQuicSessionCache,
 }
 
 impl XhttpH3GenerationManagers {
     pub fn new() -> Self {
         Self {
             managers: Mutex::new(HashMap::new()),
-            session_cache: dae_outbound_quic::boring_quic::new_boring_quic_session_cache(),
         }
     }
 
@@ -89,16 +87,16 @@ struct XhttpXmuxH3Manager {
     connection_capacity: XhttpXmuxConnectionCapacity,
     clients: Vec<XhttpXmuxH3ClientEntry>,
     lifecycle: Arc<XhttpXmuxManagerLifecycle>,
-    #[cfg(feature = "experiment-rustls-h3")]
-    session_cache: dae_outbound_quic::runtime_tls::QuicSessionCache,
+
+    session_cache: QuicSessionCache,
 }
 
 enum XhttpXmuxH3SelectAction {
     Selected(XhttpXmuxH3SelectedClient),
     OpenNew {
         opening: XhttpXmuxOpeningLease,
-        #[cfg(feature = "experiment-rustls-h3")]
-        craftls: dae_outbound_quic::runtime_tls::QuicSessionCache,
+
+        craftls: QuicSessionCache,
     },
     WaitForState(XhttpXmuxStateWait),
     Closed,
@@ -113,8 +111,8 @@ impl XhttpXmuxH3Manager {
             config,
             clients: Vec::new(),
             lifecycle,
-            #[cfg(feature = "experiment-rustls-h3")]
-            session_cache: dae_outbound_quic::runtime_tls::new_session_cache(),
+
+            session_cache: new_session_cache(),
         }
     }
 
@@ -199,7 +197,7 @@ impl XhttpXmuxH3Manager {
             .reserve_opening()
             .map(|opening| XhttpXmuxH3SelectAction::OpenNew {
                 opening,
-                #[cfg(feature = "experiment-rustls-h3")]
+
                 craftls: self.session_cache.clone(),
             })
             .unwrap_or(XhttpXmuxH3SelectAction::Closed)
@@ -321,7 +319,7 @@ impl XhttpXmuxH3Manager {
 
     fn take_connections(&mut self) -> Vec<XhttpH3Connection> {
         self.lifecycle.close();
-        #[cfg(feature = "experiment-rustls-h3")]
+
         self.session_cache.clear();
         let connections = self
             .clients
@@ -432,7 +430,6 @@ pub async fn clear_xhttp_h3_xmux_managers(
             }
         }
     }
-    let _ = generation.session_cache.clear();
     report
 }
 
@@ -462,7 +459,7 @@ pub(in super::super) async fn select_xhttp_h3_xmux_client<F, Fut>(
     new_client: F,
 ) -> Result<XhttpXmuxH3SelectedClient, String>
 where
-    F: FnOnce(XhttpH3SessionCaches) -> Fut,
+    F: FnOnce(QuicSessionCache) -> Fut,
     Fut: Future<Output = Result<XhttpH3EndpointClient, String>> + Send + 'static,
 {
     let generation = xhttp_xmux_generation_owner(key.runtime_generation())?;
@@ -504,19 +501,11 @@ where
                 }
                 return Ok(selected);
             }
-            XhttpXmuxH3SelectAction::OpenNew {
-                opening,
-                #[cfg(feature = "experiment-rustls-h3")]
-                craftls,
-            } => {
+            XhttpXmuxH3SelectAction::OpenNew { opening, craftls } => {
                 let Some(new_client) = new_client.take() else {
                     return Err("resident xHTTP H3 xmux new client was already consumed".to_owned());
                 };
-                let open = new_client(XhttpH3SessionCaches {
-                    boring: Arc::clone(&generation.h3.session_cache),
-                    #[cfg(feature = "experiment-rustls-h3")]
-                    craftls,
-                });
+                let open = new_client(craftls);
                 let mut client = execute_xhttp_xmux_owner_task(&generation, async move {
                     open.await.map(PendingXhttpH3Client::new)
                 })
