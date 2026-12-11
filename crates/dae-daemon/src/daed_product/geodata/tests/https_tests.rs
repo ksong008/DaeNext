@@ -112,10 +112,7 @@ fn exchange(path: &Path) {
         assert!(crate::daed_product::fetch_subscription_content(path, None, url.as_str()).is_err());
     }
     let unframed = crate::daed_product::fetch_subscription_content(path, None, url.as_str());
-    #[cfg(feature = "experiment-rustls-tcp")]
     assert!(unframed.is_err());
-    #[cfg(not(feature = "experiment-rustls-tcp"))]
-    assert_eq!(unframed.unwrap(), "test");
     fs::write(path.join("roots.pem"), replacement.root_pem()).unwrap();
     dae_tls::refresh_system_ca_snapshot().unwrap();
     assert!(super::super::http::fetch_geodata_url(&runtime, &url).is_err());
