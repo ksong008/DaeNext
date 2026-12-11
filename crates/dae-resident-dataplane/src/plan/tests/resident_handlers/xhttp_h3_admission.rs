@@ -75,7 +75,11 @@ fn xhttp_h3_execution_uses_quic_tls_without_opening_a_network_owner() {
         assert_eq!(graph["securityUnderlay"], "quic-tls");
         assert_eq!(
             graph["runtimeComponents"]["underlayFactory"]["provider"],
-            expected_resident_quic_provider()
+            if cfg!(feature = "experiment-rustls-h3") && verification_policy == "system-roots" {
+                "quinn-rustls"
+            } else {
+                "quinn-boringssl"
+            }
         );
         assert_eq!(
             graph["runtimeComponents"]["underlayFactory"]["verificationPolicy"],

@@ -581,7 +581,7 @@ async fn run_juicity_owner_registry(
     metrics: Arc<JuicityOwnerMetrics>,
     stop: SharedResidentStopSignal,
 ) {
-    let session_cache = Some(dae_outbound_quic::boring_quic::new_boring_quic_session_cache());
+    let session_cache = Some(dae_outbound_quic::runtime_tls::new_session_cache());
     let mut ownership_reconciler = JuicityRegistryOwnershipReconciler::new(Arc::clone(&metrics));
     let mut pools = HashMap::<JuicityOwnerKey, JuicityOwnerPool>::new();
     let mut cooldowns = VecDeque::<(JuicityOwnerKey, Instant)>::new();
@@ -687,7 +687,7 @@ fn handle_juicity_acquire(
     next_instance_id: &mut u64,
     resources: JuicityOwnerResourceProfile,
     metrics: Arc<JuicityOwnerMetrics>,
-    session_cache: Option<dae_outbound_quic::boring_quic::BoringQuicSessionCache>,
+    session_cache: Option<dae_outbound_quic::runtime_tls::QuicSessionCache>,
 ) {
     let now = Instant::now();
     while cooldowns.front().is_some_and(|(_, expiry)| *expiry <= now) {
@@ -778,7 +778,7 @@ fn spawn_juicity_transport_build(
     next_instance_id: &mut u64,
     resources: JuicityOwnerResourceProfile,
     metrics: Arc<JuicityOwnerMetrics>,
-    session_cache: Option<dae_outbound_quic::boring_quic::BoringQuicSessionCache>,
+    session_cache: Option<dae_outbound_quic::runtime_tls::QuicSessionCache>,
 ) {
     pool.building = true;
     *physical_slots += 1;
@@ -821,7 +821,7 @@ fn handle_juicity_build_completion(
     next_instance_id: &mut u64,
     resources: JuicityOwnerResourceProfile,
     metrics: Arc<JuicityOwnerMetrics>,
-    session_cache: Option<dae_outbound_quic::boring_quic::BoringQuicSessionCache>,
+    session_cache: Option<dae_outbound_quic::runtime_tls::QuicSessionCache>,
 ) {
     let Some(pool) = pools.get_mut(&completion.key) else {
         return;
@@ -930,7 +930,7 @@ async fn build_juicity_transport(
     instance_id: u64,
     resources: JuicityOwnerResourceProfile,
     metrics: Arc<JuicityOwnerMetrics>,
-    session_cache: Option<dae_outbound_quic::boring_quic::BoringQuicSessionCache>,
+    session_cache: Option<dae_outbound_quic::runtime_tls::QuicSessionCache>,
 ) -> Result<JuicityOwnedTransport, String> {
     let proxy = binding.plan();
     let ResidentProxyProtocolPlan::JuicityQuicTcp {

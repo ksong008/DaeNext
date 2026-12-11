@@ -1223,7 +1223,7 @@ async fn run_tuic_owner_registry(
     metrics: Arc<TuicOwnerRegistryMetrics>,
     stop: SharedResidentStopSignal,
 ) {
-    let session_cache = Some(dae_outbound_quic::boring_quic::new_boring_quic_session_cache());
+    let session_cache = Some(dae_outbound_quic::runtime_tls::new_session_cache());
     let mut ownership_reconciler =
         TuicRegistryOwnershipReconciler::new(Arc::clone(&metrics), Arc::clone(&index));
     let mut tasks = JoinSet::new();
@@ -1623,7 +1623,7 @@ async fn run_tuic_owner_build(
     command: TuicBuildCommand,
     resources: TuicOwnerResourceProfile,
     metrics: Arc<TuicOwnerRegistryMetrics>,
-    session_cache: Option<dae_outbound_quic::boring_quic::BoringQuicSessionCache>,
+    session_cache: Option<dae_outbound_quic::runtime_tls::QuicSessionCache>,
 ) -> TuicBuildCompletion {
     metrics.cumulative_builds.fetch_add(1, Ordering::Relaxed);
     let result = build_tuic_transport(
@@ -1691,7 +1691,7 @@ async fn build_tuic_transport(
     deadline: AbsoluteDeadline,
     metrics: Arc<TuicOwnerRegistryMetrics>,
     resources: TuicOwnerResourceProfile,
-    session_cache: Option<dae_outbound_quic::boring_quic::BoringQuicSessionCache>,
+    session_cache: Option<dae_outbound_quic::runtime_tls::QuicSessionCache>,
 ) -> Result<(TuicSharedTransport, mpsc::Receiver<u16>), TuicOwnerBuildError> {
     let proxy = binding.plan();
     let ResidentProxyProtocolPlan::TuicQuicTcp {

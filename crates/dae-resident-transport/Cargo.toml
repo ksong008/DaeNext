@@ -10,6 +10,7 @@ default = []
 experiment-rustls-tcp = ["dep:rustls", "dep:tokio-rustls", "dae-tls/experiment-rustls-tcp"]
 experiment-aws-lc-encryption = ["dae-outbound-stream/experiment-aws-lc-encryption"]
 experiment-rustls-h3 = [
+    "dae-outbound-quic/experiment-rustls-h3",
     "dep:rustls",
     "dae-resident-model/experiment-rustls-h3",
     "dae-tls/experiment-rustls-tcp",

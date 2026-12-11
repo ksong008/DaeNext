@@ -307,6 +307,8 @@ impl ResidentExecutableGraphDescriptor {
                 )
                 .map(ResidentXhttpQuicTlsProvider::as_str)
                 .unwrap_or("unsupported")
+            } else if cfg!(feature = "experiment-rustls-h3") {
+                "quinn-rustls"
             } else {
                 "quinn-boringssl"
             }

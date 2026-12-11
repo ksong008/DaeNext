@@ -26,7 +26,3 @@ pub(super) const fn expected_resident_tls_provider() -> &'static str {
 pub(super) const fn expected_resident_reality_provider() -> &'static str {
     "reality-boringssl"
 }
-
-pub(super) const fn expected_resident_quic_provider() -> &'static str {
-    "quinn-boringssl"
-}

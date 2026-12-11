@@ -46,7 +46,7 @@
       "tests": 172
     },
     "dae-outbound-quic": {
-      "production": 6028,
+      "production": 6260,
       "tests": 978
     },
     "dae-outbound-stream": {

@@ -68,7 +68,7 @@ pub(crate) struct Hysteria2QuicConnectionRequest<'a> {
     pub(crate) port_hopping_metrics: Arc<Hysteria2PortHoppingMetrics>,
     pub(crate) caller: QuicEndpointCallerClass,
     pub(crate) cancellation: &'a dae_runtime_control::OwnerCancellationSignal,
-    pub(crate) session_cache: Option<dae_outbound_quic::boring_quic::BoringQuicSessionCache>,
+    pub(crate) session_cache: Option<dae_outbound_quic::runtime_tls::QuicSessionCache>,
 }
 
 #[allow(clippy::result_large_err)] // Error keeps the endpoint alive for owned cleanup.
@@ -244,7 +244,7 @@ pub(crate) async fn open_tuic_quic_connection_candidates_async(
     udp_relay_mode: dae_outbound_quic::tuic::TuicUdpRelayMode,
     deadline: dae_runtime_control::AbsoluteDeadline,
     caller: QuicEndpointCallerClass,
-    session_cache: Option<dae_outbound_quic::boring_quic::BoringQuicSessionCache>,
+    session_cache: Option<dae_outbound_quic::runtime_tls::QuicSessionCache>,
 ) -> Result<ResidentConnectedQuicEndpoint, String> {
     let proxy = binding.plan();
     let candidates = resolve_proxy_udp_addr_candidates_async(proxy, deadline).await?;
@@ -299,7 +299,7 @@ pub(crate) async fn open_juicity_quic_connection_candidates_async(
     congestion: dae_outbound_quic::juicity::JuicityCongestionController,
     deadline: dae_runtime_control::AbsoluteDeadline,
     caller: QuicEndpointCallerClass,
-    session_cache: Option<dae_outbound_quic::boring_quic::BoringQuicSessionCache>,
+    session_cache: Option<dae_outbound_quic::runtime_tls::QuicSessionCache>,
 ) -> Result<ResidentConnectedQuicEndpoint, String> {
     let proxy = binding.plan();
     let candidates = resolve_proxy_udp_addr_candidates_async(proxy, deadline).await?;

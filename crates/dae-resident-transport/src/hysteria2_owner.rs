@@ -1533,7 +1533,7 @@ async fn run_hysteria2_owner_registry(
     metrics: Arc<Hysteria2OwnerRegistryMetrics>,
     stop: SharedResidentStopSignal,
 ) {
-    let session_cache = Some(dae_outbound_quic::boring_quic::new_boring_quic_session_cache());
+    let session_cache = Some(dae_outbound_quic::runtime_tls::new_session_cache());
     let mut ownership_reconciler =
         Hysteria2RegistryOwnershipReconciler::new(Arc::clone(&metrics), Arc::clone(&index));
     let mut tasks = JoinSet::new();
@@ -1730,7 +1730,7 @@ async fn run_hysteria2_owner_build(
     resources: Hysteria2OwnerResourceProfile,
     metrics: Arc<Hysteria2OwnerRegistryMetrics>,
     cancellation: OwnerCancellationSignal,
-    session_cache: Option<dae_outbound_quic::boring_quic::BoringQuicSessionCache>,
+    session_cache: Option<dae_outbound_quic::runtime_tls::QuicSessionCache>,
 ) -> Hysteria2BuildCompletion {
     metrics.cumulative_builds.fetch_add(1, Ordering::Relaxed);
     let result = build_hysteria2_transport(
@@ -1871,7 +1871,7 @@ async fn build_hysteria2_transport(
     metrics: Arc<Hysteria2OwnerRegistryMetrics>,
     resources: Hysteria2OwnerResourceProfile,
     cancellation: OwnerCancellationSignal,
-    session_cache: Option<dae_outbound_quic::boring_quic::BoringQuicSessionCache>,
+    session_cache: Option<dae_outbound_quic::runtime_tls::QuicSessionCache>,
 ) -> Result<(Hysteria2SharedTransport, Hysteria2AuthenticatedSession), Hysteria2OwnerBuildError> {
     let proxy = binding.plan();
     let vless_carrier =

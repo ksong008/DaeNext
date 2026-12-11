@@ -901,6 +901,7 @@ dependencies = [
  "quinn",
  "quinn-boring",
  "quinn-proto",
+ "rustls",
  "sha1",
  "sha2",
  "tokio",

@@ -5,6 +5,7 @@ pub mod juicity;
 #[cfg(any(test, feature = "test-support"))]
 pub mod quic_h3;
 pub mod receive_budget;
+pub mod runtime_tls;
 pub mod system_ca;
 pub mod tuic;
 

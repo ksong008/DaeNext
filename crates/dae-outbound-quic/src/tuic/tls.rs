@@ -52,7 +52,7 @@ pub fn build_tuic_client_config_with_session_cache(
     alpn: &[String],
     allow_insecure: bool,
     congestion: TuicCongestionController,
-    session_cache: Option<crate::boring_quic::BoringQuicSessionCache>,
+    session_cache: Option<crate::runtime_tls::QuicSessionCache>,
 ) -> Result<quinn::ClientConfig, OutboundError> {
     build_tuic_client_config_with_receive_budget(
         alpn,
@@ -67,7 +67,7 @@ pub fn build_tuic_client_config_with_receive_budget(
     alpn: &[String],
     allow_insecure: bool,
     congestion: TuicCongestionController,
-    session_cache: Option<crate::boring_quic::BoringQuicSessionCache>,
+    session_cache: Option<crate::runtime_tls::QuicSessionCache>,
     receive_budget: crate::receive_budget::QuicReceiveBudget,
 ) -> Result<quinn::ClientConfig, OutboundError> {
     let mut transport = tuic_transport_config(Some(congestion))?;
@@ -76,12 +76,8 @@ pub fn build_tuic_client_config_with_receive_budget(
     let policy = crate::boring_quic::BoringQuicClientPolicy::new(alpn_protocols(alpn))?
         .allow_insecure(allow_insecure)
         .zero_rtt(false);
-    crate::boring_quic::build_boring_quic_client_config_with_session_cache(
-        &policy,
-        transport,
-        session_cache,
-    )
-    .map_err(|err| bad_tls(format!("TUIC BoringSSL QUIC TLS: {err}")))
+    crate::runtime_tls::build_client_config(&policy, transport, session_cache)
+        .map_err(|err| bad_tls(format!("TUIC QUIC TLS: {err}")))
 }
 
 pub fn normalize_alpn(alpn: &[String]) -> Vec<String> {
@@ -94,7 +90,7 @@ pub fn normalize_alpn(alpn: &[String]) -> Vec<String> {
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn selected_alpn(connection: &quinn::Connection) -> String {
-    crate::boring_quic::selected_connection_alpn(connection)
+    crate::runtime_tls::selected_alpn(connection)
         .map(|protocol| String::from_utf8_lossy(&protocol).into_owned())
         .unwrap_or_default()
 }

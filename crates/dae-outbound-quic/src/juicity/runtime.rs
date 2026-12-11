@@ -50,7 +50,7 @@ pub fn build_juicity_runtime_client_config(
 pub fn build_juicity_runtime_client_config_with_session_cache(
     allow_insecure: bool,
     pinned_certchain_sha256: &str,
-    session_cache: Option<crate::boring_quic::BoringQuicSessionCache>,
+    session_cache: Option<crate::runtime_tls::QuicSessionCache>,
 ) -> Result<quinn::ClientConfig, OutboundError> {
     build_juicity_runtime_client_config_with_congestion_and_session_cache(
         allow_insecure,
@@ -77,7 +77,7 @@ pub fn build_juicity_runtime_client_config_with_congestion_and_session_cache(
     allow_insecure: bool,
     pinned_certchain_sha256: &str,
     congestion: QuicCongestionController,
-    session_cache: Option<crate::boring_quic::BoringQuicSessionCache>,
+    session_cache: Option<crate::runtime_tls::QuicSessionCache>,
 ) -> Result<quinn::ClientConfig, OutboundError> {
     build_juicity_runtime_client_config_with_receive_budget(
         allow_insecure,
@@ -92,7 +92,7 @@ pub fn build_juicity_runtime_client_config_with_receive_budget(
     allow_insecure: bool,
     pinned_certchain_sha256: &str,
     congestion: QuicCongestionController,
-    session_cache: Option<crate::boring_quic::BoringQuicSessionCache>,
+    session_cache: Option<crate::runtime_tls::QuicSessionCache>,
     receive_budget: crate::receive_budget::QuicReceiveBudget,
 ) -> Result<quinn::ClientConfig, OutboundError> {
     let mut transport = transport_config(congestion)?;
@@ -104,12 +104,8 @@ pub fn build_juicity_runtime_client_config_with_receive_budget(
     if !pinned_certchain_sha256.is_empty() {
         policy = policy.pinned_certchain_sha256(pinned_certchain_sha256);
     }
-    crate::boring_quic::build_boring_quic_client_config_with_session_cache(
-        &policy,
-        transport,
-        session_cache,
-    )
-    .map_err(|err| bad_runtime(format!("client BoringSSL QUIC TLS config: {err}")))
+    crate::runtime_tls::build_client_config(&policy, transport, session_cache)
+        .map_err(|err| bad_runtime(format!("client QUIC TLS config: {err}")))
 }
 
 pub async fn authenticate_juicity_connection(

@@ -32,7 +32,7 @@ pub fn build_tuic_runtime_client_config_with_session_cache(
     alpn: &[String],
     allow_insecure: bool,
     congestion: TuicCongestionController,
-    session_cache: Option<crate::boring_quic::BoringQuicSessionCache>,
+    session_cache: Option<crate::runtime_tls::QuicSessionCache>,
 ) -> Result<quinn::ClientConfig, OutboundError> {
     build_tuic_client_config_with_session_cache(
         &normalize_alpn(alpn),
