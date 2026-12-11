@@ -553,6 +553,15 @@ impl<Data> ConnectionCommon<Data> {
         self.sendable_tls.set_limit(limit);
     }
 
+    /// Reuse the expanded TLS input buffer across consecutive socket reads.
+    /// Returns to the initial capacity when an empty buffer encounters an idle
+    /// or closed transport. Call this on burst-oriented asynchronous streams.
+    #[cfg(feature = "std")]
+    pub fn enable_read_buffer_reuse(&mut self) {
+        self.deframer_buffer
+            .enable_read_buffer_reuse();
+    }
+
     /// Sends a TLS1.3 `key_update` message to refresh a connection's keys.
     ///
     /// This call refreshes our encryption keys. Once the peer receives the message,
