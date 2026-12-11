@@ -2548,6 +2548,8 @@ name = "rustls"
 version = "0.23.48"
 dependencies = [
  "aws-lc-rs",
+ "brotli",
+ "brotli-decompressor",
  "craftls-aws-lc-record",
  "once_cell",
  "rustls-pki-types",

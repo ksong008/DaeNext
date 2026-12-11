@@ -75,7 +75,7 @@ fn xhttp_h3_execution_uses_quic_tls_without_opening_a_network_owner() {
         assert_eq!(graph["securityUnderlay"], "quic-tls");
         assert_eq!(
             graph["runtimeComponents"]["underlayFactory"]["provider"],
-            if cfg!(feature = "experiment-rustls-h3") && verification_policy == "system-roots" {
+            if cfg!(feature = "experiment-rustls-h3") {
                 "quinn-rustls"
             } else {
                 "quinn-boringssl"
@@ -183,7 +183,11 @@ fn xhttp_h3_xmux_evidence_matches_provider_session_cache_ownership() {
     let chrome_graph = chrome.executable_graph_value();
     assert_eq!(
         chrome_graph["runtimeComponents"]["underlayFactory"]["provider"],
-        "quinn-boringssl-chrome"
+        if cfg!(feature = "experiment-rustls-h3") {
+            "quinn-rustls-chrome"
+        } else {
+            "quinn-boringssl-chrome"
+        }
     );
     assert_eq!(
         chrome_graph["runtimeComponents"]["underlayFactory"]["sessionPolicy"],

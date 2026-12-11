@@ -10,6 +10,12 @@ pub(super) fn xhttp_h3_tls_policy(
         ResidentXhttpQuicTlsProvider::Boring => BoringQuicClientHelloProfile::Generic,
         #[cfg(feature = "experiment-rustls-h3")]
         ResidentXhttpQuicTlsProvider::Rustls => BoringQuicClientHelloProfile::Generic,
+        #[cfg(feature = "experiment-rustls-h3")]
+        ResidentXhttpQuicTlsProvider::RustlsChrome => BoringQuicClientHelloProfile::Chrome,
+        #[cfg(feature = "experiment-rustls-h3")]
+        ResidentXhttpQuicTlsProvider::RustlsChromeHybrid => {
+            BoringQuicClientHelloProfile::ChromeHybrid
+        }
         ResidentXhttpQuicTlsProvider::ChromeBoring => BoringQuicClientHelloProfile::Chrome,
         ResidentXhttpQuicTlsProvider::ChromeBoringHybrid => {
             BoringQuicClientHelloProfile::ChromeHybrid

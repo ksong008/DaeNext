@@ -1124,6 +1124,23 @@ impl State<ClientConnectionData> for ExpectCertificate {
             ));
         }
 
+        if !self
+            .config
+            .hello_profile
+            .is_some_and(super::ClientHelloProfile::requests_sct)
+            && cert_chain.entries.iter().any(|entry| {
+                entry
+                    .extensions
+                    .signed_certificate_timestamps
+                    .is_some()
+            })
+        {
+            return Err(cx.common.send_fatal_alert(
+                AlertDescription::UnsupportedExtension,
+                PeerMisbehaved::UnsolicitedCertExtension,
+            ));
+        }
+
         let end_entity_ocsp = cert_chain.end_entity_ocsp().to_vec();
         let server_cert = ServerCertDetails::new(
             cert_chain

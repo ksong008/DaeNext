@@ -46,7 +46,7 @@
       "tests": 172
     },
     "dae-outbound-quic": {
-      "production": 6260,
+      "production": 6270,
       "tests": 978
     },
     "dae-outbound-stream": {
@@ -58,8 +58,8 @@
       "tests": 36856
     },
     "dae-resident-transport": {
-      "production": 38655,
-      "tests": 12146
+      "production": 38666,
+      "tests": 12209
     },
     "dae-resident-tcp": {
       "production": 14295,

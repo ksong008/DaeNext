@@ -793,7 +793,12 @@ fn build_xhttp_h3_client_config_with_system_ca(
     )?);
     let policy = xhttp_h3_tls_policy(endpoint, tls_provider)?;
     #[cfg(feature = "experiment-rustls-h3")]
-    if tls_provider == ResidentXhttpQuicTlsProvider::Rustls {
+    if matches!(
+        tls_provider,
+        ResidentXhttpQuicTlsProvider::Rustls
+            | ResidentXhttpQuicTlsProvider::RustlsChrome
+            | ResidentXhttpQuicTlsProvider::RustlsChromeHybrid
+    ) {
         return dae_outbound_quic::runtime_tls::build_client_config_with_snapshot(
             &policy,
             transport,

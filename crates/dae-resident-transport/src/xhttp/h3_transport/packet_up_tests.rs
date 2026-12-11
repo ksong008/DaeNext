@@ -496,6 +496,9 @@ fn h3_download_provider_and_session_namespace_follow_the_endpoint_plan() {
     });
     let provider =
         xhttp_h3_tls_provider(&endpoint, QuicEndpointIdentityRole::XhttpDownload).unwrap();
+    #[cfg(feature = "experiment-rustls-h3")]
+    assert_eq!(provider, ResidentXhttpQuicTlsProvider::RustlsChrome);
+    #[cfg(not(feature = "experiment-rustls-h3"))]
     assert_eq!(provider, ResidentXhttpQuicTlsProvider::ChromeBoring);
 
     let primary = xhttp_h3_session_namespace(

@@ -22,6 +22,10 @@ pub enum ResidentXhttpQuicTlsProvider {
     Boring,
     #[cfg(feature = "experiment-rustls-h3")]
     Rustls,
+    #[cfg(feature = "experiment-rustls-h3")]
+    RustlsChrome,
+    #[cfg(feature = "experiment-rustls-h3")]
+    RustlsChromeHybrid,
     ChromeBoring,
     ChromeBoringHybrid,
     Chrome152,
@@ -32,12 +36,16 @@ impl ResidentXhttpQuicTlsProvider {
         fingerprint: Option<&ResidentUtlsFingerprintPlan>,
         allow_insecure: bool,
     ) -> Result<Self, String> {
-        #[cfg(feature = "experiment-rustls-h3")]
-        if fingerprint.is_none() {
-            return Ok(Self::Rustls);
-        }
         let _ = allow_insecure;
-        Self::for_endpoint(fingerprint)
+        let provider = Self::for_endpoint(fingerprint)?;
+        #[cfg(feature = "experiment-rustls-h3")]
+        let provider = match provider {
+            Self::Boring => Self::Rustls,
+            Self::ChromeBoring => Self::RustlsChrome,
+            Self::ChromeBoringHybrid => Self::RustlsChromeHybrid,
+            other => other,
+        };
+        Ok(provider)
     }
 
     pub fn for_endpoint(fingerprint: Option<&ResidentUtlsFingerprintPlan>) -> Result<Self, String> {
@@ -65,6 +73,10 @@ impl ResidentXhttpQuicTlsProvider {
             Self::Boring => "quinn-boringssl",
             #[cfg(feature = "experiment-rustls-h3")]
             Self::Rustls => "quinn-rustls",
+            #[cfg(feature = "experiment-rustls-h3")]
+            Self::RustlsChrome => "quinn-rustls-chrome",
+            #[cfg(feature = "experiment-rustls-h3")]
+            Self::RustlsChromeHybrid => "quinn-rustls-chrome-hybrid",
             Self::ChromeBoring => "quinn-boringssl-chrome",
             Self::ChromeBoringHybrid => "quinn-boringssl-chrome-hybrid",
             Self::Chrome152 => "quinn-boringssl-chrome-152",

@@ -18,6 +18,10 @@ pub enum ClientHelloProfile {
     Chrome133,
     /// Chrome 115 preferences for TLS 1.3 over QUIC.
     Chrome115Quic,
+    /// DaeNext Chrome QUIC profile with classical groups and GREASE.
+    ChromeQuic,
+    /// DaeNext Chrome QUIC profile with X25519MLKEM768 and GREASE.
+    ChromeHybridQuic,
     /// Firefox 105 preferences for TLS over TCP.
     Firefox105,
     /// Safari 16.0 preferences for TLS over TCP, including GREASE.
@@ -149,13 +153,18 @@ impl ClientConfig {
                 _ => preference(CHROME_SUITES, suite.suite()),
             });
         let groups = match profile {
-            ClientHelloProfile::Chrome133 => CHROME_GROUPS,
-            ClientHelloProfile::Chrome115Quic => &CHROME_GROUPS[1..],
+            ClientHelloProfile::Chrome133 | ClientHelloProfile::ChromeHybridQuic => CHROME_GROUPS,
+            ClientHelloProfile::Chrome115Quic | ClientHelloProfile::ChromeQuic => {
+                &CHROME_GROUPS[1..]
+            }
             ClientHelloProfile::Firefox105 | ClientHelloProfile::Safari16_0 => CLASSICAL_GROUPS,
         };
         if matches!(
             profile,
-            ClientHelloProfile::Firefox105 | ClientHelloProfile::Safari16_0
+            ClientHelloProfile::Firefox105
+                | ClientHelloProfile::Safari16_0
+                | ClientHelloProfile::ChromeQuic
+                | ClientHelloProfile::ChromeHybridQuic
         ) {
             provider
                 .kx_groups
@@ -171,6 +180,11 @@ impl ClientConfig {
             .sort_by_key(|group| preference(groups, group.name()));
         match profile {
             ClientHelloProfile::Firefox105 => self.cert_decompressors.clear(),
+            ClientHelloProfile::ChromeQuic | ClientHelloProfile::ChromeHybridQuic => self
+                .cert_decompressors
+                .retain(|decoder| {
+                    decoder.algorithm() == crate::CertificateCompressionAlgorithm::Brotli
+                }),
             ClientHelloProfile::Safari16_0 => self
                 .cert_decompressors
                 .retain(|decoder| {
@@ -188,20 +202,35 @@ impl ClientConfig {
 }
 
 impl ClientHelloProfile {
+    pub(super) fn requests_sct(self) -> bool {
+        matches!(self, Self::ChromeQuic | Self::ChromeHybridQuic)
+    }
+
     pub(super) fn additional_key_share_group(self, primary: NamedGroup) -> Option<NamedGroup> {
         (self == Self::Firefox105 && primary == NamedGroup::X25519).then_some(NamedGroup::secp256r1)
     }
 
     pub(super) fn uses_cached_key_share_hint(self) -> bool {
-        self != Self::Firefox105
+        !matches!(
+            self,
+            Self::Firefox105 | Self::ChromeQuic | Self::ChromeHybridQuic
+        )
     }
 
     pub(super) fn uses_grease(self) -> bool {
-        matches!(self, Self::Chrome133 | Self::Safari16_0)
+        matches!(
+            self,
+            Self::Chrome133 | Self::Safari16_0 | Self::ChromeQuic | Self::ChromeHybridQuic
+        )
     }
 
     pub(super) fn check_protocol(self, quic: bool) -> Result<(), Error> {
-        if quic != (self == Self::Chrome115Quic) {
+        if quic
+            != matches!(
+                self,
+                Self::Chrome115Quic | Self::ChromeQuic | Self::ChromeHybridQuic
+            )
+        {
             return Err(Error::General(
                 "ClientHello profile and transport differ".into(),
             ));
@@ -220,6 +249,28 @@ impl ClientHelloProfile {
 
         if self == Self::Chrome115Quic {
             return;
+        }
+
+        if self.requests_sct() {
+            hello.signed_certificate_timestamps_request = Some(());
+            hello.extended_master_secret_request = None;
+            hello.ec_point_formats = None;
+            if let Some(signatures) = &mut hello.signature_schemes {
+                const PQ: &[SignatureScheme] = &[
+                    SignatureScheme::ML_DSA_44,
+                    SignatureScheme::ML_DSA_65,
+                    SignatureScheme::ML_DSA_87,
+                ];
+                signatures
+                    .retain(|scheme| PQ.contains(scheme) || CHROME_SIGNATURES.contains(scheme));
+                signatures.sort_by_key(|scheme| {
+                    if PQ.contains(scheme) {
+                        preference(PQ, *scheme)
+                    } else {
+                        PQ.len() + preference(CHROME_SIGNATURES, *scheme)
+                    }
+                });
+            }
         }
 
         let tls12 = hello

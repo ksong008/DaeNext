@@ -70,27 +70,14 @@ fn builder_xhttp_h3_materializes_quic_tls_and_normalizes_global_fragment() {
 #[test]
 fn builder_xhttp_h3_admits_chrome_profiles() {
     let source = vless_xhttp_parser_fixture_url("packet-up", XHTTP_H3_ALPN, "");
-    for (fingerprint, provider, name) in [
-        (
-            "chrome",
-            ResidentXhttpQuicTlsProvider::ChromeBoring,
-            "quinn-boringssl-chrome",
-        ),
-        (
-            "chrome_auto",
-            ResidentXhttpQuicTlsProvider::ChromeBoring,
-            "quinn-boringssl-chrome",
-        ),
+    for (fingerprint, provider) in [
+        ("chrome", ResidentXhttpQuicTlsProvider::ChromeBoring),
+        ("chrome_auto", ResidentXhttpQuicTlsProvider::ChromeBoring),
         (
             "chrome_132",
             ResidentXhttpQuicTlsProvider::ChromeBoringHybrid,
-            "quinn-boringssl-chrome-hybrid",
         ),
-        (
-            "chrome_152",
-            ResidentXhttpQuicTlsProvider::Chrome152,
-            "quinn-boringssl-chrome-152",
-        ),
+        ("chrome_152", ResidentXhttpQuicTlsProvider::Chrome152),
     ] {
         let mut link = VLESSLink::parse(&source).unwrap();
         link.fingerprint = fingerprint.to_owned();
@@ -99,6 +86,13 @@ fn builder_xhttp_h3_admits_chrome_profiles() {
             ResidentXhttpQuicTlsProvider::for_endpoint(proxy.utls_fingerprint.as_ref()).unwrap(),
             provider
         );
+        let name = match (cfg!(feature = "experiment-rustls-h3"), provider) {
+            (true, ResidentXhttpQuicTlsProvider::ChromeBoring) => "quinn-rustls-chrome",
+            (true, ResidentXhttpQuicTlsProvider::ChromeBoringHybrid) => {
+                "quinn-rustls-chrome-hybrid"
+            }
+            _ => provider.as_str(),
+        };
         let graph = proxy.executable_graph_value();
         assert_eq!(
             graph["runtimeComponents"]["underlayFactory"]["provider"],
@@ -126,14 +120,13 @@ fn builder_xhttp_h3_download_uses_its_own_fingerprint_provider() {
         ["download"];
     assert_eq!(evidence["endpointRole"], "download");
     assert_eq!(evidence["httpVersion"], "h3");
-    assert_eq!(
-        evidence["declaredTlsProvider"],
+    let provider = if cfg!(feature = "experiment-rustls-h3") {
+        "quinn-rustls-chrome-hybrid"
+    } else {
         "quinn-boringssl-chrome-hybrid"
-    );
-    assert_eq!(
-        evidence["factoryTlsProvider"],
-        "quinn-boringssl-chrome-hybrid"
-    );
+    };
+    assert_eq!(evidence["declaredTlsProvider"], provider);
+    assert_eq!(evidence["factoryTlsProvider"], provider);
 }
 
 #[test]

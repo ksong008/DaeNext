@@ -8,7 +8,7 @@ repository.workspace = true
 [features]
 default = []
 test-support = []
-experiment-rustls-h3 = ["dep:rustls", "dae-tls/experiment-rustls-tcp", "quinn/rustls-aws-lc-rs"]
+experiment-rustls-h3 = ["dep:rustls", "rustls/brotli", "dae-tls/experiment-rustls-tcp", "quinn/rustls-aws-lc-rs"]
 
 [dependencies]
 boring.workspace = true

@@ -9,9 +9,7 @@ use http::{Request, Response, StatusCode};
 use quinn_boring::QuicSslContext;
 use std::ffi::{CStr, c_int};
 
-use super::super::h3_transport::{
-    build_xhttp_h3_client_config, xhttp_h3_client_builder, xhttp_h3_transport_config_for_provider,
-};
+use super::super::h3_transport::{build_xhttp_h3_client_config, xhttp_h3_client_builder};
 use super::*;
 
 const SERVER_NAME: &str = "localhost";
@@ -217,10 +215,19 @@ pub(in super::super) fn endpoint_plan() -> ResidentXhttpEndpointPlan {
 }
 
 fn server_config(group: &CStr) -> quinn::ServerConfig {
+    server_config_with_capture(group, false)
+}
+
+fn server_config_with_capture(group: &CStr, capture_hello: bool) -> quinn::ServerConfig {
     let identity = self_signed_tls_identity(&[SERVER_NAME]).unwrap();
     let mut crypto = quinn_boring::ServerConfig::new().unwrap();
     crypto.set_alpn(&[b"h3".to_vec()]).unwrap();
     let context = crypto.ctx_mut();
+    if capture_hello {
+        unsafe {
+            boring_sys::SSL_CTX_set_msg_callback(context.as_ptr(), Some(capture_client_hello));
+        }
+    }
     context.set_certificate(identity.certificate).unwrap();
     context.set_private_key(identity.private_key).unwrap();
     assert_eq!(
@@ -239,7 +246,7 @@ unsafe extern "C" fn capture_client_hello(
     _ssl: *mut boring_sys::SSL,
     _arg: *mut std::ffi::c_void,
 ) {
-    if is_write != 1 || content_type != 22 || length < 4 {
+    if is_write != 0 || content_type != 22 || length < 4 {
         return;
     }
     let handshake = unsafe { std::slice::from_raw_parts(buffer.cast::<u8>(), length) };
@@ -258,6 +265,24 @@ unsafe extern "C" fn capture_client_hello(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn chrome_profiles_complete_h3_with_x25519_and_hybrid_peers() {
     for (provider, expected_shares, server_group) in [
+        #[cfg(feature = "experiment-rustls-h3")]
+        (
+            ResidentXhttpQuicTlsProvider::RustlsChrome,
+            &[29_u16][..],
+            c"X25519",
+        ),
+        #[cfg(feature = "experiment-rustls-h3")]
+        (
+            ResidentXhttpQuicTlsProvider::RustlsChromeHybrid,
+            &[0x11ec, 29][..],
+            c"X25519",
+        ),
+        #[cfg(feature = "experiment-rustls-h3")]
+        (
+            ResidentXhttpQuicTlsProvider::RustlsChromeHybrid,
+            &[0x11ec, 29][..],
+            c"X25519MLKEM768",
+        ),
         (
             ResidentXhttpQuicTlsProvider::ChromeBoring,
             &[29_u16][..],
@@ -293,10 +318,11 @@ async fn check_chrome_client_hello(
     expected_shares: &[u16],
     server_group: &CStr,
 ) {
+    const BODY: &[u8] = b"Chrome QUIC fingerprint round trip";
     CLIENT_HELLO_RECORD.lock().unwrap().clear();
     let server_endpoint =
         dae_outbound::shared_transport::test_support::boring_quic_server_endpoint(
-            server_config(server_group),
+            server_config_with_capture(server_group, true),
             "127.0.0.1:0".parse().unwrap(),
         )
         .unwrap();
@@ -316,38 +342,30 @@ async fn check_chrome_client_hello(
             .send_response(Response::builder().status(StatusCode::OK).body(()).unwrap())
             .await
             .unwrap();
+        stream.send_data(Bytes::from_static(BODY)).await.unwrap();
         stream.finish().await.unwrap();
         let _ = wait_for_client.await;
     });
 
     let plan = endpoint_plan();
-    let policy = xhttp_h3_tls_policy(&plan, tls_provider).unwrap();
-    let mut crypto =
-        dae_outbound_quic::boring_quic::build_boring_quic_client_crypto(&policy).unwrap();
-    unsafe {
-        boring_sys::SSL_CTX_set_msg_callback(crypto.ctx_mut().as_ptr(), Some(capture_client_hello));
-    }
-    let mut client_config = quinn::ClientConfig::new(Arc::new(crypto));
-    client_config.transport_config(Arc::new(
-        xhttp_h3_transport_config_for_provider(&plan, tls_provider).unwrap(),
-    ));
-    let mut client_endpoint =
-        dae_outbound::shared_transport::test_support::boring_quic_client_endpoint(
-            "0.0.0.0:0".parse().unwrap(),
-        )
-        .unwrap();
+    let client_config = build_xhttp_h3_client_config(&plan, tls_provider, None).unwrap();
+    let mut client_endpoint = quinn::Endpoint::client("0.0.0.0:0".parse().unwrap()).unwrap();
     client_endpoint.set_default_client_config(client_config);
     let connection = client_endpoint
         .connect(server_address, SERVER_NAME)
         .unwrap()
         .await
         .unwrap();
-    let handshake = connection
-        .handshake_data()
-        .unwrap()
-        .downcast::<quinn_boring::HandshakeData>()
-        .unwrap();
-    assert_eq!(handshake.protocol.as_deref(), Some(b"h3".as_slice()));
+    let alpn = dae_outbound_quic::boring_quic::selected_connection_alpn(&connection);
+    #[cfg(feature = "experiment-rustls-h3")]
+    let alpn = alpn.or_else(|| {
+        connection
+            .handshake_data()?
+            .downcast::<quinn::crypto::rustls::HandshakeData>()
+            .ok()?
+            .protocol
+    });
+    assert_eq!(alpn.as_deref(), Some(b"h3".as_slice()));
 
     let h3_connection = h3_quinn::Connection::new(connection.clone());
     let (mut driver, mut client) = xhttp_h3_client_builder(tls_provider)
@@ -366,6 +384,13 @@ async fn check_chrome_client_hello(
     stream.finish().await.unwrap();
     let response = stream.recv_response().await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
+    let mut body = Vec::new();
+    while let Some(mut data) = stream.recv_data().await.unwrap() {
+        use bytes::Buf;
+        let length = data.remaining();
+        body.extend_from_slice(&data.copy_to_bytes(length));
+    }
+    assert_eq!(body, BODY);
     let _ = server_release.send(());
     server_task.await.unwrap();
 
@@ -428,16 +453,46 @@ async fn check_chrome_client_hello(
         );
     } else {
         assert!(extensions.iter().copied().any(is_grease));
-        assert!(extensions.contains(&5) && extensions.contains(&18));
         assert!(groups.iter().copied().any(is_grease));
+        let mut extensions: Vec<_> = extensions
+            .into_iter()
+            .filter(|extension| !is_grease(*extension))
+            .collect();
+        extensions.sort_unstable();
+        assert_eq!(extensions, [0, 5, 10, 13, 16, 18, 27, 43, 45, 51, 57]);
+        assert!(hello_extension(&record, 18).is_empty());
+        assert_eq!(hello_extension(&record, 27), [2, 0, 2]);
     }
+    let suites = numeric_profile_values(&profile.cipher_suites);
+    assert_eq!(
+        suites
+            .into_iter()
+            .filter(|suite| !is_grease(*suite))
+            .collect::<Vec<_>>(),
+        [0x1301, 0x1302, 0x1303]
+    );
+    let groups: Vec<_> = groups
+        .into_iter()
+        .filter(|group| !is_grease(*group))
+        .collect();
+    let mut expected_groups = vec![29, 23, 24];
+    if expected_shares.contains(&0x11ec) {
+        expected_groups.insert(0, 0x11ec);
+    }
+    assert_eq!(groups, expected_groups);
     let shares: Vec<_> = numeric_profile_values(profile.key_share_groups.as_ref().unwrap())
         .into_iter()
         .filter(|group| !is_grease(*group))
         .collect();
     assert_eq!(shares, expected_shares);
     let versions = numeric_profile_values(profile.supported_versions.as_ref().unwrap());
-    assert!(versions.contains(&0x0304));
+    assert_eq!(
+        versions
+            .into_iter()
+            .filter(|version| !is_grease(*version))
+            .collect::<Vec<_>>(),
+        [0x0304]
+    );
 
     connection.close(0_u32.into(), b"xhttp h3 boring test complete");
     driver_task.abort();

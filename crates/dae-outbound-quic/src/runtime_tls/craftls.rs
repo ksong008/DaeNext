@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use dae_outbound_core::error::OutboundError;
 use dae_tls::{SystemCaIdentity, SystemCaSnapshot, system_ca_snapshot};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::client::{Resumption, WebPkiServerVerifier};
+use rustls::client::{ClientHelloProfile, Resumption, WebPkiServerVerifier};
 use rustls::crypto::{WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{CertificateError, DigitallySignedStruct, Error, SignatureScheme};
@@ -49,7 +49,7 @@ pub fn build_client_config_with_snapshot(
     sessions: Option<QuicSessionCache>,
     snapshot: Option<Arc<SystemCaSnapshot>>,
 ) -> Result<quinn::ClientConfig, OutboundError> {
-    if policy.client_hello != BoringQuicClientHelloProfile::Generic || policy.zero_rtt {
+    if policy.client_hello == BoringQuicClientHelloProfile::Chrome152 || policy.zero_rtt {
         return Err(bad_tls("unsupported runtime QUIC TLS policy"));
     }
     if policy.alpn.is_empty()
@@ -129,6 +129,19 @@ fn make_config(
             .with_no_client_auth()
     };
     tls.alpn_protocols.clone_from(&policy.alpn);
+    let profile = match policy.client_hello {
+        BoringQuicClientHelloProfile::Generic => None,
+        BoringQuicClientHelloProfile::Chrome => Some(ClientHelloProfile::ChromeQuic),
+        BoringQuicClientHelloProfile::ChromeHybrid => Some(ClientHelloProfile::ChromeHybridQuic),
+        BoringQuicClientHelloProfile::Chrome152 => {
+            return Err(bad_tls("unsupported Chrome 152 TLS profile"));
+        }
+    };
+    if let Some(profile) = profile {
+        tls = tls
+            .with_client_hello_profile(profile)
+            .map_err(|error| bad_tls(error.to_string()))?;
+    }
     if !resume {
         tls.resumption = Resumption::disabled();
     }

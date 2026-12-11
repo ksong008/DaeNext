@@ -197,10 +197,11 @@ fn primary_h3_quic_tls_provider_partitions_xmux_key() {
     #[cfg(not(feature = "experiment-rustls-h3"))]
     let expected = ResidentXhttpQuicTlsProvider::Boring;
     assert_eq!(standard.security.quic_tls_provider, Some(expected));
-    assert_eq!(
-        chrome.security.quic_tls_provider,
-        Some(ResidentXhttpQuicTlsProvider::ChromeBoring)
-    );
+    #[cfg(feature = "experiment-rustls-h3")]
+    let expected_chrome = ResidentXhttpQuicTlsProvider::RustlsChrome;
+    #[cfg(not(feature = "experiment-rustls-h3"))]
+    let expected_chrome = ResidentXhttpQuicTlsProvider::ChromeBoring;
+    assert_eq!(chrome.security.quic_tls_provider, Some(expected_chrome));
 }
 
 #[test]
@@ -219,7 +220,11 @@ fn download_h3_uses_the_endpoint_fingerprint_provider() {
     )
     .unwrap();
 
-    assert!(format!("{key:?}").contains("quic_tls_provider: Some(ChromeBoring)"));
+    #[cfg(feature = "experiment-rustls-h3")]
+    let expected = ResidentXhttpQuicTlsProvider::RustlsChrome;
+    #[cfg(not(feature = "experiment-rustls-h3"))]
+    let expected = ResidentXhttpQuicTlsProvider::ChromeBoring;
+    assert_eq!(key.security.quic_tls_provider, Some(expected));
 }
 
 #[test]

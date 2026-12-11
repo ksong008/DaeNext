@@ -888,6 +888,10 @@ extension_struct! {
         ExtensionType::StatusRequest =>
             pub(crate) certificate_status_request: Option<CertificateStatusRequest>,
 
+        /// Request the signed certificate timestamps list (RFC 6962).
+        ExtensionType::SCT =>
+            pub(crate) signed_certificate_timestamps_request: Option<()>,
+
         /// Supported groups (RFC4492/RFC8446)
         ExtensionType::EllipticCurves =>
             pub(crate) named_groups: Option<Vec<NamedGroup>>,
@@ -995,6 +999,7 @@ impl ClientExtensions<'_> {
         let Self {
             server_name,
             certificate_status_request,
+            signed_certificate_timestamps_request,
             named_groups,
             ec_point_formats,
             signature_schemes,
@@ -1025,6 +1030,7 @@ impl ClientExtensions<'_> {
         ClientExtensions {
             server_name: server_name.map(|x| x.into_owned()),
             certificate_status_request,
+            signed_certificate_timestamps_request,
             named_groups,
             ec_point_formats,
             signature_schemes,
@@ -1789,6 +1795,8 @@ extension_struct! {
     pub(crate) struct CertificateExtensions<'a> {
         ExtensionType::StatusRequest =>
             pub(crate) status: Option<CertificateStatus<'a>>,
+        ExtensionType::SCT =>
+            pub(crate) signed_certificate_timestamps: Option<PayloadU16<NonEmpty>>,
     }
 }
 
@@ -1796,6 +1804,7 @@ impl CertificateExtensions<'_> {
     fn into_owned(self) -> CertificateExtensions<'static> {
         CertificateExtensions {
             status: self.status.map(|s| s.into_owned()),
+            signed_certificate_timestamps: self.signed_certificate_timestamps,
         }
     }
 }
