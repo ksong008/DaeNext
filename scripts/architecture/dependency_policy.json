@@ -300,7 +300,7 @@
         "dae-tls"
       ],
       "build": [],
-      "dev": ["dae-golden", "dae-outbound-quic"]
+      "dev": ["dae-golden"]
     },
     "dae-outbound-core": {
       "layer": "outbound-core",
@@ -312,7 +312,7 @@
       "layer": "outbound-quic",
       "normal": ["dae-outbound-core", "dae-tls", "dae-netutil"],
       "build": [],
-      "dev": []
+      "dev": ["dae-tls"]
     },
     "dae-outbound-stream": {
       "layer": "outbound-stream",
