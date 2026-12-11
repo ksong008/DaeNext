@@ -59,7 +59,7 @@
     },
     "dae-resident-transport": {
       "production": 38618,
-      "tests": 11560
+      "tests": 11684
     },
     "dae-resident-tcp": {
       "production": 14295,
@@ -82,8 +82,8 @@
   "rationale": "Freeze reviewed baseline with at most 5% growth; preserve stricter existing limits; never rebase automatically in CI.",
   "subtrees": {
     "crates/dae-daemon/src/daed_product": {
-      "production": 20307,
-      "tests": 18308
+      "production": 20326,
+      "tests": 18327
     },
     "crates/dae-daemon/src/production_runtime_owner": {
       "production": 17646,

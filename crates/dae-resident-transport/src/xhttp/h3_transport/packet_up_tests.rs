@@ -41,8 +41,7 @@ fn packet_up_endpoint(server: SocketAddr) -> ResidentXhttpEndpointPlan {
 }
 
 #[cfg(feature = "experiment-rustls-h3")]
-#[tokio::test]
-async fn verified_xhttp_h3_delivers_body_with_a_hybrid_only_peer() {
+fn hybrid_h3_fixture() -> (quinn::Endpoint, Arc<dae_tls::SystemCaSnapshot>) {
     use dae_outbound::shared_transport::test_support::{
         TestCertificateValidity, signed_tls_certificate_chain,
     };
@@ -80,19 +79,22 @@ async fn verified_xhttp_h3_delivers_body_with_a_hybrid_only_peer() {
         "127.0.0.1:0".parse().unwrap(),
     )
     .unwrap();
+    (server, Arc::new(snapshot.unwrap()))
+}
+
+#[cfg(feature = "experiment-rustls-h3")]
+#[tokio::test]
+async fn verified_xhttp_h3_delivers_body_with_a_hybrid_only_peer() {
+    let (server, snapshot) = hybrid_h3_fixture();
     let address = server.local_addr().unwrap();
     let mut endpoint = packet_up_endpoint(address);
     endpoint.allow_insecure = false;
     let provider =
         xhttp_h3_tls_provider(&endpoint, QuicEndpointIdentityRole::XhttpPrimary).unwrap();
     assert_eq!(provider, ResidentXhttpQuicTlsProvider::Rustls);
-    let (config, anchors) = build_xhttp_h3_client_config_with_system_ca(
-        &endpoint,
-        provider,
-        Some(Arc::new(snapshot.unwrap())),
-        None,
-    )
-    .unwrap();
+    let (config, anchors) =
+        build_xhttp_h3_client_config_with_system_ca(&endpoint, provider, Some(snapshot), None)
+            .unwrap();
     assert!(anchors.is_none());
     let mut client = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
     client.set_default_client_config(config);
@@ -708,4 +710,126 @@ async fn low_request_budget_h3_rotation_keeps_the_replacement_lease() {
     client_endpoint.wait_idle().await;
     server_endpoint.close(0_u32.into(), b"xhttp h3 packet-up rotation test complete");
     server_endpoint.wait_idle().await;
+}
+
+#[cfg(feature = "experiment-rustls-h3")]
+#[tokio::test]
+async fn verified_craftls_h3_sends_settings_and_static_qpack_and_reads_a_response() {
+    use tokio::io::AsyncReadExt;
+
+    fn varint(input: &mut &[u8]) -> u64 {
+        let width = 1 << (input[0] >> 6);
+        let (prefix, tail) = input.split_at(width);
+        *input = tail;
+        prefix[1..]
+            .iter()
+            .fold(u64::from(prefix[0] & 63), |value, byte| {
+                (value << 8) | u64::from(*byte)
+            })
+    }
+
+    let (server, snapshot) = hybrid_h3_fixture();
+    let address = server.local_addr().unwrap();
+    let mut endpoint = packet_up_endpoint(address);
+    endpoint.allow_insecure = false;
+    let provider =
+        xhttp_h3_tls_provider(&endpoint, QuicEndpointIdentityRole::XhttpPrimary).unwrap();
+    assert_eq!(provider, ResidentXhttpQuicTlsProvider::Rustls);
+    let (config, _) =
+        build_xhttp_h3_client_config_with_system_ca(&endpoint, provider, Some(snapshot), None)
+            .unwrap();
+    let mut client = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
+    client.set_default_client_config(config);
+    let (release, released) = oneshot::channel();
+    time::timeout(Duration::from_secs(5), async {
+        let peer = async {
+            let connection = server.accept().await.unwrap().await.unwrap();
+            // Supply the peer control stream and inspect the actual client streams.
+            let mut control = connection.open_uni().await.unwrap();
+            control.write_all(&[0, 4, 0]).await.unwrap();
+            loop {
+                let mut stream = connection.accept_uni().await.unwrap();
+                if stream.read_u8().await.unwrap() != 0 {
+                    continue;
+                }
+                assert_eq!(stream.read_u8().await.unwrap(), 4);
+                let length = stream.read_u8().await.unwrap();
+                assert!(length < 64);
+                let mut frame = vec![0; usize::from(length)];
+                stream.read_exact(&mut frame).await.unwrap();
+                let mut payload = frame.as_slice();
+                let mut settings = BTreeMap::new();
+                while !payload.is_empty() {
+                    let key = varint(&mut payload);
+                    assert!(settings.insert(key, varint(&mut payload)).is_none());
+                }
+                assert_eq!(settings.get(&6), Some(&((1 << 62) - 1)));
+                assert_eq!(settings.get(&0x33), Some(&0));
+                assert_eq!(settings.get(&1).copied().unwrap_or(0), 0);
+                assert_eq!(settings.get(&7).copied().unwrap_or(0), 0);
+                break;
+            }
+            let (mut send, mut receive) = connection.accept_bi().await.unwrap();
+            let request = receive.read_to_end(4096).await.unwrap();
+            let mut frame = request.as_slice();
+            assert_eq!(varint(&mut frame), 1);
+            let header_length = varint(&mut frame) as usize;
+            let (headers, tail) = frame.split_at(header_length);
+            // Zero required insert count and base, then static GET and HTTPS.
+            assert_eq!(&headers[..4], &[0, 0, 0xd1, 0xd7]);
+            frame = tail;
+            while !frame.is_empty() {
+                let kind = varint(&mut frame);
+                assert!(kind >= 0x21 && (kind - 0x21).is_multiple_of(0x1f));
+                let length = varint(&mut frame) as usize;
+                frame = &frame[length..];
+            }
+            // A static :status 200 HEADERS block followed by DATA and stream FIN.
+            send.write_all(&[1, 3, 0, 0, 0xd9, 0, 3, b'o', b'k', b'!'])
+                .await
+                .unwrap();
+            send.finish().unwrap();
+            released.await.unwrap();
+            connection.close(0_u32.into(), b"control stream verification complete");
+        };
+        let fetch = async {
+            let connection = client.connect(address, "localhost").unwrap().await.unwrap();
+            assert!(
+                connection
+                    .handshake_data()
+                    .unwrap()
+                    .is::<quinn::crypto::rustls::HandshakeData>()
+            );
+            let (mut driver, mut requests) = xhttp_h3_client_builder(provider)
+                .build::<_, _, Bytes>(h3_quinn::Connection::new(connection))
+                .await
+                .unwrap();
+            let driver =
+                tokio::spawn(async move { std::future::poll_fn(|cx| driver.poll_close(cx)).await });
+            let mut request = requests
+                .send_request(
+                    http::Request::get("https://localhost/control-proof")
+                        .body(())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            request.finish().await.unwrap();
+            assert_eq!(
+                request.recv_response().await.unwrap().status(),
+                http::StatusCode::OK
+            );
+            assert_eq!(request.recv_data().await.unwrap().unwrap().chunk(), b"ok!");
+            assert!(request.recv_data().await.unwrap().is_none());
+            release.send(()).unwrap();
+            driver.abort();
+            let _ = driver.await;
+        };
+        tokio::join!(peer, fetch);
+    })
+    .await
+    .unwrap();
+    client.wait_idle().await;
+    server.close(0_u32.into(), b"test complete");
+    server.wait_idle().await;
 }
