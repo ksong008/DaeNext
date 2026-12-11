@@ -495,3 +495,104 @@ fn unprofiled_vision_preserves_the_tls13_requirement() {
         },
     );
 }
+
+#[test]
+fn craftls_tcp_resumption_uses_the_current_trust_snapshot() {
+    run_with_system_ca(
+        concat!(
+            module_path!(),
+            "::craftls_tcp_resumption_uses_the_current_trust_snapshot"
+        ),
+        |ca_path| {
+            let chain = signed_tls_certificate_chain("localhost", TestCertificateValidity::Current)
+                .unwrap();
+            let old_root = chain.root_pem().unwrap();
+            let new_root =
+                include_bytes!("../../../../../testdata/utls_clienthello/isrg-root-x2.pem");
+            std::fs::write(&ca_path, &old_root).unwrap();
+            let tls = rustls::ServerConfig::builder_with_provider(Arc::new(
+                rustls::crypto::aws_lc_rs::default_provider(),
+            ))
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![chain.leaf_identity.certificate_der().unwrap().into()],
+                PrivatePkcs8KeyDer::from(
+                    chain
+                        .leaf_identity
+                        .private_key
+                        .private_key_to_der_pkcs8()
+                        .unwrap(),
+                )
+                .into(),
+            )
+            .unwrap();
+            let mut proxy = utls_template_boring::capture_tests::test_tls_proxy(
+                &resolve_utls_client_hello_id("chrome").unwrap(),
+            );
+            proxy.utls_fingerprint = None;
+            proxy.server_name = "localhost".into();
+            proxy.materialize_execution();
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls));
+                    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                    let candidates = [listener.local_addr().unwrap()];
+                    for (replacement_root, expected) in [
+                        (None, Some(rustls::HandshakeKind::Full)),
+                        (None, Some(rustls::HandshakeKind::Resumed)),
+                        (Some(new_root.as_slice()), None),
+                        (Some(old_root.as_slice()), Some(rustls::HandshakeKind::Full)),
+                    ] {
+                        if let Some(root) = replacement_root {
+                            std::fs::write(&ca_path, root).unwrap();
+                            crate::tls_client::retain_resident_tls_config_cache_for_plans([&proxy]);
+                        }
+                        let peer = async {
+                            let (tcp, _) = listener.accept().await.unwrap();
+                            let accepted = acceptor.accept(tcp).await;
+                            assert_eq!(accepted.is_ok(), expected.is_some());
+                            if let Ok(mut tls) = accepted {
+                                assert_eq!(tls.get_ref().1.handshake_kind(), expected);
+                                tls.write_all(b"body").await.unwrap();
+                                tls.flush().await.unwrap();
+                            }
+                        };
+                        let dial = async {
+                            let result = open_async_vless_tls_client_with_flow_at_candidates(
+                                &proxy,
+                                &candidates,
+                                0,
+                                false,
+                            )
+                            .await;
+                            match (expected, result) {
+                                (None, Err(error)) => {
+                                    assert!(error.contains("UnknownIssuer"), "{error}")
+                                }
+                                (Some(kind), Ok(mut client)) => {
+                                    let AsyncVlessTlsEngine::Rustls { tls } = &client.engine else {
+                                        panic!("expected the Craftls underlay");
+                                    };
+                                    assert_eq!(tls.get_ref().1.handshake_kind(), Some(kind));
+                                    let mut received = [0; 4];
+                                    client.read_exact(&mut received).await.unwrap();
+                                    assert_eq!(&received, b"body");
+                                }
+                                _ => panic!("unexpected TLS result for {expected:?}"),
+                            }
+                        };
+                        time::timeout(std::time::Duration::from_secs(5), async {
+                            tokio::join!(peer, dial);
+                        })
+                        .await
+                        .unwrap();
+                    }
+                });
+        },
+    );
+}
