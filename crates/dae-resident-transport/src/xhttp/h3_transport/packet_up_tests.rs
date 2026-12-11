@@ -838,21 +838,33 @@ async fn verified_craftls_h3_sends_settings_and_static_qpack_and_reads_a_respons
 #[tokio::test]
 async fn craftls_h3_resumes_only_with_the_same_cache_and_trust_snapshot() {
     use dae_outbound::shared_transport::test_support::{
-        TestCertificateValidity, signed_tls_certificate_chain,
+        TestCertificateValidity, signed_tls_certificate_chain, tls13_server_config,
     };
+    use rustls::pki_types::PrivatePkcs8KeyDer;
+    use rustls::sign::{CertifiedKey, SingleCertAndKey};
+    use std::sync::atomic::AtomicUsize;
 
     let chain =
         signed_tls_certificate_chain("localhost", TestCertificateValidity::Current).unwrap();
     let pem = chain.root_pem();
     let snapshot = h3_snapshot(&pem);
     let refreshed = h3_snapshot(&pem);
+    let signatures = Arc::new(AtomicUsize::new(0));
     let make_server_config = || {
-        quic_server_config(
-            &chain.leaf_identity,
-            &[b"h3".to_vec()],
-            Arc::new(quinn::TransportConfig::default()),
-        )
-        .unwrap()
+        let identity = &chain.leaf_identity;
+        let mut tls = (*tls13_server_config(identity, &[b"h3".to_vec()]).unwrap()).clone();
+        let key = PrivatePkcs8KeyDer::from(identity.private_key.serialize_der()).into();
+        let key = rustls::crypto::aws_lc_rs::sign::any_supported_type(&key).unwrap();
+        let certificate = CertifiedKey::new(
+            vec![identity.certificate.der().clone()],
+            Arc::new(CountingSigningKey {
+                key,
+                signatures: signatures.clone(),
+            }),
+        );
+        tls.cert_resolver = Arc::new(SingleCertAndKey::from(certificate));
+        let crypto = quinn::crypto::rustls::QuicServerConfig::try_from(tls).unwrap();
+        quinn::ServerConfig::with_crypto(Arc::new(crypto))
     };
     let server = dae_outbound::shared_transport::test_support::quic_server_endpoint(
         make_server_config(),
@@ -893,15 +905,16 @@ async fn craftls_h3_resumes_only_with_the_same_cache_and_trust_snapshot() {
         .unwrap();
         let client = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
         let (release, released) = oneshot::channel();
+        let before = signatures.load(Ordering::Relaxed);
         time::timeout(Duration::from_secs(5), async {
             let peer = async {
                 let connection = server.accept().await.unwrap().await.unwrap();
-                let tls = connection
-                    .handshake_data()
-                    .unwrap()
-                    .downcast::<quinn::crypto::rustls::HandshakeData>()
-                    .unwrap();
-                assert_eq!(tls.session_reused, resumed);
+                // TLS 1.3 authenticates with a certificate signature on every
+                // full handshake. An accepted PSK skips CertificateVerify.
+                assert_eq!(
+                    signatures.load(Ordering::Relaxed) - before,
+                    usize::from(!resumed)
+                );
                 let mut h3: server::Connection<_, Bytes> =
                     server::Connection::new(h3_quinn::Connection::new(connection.clone()))
                         .await
@@ -965,4 +978,45 @@ async fn craftls_h3_resumes_only_with_the_same_cache_and_trust_snapshot() {
     }
     server.close(0_u32.into(), b"test complete");
     server.wait_idle().await;
+}
+
+#[derive(Debug)]
+struct CountingSigningKey {
+    key: Arc<dyn rustls::sign::SigningKey>,
+    signatures: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl rustls::sign::SigningKey for CountingSigningKey {
+    fn choose_scheme(
+        &self,
+        offered: &[rustls::SignatureScheme],
+    ) -> Option<Box<dyn rustls::sign::Signer>> {
+        self.key.choose_scheme(offered).map(|signer| {
+            Box::new(CountingSigner {
+                signer,
+                signatures: self.signatures.clone(),
+            }) as Box<_>
+        })
+    }
+
+    fn algorithm(&self) -> rustls::SignatureAlgorithm {
+        self.key.algorithm()
+    }
+}
+
+#[derive(Debug)]
+struct CountingSigner {
+    signer: Box<dyn rustls::sign::Signer>,
+    signatures: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl rustls::sign::Signer for CountingSigner {
+    fn sign(&self, message: &[u8]) -> Result<Vec<u8>, rustls::Error> {
+        self.signatures.fetch_add(1, Ordering::Relaxed);
+        self.signer.sign(message)
+    }
+
+    fn scheme(&self) -> rustls::SignatureScheme {
+        self.signer.scheme()
+    }
 }

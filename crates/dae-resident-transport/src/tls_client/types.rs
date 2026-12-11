@@ -207,10 +207,7 @@ pub fn clear_resident_tls_config_caches() -> ResidentTlsConfigCacheClearReport {
         .map(|cache| lock_tls_config_cache(cache).clear())
         .unwrap_or_default();
     let _ = dae_outbound_quic::system_ca::invalidate_system_ca_snapshot();
-    ResidentTlsConfigCacheClearReport {
-        rustls,
-        ..ResidentTlsConfigCacheClearReport::default()
-    }
+    ResidentTlsConfigCacheClearReport { rustls }
 }
 
 pub fn retain_resident_tls_config_cache_for_plans<'a>(
