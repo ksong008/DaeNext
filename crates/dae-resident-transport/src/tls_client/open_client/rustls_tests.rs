@@ -8,21 +8,27 @@ use tokio::net::TcpListener;
 
 #[test]
 fn verified_resident_tcp_negotiates_x25519_mlkem768() {
-    const TEST_CHILD: &str = "DAE_TEST_HYBRID_TCP_CA";
+    run_with_system_ca(
+        concat!(
+            module_path!(),
+            "::verified_resident_tcp_negotiates_x25519_mlkem768"
+        ),
+        run_hybrid_tcp_exchange,
+    );
+}
+
+pub(super) fn run_with_system_ca(test_name: &str, run: impl FnOnce(std::path::PathBuf)) {
+    const TEST_CHILD: &str = "DAE_TEST_ISOLATED_TCP_CA";
     if let Some(ca_path) = std::env::var_os(TEST_CHILD) {
-        run_hybrid_tcp_exchange(ca_path.into());
+        run(ca_path.into());
         return;
     }
     let ca_path = std::env::temp_dir().join(format!(
-        "dae-hybrid-tcp-{}-{:016x}.pem",
+        "dae-test-tcp-{}-{:016x}.pem",
         std::process::id(),
         fastrand::u64(..),
     ));
     let executable = std::env::current_exe().unwrap();
-    let test_name = concat!(
-        module_path!(),
-        "::verified_resident_tcp_negotiates_x25519_mlkem768",
-    );
     let test_name = test_name.split_once("::").unwrap().1;
     let output = std::process::Command::new(executable)
         .args(["--exact", test_name, "--nocapture"])

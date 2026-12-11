@@ -199,9 +199,212 @@ async fn boring_ech_loopback_rejects_a_second_retry() {
         "test",
     )
     .unwrap_err();
-    assert_eq!(
-        error,
-        "test BoringSSL ECH rejected after one authenticated retry"
-    );
+    assert_eq!(error, "test ECH rejected after one authenticated retry");
     second_server.await.unwrap();
+}
+
+#[cfg(feature = "experiment-rustls-tcp")]
+use dae_outbound::shared_transport::test_support::{
+    TestCertificateValidity, signed_tls_certificate_chain,
+};
+
+#[cfg(feature = "experiment-rustls-tcp")]
+async fn craftls_ech_attempt(
+    address: std::net::SocketAddr,
+    roots: &rustls::RootCertStore,
+    config_list: &[u8],
+) -> Result<(), ResidentEchHandshakeError> {
+    let policy = ResidentTlsPolicy {
+        server_name: INNER_NAME.into(),
+        alpn: Vec::new(),
+        verification: ResidentPeerVerificationPolicy::SystemRoots,
+        session: ResidentTlsSessionPolicy::ProviderManagedNoEarlyData,
+    };
+    let tcp = TcpStream::connect(address).await.unwrap();
+    let client = rustls_tcp::connect_ech(
+        &policy,
+        roots,
+        AsyncResidentTcpStream::new(tcp, None),
+        config_list,
+    )
+    .await?;
+    assert!(matches!(client.engine, AsyncVlessTlsEngine::Rustls { .. }));
+    Ok(())
+}
+
+#[cfg(feature = "experiment-rustls-tcp")]
+#[tokio::test]
+async fn craftls_ech_loopback_uses_authenticated_retry_and_limits_it_to_one() {
+    let public = signed_tls_certificate_chain("ech.com", TestCertificateValidity::Current).unwrap();
+    let inner = signed_tls_certificate_chain(INNER_NAME, TestCertificateValidity::Current).unwrap();
+    let mut roots = rustls::RootCertStore::empty();
+    for chain in [&public, &inner] {
+        roots
+            .add(chain.root_certificate.to_der().unwrap().into())
+            .unwrap();
+    }
+    let (address, server) = spawn_ech_server(
+        ech_acceptor(&public.leaf_identity, ECH_CONFIG_2, ECH_KEY_2),
+        1,
+    )
+    .await;
+    let stale = STANDARD.decode(ECH_CONFIG_LIST).unwrap();
+    let retry = match craftls_ech_attempt(address, &roots, &stale).await {
+        Err(ResidentEchHandshakeError::Rejected(retry)) => validated_ech_retry_config(retry)
+            .expect("authenticated retry must encode a valid ECHConfigList"),
+        result => panic!("expected authenticated ECH rejection, got {result:?}"),
+    };
+
+    let expected_config = STANDARD.decode(ECH_CONFIG_2).unwrap();
+    let mut expected_list = u16::try_from(expected_config.len())
+        .unwrap()
+        .to_be_bytes()
+        .to_vec();
+    expected_list.extend_from_slice(&expected_config);
+    assert_eq!(retry.bytes(), expected_list);
+    server.await.unwrap();
+    let (address, server) = spawn_ech_server(
+        ech_acceptor(&inner.leaf_identity, ECH_CONFIG_2, ECH_KEY_2),
+        1,
+    )
+    .await;
+    finish_boring_ech_retry_result(
+        craftls_ech_attempt(address, &roots, retry.bytes()).await,
+        "test",
+    )
+    .unwrap();
+    server.await.unwrap();
+
+    let (address, server) =
+        spawn_ech_server(ech_acceptor(&public.leaf_identity, ECH_CONFIG, ECH_KEY), 1).await;
+    let result = craftls_ech_attempt(address, &roots, retry.bytes()).await;
+    assert!(matches!(
+        result,
+        Err(ResidentEchHandshakeError::Rejected(_))
+    ));
+    assert_eq!(
+        finish_boring_ech_retry_result(result, "test").unwrap_err(),
+        "test ECH rejected after one authenticated retry"
+    );
+    server.await.unwrap();
+}
+
+#[cfg(feature = "experiment-rustls-tcp")]
+#[tokio::test]
+async fn craftls_ech_loopback_rejects_unauthenticated_retry_configs() {
+    let stale = STANDARD.decode(ECH_CONFIG_LIST).unwrap();
+    let chain = signed_tls_certificate_chain(INNER_NAME, TestCertificateValidity::Current).unwrap();
+    for trusted in [false, true] {
+        let (address, server) = spawn_ech_server(
+            ech_acceptor(&chain.leaf_identity, ECH_CONFIG_2, ECH_KEY_2),
+            1,
+        )
+        .await;
+        let mut roots = rustls::RootCertStore::empty();
+        if trusted {
+            roots
+                .add(chain.root_certificate.to_der().unwrap().into())
+                .unwrap();
+        }
+        let result = craftls_ech_attempt(address, &roots, &stale).await;
+        let Err(ResidentEchHandshakeError::Failed(error)) = result else {
+            panic!("expected ECH certificate failure, got {result:?}");
+        };
+        let expected = if trusted {
+            "certificate not valid for name \"ech.com\""
+        } else {
+            "UnknownIssuer"
+        };
+        assert!(error.contains(expected), "{error}");
+        server.await.unwrap();
+    }
+}
+
+#[cfg(feature = "experiment-rustls-tcp")]
+#[test]
+fn verified_resident_ech_redials_once_and_delivers_data() {
+    super::rustls_tests::run_with_system_ca(
+        concat!(
+            module_path!(),
+            "::verified_resident_ech_redials_once_and_delivers_data"
+        ),
+        run_resident_ech_exchange,
+    );
+}
+
+#[cfg(feature = "experiment-rustls-tcp")]
+fn run_resident_ech_exchange(ca_path: std::path::PathBuf) {
+    use dae_outbound_stream::shared_transport::resolve_utls_client_hello_id;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let public = signed_tls_certificate_chain("ech.com", TestCertificateValidity::Current).unwrap();
+    let inner = signed_tls_certificate_chain(INNER_NAME, TestCertificateValidity::Current).unwrap();
+    std::fs::write(
+        ca_path,
+        [public.root_pem().unwrap(), inner.root_pem().unwrap()].concat(),
+    )
+    .unwrap();
+
+    let mut proxy = utls_template_boring::capture_tests::test_tls_proxy(
+        &resolve_utls_client_hello_id("chrome").unwrap(),
+    );
+    proxy.server_name = INNER_NAME.into();
+    proxy.utls_fingerprint = None;
+    proxy.ech = Some(dae_resident_model::ResidentEchPlan::new(
+        EchConfigList::parse_base64(ECH_CONFIG_LIST).unwrap(),
+    ));
+    proxy.materialize_execution();
+    let endpoint = ResidentXhttpEndpointPlan::from_proxy(&proxy);
+    let rejector = ech_acceptor(&public.leaf_identity, ECH_CONFIG_2, ECH_KEY_2);
+    let acceptor = ech_acceptor(&inner.leaf_identity, ECH_CONFIG_2, ECH_KEY_2);
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            time::timeout(std::time::Duration::from_secs(5), async {
+                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let address = listener.local_addr().unwrap();
+                for xhttp in [false, true] {
+                    let peer = async {
+                        let (tcp, _) = listener.accept().await.unwrap();
+                        let _ = tokio_boring::accept(&rejector, tcp).await;
+                        let (tcp, _) = listener.accept().await.unwrap();
+                        let mut tls = tokio_boring::accept(&acceptor, tcp).await.unwrap();
+                        assert!(tls.ssl().ech_accepted());
+                        let mut data = [0; 4];
+                        tls.read_exact(&mut data).await.unwrap();
+                        tls.write_all(&data).await.unwrap();
+                    };
+                    let dial = async {
+                        let mut client = if xhttp {
+                            open_async_xhttp_endpoint_tls_client_at_candidates(
+                                &endpoint,
+                                &[address],
+                                0,
+                                false,
+                            )
+                            .await
+                        } else {
+                            open_async_vless_tls_client_with_flow_at_candidates(
+                                &proxy,
+                                &[address],
+                                0,
+                                false,
+                            )
+                            .await
+                        }
+                        .unwrap();
+                        assert!(matches!(client.engine, AsyncVlessTlsEngine::Rustls { .. }));
+                        client.write_all(b"ping").await.unwrap();
+                        let mut data = [0; 4];
+                        client.read_exact(&mut data).await.unwrap();
+                        assert_eq!(&data, b"ping");
+                    };
+                    tokio::join!(peer, dial);
+                }
+            })
+            .await
+            .unwrap();
+        });
 }

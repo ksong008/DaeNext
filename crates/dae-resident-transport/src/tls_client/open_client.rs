@@ -432,7 +432,7 @@ async fn connect_boring_with_anchor_retry(
 }
 
 #[derive(Debug)]
-enum ResidentEchHandshakeError {
+pub(super) enum ResidentEchHandshakeError {
     Rejected(Vec<u8>),
     Failed(String),
 }
@@ -509,6 +509,18 @@ async fn open_async_boring_ech_resident_tls_attempt(
     ech_config_list: &[u8],
 ) -> Result<AsyncResidentTlsClient, ResidentEchHandshakeError> {
     let policy = ResidentTlsPolicy::from_proxy(proxy);
+    #[cfg(feature = "experiment-rustls-tcp")]
+    if proxy.execution_plan().security.is_standard_tls_stream()
+        && proxy.execution_plan().protocol != ResidentProtocolShape::VlessVision
+        && rustls_tcp::supports_ech(&policy, proxy.utls_fingerprint.as_ref())
+    {
+        return rustls_tcp::open_ech(
+            &policy,
+            AsyncResidentTcpStream::new(tcp, proxy.tls_fragment.clone()),
+            ech_config_list,
+        )
+        .await;
+    }
     let connector =
         boring_vless_connector(proxy, &policy).map_err(ResidentEchHandshakeError::Failed)?;
     let mut config = connector.configure().map_err(|err| {
@@ -612,7 +624,7 @@ fn finish_boring_ech_retry_result<T>(
     match result {
         Ok(client) => Ok(client),
         Err(ResidentEchHandshakeError::Rejected(_)) => Err(format!(
-            "{label} BoringSSL ECH rejected after one authenticated retry"
+            "{label} ECH rejected after one authenticated retry"
         )),
         Err(ResidentEchHandshakeError::Failed(error)) => Err(error),
     }
@@ -623,6 +635,18 @@ async fn open_async_boring_ech_xhttp_attempt(
     tcp: TokioTcpStream,
     ech_config_list: &[u8],
 ) -> Result<AsyncResidentTlsClient, ResidentEchHandshakeError> {
+    #[cfg(feature = "experiment-rustls-tcp")]
+    {
+        let policy = ResidentTlsPolicy::from_xhttp_endpoint(endpoint);
+        if rustls_tcp::supports_ech(&policy, endpoint.utls_fingerprint.as_ref()) {
+            return rustls_tcp::open_ech(
+                &policy,
+                AsyncResidentTcpStream::new(tcp, endpoint.tls_fragment.clone()),
+                ech_config_list,
+            )
+            .await;
+        }
+    }
     let connector =
         boring_xhttp_endpoint_connector(endpoint).map_err(ResidentEchHandshakeError::Failed)?;
     let mut config = connector.configure().map_err(|err| {

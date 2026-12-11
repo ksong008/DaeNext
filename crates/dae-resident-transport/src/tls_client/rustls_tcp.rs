@@ -1,7 +1,8 @@
 use super::*;
-use rustls::ClientConfig;
-use rustls::client::ClientHelloProfile;
+use rustls::client::{ClientHelloProfile, EchConfig, EchStatus};
+use rustls::internal::msgs::codec::Codec;
 use rustls::pki_types::ServerName;
+use rustls::{ClientConfig, RootCertStore};
 
 pub(super) static CONNECTORS: OnceLock<Mutex<ResidentTlsConfigCache<ClientConfig>>> =
     OnceLock::new();
@@ -73,6 +74,76 @@ pub(super) async fn open_xhttp_endpoint(
     .await
 }
 
+pub(super) fn supports_ech(
+    policy: &ResidentTlsPolicy,
+    fingerprint: Option<&ResidentUtlsFingerprintPlan>,
+) -> bool {
+    fingerprint.is_none()
+        && policy.verification == ResidentPeerVerificationPolicy::SystemRoots
+        && policy.session == ResidentTlsSessionPolicy::ProviderManagedNoEarlyData
+}
+
+pub(super) async fn open_ech(
+    policy: &ResidentTlsPolicy,
+    stream: AsyncResidentTcpStream,
+    config_list: &[u8],
+) -> Result<AsyncVlessTlsClient, ResidentEchHandshakeError> {
+    let snapshot = system_ca_snapshot().map_err(|err| {
+        ResidentEchHandshakeError::Failed(format!("load system CA bundle: {err}"))
+    })?;
+    connect_ech(policy, snapshot.rustls_roots(), stream, config_list).await
+}
+
+pub(super) async fn connect_ech(
+    policy: &ResidentTlsPolicy,
+    roots: &RootCertStore,
+    stream: AsyncResidentTcpStream,
+    config_list: &[u8],
+) -> Result<AsyncVlessTlsClient, ResidentEchHandshakeError> {
+    use ResidentEchHandshakeError::Failed;
+    use rustls::crypto::aws_lc_rs::hpke::ALL_SUPPORTED_SUITES;
+
+    let server_name = ServerName::try_from(policy.server_name.clone())
+        .map_err(|err| Failed(format!("invalid TLS server name: {err}")))?;
+    let ech = EchConfig::new(config_list.to_vec().into(), ALL_SUPPORTED_SUITES)
+        .map_err(|err| Failed(format!("configure Craftls ECH: {err}")))?;
+    let mut config = ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_ech(ech.into())
+    .map_err(|err| Failed(format!("configure Craftls ECH: {err}")))?
+    .with_root_certificates(roots.clone())
+    .with_no_client_auth();
+    configure_alpn(&mut config, policy).map_err(Failed)?;
+
+    let tls = time::timeout(
+        RESIDENT_CONNECT_TIMEOUT,
+        tokio_rustls::TlsConnector::from(Arc::new(config)).connect(server_name, stream),
+    )
+    .await
+    .map_err(|_| Failed("Craftls ECH handshake timed out".into()))?
+    .map_err(|error| {
+        if let Some(rustls::Error::PeerIncompatible(
+            rustls::PeerIncompatible::ServerRejectedEncryptedClientHello(Some(configs)),
+        )) = error
+            .get_ref()
+            .and_then(|err| err.downcast_ref::<rustls::Error>())
+            && !configs.is_empty()
+        {
+            return ResidentEchHandshakeError::Rejected(configs.get_encoding());
+        }
+        Failed(format!("Craftls ECH handshake: {error}"))
+    })?;
+    if tls.get_ref().1.ech_status() != EchStatus::Accepted {
+        return Err(Failed(
+            "Craftls handshake completed without accepting required ECH".into(),
+        ));
+    }
+    Ok(AsyncVlessTlsClient {
+        engine: AsyncVlessTlsEngine::Rustls { tls: Box::new(tls) },
+    })
+}
+
 async fn connect(
     policy: &ResidentTlsPolicy,
     snapshot: &SystemCaSnapshot,
@@ -94,19 +165,7 @@ async fn connect(
         .map_err(|err| format!("configure rustls versions: {err}"))?
         .with_root_certificates(snapshot.rustls_roots().clone())
         .with_no_client_auth();
-        config.alpn_protocols = policy
-            .alpn
-            .iter()
-            .filter(|name| !name.is_empty())
-            .map(|name| name.as_bytes().to_vec())
-            .collect();
-        if config
-            .alpn_protocols
-            .iter()
-            .any(|name| name.len() > u8::MAX as usize)
-        {
-            return Err("TLS ALPN item too long".into());
-        }
+        configure_alpn(&mut config, policy)?;
         if let Some(profile) = profile {
             config = config
                 .with_client_hello_profile(profile)
@@ -124,4 +183,21 @@ async fn connect(
     Ok(AsyncVlessTlsClient {
         engine: AsyncVlessTlsEngine::Rustls { tls: Box::new(tls) },
     })
+}
+
+fn configure_alpn(config: &mut ClientConfig, policy: &ResidentTlsPolicy) -> Result<(), String> {
+    config.alpn_protocols = policy
+        .alpn
+        .iter()
+        .filter(|name| !name.is_empty())
+        .map(|name| name.as_bytes().to_vec())
+        .collect();
+    if config
+        .alpn_protocols
+        .iter()
+        .any(|name| name.len() > u8::MAX as usize)
+    {
+        return Err("TLS ALPN item too long".into());
+    }
+    Ok(())
 }
