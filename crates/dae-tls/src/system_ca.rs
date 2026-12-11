@@ -231,30 +231,13 @@ fn read_trust_metadata(
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SystemCaError {
-    ExplicitPathMissing {
-        path: PathBuf,
-    },
-    NoBundleFound {
-        candidates: Vec<PathBuf>,
-    },
-    Read {
-        path: PathBuf,
-        message: String,
-    },
-    Empty {
-        path: PathBuf,
-    },
-    Parse {
-        path: PathBuf,
-        message: String,
-    },
-    NoUsableCertificates {
-        path: PathBuf,
-    },
-    TrustMetadata {
-        path: PathBuf,
-        message: String,
-    },
+    ExplicitPathMissing { path: PathBuf },
+    NoBundleFound { candidates: Vec<PathBuf> },
+    Read { path: PathBuf, message: String },
+    Empty { path: PathBuf },
+    Parse { path: PathBuf, message: String },
+    NoUsableCertificates { path: PathBuf },
+    TrustMetadata { path: PathBuf, message: String },
     CachePoisoned,
 }
 
