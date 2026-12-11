@@ -472,6 +472,80 @@ fn chrome133_shapes_wire_and_resumes_with_psk_last() {
 }
 
 #[test]
+fn chrome_connections_sharing_a_config_refresh_grease_and_extension_order() {
+    let (config, _) = configs(
+        Some(ClientHelloProfile::Chrome132),
+        b"h2",
+        None,
+        true,
+        &[&rustls::version::TLS13],
+    );
+    let mut grease_values = std::collections::BTreeSet::new();
+    let mut extension_orders = std::collections::BTreeSet::new();
+
+    for _ in 0..24 {
+        let mut client = ClientConnection::new(Arc::clone(&config), name()).unwrap();
+        let mut wire = Vec::new();
+        client.write_tls(&mut wire).unwrap();
+        let hello = WireHello::parse_tcp(&wire);
+        assert!(is_grease(hello.ciphers[0]));
+        grease_values.insert(hello.ciphers[0]);
+        extension_orders.insert(
+            hello
+                .extensions
+                .iter()
+                .map(|&(id, _)| id)
+                .filter(|&id| !is_grease(id))
+                .collect::<Vec<_>>(),
+        );
+        assert!(hello.key_shares().contains(&(0x11ec, 1216)));
+    }
+
+    assert!(grease_values.len() > 1);
+    assert!(extension_orders.len() > 1);
+}
+
+#[tokio::test]
+async fn tls_transport_reports_handshake_eof_and_authenticated_close_separately() {
+    let (config, server) = configs(None, b"http/1.1", None, true, &[&rustls::version::TLS13]);
+    let connector = tokio_rustls::TlsConnector::from(config);
+    let (client_io, mut peer) = tokio::io::duplex(64 * 1024);
+    peer.shutdown().await.unwrap();
+    let err = connector.connect(name(), client_io).await.unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
+
+    let acceptor = tokio_rustls::TlsAcceptor::from(server);
+    for send_close_notify in [false, true] {
+        let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+        let server = tokio::spawn({
+            let acceptor = acceptor.clone();
+            async move {
+                let mut tls = acceptor.accept(server_io).await.unwrap();
+                tls.write_all(b"authenticated response").await.unwrap();
+                tls.flush().await.unwrap();
+                if send_close_notify {
+                    tls.shutdown().await.unwrap();
+                } else {
+                    tls.get_mut().0.shutdown().await.unwrap();
+                }
+            }
+        });
+        let mut tls = connector.connect(name(), client_io).await.unwrap();
+        let mut response = Vec::new();
+        let end = tls.read_to_end(&mut response).await;
+        server.await.unwrap();
+        assert_eq!(response, b"authenticated response");
+        if send_close_notify {
+            assert!(end.is_ok());
+        } else {
+            let err = end.unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
+            assert!(err.to_string().contains("close_notify"));
+        }
+    }
+}
+
+#[test]
 fn chrome133_preserves_retry_and_tls12() {
     let (client, server) = configs(
         Some(ClientHelloProfile::Chrome133),

@@ -157,6 +157,10 @@ impl WebSocketBinaryFrameDecoder {
         self.closed
     }
 
+    pub fn has_pending_message(&self) -> bool {
+        !self.closed && (self.consumed < self.pending.len() || self.fragmented.is_some())
+    }
+
     fn compact_pending(&mut self) {
         if self.consumed != 0 {
             self.pending.drain(..self.consumed);

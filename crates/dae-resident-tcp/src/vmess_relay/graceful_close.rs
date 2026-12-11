@@ -9,16 +9,6 @@ pub fn is_graceful_shadowsocks_response_message(message: &str) -> bool {
         || message.contains("close_notify")
 }
 
-pub fn is_graceful_vmess_response_message(message: &str) -> bool {
-    message.contains("early eof")
-        || message.contains("failed to fill whole buffer")
-        || message.contains("Connection reset")
-        || message.contains("connection reset")
-        || message.contains("timed out")
-        || message.contains("unexpected EOF")
-        || message.contains("peer closed connection")
-}
-
 pub fn is_graceful_stream_close_error(err: &std::io::Error) -> bool {
     matches!(
         err.kind(),
@@ -41,11 +31,11 @@ pub fn is_graceful_stream_close_message(message: &str) -> bool {
 }
 
 pub fn is_graceful_tls_plain_close_error(err: &std::io::Error) -> bool {
-    if is_graceful_stream_close_error(err) {
-        return true;
-    }
-    let message = err.to_string();
-    is_graceful_stream_close_message(&message)
-        || message.contains("peer closed connection without sending TLS close_notify")
-        || message.contains("without sending TLS close_notify")
+    is_graceful_stream_close_error(err)
+        || (err.kind() == ErrorKind::UnexpectedEof
+            && err.get_ref().is_some_and(|cause| {
+                cause
+                    .to_string()
+                    .starts_with("peer closed connection without sending TLS close_notify")
+            }))
 }

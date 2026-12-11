@@ -92,22 +92,18 @@ pub async fn relay_tcp_over_vmess_stream_async(
         }
         loop {
             let read = match buffer.read(&mut proxy_read).await {
-                Ok(0) if response.response_header_received() => {
+                Ok(0) => {
+                    response.finish(label)?;
                     let _ = inbound_write.shutdown().await;
                     return Ok(());
                 }
-                Ok(0) => return Err(format!("{label} closed before the response header")),
                 Ok(read) => read,
-                Err(err) => {
-                    let message = err.to_string();
-                    if response.response_header_received()
-                        && is_graceful_vmess_response_message(&message)
-                    {
-                        let _ = inbound_write.shutdown().await;
-                        return Ok(());
-                    }
-                    return Err(format!("read {label} response: {message}"));
+                Err(err) if is_graceful_tls_plain_close_error(&err) => {
+                    response.finish(label)?;
+                    let _ = inbound_write.shutdown().await;
+                    return Ok(());
                 }
+                Err(err) => return Err(format!("read {label} response: {err}")),
             };
             response.extend_from_slice(buffer.bytes(read))?;
             while let Some(plain) = response.next_chunk()? {
@@ -216,27 +212,6 @@ pub async fn relay_tcp_over_vmess_websocket_stream_async(
         }
         let mut buffer = RelayReadBuffer::new(RESIDENT_WEBSOCKET_RELAY_BUFFER_SIZE);
         loop {
-            let read = match buffer.read(&mut proxy_read).await {
-                Ok(0) if response.response_header_received() => {
-                    let _ = inbound_write.shutdown().await;
-                    return Ok(());
-                }
-                Ok(0) => return Err(format!("{label} closed before the response header")),
-                Ok(read) => read,
-                Err(err) => {
-                    let message = err.to_string();
-                    if response.response_header_received()
-                        && is_graceful_vmess_response_message(&message)
-                    {
-                        let _ = inbound_write.shutdown().await;
-                        return Ok(());
-                    }
-                    return Err(format!("read {label} response: {message}"));
-                }
-            };
-            decoder
-                .extend(buffer.bytes(read))
-                .map_err(|err| format!("decode {label} response frame: {err}"))?;
             while let Some(frame) = decoder
                 .next_message()
                 .map_err(|err| format!("decode {label} response frame: {err}"))?
@@ -255,13 +230,27 @@ pub async fn relay_tcp_over_vmess_websocket_stream_async(
                 }
             }
             queue_websocket_control_responses(&mut decoder, &control_tx, label).await?;
-            if decoder.is_closed() {
-                if !response.response_header_received() {
-                    return Err(format!("{label} closed before the response header"));
+            if !decoder.is_closed() {
+                let read = match buffer.read(&mut proxy_read).await {
+                    Ok(read) => read,
+                    Err(err) if is_graceful_tls_plain_close_error(&err) => 0,
+                    Err(err) => return Err(format!("read {label} response: {err}")),
+                };
+                if read != 0 {
+                    decoder
+                        .extend(buffer.bytes(read))
+                        .map_err(|err| format!("decode {label} response frame: {err}"))?;
+                    continue;
                 }
-                let _ = inbound_write.shutdown().await;
-                return Ok(());
+                if decoder.has_pending_message() {
+                    return Err(format!(
+                        "{label} closed with an incomplete WebSocket message"
+                    ));
+                }
             }
+            response.finish(label)?;
+            let _ = inbound_write.shutdown().await;
+            return Ok(());
         }
     };
     run_resident_duplex_relay(

@@ -88,6 +88,9 @@ pub async fn relay_tcp_over_vless_websocket_tls_async(
             }
             let read = match buffer.read(&mut client_read).await {
                 Ok(0) => {
+                    if decoder.has_pending_message() {
+                        return Err("VLESS WebSocket closed with an incomplete message".to_owned());
+                    }
                     let _ = inbound_write.shutdown().await;
                     return Ok(());
                 }
@@ -100,7 +103,9 @@ pub async fn relay_tcp_over_vless_websocket_tls_async(
                         response_header_stripped: download_header_state.load(Ordering::Acquire),
                         ..RelayStats::default()
                     };
-                    if is_graceful_vless_response_tls_plain_close_error(&err, &current) {
+                    if !decoder.has_pending_message()
+                        && is_graceful_vless_response_tls_plain_close_error(&err, &current)
+                    {
                         let _ = inbound_write.shutdown().await;
                         return Ok(());
                     }
@@ -195,17 +200,6 @@ pub async fn relay_tcp_over_trojan_websocket_tls_async(
         }
         let mut buffer = RelayReadBuffer::new(RESIDENT_WEBSOCKET_RELAY_BUFFER_SIZE);
         loop {
-            let read = buffer
-                .read(&mut client_read)
-                .await
-                .map_err(|err| format!("read Trojan websocket TLS plaintext: {err}"))?;
-            if read == 0 {
-                let _ = inbound_write.shutdown().await;
-                return Ok(());
-            }
-            decoder
-                .extend(buffer.bytes(read))
-                .map_err(|err| format!("decode Trojan websocket frame: {err}"))?;
             while let Some(payload) = decoder
                 .next_message()
                 .map_err(|err| format!("decode Trojan websocket frame: {err}"))?
@@ -228,6 +222,21 @@ pub async fn relay_tcp_over_trojan_websocket_tls_async(
                 let _ = inbound_write.shutdown().await;
                 return Ok(());
             }
+            let read = match buffer.read(&mut client_read).await {
+                Ok(read) => read,
+                Err(err) if is_graceful_tls_plain_close_error(&err) => 0,
+                Err(err) => return Err(format!("read Trojan websocket TLS plaintext: {err}")),
+            };
+            if read == 0 {
+                if decoder.has_pending_message() {
+                    return Err("Trojan WebSocket closed with an incomplete message".to_owned());
+                }
+                let _ = inbound_write.shutdown().await;
+                return Ok(());
+            }
+            decoder
+                .extend(buffer.bytes(read))
+                .map_err(|err| format!("decode Trojan websocket frame: {err}"))?;
         }
     };
     run_resident_duplex_relay(

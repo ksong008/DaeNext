@@ -134,17 +134,25 @@ fn resident_upload_relay_treats_peer_close_as_graceful_end() {
     assert!(!is_graceful_stream_close_error(&std::io::Error::from(
         ErrorKind::TimedOut
     )));
-    assert!(is_graceful_tls_plain_close_error(&std::io::Error::other(
+    assert!(is_graceful_tls_plain_close_error(&std::io::Error::new(
+        ErrorKind::UnexpectedEof,
         "peer closed connection without sending TLS close_notify",
+    )));
+    assert!(!is_graceful_tls_plain_close_error(&std::io::Error::from(
+        ErrorKind::UnexpectedEof,
     )));
 }
 
 #[test]
 fn vless_websocket_tls_close_error_is_graceful_only_after_response_progress() {
-    let boringssl_close =
-        || std::io::Error::other("[BAD_DECRYPT] [DECRYPTION_FAILED_OR_BAD_RECORD_MAC]");
+    let missing_notify = || {
+        std::io::Error::new(
+            ErrorKind::UnexpectedEof,
+            "peer closed connection without sending TLS close_notify",
+        )
+    };
     assert!(!is_graceful_vless_response_tls_plain_close_error(
-        &boringssl_close(),
+        &missing_notify(),
         &RelayStats::default(),
     ));
 
@@ -153,7 +161,7 @@ fn vless_websocket_tls_close_error_is_graceful_only_after_response_progress() {
         ..RelayStats::default()
     };
     assert!(is_graceful_vless_response_tls_plain_close_error(
-        &boringssl_close(),
+        &missing_notify(),
         &stripped,
     ));
 
@@ -162,11 +170,11 @@ fn vless_websocket_tls_close_error_is_graceful_only_after_response_progress() {
         ..RelayStats::default()
     };
     assert!(is_graceful_vless_response_tls_plain_close_error(
-        &boringssl_close(),
+        &missing_notify(),
         &downloaded,
     ));
     assert!(!is_graceful_vless_response_tls_plain_close_error(
-        &std::io::Error::other("certificate verify failed"),
+        &std::io::Error::new(ErrorKind::InvalidData, "cannot decrypt peer's message"),
         &downloaded,
     ));
 }
