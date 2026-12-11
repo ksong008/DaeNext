@@ -5,9 +5,9 @@ use std::pin::Pin;
 use std::task::Poll;
 use std::time::Duration;
 
+use crate::aes_gcm_backend::AesGcm;
 use aes_gcm::aead::{Aead, AeadInPlace, KeyInit};
 use aes_gcm::aes::cipher::generic_array::GenericArray;
-use boring::aead::{AeadCtx, Algorithm};
 use chacha20poly1305::ChaCha20Poly1305;
 use hkdf::Hkdf;
 use md5::{Digest, Md5};
@@ -888,8 +888,8 @@ fn increment_nonce_le_12(nonce: &mut [u8; NONCE_LEN]) {
 }
 
 enum AeadCipher {
-    Aes128(Box<AeadCtx>),
-    Aes256(Box<AeadCtx>),
+    Aes128(Box<AesGcm>),
+    Aes256(Box<AesGcm>),
     ChaCha(Box<ChaCha20Poly1305>),
 }
 
@@ -897,16 +897,12 @@ impl AeadCipher {
     fn new(cipher: &str, key: &[u8]) -> Result<Self, OutboundError> {
         let spec = cipher_spec(cipher)?;
         match spec.cipher {
-            "aes-128-gcm" => Ok(Self::Aes128(Box::new(
-                AeadCtx::new_default_tag(&Algorithm::aes_128_gcm(), key).map_err(|err| {
-                    OutboundError::BadShadowsocks(format!("bad aes-128 key: {err}"))
-                })?,
-            ))),
-            "aes-256-gcm" => Ok(Self::Aes256(Box::new(
-                AeadCtx::new_default_tag(&Algorithm::aes_256_gcm(), key).map_err(|err| {
-                    OutboundError::BadShadowsocks(format!("bad aes-256 key: {err}"))
-                })?,
-            ))),
+            "aes-128-gcm" => Ok(Self::Aes128(Box::new(AesGcm::aes128(key).map_err(
+                |err| OutboundError::BadShadowsocks(format!("bad aes-128 key: {err}")),
+            )?))),
+            "aes-256-gcm" => Ok(Self::Aes256(Box::new(AesGcm::aes256(key).map_err(
+                |err| OutboundError::BadShadowsocks(format!("bad aes-256 key: {err}")),
+            )?))),
             "chacha20-ietf-poly1305" => Ok(Self::ChaCha(Box::new(
                 ChaCha20Poly1305::new_from_slice(key)
                     .map_err(|_| OutboundError::BadShadowsocks("bad chacha key".to_owned()))?,

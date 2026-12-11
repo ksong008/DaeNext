@@ -65,24 +65,20 @@ impl Ss2022StreamCodec {
 }
 
 pub(super) enum Ss2022AeadCipher {
-    BoringAes128(Box<AeadCtx>),
-    BoringAes256(Box<AeadCtx>),
+    Aes128(Box<AesGcm>),
+    Aes256(Box<AesGcm>),
     ChaCha(Box<ChaCha20Poly1305>),
 }
 
 impl Ss2022AeadCipher {
     pub(super) fn new(cipher: &str, key: &[u8]) -> Result<Self, OutboundError> {
         match cipher {
-            "2022-blake3-aes-128-gcm" => Ok(Self::BoringAes128(Box::new(
-                AeadCtx::new_default_tag(&Algorithm::aes_128_gcm(), key).map_err(|err| {
-                    OutboundError::BadShadowsocks(format!("bad SS2022 aes-128 key: {err}"))
-                })?,
-            ))),
-            "2022-blake3-aes-256-gcm" => Ok(Self::BoringAes256(Box::new(
-                AeadCtx::new_default_tag(&Algorithm::aes_256_gcm(), key).map_err(|err| {
-                    OutboundError::BadShadowsocks(format!("bad SS2022 aes-256 key: {err}"))
-                })?,
-            ))),
+            "2022-blake3-aes-128-gcm" => Ok(Self::Aes128(Box::new(AesGcm::aes128(key).map_err(
+                |err| OutboundError::BadShadowsocks(format!("bad SS2022 aes-128 key: {err}")),
+            )?))),
+            "2022-blake3-aes-256-gcm" => Ok(Self::Aes256(Box::new(AesGcm::aes256(key).map_err(
+                |err| OutboundError::BadShadowsocks(format!("bad SS2022 aes-256 key: {err}")),
+            )?))),
             "2022-blake3-chacha20-poly1305" => Ok(Self::ChaCha(Box::new(
                 ChaCha20Poly1305::new_from_slice(key).map_err(|_| {
                     OutboundError::BadShadowsocks("bad SS2022 chacha key".to_owned())
@@ -100,7 +96,7 @@ impl Ss2022AeadCipher {
         plaintext: &[u8],
     ) -> Result<Vec<u8>, OutboundError> {
         match self {
-            Self::BoringAes128(cipher) | Self::BoringAes256(cipher) => {
+            Self::Aes128(cipher) | Self::Aes256(cipher) => {
                 let mut output = plaintext.to_vec();
                 let mut tag = [0_u8; SS2022_TCP_TAG_LEN];
                 cipher
@@ -123,7 +119,7 @@ impl Ss2022AeadCipher {
         ciphertext: &[u8],
     ) -> Result<Vec<u8>, OutboundError> {
         match self {
-            Self::BoringAes128(cipher) | Self::BoringAes256(cipher) => {
+            Self::Aes128(cipher) | Self::Aes256(cipher) => {
                 let payload_len = ciphertext
                     .len()
                     .checked_sub(SS2022_TCP_TAG_LEN)
@@ -158,7 +154,7 @@ impl Ss2022AeadCipher {
                 tag_out.len()
             )));
         }
-        if let Self::BoringAes128(cipher) | Self::BoringAes256(cipher) = self {
+        if let Self::Aes128(cipher) | Self::Aes256(cipher) = self {
             cipher
                 .seal_in_place_mut(nonce, plaintext, tag_out, &[])
                 .map(|_| ())
@@ -171,7 +167,7 @@ impl Ss2022AeadCipher {
                 &[],
                 plaintext,
             ),
-            Self::BoringAes128(_) | Self::BoringAes256(_) => unreachable!(),
+            Self::Aes128(_) | Self::Aes256(_) => unreachable!(),
         }
         .map_err(|_| OutboundError::BadShadowsocks("SS2022 encrypt failed".to_owned()))?;
         tag_out.copy_from_slice(&tag);
@@ -190,7 +186,7 @@ impl Ss2022AeadCipher {
                 tag.len()
             )));
         }
-        if let Self::BoringAes128(cipher) | Self::BoringAes256(cipher) = self {
+        if let Self::Aes128(cipher) | Self::Aes256(cipher) = self {
             return cipher
                 .open_in_place_mut(nonce, ciphertext, tag, &[])
                 .map_err(|_| OutboundError::BadShadowsocks("SS2022 decrypt failed".to_owned()));
@@ -203,7 +199,7 @@ impl Ss2022AeadCipher {
                 ciphertext,
                 tag,
             ),
-            Self::BoringAes128(_) | Self::BoringAes256(_) => unreachable!(),
+            Self::Aes128(_) | Self::Aes256(_) => unreachable!(),
         }
         .map_err(|_| OutboundError::BadShadowsocks("SS2022 decrypt failed".to_owned()))
     }

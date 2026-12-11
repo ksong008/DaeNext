@@ -1,9 +1,9 @@
 use super::*;
-use boring::aead::{AeadCtx, Algorithm};
+use crate::aes_gcm_backend::AesGcm;
 use tokio::io::AsyncReadExt as _;
 
 enum BodyCipher {
-    Aes128Gcm(Box<AeadCtx>),
+    Aes128Gcm(Box<AesGcm>),
     Chacha20Poly1305(ChaCha20Poly1305),
     None,
     Raw,
@@ -29,8 +29,7 @@ impl BodyCodec {
     ) -> Result<Self, OutboundError> {
         let cipher = match security {
             VMESS_AEAD_SECURITY_AES_128_GCM => BodyCipher::Aes128Gcm(Box::new(
-                AeadCtx::new_default_tag(&Algorithm::aes_128_gcm(), &key)
-                    .map_err(|err| OutboundError::BadVmess(err.to_string()))?,
+                AesGcm::aes128(&key).map_err(OutboundError::BadVmess)?,
             )),
             VMESS_AEAD_SECURITY_CHACHA20_POLY1305 => {
                 let key = chacha20_poly1305_key(&key);
