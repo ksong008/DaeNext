@@ -3,6 +3,8 @@ use super::*;
 #[path = "entry_chain/udp_passthrough.rs"]
 mod udp_passthrough;
 use self::udp_passthrough::reject_requested_udp_passthrough;
+#[path = "entry_chain/tcp_tls_trust.rs"]
+mod tcp_tls_trust;
 
 pub(crate) fn build_proxy_plan(
     config: &Config,
@@ -15,6 +17,8 @@ pub(crate) fn build_proxy_plan(
         return build_chained_proxy_plan(config, group_name, node_tag, link);
     }
     let scheme = link_scheme(&link).unwrap_or_default();
+    let tcp_tls_trust =
+        tcp_tls_trust::parse(&link).map_err(|error| format!("node {node_tag}: {error}"))?;
     let mut plan = match scheme.as_str() {
         "vless" => build_vless_proxy_plan(config, group_name, node_tag, link),
         "socks" | "socks5" => build_socks5_proxy_plan(config, group_name, node_tag, link),
@@ -33,6 +37,20 @@ pub(crate) fn build_proxy_plan(
     }?;
     plan.apply_effective_so_mark_from_dae();
     plan.materialize_execution();
+    if let Some(trust) = tcp_tls_trust {
+        if plan.tls != "tls"
+            || plan.allow_insecure
+            || plan.reality.is_some()
+            || plan.net == "xhttp"
+            || !plan.execution_plan().security.is_standard_tls_stream()
+        {
+            return Err(format!(
+                "node {}: daeTlsCa and daeTlsPinSha256 require verified TCP TLS outside xHTTP",
+                plan.node_tag,
+            ));
+        }
+        plan.tcp_tls_trust = Some(Arc::new(trust));
+    }
     plan.compact_allocations();
     Ok(plan)
 }

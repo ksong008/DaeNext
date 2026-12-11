@@ -34,6 +34,7 @@ fn proxy_plan(server: SocketAddr, handler: ResidentProxyProtocolPlan) -> Residen
         vless_hysteria: None,
         tls: "none".to_owned(),
         allow_insecure: false,
+        tcp_tls_trust: None,
         tls_fragment: None,
         utls_fingerprint: None,
         ech: None,

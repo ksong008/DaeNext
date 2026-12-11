@@ -58,7 +58,10 @@ pub use grpc_http2::{
     write_grpc_http2_response,
 };
 pub use http_head::{http_content_length, http_header_value, read_http_message};
-pub use link_identity::canonical_link_without_display_name;
+pub use link_identity::{
+    TCP_TLS_CA_PARAM, TCP_TLS_PIN_PARAM, canonical_link_without_display_name,
+    tcp_tls_trust_parameters,
+};
 pub use meek::{
     MeekRoundTripOptions, MeekRoundTripReport, meek_http_request, meek_polling_exchange,
 };

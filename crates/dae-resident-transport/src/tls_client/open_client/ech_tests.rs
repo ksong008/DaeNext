@@ -216,6 +216,7 @@ async fn craftls_ech_attempt(
     let policy = ResidentTlsPolicy {
         server_name: INNER_NAME.into(),
         alpn: Vec::new(),
+        tcp_tls_trust: None,
         verification: ResidentPeerVerificationPolicy::SystemRoots,
         session: ResidentTlsSessionPolicy::ProviderManagedNoEarlyData,
     };
@@ -295,6 +296,7 @@ async fn craftls_insecure_ech_accepts_the_configured_key_and_rejects_retry() {
     let policy = ResidentTlsPolicy {
         server_name: INNER_NAME.into(),
         alpn: Vec::new(),
+        tcp_tls_trust: None,
         verification: ResidentPeerVerificationPolicy::ExplicitInsecure,
         session: ResidentTlsSessionPolicy::ProviderManagedNoEarlyData,
     };

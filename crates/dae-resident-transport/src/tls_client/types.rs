@@ -21,6 +21,7 @@ pub(crate) struct ResidentTlsClientConfigKey {
     pub(super) alpn: Vec<String>,
     pub(super) allow_insecure: bool,
     pub(super) system_ca: Option<SystemCaIdentity>,
+    pub(super) tcp_tls_trust: Option<[u8; 32]>,
     pub(super) utls_fingerprint: Option<ResidentTlsFingerprintConfigKey>,
     pub(super) ech: Option<[u8; 32]>,
     pub(super) reality: Option<ResidentRealityConfigKey>,
@@ -302,7 +303,12 @@ fn collect_active_tls_keys(
     exact: &mut BTreeSet<ResidentTlsClientConfigKey>,
     ca_agnostic: &mut BTreeSet<ResidentTlsClientConfigKey>,
 ) {
-    let proxy_system_ca_not_required = plan.allow_insecure || plan.reality.is_some();
+    let proxy_system_ca_not_required = plan.allow_insecure
+        || plan.reality.is_some()
+        || plan
+            .tcp_tls_trust
+            .as_ref()
+            .is_some_and(|trust| trust.ca_der().is_some());
     collect_active_tls_key(
         ResidentTlsClientConfigKey::from_proxy(
             plan,

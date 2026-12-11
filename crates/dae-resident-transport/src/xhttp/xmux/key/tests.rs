@@ -89,6 +89,7 @@ fn test_proxy(endpoint: &ResidentXhttpEndpointPlan) -> ResidentProxyPlan {
             "tls".to_owned()
         },
         allow_insecure: endpoint.allow_insecure,
+        tcp_tls_trust: None,
         tls_fragment: endpoint.tls_fragment.clone(),
         utls_fingerprint: endpoint.utls_fingerprint.clone(),
         ech: endpoint.ech.clone(),

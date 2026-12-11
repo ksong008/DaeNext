@@ -92,6 +92,7 @@ pub struct ResidentProxyPlan {
     pub vless_hysteria: Option<ResidentVlessHysteriaPlan>,
     pub tls: String,
     pub allow_insecure: bool,
+    pub tcp_tls_trust: Option<Arc<ResidentTcpTlsTrust>>,
     pub tls_fragment: Option<TlsFragmentOptions>,
     pub utls_fingerprint: Option<ResidentUtlsFingerprintPlan>,
     pub ech: Option<ResidentEchPlan>,

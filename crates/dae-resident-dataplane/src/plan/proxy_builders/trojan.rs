@@ -85,6 +85,7 @@ pub(crate) fn build_trojan_proxy_plan(
         vless_hysteria: None,
         tls: "tls".to_owned(),
         allow_insecure,
+        tcp_tls_trust: None,
         tls_fragment: resident_tls_fragment_plan(config)?,
         utls_fingerprint,
         ech: None,

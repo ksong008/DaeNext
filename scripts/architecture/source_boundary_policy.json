@@ -54,12 +54,12 @@
       "tests": 245
     },
     "dae-resident-dataplane": {
-      "production": 33561,
-      "tests": 36856
+      "production": 33628,
+      "tests": 36935
     },
     "dae-resident-transport": {
       "production": 38731,
-      "tests": 12431
+      "tests": 12433
     },
     "dae-resident-tcp": {
       "production": 14295,
@@ -67,7 +67,7 @@
     },
     "dae-resident-udp": {
       "production": 14136,
-      "tests": 2592
+      "tests": 2595
     },
     "dae-resident-dns": {
       "production": 20904,

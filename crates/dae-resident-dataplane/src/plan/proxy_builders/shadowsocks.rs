@@ -200,6 +200,7 @@ pub(crate) fn build_shadowsocks_proxy_plan(
         vless_hysteria: None,
         tls: tls.clone(),
         allow_insecure: false,
+        tcp_tls_trust: None,
         tls_fragment: if tls == "tls" {
             resident_tls_fragment_plan(config)?
         } else {

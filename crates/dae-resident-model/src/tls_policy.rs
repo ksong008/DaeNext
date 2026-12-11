@@ -1,5 +1,61 @@
 use super::*;
 
+#[derive(Clone, Eq, PartialEq)]
+pub struct ResidentTcpTlsTrust {
+    ca_der: Option<Vec<u8>>,
+    leaf_pin: Option<[u8; 32]>,
+    identity: [u8; 32],
+}
+
+impl std::fmt::Debug for ResidentTcpTlsTrust {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ResidentTcpTlsTrust")
+            .field("custom_ca", &self.ca_der.is_some())
+            .field("leaf_pin", &self.leaf_pin.is_some())
+            .finish()
+    }
+}
+
+impl ResidentTcpTlsTrust {
+    pub fn new(ca_der: Option<Vec<u8>>, leaf_pin: Option<[u8; 32]>) -> Self {
+        let mut digest = Sha256::new();
+        digest.update([u8::from(ca_der.is_some()), u8::from(leaf_pin.is_some())]);
+        if let Some(der) = &ca_der {
+            digest.update(der);
+        }
+        if let Some(pin) = leaf_pin {
+            digest.update(pin);
+        }
+        Self {
+            ca_der,
+            leaf_pin,
+            identity: digest.finalize().into(),
+        }
+    }
+
+    pub fn ca_der(&self) -> Option<&[u8]> {
+        self.ca_der.as_deref()
+    }
+
+    pub fn leaf_pin(&self) -> Option<[u8; 32]> {
+        self.leaf_pin
+    }
+
+    pub fn identity(&self) -> [u8; 32] {
+        self.identity
+    }
+
+    pub fn evidence_label(&self) -> &'static str {
+        match (self.ca_der.is_some(), self.leaf_pin.is_some()) {
+            (true, true) => "node-ca-and-leaf-pin",
+            (true, false) => "node-ca",
+            (false, true) => "system-roots-and-leaf-pin",
+            (false, false) => "system-roots",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ResidentTlsProvider {
     Reality,
@@ -152,6 +208,7 @@ pub struct ResidentTlsPolicy {
     pub server_name: String,
     pub alpn: Vec<String>,
     pub verification: ResidentPeerVerificationPolicy,
+    pub tcp_tls_trust: Option<Arc<ResidentTcpTlsTrust>>,
     pub session: ResidentTlsSessionPolicy,
 }
 
@@ -161,6 +218,7 @@ impl ResidentTlsPolicy {
             server_name: proxy.server_name.clone(),
             alpn: proxy.alpn.clone(),
             verification: verification_policy(proxy.allow_insecure, proxy.reality.as_ref()),
+            tcp_tls_trust: proxy.tcp_tls_trust.clone(),
             session: ResidentTlsSessionPolicy::ProviderManagedNoEarlyData,
         }
     }
@@ -170,6 +228,7 @@ impl ResidentTlsPolicy {
             server_name: endpoint.server_name.clone(),
             alpn: endpoint.alpn.clone(),
             verification: verification_policy(endpoint.allow_insecure, endpoint.reality.as_ref()),
+            tcp_tls_trust: None,
             session: ResidentTlsSessionPolicy::ProviderManagedNoEarlyData,
         }
     }
@@ -314,6 +373,7 @@ mod tests {
             vless_hysteria: None,
             tls: "tls".to_owned(),
             allow_insecure: false,
+            tcp_tls_trust: None,
             tls_fragment: None,
             utls_fingerprint: None,
             ech: None,

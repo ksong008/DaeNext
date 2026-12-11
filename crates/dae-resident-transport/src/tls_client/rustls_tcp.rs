@@ -6,6 +6,8 @@ use rustls::{ClientConfig, RootCertStore};
 
 mod insecure;
 use insecure::InsecureVerifier;
+mod verification;
+use verification::client_config;
 
 pub(super) static CONNECTORS: OnceLock<Mutex<ResidentTlsConfigCache<ClientConfig>>> =
     OnceLock::new();
@@ -165,31 +167,8 @@ pub(super) async fn connect_ech(
         .map_err(|err| Failed(format!("configure Craftls ECH: {err}")))?;
     let trust_snapshot = snapshot.filter(|_| profile == Some(ClientHelloProfile::Chrome152));
     let verify_peer = policy.verification == ResidentPeerVerificationPolicy::SystemRoots;
-    let mut config = if policy.verification == ResidentPeerVerificationPolicy::ExplicitInsecure {
-        builder
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(InsecureVerifier {
-                algorithms: provider.signature_verification_algorithms,
-            }))
-            .with_no_client_auth()
-    } else if let Some(snapshot) = trust_snapshot {
-        builder
-            .dangerous()
-            .with_custom_certificate_verifier(
-                snapshot
-                    .chrome_152_rustls_verifier(provider)
-                    .map_err(|err| Failed(format!("configure Craftls ECH verifier: {err}")))?,
-            )
-            .with_no_client_auth()
-    } else {
-        builder
-            .with_root_certificates(
-                roots
-                    .ok_or_else(|| Failed("missing verified ECH trust roots".to_owned()))?
-                    .clone(),
-            )
-            .with_no_client_auth()
-    };
+    let mut config =
+        client_config(builder, provider, policy, roots, trust_snapshot).map_err(Failed)?;
     configure_alpn(&mut config, policy).map_err(Failed)?;
     if let Some(profile) = profile {
         config = config
@@ -240,10 +219,11 @@ pub(super) async fn connect_ech(
 fn snapshot_for_policy(
     policy: &ResidentTlsPolicy,
 ) -> Result<Option<Arc<SystemCaSnapshot>>, String> {
-    matches!(
-        policy.verification,
-        ResidentPeerVerificationPolicy::SystemRoots
-    )
+    (policy.verification == ResidentPeerVerificationPolicy::SystemRoots
+        && policy
+            .tcp_tls_trust
+            .as_ref()
+            .is_none_or(|trust| trust.ca_der().is_none()))
     .then(system_ca_snapshot)
     .transpose()
     .map_err(|err| format!("load system CA bundle: {err}"))
@@ -262,25 +242,14 @@ where
     let builder = ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .map_err(|error| error.to_string())?;
-    let mut config = match policy.verification {
-        ResidentPeerVerificationPolicy::SystemRoots => builder
-            .with_root_certificates(
-                system_ca_snapshot()
-                    .map_err(|error| error.to_string())?
-                    .rustls_roots()
-                    .clone(),
-            )
-            .with_no_client_auth(),
-        ResidentPeerVerificationPolicy::ExplicitInsecure => builder
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(InsecureVerifier {
-                algorithms: provider.signature_verification_algorithms,
-            }))
-            .with_no_client_auth(),
-        ResidentPeerVerificationPolicy::Reality { .. } => {
-            return Err("REALITY requires its authenticated TLS factory".into());
-        }
-    };
+    let snapshot = snapshot_for_policy(policy)?;
+    let mut config = client_config(
+        builder,
+        provider,
+        policy,
+        snapshot.as_deref().map(SystemCaSnapshot::rustls_roots),
+        None,
+    )?;
     configure_alpn(&mut config, policy)?;
     tokio_rustls::TlsConnector::from(Arc::new(config))
         .connect(name, stream)
@@ -322,34 +291,13 @@ pub(super) async fn connect(
             builder.with_safe_default_protocol_versions()
         }
         .map_err(|err| format!("configure rustls versions: {err}"))?;
-        let mut config = match policy.verification {
-            ResidentPeerVerificationPolicy::SystemRoots if trust_snapshot.is_some() => builder
-                .dangerous()
-                .with_custom_certificate_verifier(
-                    trust_snapshot
-                        .unwrap()
-                        .chrome_152_rustls_verifier(provider.clone())
-                        .map_err(|error| format!("configure Craftls trust verifier: {error}"))?,
-                )
-                .with_no_client_auth(),
-            ResidentPeerVerificationPolicy::SystemRoots => builder
-                .with_root_certificates(
-                    snapshot
-                        .ok_or("missing system CA snapshot")?
-                        .rustls_roots()
-                        .clone(),
-                )
-                .with_no_client_auth(),
-            ResidentPeerVerificationPolicy::ExplicitInsecure => builder
-                .dangerous()
-                .with_custom_certificate_verifier(Arc::new(InsecureVerifier {
-                    algorithms: provider.signature_verification_algorithms,
-                }))
-                .with_no_client_auth(),
-            ResidentPeerVerificationPolicy::Reality { .. } => {
-                return Err("REALITY requires its authenticated TLS factory".into());
-            }
-        };
+        let mut config = client_config(
+            builder,
+            provider,
+            policy,
+            snapshot.map(SystemCaSnapshot::rustls_roots),
+            trust_snapshot,
+        )?;
         configure_alpn(&mut config, policy)?;
         if let Some(profile) = profile {
             config = with_profile(config, profile)?;

@@ -181,6 +181,7 @@ pub(crate) fn build_vmess_proxy_plan(
         vless_hysteria: None,
         tls: tls.to_owned(),
         allow_insecure,
+        tcp_tls_trust: None,
         tls_fragment: if tls == "tls" {
             resident_tls_fragment_plan(config)?
         } else {

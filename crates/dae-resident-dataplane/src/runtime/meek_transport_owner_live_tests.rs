@@ -282,6 +282,7 @@ fn meek_test_proxy(
         vless_hysteria: None,
         tls: "tls".to_owned(),
         allow_insecure: true,
+        tcp_tls_trust: None,
         tls_fragment: None,
         utls_fingerprint: None,
         ech: None,

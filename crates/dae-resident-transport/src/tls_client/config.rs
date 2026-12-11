@@ -178,6 +178,7 @@ impl ResidentTlsClientConfigKey {
             alpn: proxy.alpn.clone(),
             allow_insecure: proxy.allow_insecure,
             system_ca: system_ca.map(|snapshot| snapshot.identity().clone()),
+            tcp_tls_trust: proxy.tcp_tls_trust.as_ref().map(|trust| trust.identity()),
             utls_fingerprint: proxy
                 .utls_fingerprint
                 .as_ref()
@@ -201,6 +202,7 @@ impl ResidentTlsClientConfigKey {
             alpn: endpoint.alpn.clone(),
             allow_insecure: endpoint.allow_insecure,
             system_ca: system_ca.map(|snapshot| snapshot.identity().clone()),
+            tcp_tls_trust: None,
             utls_fingerprint: endpoint
                 .utls_fingerprint
                 .as_ref()
@@ -550,6 +552,7 @@ mod tests {
             vless_hysteria: None,
             tls: "tls".to_owned(),
             allow_insecure: false,
+            tcp_tls_trust: None,
             tls_fragment: None,
             utls_fingerprint: None,
             ech: None,

@@ -796,6 +796,7 @@ fn graph_verification_policy(
         {
             "none".to_owned()
         }
+        _ if let Some(trust) = &proxy.tcp_tls_trust => trust.evidence_label().to_owned(),
         _ if tls_selection.is_some() => tls_selection
             .expect("checked typed TLS factory selection")
             .policy
