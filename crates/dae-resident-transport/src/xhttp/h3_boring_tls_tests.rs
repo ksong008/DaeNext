@@ -327,10 +327,26 @@ async fn check_chrome_client_hello(
         )
         .unwrap();
     let server_address = server_endpoint.local_addr().unwrap();
+    #[cfg(feature = "experiment-rustls-h3")]
+    let retry = matches!(
+        tls_provider,
+        ResidentXhttpQuicTlsProvider::RustlsChrome
+            | ResidentXhttpQuicTlsProvider::RustlsChromeHybrid
+    );
+    #[cfg(not(feature = "experiment-rustls-h3"))]
+    let retry = false;
     let accepting_endpoint = server_endpoint.clone();
     let (server_release, wait_for_client) = tokio::sync::oneshot::channel();
     let server_task = tokio::spawn(async move {
-        let connection = accepting_endpoint.accept().await.unwrap().await.unwrap();
+        let mut incoming = accepting_endpoint.accept().await.unwrap();
+        if retry {
+            assert!(incoming.may_retry());
+            assert!(!incoming.remote_address_validated());
+            incoming.retry().unwrap();
+            incoming = accepting_endpoint.accept().await.unwrap();
+            assert!(incoming.remote_address_validated());
+        }
+        let connection = incoming.await.unwrap();
         let h3_connection = h3_quinn::Connection::new(connection);
         let mut incoming: server::Connection<h3_quinn::Connection, Bytes> =
             server::Connection::new(h3_connection).await.unwrap();

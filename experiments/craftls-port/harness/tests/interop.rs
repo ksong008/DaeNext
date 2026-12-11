@@ -12,7 +12,11 @@ use rustls::{ServerConfig, ServerConnection};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 fn provider(only_group: Option<NamedGroup>) -> Arc<CryptoProvider> {
-    let mut provider = aws_lc_rs::default_provider();
+    let mut provider = if only_group == Some(NamedGroup::secp521r1) {
+        aws_lc_rs::browser_compatibility_provider()
+    } else {
+        aws_lc_rs::default_provider()
+    };
     if let Some(group) = only_group {
         provider
             .kx_groups
@@ -35,7 +39,15 @@ fn configs(
     if trusted {
         roots.add(cert.clone()).unwrap();
     }
-    let mut client = ClientConfig::builder_with_provider(provider(None))
+    let client_provider = match profile {
+        Some(
+            ClientHelloProfile::Chrome102
+            | ClientHelloProfile::Firefox105
+            | ClientHelloProfile::Safari16_0,
+        ) => Arc::new(aws_lc_rs::browser_compatibility_provider()),
+        _ => provider(None),
+    };
+    let mut client = ClientConfig::builder_with_provider(client_provider)
         .with_protocol_versions(versions)
         .unwrap()
         .with_root_certificates(roots)
@@ -172,6 +184,90 @@ fn assert_reference_order(actual: &[u16], reference: &[u16]) {
 }
 
 #[test]
+fn chrome102_preserves_cipher_group_and_signature_order() {
+    let (client, server) = configs(
+        Some(ClientHelloProfile::Chrome102),
+        b"h2",
+        None,
+        true,
+        &[&rustls::version::TLS13, &rustls::version::TLS12],
+    );
+    let (connected, hellos) = handshake(client, server);
+    assert_eq!(connected.alpn_protocol(), Some(&b"h2"[..]));
+    assert_eq!(
+        connected.negotiated_key_exchange_group().unwrap().name(),
+        NamedGroup::X25519
+    );
+    let hello = WireHello::parse_tcp(&hellos[0]);
+    assert!(is_grease(hello.ciphers[0]));
+    assert!(is_grease(hello.extensions[0].0));
+    assert!(is_grease(hello.extensions[hello.extensions.len() - 2].0));
+    assert_eq!(hellos[0].len() - 5, 512);
+    assert_eq!(hello.extensions.last().unwrap().0, 21);
+    assert!(hello.extension(21).unwrap().iter().all(|byte| *byte == 0));
+    assert_eq!(
+        &hello.ciphers[1..],
+        [
+            0x1301, 0x1302, 0x1303, 0xc02b, 0xc02f, 0xc02c, 0xc030, 0xcca9, 0xcca8, 0xc013, 0xc014,
+            0x009c, 0x009d, 0x002f, 0x0035
+        ],
+    );
+    let groups = u16_list(vector_u16(&mut hello.extension(10).unwrap()));
+    assert!(is_grease(groups[0]));
+    assert_eq!(&groups[1..], [0x001d, 0x0017, 0x0018]);
+    let shares = hello.key_shares();
+    assert!(is_grease(shares[0].0));
+    assert_eq!(&shares[1..], [(0x001d, 32)]);
+    let signatures = u16_list(vector_u16(&mut hello.extension(13).unwrap()));
+    assert_eq!(
+        signatures,
+        [
+            0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601
+        ]
+    );
+    assert_eq!(hello.extension(18), Some(&[][..]));
+    assert_eq!(hello.extension(27), Some(&[2, 0, 2][..]));
+}
+
+#[test]
+fn chrome132_requires_and_negotiates_the_hybrid_group() {
+    let unsupported = ClientConfig::builder_with_provider(provider(Some(NamedGroup::X25519)))
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_root_certificates(RootCertStore::empty())
+        .with_no_client_auth();
+    assert!(
+        unsupported
+            .with_client_hello_profile(ClientHelloProfile::Chrome132)
+            .is_err()
+    );
+
+    for group in [NamedGroup::X25519MLKEM768, NamedGroup::X25519] {
+        let (client, server) = configs(
+            Some(ClientHelloProfile::Chrome132),
+            b"h2",
+            Some(group),
+            true,
+            &[&rustls::version::TLS13],
+        );
+        let (connection, hellos) = handshake(client.clone(), server.clone());
+        assert_eq!(
+            connection.negotiated_key_exchange_group().unwrap().name(),
+            group
+        );
+        assert_eq!(connection.alpn_protocol(), Some(&b"h2"[..]));
+        let (resumed, resumed_hellos) = handshake(client, server);
+        assert_eq!(resumed.handshake_kind(), Some(HandshakeKind::Resumed));
+        for wire in [&hellos[0], &resumed_hellos[0]] {
+            let hello = WireHello::parse_tcp(wire);
+            let shares = hello.key_shares();
+            assert!(is_grease(shares[0].0));
+            assert_eq!(&shares[1..], [(0x11ec, 1216), (0x001d, 32)]);
+        }
+    }
+}
+
+#[test]
 fn firefox_and_safari_match_supported_utls_fields_and_connect() {
     let fixtures: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../testdata/rebuild-golden/outbound/protocol/utls_clienthello_profile.json"
@@ -200,12 +296,23 @@ fn firefox_and_safari_match_supported_utls_fields_and_connect() {
         let hello = WireHello::parse_tcp(&hellos[0]);
         assert_eq!(is_grease(hello.ciphers[0]), uses_grease);
         assert_eq!(is_grease(hello.extensions[0].0), uses_grease);
-        assert_eq!(is_grease(hello.extensions.last().unwrap().0), uses_grease);
+        assert_eq!(
+            is_grease(hello.extensions[hello.extensions.len() - 2].0),
+            uses_grease
+        );
+        assert_eq!(hellos[0].len() - 5, 512);
+        assert_eq!(hello.extensions.last().unwrap().0, 21);
         assert_eq!(hello.extension(0xff01), Some(&[0][..]));
         assert_eq!(hello.extension(35).is_some(), !uses_grease);
         assert_eq!(hello.extension(27), uses_grease.then_some(&[2, 0, 1][..]));
         let groups = u16_list(vector_u16(&mut hello.extension(10).unwrap()));
-        assert!(!groups.contains(&u16::from(NamedGroup::X25519MLKEM768)));
+        let classical_groups: Vec<_> = groups
+            .iter()
+            .copied()
+            .filter(|id| !is_grease(*id))
+            .collect();
+        assert_eq!(classical_groups, [0x001d, 0x0017, 0x0018, 0x0019]);
+        assert_eq!(hello.extension(18), uses_grease.then_some(&[][..]));
         let shares: Vec<_> = hello
             .key_shares()
             .into_iter()
@@ -231,7 +338,8 @@ fn firefox_and_safari_match_supported_utls_fields_and_connect() {
             .filter(|id| !is_grease(*id))
             .collect();
         let mut expected = fixture_ids(reference, "extension_types");
-        expected.retain(|id| ![0x12, 0x15, 0x1c, 0x22].contains(id));
+        expected.retain(|id| ![0x15, 0x1c, 0x22].contains(id));
+        expected.push(0x15);
         assert_eq!(actual, expected, "{fixture_name}");
 
         let (resumed, hellos) = handshake(client, server);
@@ -620,10 +728,16 @@ async fn http3_negotiates_x25519_mlkem768_and_delivers_body() {
 
 #[test]
 fn firefox105_negotiates_its_second_share_and_retries_only_unoffered_groups() {
-    for (group, kind) in [
-        (NamedGroup::secp256r1, HandshakeKind::Full),
+    for (group, share_length, kind) in [
+        (NamedGroup::secp256r1, 65, HandshakeKind::Full),
         (
             NamedGroup::secp384r1,
+            97,
+            HandshakeKind::FullWithHelloRetryRequest,
+        ),
+        (
+            NamedGroup::secp521r1,
+            133,
             HandshakeKind::FullWithHelloRetryRequest,
         ),
     ] {
@@ -648,7 +762,7 @@ fn firefox105_negotiates_its_second_share_and_retries_only_unoffered_groups() {
             assert_eq!(hellos.len(), 2);
             assert_eq!(
                 WireHello::parse_tcp(&hellos[1]).key_shares(),
-                [(0x0018, 97)]
+                [(u16::from(group), share_length)]
             );
         } else {
             assert_eq!(hellos.len(), 1);

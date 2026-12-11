@@ -14,6 +14,10 @@ use crate::sync::Arc;
 /// Browser-derived ClientHello preferences for the experimental client.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ClientHelloProfile {
+    /// Chrome 102 and Edge 106 preferences for TLS over TCP.
+    Chrome102,
+    /// Chrome 132 preferences for TLS over TCP, with X25519MLKEM768.
+    Chrome132,
     /// Chrome 133 preferences for TLS over TCP, including GREASE.
     Chrome133,
     /// Chrome 115 preferences for TLS 1.3 over QUIC.
@@ -38,6 +42,11 @@ const CHROME_SUITES: &[CipherSuite] = &[
     CipherSuite::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
     CipherSuite::TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
     CipherSuite::TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
+];
+
+const CHROME_TCP_SUITES: &[u16] = &[
+    0x1301, 0x1302, 0x1303, 0xc02b, 0xc02f, 0xc02c, 0xc030, 0xcca9, 0xcca8, 0xc013, 0xc014, 0x009c,
+    0x009d, 0x002f, 0x0035,
 ];
 
 const CHROME_SIGNATURES: &[SignatureScheme] = &[
@@ -83,6 +92,26 @@ const CLASSICAL_GROUPS: &[NamedGroup] = &[
     NamedGroup::FFDHE3072,
 ];
 
+const CHROME102_EXTENSIONS: &[ExtensionType] = &{
+    use ExtensionType::*;
+    [
+        ServerName,
+        ExtendedMasterSecret,
+        RenegotiationInfo,
+        EllipticCurves,
+        ECPointFormats,
+        SessionTicket,
+        ALProtocolNegotiation,
+        StatusRequest,
+        SignatureAlgorithms,
+        SCT,
+        KeyShare,
+        PSKKeyExchangeModes,
+        SupportedVersions,
+        CompressCertificate,
+        Padding,
+    ]
+};
 const FIREFOX_EXTENSIONS: &[ExtensionType] = &{
     use ExtensionType::*;
     [
@@ -98,6 +127,7 @@ const FIREFOX_EXTENSIONS: &[ExtensionType] = &{
         SupportedVersions,
         SignatureAlgorithms,
         PSKKeyExchangeModes,
+        Padding,
     ]
 };
 const SAFARI_EXTENSIONS: &[ExtensionType] = &{
@@ -111,10 +141,12 @@ const SAFARI_EXTENSIONS: &[ExtensionType] = &{
         ALProtocolNegotiation,
         StatusRequest,
         SignatureAlgorithms,
+        SCT,
         KeyShare,
         PSKKeyExchangeModes,
         SupportedVersions,
         CompressCertificate,
+        Padding,
     ]
 };
 
@@ -141,9 +173,17 @@ impl ClientConfig {
             ));
         }
         let provider = Arc::make_mut(&mut self.provider);
+        if profile.uses_dae_chrome_tcp_ciphers() {
+            provider
+                .cipher_suites
+                .retain(|suite| CHROME_TCP_SUITES.contains(&u16::from(suite.suite())));
+        }
         provider
             .cipher_suites
             .sort_by_key(|suite| match profile {
+                ClientHelloProfile::Chrome102 | ClientHelloProfile::Chrome132 => {
+                    preference(CHROME_TCP_SUITES, u16::from(suite.suite()))
+                }
                 ClientHelloProfile::Firefox105 => {
                     preference(FIREFOX_SUITES, u16::from(suite.suite()))
                 }
@@ -153,15 +193,19 @@ impl ClientConfig {
                 _ => preference(CHROME_SUITES, suite.suite()),
             });
         let groups = match profile {
-            ClientHelloProfile::Chrome133 | ClientHelloProfile::ChromeHybridQuic => CHROME_GROUPS,
-            ClientHelloProfile::Chrome115Quic | ClientHelloProfile::ChromeQuic => {
-                &CHROME_GROUPS[1..]
-            }
+            ClientHelloProfile::Chrome132
+            | ClientHelloProfile::Chrome133
+            | ClientHelloProfile::ChromeHybridQuic => CHROME_GROUPS,
+            ClientHelloProfile::Chrome102
+            | ClientHelloProfile::Chrome115Quic
+            | ClientHelloProfile::ChromeQuic => &CHROME_GROUPS[1..],
             ClientHelloProfile::Firefox105 | ClientHelloProfile::Safari16_0 => CLASSICAL_GROUPS,
         };
         if matches!(
             profile,
-            ClientHelloProfile::Firefox105
+            ClientHelloProfile::Chrome102
+                | ClientHelloProfile::Chrome132
+                | ClientHelloProfile::Firefox105
                 | ClientHelloProfile::Safari16_0
                 | ClientHelloProfile::ChromeQuic
                 | ClientHelloProfile::ChromeHybridQuic
@@ -175,12 +219,27 @@ impl ClientConfig {
                 ));
             }
         }
+        if matches!(
+            profile,
+            ClientHelloProfile::Chrome132 | ClientHelloProfile::ChromeHybridQuic
+        ) && !provider
+            .kx_groups
+            .iter()
+            .any(|group| group.name() == NamedGroup::X25519MLKEM768)
+        {
+            return Err(Error::General(
+                "ClientHello profile requires X25519MLKEM768".into(),
+            ));
+        }
         provider
             .kx_groups
             .sort_by_key(|group| preference(groups, group.name()));
         match profile {
             ClientHelloProfile::Firefox105 => self.cert_decompressors.clear(),
-            ClientHelloProfile::ChromeQuic | ClientHelloProfile::ChromeHybridQuic => self
+            ClientHelloProfile::Chrome102
+            | ClientHelloProfile::Chrome132
+            | ClientHelloProfile::ChromeQuic
+            | ClientHelloProfile::ChromeHybridQuic => self
                 .cert_decompressors
                 .retain(|decoder| {
                     decoder.algorithm() == crate::CertificateCompressionAlgorithm::Brotli
@@ -202,8 +261,23 @@ impl ClientConfig {
 }
 
 impl ClientHelloProfile {
+    fn uses_dae_chrome_tcp_ciphers(self) -> bool {
+        matches!(self, Self::Chrome102 | Self::Chrome132)
+    }
+
+    pub(super) fn padding_target(self) -> Option<usize> {
+        matches!(self, Self::Chrome102 | Self::Firefox105 | Self::Safari16_0).then_some(512)
+    }
+
     pub(super) fn requests_sct(self) -> bool {
-        matches!(self, Self::ChromeQuic | Self::ChromeHybridQuic)
+        matches!(
+            self,
+            Self::Chrome102
+                | Self::Chrome132
+                | Self::ChromeQuic
+                | Self::ChromeHybridQuic
+                | Self::Safari16_0
+        )
     }
 
     pub(super) fn additional_key_share_group(self, primary: NamedGroup) -> Option<NamedGroup> {
@@ -213,14 +287,23 @@ impl ClientHelloProfile {
     pub(super) fn uses_cached_key_share_hint(self) -> bool {
         !matches!(
             self,
-            Self::Firefox105 | Self::ChromeQuic | Self::ChromeHybridQuic
+            Self::Chrome102
+                | Self::Chrome132
+                | Self::Firefox105
+                | Self::ChromeQuic
+                | Self::ChromeHybridQuic
         )
     }
 
     pub(super) fn uses_grease(self) -> bool {
         matches!(
             self,
-            Self::Chrome133 | Self::Safari16_0 | Self::ChromeQuic | Self::ChromeHybridQuic
+            Self::Chrome102
+                | Self::Chrome132
+                | Self::Chrome133
+                | Self::Safari16_0
+                | Self::ChromeQuic
+                | Self::ChromeHybridQuic
         )
     }
 
@@ -238,13 +321,31 @@ impl ClientHelloProfile {
         Ok(())
     }
 
-    pub(super) fn shape_hello(self, hello: &mut ClientHelloPayload, seed: [u8; 5], retry: bool) {
+    pub(super) fn shape_hello(
+        self,
+        hello: &mut ClientHelloPayload,
+        seed: [u8; 5],
+        retry: bool,
+        authenticated_hello: bool,
+    ) {
         if let Some(schemes) = &mut hello.signature_schemes {
-            schemes.sort_by_key(|scheme| match self {
-                Self::Firefox105 => preference(FIREFOX_SIGNATURES, u16::from(*scheme)),
-                Self::Safari16_0 => preference(SAFARI_SIGNATURES, u16::from(*scheme)),
-                _ => preference(CHROME_SIGNATURES, *scheme),
-            });
+            let classical = match self {
+                Self::Firefox105 => Some(FIREFOX_SIGNATURES),
+                Self::Safari16_0 => Some(SAFARI_SIGNATURES),
+                _ => None,
+            };
+            if let Some(order) = classical {
+                // REALITY also uses the verifier's Ed25519 capability.
+                if !authenticated_hello {
+                    schemes.retain(|scheme| order.contains(&u16::from(*scheme)));
+                }
+                schemes.sort_by_key(|scheme| preference(order, u16::from(*scheme)));
+            } else {
+                if self.uses_dae_chrome_tcp_ciphers() && !authenticated_hello {
+                    schemes.retain(|scheme| CHROME_SIGNATURES.contains(scheme));
+                }
+                schemes.sort_by_key(|scheme| preference(CHROME_SIGNATURES, *scheme));
+            }
         }
 
         if self == Self::Chrome115Quic {
@@ -253,6 +354,8 @@ impl ClientHelloProfile {
 
         if self.requests_sct() {
             hello.signed_certificate_timestamps_request = Some(());
+        }
+        if matches!(self, Self::ChromeQuic | Self::ChromeHybridQuic) {
             hello.extended_master_secret_request = None;
             hello.ec_point_formats = None;
             if let Some(signatures) = &mut hello.signature_schemes {
@@ -282,6 +385,7 @@ impl ClientHelloProfile {
             hello.session_ticket = None;
         }
         hello.profile_extension_order = match self {
+            Self::Chrome102 => CHROME102_EXTENSIONS,
             Self::Firefox105 => FIREFOX_EXTENSIONS,
             Self::Safari16_0 => SAFARI_EXTENSIONS,
             _ => &[],

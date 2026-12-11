@@ -439,6 +439,7 @@ fn emit_client_hello_for_retry(
             &mut chp_payload,
             input.profile_grease_seed,
             retryreq.is_some(),
+            config.hello_authentication.is_some(),
         );
     }
 
@@ -480,6 +481,21 @@ fn emit_client_hello_for_retry(
             }
         }
         _ => {}
+    }
+
+    if let Some(target) = config
+        .hello_profile
+        .filter(|_| config.hello_authentication.is_none())
+        .and_then(super::ClientHelloProfile::padding_target)
+    {
+        // Include the handshake header and pad before authenticating or binding the ClientHello.
+        let length = 4 + chp_payload.get_encoding().len();
+        if length < target {
+            let padding_len = (target - length)
+                .saturating_sub(4)
+                .max(1);
+            chp_payload.padding = Some(Payload::new(vec![0; padding_len]));
+        }
     }
 
     if let Some(authentication) = &config.hello_authentication {

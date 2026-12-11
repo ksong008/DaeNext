@@ -60,14 +60,20 @@ def main():
     tls13 = {row["case"]: row for row in matrix(evidence / "fingerprint-matrix.log")}
     tls12 = {row["case"]: row for row in matrix(evidence / "fingerprint-tls12.log")}
     candidate_rows = {row["case"]: row for row in matrix(evidence / "classical-matrix.log")}
-    latest_capture = evidence / "firefox-alias-hellos.json"
-    if latest_capture.exists():
-        candidates.update(json.loads(latest_capture.read_text()))
-        candidate_rows.update({
-            row["case"]: row
-            for row in matrix(evidence / "craftls-firefox-alias-matrix.log")
-            if row["product"] == "dae-craftls-fp"
-        })
+    for capture_name, matrix_name, product in (
+        ("firefox-alias-hellos.json", "craftls-firefox-alias-matrix.log", "dae-craftls-fp"),
+        ("craftls-browser-187-hellos.json", "craftls-browser-187-verified-matrix.log", "dae-craftls-browser"),
+        ("craftls-padded-187-hellos.json", "craftls-padded-187-matrix.log", "dae-craftls-padded"),
+        ("craftls-chrome132-187-hellos.json", "craftls-chrome132-187-matrix.log", "dae-craftls-hybrid-tcp"),
+    ):
+        capture = evidence / capture_name
+        if capture.exists():
+            candidates.update(json.loads(capture.read_text()))
+            candidate_rows.update({
+                row["case"]: row
+                for row in matrix(evidence / matrix_name)
+                if row["product"] == product
+            })
     writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
     writer.writerow([
         "name", "canonical", "alias", "family", "template_mode", "effective_tcp_template",

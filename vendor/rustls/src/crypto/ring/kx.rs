@@ -93,20 +93,24 @@ pub static X25519: &dyn SupportedKxGroup = &KxGroup {
 };
 
 /// Ephemeral ECDH on secp256r1 (aka NIST-P256)
-pub static SECP256R1: &dyn SupportedKxGroup = &KxGroup {
-    name: NamedGroup::secp256r1,
-    agreement_algorithm: &agreement::ECDH_P256,
-    fips_allowed: true,
-    pub_key_validator: uncompressed_point,
-};
+pub static SECP256R1: &dyn SupportedKxGroup =
+    &nist_group(NamedGroup::secp256r1, &agreement::ECDH_P256);
 
 /// Ephemeral ECDH on secp384r1 (aka NIST-P384)
-pub static SECP384R1: &dyn SupportedKxGroup = &KxGroup {
-    name: NamedGroup::secp384r1,
-    agreement_algorithm: &agreement::ECDH_P384,
-    fips_allowed: true,
-    pub_key_validator: uncompressed_point,
-};
+pub static SECP384R1: &dyn SupportedKxGroup =
+    &nist_group(NamedGroup::secp384r1, &agreement::ECDH_P384);
+
+pub(super) const fn nist_group(
+    name: NamedGroup,
+    agreement_algorithm: &'static agreement::Algorithm,
+) -> impl SupportedKxGroup {
+    KxGroup {
+        name,
+        agreement_algorithm,
+        fips_allowed: true,
+        pub_key_validator: uncompressed_point,
+    }
+}
 
 fn uncompressed_point(point: &[u8]) -> bool {
     // See `UncompressedPointRepresentation`, which is a retelling of

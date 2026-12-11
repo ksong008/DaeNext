@@ -31,6 +31,8 @@ pub(super) fn hello_profile(
             Some(ClientHelloProfile::Firefox105)
         }
         "safari_16_0" => Some(ClientHelloProfile::Safari16_0),
+        "chrome_102" | "edge_106" => Some(ClientHelloProfile::Chrome102),
+        "chrome_132" => Some(ClientHelloProfile::Chrome132),
         _ => None,
     }
 }

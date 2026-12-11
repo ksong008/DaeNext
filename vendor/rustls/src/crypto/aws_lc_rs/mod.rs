@@ -53,11 +53,16 @@ pub fn default_provider() -> CryptoProvider {
     }
 }
 
-/// AWS-LC provider with TLS 1.2 compatibility suites used by older browser profiles.
+/// AWS-LC provider with TLS 1.2 compatibility suites and P-521 for browser profiles.
 /// These suites are available only when explicitly requested by a caller.
 #[cfg(all(feature = "craftls-tls12-compat", not(feature = "fips")))]
 pub fn browser_compatibility_provider() -> CryptoProvider {
     let mut provider = default_provider();
+    static SECP521R1: &dyn SupportedKxGroup = &kx::nist_group(
+        crate::NamedGroup::secp521r1,
+        &ring_like::agreement::ECDH_P521,
+    );
+    provider.kx_groups.push(SECP521R1);
     provider
         .cipher_suites
         .extend_from_slice(tls12_cbc::CIPHER_SUITES);

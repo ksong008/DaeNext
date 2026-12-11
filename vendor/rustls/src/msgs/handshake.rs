@@ -892,6 +892,10 @@ extension_struct! {
         ExtensionType::SCT =>
             pub(crate) signed_certificate_timestamps_request: Option<()>,
 
+        /// ClientHello padding bytes (RFC 7685).
+        ExtensionType::Padding =>
+            pub(crate) padding: Option<Payload<'a>>,
+
         /// Supported groups (RFC4492/RFC8446)
         ExtensionType::EllipticCurves =>
             pub(crate) named_groups: Option<Vec<NamedGroup>>,
@@ -1000,6 +1004,7 @@ impl ClientExtensions<'_> {
             server_name,
             certificate_status_request,
             signed_certificate_timestamps_request,
+            padding,
             named_groups,
             ec_point_formats,
             signature_schemes,
@@ -1031,6 +1036,7 @@ impl ClientExtensions<'_> {
             server_name: server_name.map(|x| x.into_owned()),
             certificate_status_request,
             signed_certificate_timestamps_request,
+            padding: padding.map(|bytes| bytes.into_owned()),
             named_groups,
             ec_point_formats,
             signature_schemes,
@@ -1146,7 +1152,7 @@ impl<'a> Codec<'a> for ClientExtensions<'a> {
                 last
             });
         for item in order {
-            if item == ExtensionType::PreSharedKey {
+            if matches!(item, ExtensionType::Padding | ExtensionType::PreSharedKey) {
                 if let Some(last) = grease_tail.take() {
                     encode_profile_grease_tail(last, body.buf);
                 }

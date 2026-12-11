@@ -9,6 +9,83 @@ use tokio::net::TcpListener;
 
 mod insecure_tests;
 
+#[tokio::test(flavor = "current_thread")]
+async fn registered_fingerprints_preserve_alpn_and_select_the_expected_tls_engine() {
+    use dae_outbound::shared_transport::{
+        SUPPORTED_UTLS_FINGERPRINTS, test_support::self_signed_tls_identity,
+    };
+
+    let identity = self_signed_tls_identity(&["localhost"]).unwrap();
+    let mut acceptor =
+        boring::ssl::SslAcceptor::mozilla_intermediate_v5(boring::ssl::SslMethod::tls()).unwrap();
+    acceptor.set_certificate(&identity.certificate).unwrap();
+    acceptor.set_private_key(&identity.private_key).unwrap();
+    acceptor.set_alpn_select_callback(|_, offered| {
+        boring::ssl::select_next_proto(b"\x02h2\x08http/1.1", offered)
+            .ok_or(boring::ssl::AlpnError::NOACK)
+    });
+    let acceptor = acceptor.build();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+
+    for fingerprint in SUPPORTED_UTLS_FINGERPRINTS {
+        for explicit_alpn in [false, true] {
+            let mut proxy = utls_template_boring::capture_tests::test_tls_proxy(fingerprint);
+            proxy.allow_insecure = true;
+            proxy.server_name = "localhost".into();
+            if explicit_alpn {
+                proxy.alpn = vec!["http/1.1".into()];
+            }
+            proxy.materialize_execution();
+            let expected_rustls = matches!(
+                fingerprint.name,
+                "firefox"
+                    | "firefox_auto"
+                    | "firefox_102"
+                    | "firefox_105"
+                    | "safari_16_0"
+                    | "chrome_102"
+                    | "edge_106"
+                    | "chrome_132"
+            );
+            let server = async {
+                let (tcp, _) = listener.accept().await.unwrap();
+                let mut tls = tokio_boring::accept(&acceptor, tcp).await.unwrap();
+                let alpn = tls.ssl().selected_alpn_protocol().map(<[u8]>::to_vec);
+                tls.write_all(b"fingerprint").await.unwrap();
+                alpn
+            };
+            let client = async {
+                let mut tls = open_async_vless_tls_client_with_flow_at_candidates(
+                    &proxy,
+                    &[address],
+                    0,
+                    false,
+                )
+                .await
+                .unwrap();
+                let rustls = matches!(tls.engine, AsyncVlessTlsEngine::Rustls { .. });
+                assert_eq!(rustls, expected_rustls, "{}", fingerprint.name);
+                let mut body = [0; 11];
+                tls.read_exact(&mut body).await.unwrap();
+                assert_eq!(&body, b"fingerprint");
+            };
+            let (alpn, ()) = time::timeout(std::time::Duration::from_secs(5), async {
+                tokio::join!(server, client)
+            })
+            .await
+            .unwrap();
+            if explicit_alpn {
+                let expected = match fingerprint.name {
+                    "randomizednoalpn" | "android_11_okhttp" => None,
+                    _ => Some(&b"http/1.1"[..]),
+                };
+                assert_eq!(alpn.as_deref(), expected, "{}", fingerprint.name);
+            }
+        }
+    }
+}
+
 #[test]
 fn verified_resident_tcp_negotiates_x25519_mlkem768() {
     run_with_system_ca(
@@ -351,7 +428,13 @@ fn craftls_browser_profiles_complete_legacy_tls12_with_boringssl() {
                             .set_private_key(&chain.leaf_identity.private_key)
                             .unwrap();
                         let acceptor = acceptor.build();
-                        for profile in ["firefox_105", "safari_16_0"] {
+                        for profile in [
+                            "firefox_105",
+                            "safari_16_0",
+                            "chrome_102",
+                            "edge_106",
+                            "chrome_132",
+                        ] {
                             let mut proxy = utls_template_boring::capture_tests::test_tls_proxy(
                                 &resolve_utls_client_hello_id(profile).unwrap(),
                             );

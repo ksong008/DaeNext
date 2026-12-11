@@ -220,7 +220,7 @@
 +mod tests;
 --- /dev/null
 +++ b/src/client/hello_profile.rs
-@@ -0,0 +1,318 @@
+@@ -0,0 +1,422 @@
 +//! Opt-in ClientHello shaping for the DaeNext Craftls port experiment.
 +
 +use alloc::vec;
@@ -237,6 +237,10 @@
 +/// Browser-derived ClientHello preferences for the experimental client.
 +#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 +pub enum ClientHelloProfile {
++    /// Chrome 102 and Edge 106 preferences for TLS over TCP.
++    Chrome102,
++    /// Chrome 132 preferences for TLS over TCP, with X25519MLKEM768.
++    Chrome132,
 +    /// Chrome 133 preferences for TLS over TCP, including GREASE.
 +    Chrome133,
 +    /// Chrome 115 preferences for TLS 1.3 over QUIC.
@@ -261,6 +265,11 @@
 +    CipherSuite::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
 +    CipherSuite::TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
 +    CipherSuite::TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
++];
++
++const CHROME_TCP_SUITES: &[u16] = &[
++    0x1301, 0x1302, 0x1303, 0xc02b, 0xc02f, 0xc02c, 0xc030, 0xcca9, 0xcca8, 0xc013, 0xc014, 0x009c,
++    0x009d, 0x002f, 0x0035,
 +];
 +
 +const CHROME_SIGNATURES: &[SignatureScheme] = &[
@@ -306,6 +315,26 @@
 +    NamedGroup::FFDHE3072,
 +];
 +
++const CHROME102_EXTENSIONS: &[ExtensionType] = &{
++    use ExtensionType::*;
++    [
++        ServerName,
++        ExtendedMasterSecret,
++        RenegotiationInfo,
++        EllipticCurves,
++        ECPointFormats,
++        SessionTicket,
++        ALProtocolNegotiation,
++        StatusRequest,
++        SignatureAlgorithms,
++        SCT,
++        KeyShare,
++        PSKKeyExchangeModes,
++        SupportedVersions,
++        CompressCertificate,
++        Padding,
++    ]
++};
 +const FIREFOX_EXTENSIONS: &[ExtensionType] = &{
 +    use ExtensionType::*;
 +    [
@@ -321,6 +350,7 @@
 +        SupportedVersions,
 +        SignatureAlgorithms,
 +        PSKKeyExchangeModes,
++        Padding,
 +    ]
 +};
 +const SAFARI_EXTENSIONS: &[ExtensionType] = &{
@@ -334,10 +364,12 @@
 +        ALProtocolNegotiation,
 +        StatusRequest,
 +        SignatureAlgorithms,
++        SCT,
 +        KeyShare,
 +        PSKKeyExchangeModes,
 +        SupportedVersions,
 +        CompressCertificate,
++        Padding,
 +    ]
 +};
 +
@@ -364,9 +396,17 @@
 +            ));
 +        }
 +        let provider = Arc::make_mut(&mut self.provider);
++        if profile.uses_dae_chrome_tcp_ciphers() {
++            provider
++                .cipher_suites
++                .retain(|suite| CHROME_TCP_SUITES.contains(&u16::from(suite.suite())));
++        }
 +        provider
 +            .cipher_suites
 +            .sort_by_key(|suite| match profile {
++                ClientHelloProfile::Chrome102 | ClientHelloProfile::Chrome132 => {
++                    preference(CHROME_TCP_SUITES, u16::from(suite.suite()))
++                }
 +                ClientHelloProfile::Firefox105 => {
 +                    preference(FIREFOX_SUITES, u16::from(suite.suite()))
 +                }
@@ -376,15 +416,19 @@
 +                _ => preference(CHROME_SUITES, suite.suite()),
 +            });
 +        let groups = match profile {
-+            ClientHelloProfile::Chrome133 | ClientHelloProfile::ChromeHybridQuic => CHROME_GROUPS,
-+            ClientHelloProfile::Chrome115Quic | ClientHelloProfile::ChromeQuic => {
-+                &CHROME_GROUPS[1..]
-+            }
++            ClientHelloProfile::Chrome132
++            | ClientHelloProfile::Chrome133
++            | ClientHelloProfile::ChromeHybridQuic => CHROME_GROUPS,
++            ClientHelloProfile::Chrome102
++            | ClientHelloProfile::Chrome115Quic
++            | ClientHelloProfile::ChromeQuic => &CHROME_GROUPS[1..],
 +            ClientHelloProfile::Firefox105 | ClientHelloProfile::Safari16_0 => CLASSICAL_GROUPS,
 +        };
 +        if matches!(
 +            profile,
-+            ClientHelloProfile::Firefox105
++            ClientHelloProfile::Chrome102
++                | ClientHelloProfile::Chrome132
++                | ClientHelloProfile::Firefox105
 +                | ClientHelloProfile::Safari16_0
 +                | ClientHelloProfile::ChromeQuic
 +                | ClientHelloProfile::ChromeHybridQuic
@@ -398,12 +442,27 @@
 +                ));
 +            }
 +        }
++        if matches!(
++            profile,
++            ClientHelloProfile::Chrome132 | ClientHelloProfile::ChromeHybridQuic
++        ) && !provider
++            .kx_groups
++            .iter()
++            .any(|group| group.name() == NamedGroup::X25519MLKEM768)
++        {
++            return Err(Error::General(
++                "ClientHello profile requires X25519MLKEM768".into(),
++            ));
++        }
 +        provider
 +            .kx_groups
 +            .sort_by_key(|group| preference(groups, group.name()));
 +        match profile {
 +            ClientHelloProfile::Firefox105 => self.cert_decompressors.clear(),
-+            ClientHelloProfile::ChromeQuic | ClientHelloProfile::ChromeHybridQuic => self
++            ClientHelloProfile::Chrome102
++            | ClientHelloProfile::Chrome132
++            | ClientHelloProfile::ChromeQuic
++            | ClientHelloProfile::ChromeHybridQuic => self
 +                .cert_decompressors
 +                .retain(|decoder| {
 +                    decoder.algorithm() == crate::CertificateCompressionAlgorithm::Brotli
@@ -425,8 +484,23 @@
 +}
 +
 +impl ClientHelloProfile {
++    fn uses_dae_chrome_tcp_ciphers(self) -> bool {
++        matches!(self, Self::Chrome102 | Self::Chrome132)
++    }
++
++    pub(super) fn padding_target(self) -> Option<usize> {
++        matches!(self, Self::Chrome102 | Self::Firefox105 | Self::Safari16_0).then_some(512)
++    }
++
 +    pub(super) fn requests_sct(self) -> bool {
-+        matches!(self, Self::ChromeQuic | Self::ChromeHybridQuic)
++        matches!(
++            self,
++            Self::Chrome102
++                | Self::Chrome132
++                | Self::ChromeQuic
++                | Self::ChromeHybridQuic
++                | Self::Safari16_0
++        )
 +    }
 +
 +    pub(super) fn additional_key_share_group(self, primary: NamedGroup) -> Option<NamedGroup> {
@@ -436,14 +510,23 @@
 +    pub(super) fn uses_cached_key_share_hint(self) -> bool {
 +        !matches!(
 +            self,
-+            Self::Firefox105 | Self::ChromeQuic | Self::ChromeHybridQuic
++            Self::Chrome102
++                | Self::Chrome132
++                | Self::Firefox105
++                | Self::ChromeQuic
++                | Self::ChromeHybridQuic
 +        )
 +    }
 +
 +    pub(super) fn uses_grease(self) -> bool {
 +        matches!(
 +            self,
-+            Self::Chrome133 | Self::Safari16_0 | Self::ChromeQuic | Self::ChromeHybridQuic
++            Self::Chrome102
++                | Self::Chrome132
++                | Self::Chrome133
++                | Self::Safari16_0
++                | Self::ChromeQuic
++                | Self::ChromeHybridQuic
 +        )
 +    }
 +
@@ -461,13 +544,31 @@
 +        Ok(())
 +    }
 +
-+    pub(super) fn shape_hello(self, hello: &mut ClientHelloPayload, seed: [u8; 5], retry: bool) {
++    pub(super) fn shape_hello(
++        self,
++        hello: &mut ClientHelloPayload,
++        seed: [u8; 5],
++        retry: bool,
++        authenticated_hello: bool,
++    ) {
 +        if let Some(schemes) = &mut hello.signature_schemes {
-+            schemes.sort_by_key(|scheme| match self {
-+                Self::Firefox105 => preference(FIREFOX_SIGNATURES, u16::from(*scheme)),
-+                Self::Safari16_0 => preference(SAFARI_SIGNATURES, u16::from(*scheme)),
-+                _ => preference(CHROME_SIGNATURES, *scheme),
-+            });
++            let classical = match self {
++                Self::Firefox105 => Some(FIREFOX_SIGNATURES),
++                Self::Safari16_0 => Some(SAFARI_SIGNATURES),
++                _ => None,
++            };
++            if let Some(order) = classical {
++                // REALITY also uses the verifier's Ed25519 capability.
++                if !authenticated_hello {
++                    schemes.retain(|scheme| order.contains(&u16::from(*scheme)));
++                }
++                schemes.sort_by_key(|scheme| preference(order, u16::from(*scheme)));
++            } else {
++                if self.uses_dae_chrome_tcp_ciphers() && !authenticated_hello {
++                    schemes.retain(|scheme| CHROME_SIGNATURES.contains(scheme));
++                }
++                schemes.sort_by_key(|scheme| preference(CHROME_SIGNATURES, *scheme));
++            }
 +        }
 +
 +        if self == Self::Chrome115Quic {
@@ -476,6 +577,8 @@
 +
 +        if self.requests_sct() {
 +            hello.signed_certificate_timestamps_request = Some(());
++        }
++        if matches!(self, Self::ChromeQuic | Self::ChromeHybridQuic) {
 +            hello.extended_master_secret_request = None;
 +            hello.ec_point_formats = None;
 +            if let Some(signatures) = &mut hello.signature_schemes {
@@ -505,6 +608,7 @@
 +            hello.session_ticket = None;
 +        }
 +        hello.profile_extension_order = match self {
++            Self::Chrome102 => CHROME102_EXTENSIONS,
 +            Self::Firefox105 => FIREFOX_EXTENSIONS,
 +            Self::Safari16_0 => SAFARI_EXTENSIONS,
 +            _ => &[],
@@ -583,16 +687,32 @@
 +            if let Some(extra) = &input.profile_key_share {
 +                shares.push(KeyShareEntry::new(extra.group(), extra.pub_key()));
 +            }
-@@ -404,0 +437,8 @@
+@@ -404,0 +437,9 @@
 +    if let Some(profile) = config.hello_profile {
 +        profile.shape_hello(
 +            &mut chp_payload,
 +            input.profile_grease_seed,
 +            retryreq.is_some(),
++            config.hello_authentication.is_some(),
 +        );
 +    }
 +
-@@ -444,0 +485,35 @@
+@@ -444,0 +486,50 @@
++    if let Some(target) = config
++        .hello_profile
++        .filter(|_| config.hello_authentication.is_none())
++        .and_then(super::ClientHelloProfile::padding_target)
++    {
++        // Include the handshake header and pad before authenticating or binding the ClientHello.
++        let length = 4 + chp_payload.get_encoding().len();
++        if length < target {
++            let padding_len = (target - length)
++                .saturating_sub(4)
++                .max(1);
++            chp_payload.padding = Some(Payload::new(vec![0; padding_len]));
++        }
++    }
++
 +    if let Some(authentication) = &config.hello_authentication {
 +        if retryreq.is_some()
 +            || config.ech_mode.is_some()
@@ -628,13 +748,13 @@
 +        chp_payload.session_id = input.session_id;
 +    }
 +
-@@ -696,0 +772,5 @@
+@@ -696,0 +788,5 @@
 +        if let Some(authentication) = &config.hello_authentication {
 +            if let MessagePayload::Handshake { encoded, .. } = &m.payload {
 +                authentication.server_hello(encoded.bytes())?;
 +            }
 +        }
-@@ -833,0 +914,18 @@
+@@ -833,0 +930,18 @@
 +                let mut input = self.input;
 +                let primary = self.offered_key_share.unwrap();
 +                let selected = match input.profile_key_share.take() {
@@ -653,18 +773,18 @@
 +                    }
 +                    _ => primary,
 +                };
-@@ -841,2 +939 @@
+@@ -841,2 +955 @@
 -                    // We always send a key share when TLS 1.3 is enabled.
 -                    self.offered_key_share.unwrap(),
 +                    selected,
-@@ -845 +942 @@
+@@ -845 +958 @@
 -                    self.input,
 +                    input,
-@@ -887 +984,2 @@
+@@ -887 +1000,2 @@
 -        let config = &self.next.input.config;
 +        let mut input = self.next.input;
 +        let config = &input.config;
-@@ -897 +995,7 @@
+@@ -897 +1011,7 @@
 -            if req_group == offered_key_share.group() || Some(req_group) == offered_hybrid {
 +            if req_group == offered_key_share.group()
 +                || Some(req_group) == offered_hybrid
@@ -673,14 +793,14 @@
 +                    .as_ref()
 +                    .is_some_and(|share| share.group() == req_group)
 +            {
-@@ -942 +1046 @@
+@@ -942 +1062 @@
 -        if hrr.session_id != self.next.input.session_id {
 +        if hrr.session_id != input.session_id {
-@@ -1037,0 +1142,3 @@
+@@ -1037,0 +1158,3 @@
 +        if hrr.key_share.is_some() {
 +            input.profile_key_share = None;
 +        }
-@@ -1044 +1151 @@
+@@ -1044 +1167 @@
 -            self.next.input,
 +            input,
 --- a/src/client/tls12.rs
@@ -992,12 +1112,17 @@
 @@ -39,0 +41,2 @@
 +#[cfg(all(feature = "craftls-tls12-compat", not(feature = "fips")))]
 +mod tls12_cbc;
-@@ -52,0 +56,14 @@
-+/// AWS-LC provider with TLS 1.2 compatibility suites used by older browser profiles.
+@@ -52,0 +56,19 @@
++/// AWS-LC provider with TLS 1.2 compatibility suites and P-521 for browser profiles.
 +/// These suites are available only when explicitly requested by a caller.
 +#[cfg(all(feature = "craftls-tls12-compat", not(feature = "fips")))]
 +pub fn browser_compatibility_provider() -> CryptoProvider {
 +    let mut provider = default_provider();
++    static SECP521R1: &dyn SupportedKxGroup = &kx::nist_group(
++        crate::NamedGroup::secp521r1,
++        &ring_like::agreement::ECDH_P521,
++    );
++    provider.kx_groups.push(SECP521R1);
 +    provider
 +        .cipher_suites
 +        .extend_from_slice(tls12_cbc::CIPHER_SUITES);
@@ -1007,9 +1132,9 @@
 +    provider
 +}
 +
-@@ -246,0 +264 @@
+@@ -246,0 +269 @@
 +    pub use super::pq::REALITY_X25519MLKEM768;
-@@ -247,0 +266 @@
+@@ -247,0 +271 @@
 +    pub use super::reality_kx::X25519 as REALITY_X25519;
 --- a/src/crypto/aws_lc_rs/pq/hybrid.rs
 +++ b/src/crypto/aws_lc_rs/pq/hybrid.rs
@@ -1456,6 +1581,38 @@
 +    fn reality_shared_secret(&self, _peer: &[u8; 32]) -> Result<Option<SharedSecret>, Error> {
 +        Ok(None)
 +    }
+--- a/src/crypto/ring/kx.rs
++++ b/src/crypto/ring/kx.rs
+@@ -96,6 +96,2 @@
+-pub static SECP256R1: &dyn SupportedKxGroup = &KxGroup {
+-    name: NamedGroup::secp256r1,
+-    agreement_algorithm: &agreement::ECDH_P256,
+-    fips_allowed: true,
+-    pub_key_validator: uncompressed_point,
+-};
++pub static SECP256R1: &dyn SupportedKxGroup =
++    &nist_group(NamedGroup::secp256r1, &agreement::ECDH_P256);
+@@ -104,6 +100,14 @@
+-pub static SECP384R1: &dyn SupportedKxGroup = &KxGroup {
+-    name: NamedGroup::secp384r1,
+-    agreement_algorithm: &agreement::ECDH_P384,
+-    fips_allowed: true,
+-    pub_key_validator: uncompressed_point,
+-};
++pub static SECP384R1: &dyn SupportedKxGroup =
++    &nist_group(NamedGroup::secp384r1, &agreement::ECDH_P384);
++
++pub(super) const fn nist_group(
++    name: NamedGroup,
++    agreement_algorithm: &'static agreement::Algorithm,
++) -> impl SupportedKxGroup {
++    KxGroup {
++        name,
++        agreement_algorithm,
++        fips_allowed: true,
++        pub_key_validator: uncompressed_point,
++    }
++}
 --- a/src/crypto/ring/tls12.rs
 +++ b/src/crypto/ring/tls12.rs
 @@ -125 +125 @@
@@ -1489,29 +1646,35 @@
 +    pub(crate) fn from_bytes(data: [u8; 32]) -> Self {
 +        Self { data, len: 32 }
 +    }
-@@ -887,0 +891,4 @@
+@@ -887,0 +891,8 @@
 +        /// Request the signed certificate timestamps list (RFC 6962).
 +        ExtensionType::SCT =>
 +            pub(crate) signed_certificate_timestamps_request: Option<()>,
 +
-@@ -980,0 +988,6 @@
++        /// ClientHello padding bytes (RFC 7685).
++        ExtensionType::Padding =>
++            pub(crate) padding: Option<Payload<'a>>,
++
+@@ -980,0 +992,6 @@
 +
 +        /// Extra GREASE extension values used by opt-in client profiles.
 +        pub(crate) profile_grease: Option<[u16; 3]>,
 +
 +        /// Preferred extension order for an opt-in client profile.
 +        pub(crate) profile_extension_order: &'static [ExtensionType],
-@@ -988,0 +1002 @@
+@@ -988,0 +1006,2 @@
 +            signed_certificate_timestamps_request,
-@@ -1012,0 +1027,2 @@
++            padding,
+@@ -1012,0 +1032,2 @@
 +            profile_grease,
 +            profile_extension_order,
-@@ -1016,0 +1033 @@
+@@ -1016,0 +1038,2 @@
 +            signed_certificate_timestamps_request,
-@@ -1040,0 +1058,2 @@
++            padding: padding.map(|bytes| bytes.into_owned()),
+@@ -1040,0 +1064,2 @@
 +            profile_grease,
 +            profile_extension_order,
-@@ -1093,0 +1113,9 @@
+@@ -1093,0 +1119,9 @@
 +        if !self.profile_extension_order.is_empty() {
 +            order.sort_by_key(|ext| {
 +                self.profile_extension_order
@@ -1521,14 +1684,14 @@
 +            });
 +        }
 +
-@@ -1097,0 +1126,6 @@
+@@ -1097,0 +1132,6 @@
 +fn encode_profile_grease_tail(id: u16, output: &mut Vec<u8>) {
 +    ExtensionType::from(id).encode(output);
 +    1_u16.encode(output);
 +    0_u8.encode(output);
 +}
 +
-@@ -1106,0 +1141,7 @@
+@@ -1106,0 +1147,7 @@
 +        let mut grease_tail = self
 +            .profile_grease
 +            .map(|[first, last, _]| {
@@ -1536,9 +1699,9 @@
 +                0_u16.encode(body.buf);
 +                last
 +            });
-@@ -1108 +1149,26 @@
+@@ -1108 +1155,26 @@
 -            self.encode_one(item, body.buf);
-+            if item == ExtensionType::PreSharedKey {
++            if matches!(item, ExtensionType::Padding | ExtensionType::PreSharedKey) {
 +                if let Some(last) = grease_tail.take() {
 +                    encode_profile_grease_tail(last, body.buf);
 +                }
@@ -1564,19 +1727,19 @@
 +        }
 +        if let Some(last) = grease_tail {
 +            encode_profile_grease_tail(last, body.buf);
-@@ -1731,0 +1798,2 @@
+@@ -1731,0 +1804,2 @@
 +        ExtensionType::SCT =>
 +            pub(crate) signed_certificate_timestamps: Option<PayloadU16<NonEmpty>>,
-@@ -1738,0 +1807 @@
+@@ -1738,0 +1813 @@
 +            signed_certificate_timestamps: self.signed_certificate_timestamps,
-@@ -1906,0 +1976,2 @@
+@@ -1906,0 +1982,2 @@
 +    /// TLS 1.2 client-only RSA key transport with the certified public key.
 +    RSA,
-@@ -1978,0 +2050 @@
+@@ -1978,0 +2056 @@
 +            RSA => return Err(InvalidMessage::MissingKeyExchange),
-@@ -2118,0 +2191 @@
+@@ -2118,0 +2197 @@
 +            KeyExchangeAlgorithm::RSA => unreachable!("a NamedGroup is never an RSA key"),
-@@ -2144,0 +2218 @@
+@@ -2144,0 +2224 @@
 +            RSA => return Err(InvalidMessage::MissingKeyExchange),
 --- a/src/msgs/handshake_test.rs
 +++ b/src/msgs/handshake_test.rs
