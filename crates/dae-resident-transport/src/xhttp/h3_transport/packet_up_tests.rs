@@ -38,7 +38,6 @@ fn packet_up_endpoint(server: SocketAddr) -> ResidentXhttpEndpointPlan {
     }
 }
 
-#[cfg(feature = "experiment-rustls-h3")]
 fn h3_snapshot(root_pem: &[u8]) -> Arc<dae_tls::SystemCaSnapshot> {
     let ca_path = std::env::temp_dir().join(format!(
         "dae-h3-hybrid-ca-{}-{:016x}.pem",
@@ -51,7 +50,6 @@ fn h3_snapshot(root_pem: &[u8]) -> Arc<dae_tls::SystemCaSnapshot> {
     Arc::new(snapshot.unwrap())
 }
 
-#[cfg(feature = "experiment-rustls-h3")]
 fn hybrid_h3_fixture() -> (quinn::Endpoint, Arc<dae_tls::SystemCaSnapshot>) {
     use dae_outbound::shared_transport::test_support::{
         TestCertificateValidity, signed_tls_certificate_chain,
@@ -85,19 +83,16 @@ fn hybrid_h3_fixture() -> (quinn::Endpoint, Arc<dae_tls::SystemCaSnapshot>) {
     (server, snapshot)
 }
 
-#[cfg(feature = "experiment-rustls-h3")]
 #[tokio::test]
 async fn verified_xhttp_h3_delivers_body_with_a_hybrid_only_peer() {
     check_craftls_hybrid_h3_response(false).await;
 }
 
-#[cfg(feature = "experiment-rustls-h3")]
 #[tokio::test]
 async fn explicit_insecure_xhttp_h3_delivers_a_response_without_configured_roots() {
     check_craftls_hybrid_h3_response(true).await;
 }
 
-#[cfg(feature = "experiment-rustls-h3")]
 async fn check_craftls_hybrid_h3_response(allow_insecure: bool) {
     let (server, snapshot) = hybrid_h3_fixture();
     let address = server.local_addr().unwrap();
@@ -719,7 +714,6 @@ async fn low_request_budget_h3_rotation_keeps_the_replacement_lease() {
     server_endpoint.wait_idle().await;
 }
 
-#[cfg(feature = "experiment-rustls-h3")]
 #[tokio::test]
 async fn verified_craftls_h3_sends_settings_and_static_qpack_and_reads_a_response() {
     use tokio::io::AsyncReadExt;
@@ -841,7 +835,6 @@ async fn verified_craftls_h3_sends_settings_and_static_qpack_and_reads_a_respons
     server.wait_idle().await;
 }
 
-#[cfg(feature = "experiment-rustls-h3")]
 #[tokio::test]
 async fn craftls_h3_resumes_only_with_the_same_cache_and_trust_snapshot() {
     use dae_outbound::shared_transport::test_support::{

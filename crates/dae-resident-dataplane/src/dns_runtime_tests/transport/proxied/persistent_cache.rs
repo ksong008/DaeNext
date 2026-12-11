@@ -12,7 +12,6 @@ async fn routed_doh3_reuses_one_outer_relay_and_inner_client_for_large_responses
     exercise_doh3_bridge(None).await;
 }
 
-#[cfg(feature = "experiment-rustls-h3")]
 #[test]
 fn routed_doh3_uses_craftls_on_the_real_socks5_bridge() {
     const CHILD: &str = "DAE_TEST_ROUTED_DOH3_CA";
@@ -94,7 +93,6 @@ async fn exercise_doh3_bridge(trust_root: Option<&std::path::Path>) {
     )
     .await
     .unwrap();
-    #[cfg(feature = "experiment-rustls-h3")]
     if trust_root.is_some() {
         let owner = forwarder.lock().await;
         let data = owner.connection.as_ref().unwrap().handshake_data().unwrap();
