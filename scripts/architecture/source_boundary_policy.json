@@ -58,8 +58,8 @@
       "tests": 36781
     },
     "dae-resident-transport": {
-      "production": 37994,
-      "tests": 10751
+      "production": 38045,
+      "tests": 10767
     },
     "dae-resident-tcp": {
       "production": 14295,

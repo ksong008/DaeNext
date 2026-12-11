@@ -51,7 +51,7 @@ fn run_hybrid_tcp_exchange(ca_path: std::path::PathBuf) {
     provider
         .kx_groups
         .retain(|group| group.name() == NamedGroup::X25519MLKEM768);
-    let tls = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+    let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
         .with_protocol_versions(&[&rustls::version::TLS13])
         .unwrap()
         .with_no_client_auth()
@@ -61,11 +61,13 @@ fn run_hybrid_tcp_exchange(ca_path: std::path::PathBuf) {
                 .into(),
         )
         .unwrap();
+    tls.alpn_protocols = vec![b"h2".to_vec()];
     let mut proxy = utls_template_boring::capture_tests::test_tls_proxy(
         &resolve_utls_client_hello_id("chrome").unwrap(),
     );
     proxy.utls_fingerprint = None;
     proxy.server_name = "localhost".into();
+    proxy.alpn = vec!["h2".to_owned()];
     proxy.materialize_execution();
 
     tokio::runtime::Builder::new_current_thread()
@@ -77,41 +79,55 @@ fn run_hybrid_tcp_exchange(ca_path: std::path::PathBuf) {
                 let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
                 let addr = listener.local_addr().unwrap();
                 let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls));
-                let peer = async {
-                    let (tcp, _) = listener.accept().await.unwrap();
-                    let mut tcp = acceptor.accept(tcp).await.unwrap();
-                    let mut bytes = [0; 4];
-                    tcp.read_exact(&mut bytes).await.unwrap();
-                    tcp.write_all(&bytes).await.unwrap();
-                    tcp.flush().await.unwrap();
-                };
-                let dial = async {
-                    let mut client = open_async_vless_tls_client_with_flow_at_candidates(
-                        &proxy,
-                        &[addr],
-                        0,
-                        false,
-                    )
-                    .await
-                    .unwrap();
-                    let AsyncVlessTlsEngine::Rustls { tls } = &client.engine else {
-                        panic!("expected the rustls TCP underlay");
+                let endpoint = ResidentXhttpEndpointPlan::from_proxy(&proxy);
+                for xhttp in [false, true] {
+                    let peer = async {
+                        let (tcp, _) = listener.accept().await.unwrap();
+                        let mut tcp = acceptor.accept(tcp).await.unwrap();
+                        let mut bytes = [0; 4];
+                        tcp.read_exact(&mut bytes).await.unwrap();
+                        tcp.write_all(&bytes).await.unwrap();
+                        tcp.flush().await.unwrap();
                     };
-                    assert_eq!(
-                        tls.get_ref()
-                            .1
-                            .negotiated_key_exchange_group()
-                            .unwrap()
-                            .name(),
-                        NamedGroup::X25519MLKEM768,
-                    );
-                    client.write_all(b"ping").await.unwrap();
-                    client.flush().await.unwrap();
-                    let mut bytes = [0; 4];
-                    client.read_exact(&mut bytes).await.unwrap();
-                    assert_eq!(&bytes, b"ping");
-                };
-                tokio::join!(peer, dial);
+                    let dial = async {
+                        let mut client = if xhttp {
+                            open_async_xhttp_endpoint_tls_client_at_candidates(
+                                &endpoint,
+                                &[addr],
+                                0,
+                                false,
+                            )
+                            .await
+                        } else {
+                            open_async_vless_tls_client_with_flow_at_candidates(
+                                &proxy,
+                                &[addr],
+                                0,
+                                false,
+                            )
+                            .await
+                        }
+                        .unwrap();
+                        assert_eq!(client.negotiated_alpn(), Some(b"h2".as_slice()));
+                        let AsyncVlessTlsEngine::Rustls { tls } = &client.engine else {
+                            panic!("expected the rustls TCP underlay");
+                        };
+                        assert_eq!(
+                            tls.get_ref()
+                                .1
+                                .negotiated_key_exchange_group()
+                                .unwrap()
+                                .name(),
+                            NamedGroup::X25519MLKEM768,
+                        );
+                        client.write_all(b"ping").await.unwrap();
+                        client.flush().await.unwrap();
+                        let mut bytes = [0; 4];
+                        client.read_exact(&mut bytes).await.unwrap();
+                        assert_eq!(&bytes, b"ping");
+                    };
+                    tokio::join!(peer, dial);
+                }
             })
             .await
             .unwrap();
