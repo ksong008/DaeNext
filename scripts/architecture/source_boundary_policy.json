@@ -34,8 +34,8 @@
       "tests": 35
     },
     "dae-daemon": {
-      "production": 50962,
-      "tests": 24460
+      "production": 50981,
+      "tests": 24479
     },
     "dae-outbound": {
       "production": 9255,
@@ -63,7 +63,7 @@
     },
     "dae-resident-tcp": {
       "production": 14295,
-      "tests": 886
+      "tests": 915
     },
     "dae-resident-udp": {
       "production": 14136,

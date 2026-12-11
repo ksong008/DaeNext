@@ -264,6 +264,7 @@ async fn proxy_upload_backpressure_does_not_block_vision_download() {
         Poll::Ready(Ok(VisionDriverEvent::Progress))
     ));
     assert_eq!(inbound.writes, b"download");
+    assert!(driver.stats().vision_end_command_seen);
     assert!(proxy.plain_writes.is_empty());
 }
 
@@ -330,6 +331,35 @@ async fn downlink_direct_switch_does_not_force_uplink_direct() {
     assert_eq!(driver.uplink_state(), VisionUplinkState::Padding);
     assert!(proxy.raw_read_polls > 0);
     assert_eq!(inbound.writes, b"framedraw");
+    assert_eq!(driver.stats().vision_raw_downlink_bytes, 3);
+    assert!(!driver.stats().vision_end_command_seen);
+}
+
+#[tokio::test]
+async fn empty_direct_command_still_waits_for_and_enters_raw_handoff() {
+    let user_uuid = [0x5a; 16];
+    let mut driver = VisionDuplexDriver::new(user_uuid, Vec::new()).unwrap();
+    let mut inbound = ScriptedInbound::default();
+    let mut proxy = ScriptedProxy {
+        plain_reads: VecDeque::from([vision_response(user_uuid, VISION_COMMAND_DIRECT, b"")]),
+        raw_reads: VecDeque::from([b"raw".to_vec()]),
+        ..ScriptedProxy::default()
+    };
+    let metrics = ResidentDataplaneMetrics::default();
+    for _ in 0..4 {
+        let _ = poll_driver(&mut driver, &mut inbound, &mut proxy, &metrics);
+    }
+    assert!(driver.stats().vision_direct_command_seen);
+    assert_eq!(driver.stats().vision_unpadding_blocks, 1);
+    assert!(!driver.downlink_direct());
+    assert_eq!(proxy.raw_read_polls, 0);
+    proxy.outer_record_handoff_ready = true;
+    for _ in 0..4 {
+        let _ = poll_driver(&mut driver, &mut inbound, &mut proxy, &metrics);
+    }
+    assert!(driver.downlink_direct());
+    assert_eq!(inbound.writes, b"raw");
+    assert_eq!(driver.stats().vision_raw_downlink_bytes, 3);
 }
 
 #[tokio::test]
@@ -528,6 +558,7 @@ async fn uplink_direct_flushes_overlay_command_before_raw_tail() {
 
     assert_eq!(driver.uplink_state(), VisionUplinkState::DirectPass);
     assert_eq!(proxy.raw_writes, b"tail");
+    assert_eq!(driver.stats().vision_raw_uplink_bytes, 4);
     let last_plain_flush = proxy
         .events
         .iter()

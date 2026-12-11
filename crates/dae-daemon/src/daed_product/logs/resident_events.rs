@@ -215,6 +215,25 @@ pub(crate) fn append_resident_flow_event_product_log_fields(
         }
     }
     append_resident_execution_descriptor_fields(fields, event);
+    if event
+        .get("vision_unpadding_blocks")
+        .and_then(Value::as_u64)
+        .is_some_and(|blocks| blocks > 0)
+    {
+        for key in [
+            "vision_unpadding_blocks",
+            "vision_direct_command_seen",
+            "vision_end_command_seen",
+            "vision_raw_direct_recovered",
+            "vision_downlink_direct_active",
+            "vision_raw_uplink_bytes",
+            "vision_raw_downlink_bytes",
+        ] {
+            if let Some(value) = resident_event_field_value(event, key) {
+                fields.insert(key.to_owned(), value);
+            }
+        }
+    }
 }
 
 pub(crate) fn append_resident_execution_descriptor_fields(

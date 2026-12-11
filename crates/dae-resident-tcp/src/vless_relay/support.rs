@@ -6,8 +6,11 @@ pub struct RelayStats {
     pub response_header_stripped: bool,
     pub vision_unpadding_blocks: usize,
     pub vision_direct_command_seen: bool,
+    pub vision_end_command_seen: bool,
     pub vision_raw_direct_recovered: bool,
     pub vision_downlink_direct_active: bool,
+    pub vision_raw_uplink_bytes: usize,
+    pub vision_raw_downlink_bytes: usize,
 }
 
 #[derive(Debug)]
