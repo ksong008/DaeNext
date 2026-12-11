@@ -45,7 +45,7 @@ class ReleaseFeaturesTests(unittest.TestCase):
         self.assertTrue(gate.violations(self.fixture(deps, target="x86_64-pc-windows-gnu")))
 
     def test_exact_provider_identity(self):
-        for name in sorted(gate.PROVIDERS | {"rustls-pki-types"}):
+        for name in sorted(gate.PROVIDERS | {"rustls", "rustls-pki-types", "tokio-rustls", "aws-lc-rs", "aws-lc-sys"}):
             with self.subTest(name=name):
                 selected = self.fixture(f'[dependencies]\n{name}={{path="../helper"}}', name=name)
                 self.assertEqual(bool(gate.violations(selected)), name in gate.PROVIDERS)

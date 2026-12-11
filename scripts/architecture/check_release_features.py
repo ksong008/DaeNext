@@ -12,7 +12,7 @@ import re
 import subprocess
 import sys
 
-PROVIDERS = {"rustls", "tokio-rustls", "aws-lc-rs", "aws-lc-sys", "rcgen"}
+PROVIDERS = {"boring", "boring-sys", "tokio-boring", "quinn-boring", "rcgen"}
 SUPPORT = {
     "test-support", "benchmark-support", "dns-runtime-tests",
     "test-scalar-udp-recv", "test-scalar-udp-send", "test-anytls-legacy-frame-reader",
@@ -43,9 +43,9 @@ def parse_tree(output):
 def violations(selected, product=True):
     errors = []
     for identity, (name, features) in sorted(selected.items()):
-        if name in PROVIDERS:
-            errors.append(f"{identity}: forbidden TLS/test provider")
-        if product and (hits := features & SUPPORT):
+        if product and name in PROVIDERS:
+            errors.append(f"{identity}: forbidden production TLS/test provider")
+        if product and (hits := {feature for feature in features if feature in SUPPORT or feature.startswith("test-boringssl-")}):
             errors.append(f"{identity}: forbidden product features {','.join(sorted(hits))}")
     return errors
 
@@ -84,10 +84,11 @@ def main():
             raise ValueError("\n".join(errors))
         print(f"OK: product {args.package} target={target}: {len(product)} package identities, forbidden support features=0")
         if not args.product_only:
-            workspace = tree(args.root, ["--workspace"], target, extra=["--all-features"] if args.all_features else [])
-            errors = violations(workspace, product=False)
-            development = tree(args.root, ["--workspace"], target, "normal,build,dev", ["--all-features"])
-            errors += violations(development, product=False)
+            development = tree(
+                args.root, ["--workspace"], target, "normal,build,dev",
+                ["--all-features"] if args.all_features else [],
+            )
+            errors = []
             supported = sum("test-support" in features for _, features in development.values())
             if not supported:
                 errors.append("development graph does not exercise test-support")

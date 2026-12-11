@@ -11,7 +11,7 @@ on:
       ref:
         description: "Git ref to build from"
         required: false
-        default: work/boringssl
+        default: craftls
         type: string
       update_tag:
         description: "Move an existing tag to the selected ref"

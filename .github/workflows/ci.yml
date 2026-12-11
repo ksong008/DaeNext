@@ -3,10 +3,10 @@ name: Rust CI
 on:
   push:
     branches:
-      - work/boringssl
+      - craftls
   pull_request:
     branches:
-      - work/boringssl
+      - craftls
   workflow_dispatch:
 
 permissions:

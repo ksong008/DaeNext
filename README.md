@@ -283,11 +283,9 @@ process-wide. Set `ALLOCATOR_SYSTEM_TRIM=0` to opt out for comparison runs; the
 legacy `DAED_ALLOCATOR_SYSTEM_TRIM` variable remains a fallback. Other system
 allocator targets report trim as unsupported.
 
-Features prefixed with `test-` are internal A/B or regression switches. The
-historically named `test-boringssl-tcp-tls` and `test-boringssl-quic` gates are
-already part of the current production default and select the sole admitted
-BoringSSL providers. Other `test-*` switches must not be enabled in release
-artifacts unless running the corresponding controlled experiment.
+Craftls is the TLS provider for TCP and QUIC. The production dependency gate
+rejects BoringSSL packages and test support features. Cross-provider reference
+fixtures use a separate development dependency graph.
 
 Inspect the effective feature graph when changing a build configuration:
 
