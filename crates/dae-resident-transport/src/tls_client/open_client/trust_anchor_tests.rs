@@ -168,10 +168,16 @@ fn trusted_connector(ca: &dae_tls::SystemCaSnapshot) -> ResidentBoringTlsContext
 
 #[tokio::test(flavor = "current_thread")]
 async fn trust_anchor_group_selects_a_chain_and_recovers_with_individual_id() {
+    use dae_outbound::shared_transport::test_support::signed_tls_certificate_chain_with_root_name;
     use serde_json::json;
 
-    let fallback =
-        signed_tls_certificate_chain(TEST_NAME, TestCertificateValidity::Current).unwrap();
+    let fallback = signed_tls_certificate_chain_with_root_name(
+        TEST_NAME,
+        TestCertificateValidity::Current,
+        boring::pkey::PKey::from_rsa(boring::rsa::Rsa::generate(2048).unwrap()).unwrap(),
+        "Untrusted fallback root",
+    )
+    .unwrap();
     let alternate =
         signed_tls_certificate_chain(TEST_NAME, TestCertificateValidity::Current).unwrap();
     let second_root =
@@ -227,6 +233,7 @@ async fn trust_anchor_group_selects_a_chain_and_recovers_with_individual_id() {
                 }]
             }),
         );
+        #[cfg(not(feature = "experiment-rustls-tcp"))]
         let connector = trusted_connector(&ca);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -234,25 +241,65 @@ async fn trust_anchor_group_selects_a_chain_and_recovers_with_individual_id() {
             tokio::join!(
                 async {
                     let tcp = TokioTcpStream::connect(addr).await.unwrap();
-                    connect_boring_with_anchor_retry(
-                        &connector,
-                        connector.configure().unwrap(),
-                        name,
-                        AsyncResidentTcpStream::new_boring(tcp, None),
-                        Some((addr, 0, false)),
-                        "test group",
-                        |_| Ok(()),
-                        |tcp| AsyncResidentTcpStream::new_boring(tcp, None),
-                    )
-                    .await
+                    #[cfg(feature = "experiment-rustls-tcp")]
+                    {
+                        let fingerprint =
+                            dae_outbound::shared_transport::resolve_utls_client_hello_id(
+                                "chrome_152",
+                            )
+                            .unwrap();
+                        let mut proxy =
+                            utls_template_boring::capture_tests::test_tls_proxy(&fingerprint);
+                        proxy.server_name = name.into();
+                        let policy = ResidentTlsPolicy::from_proxy(&proxy);
+                        let mut tls = rustls_tcp::connect(
+                            &policy,
+                            Some(&ca),
+                            ResidentTlsClientConfigKey::from_proxy(&proxy, Some(&ca)),
+                            Some(rustls::client::ClientHelloProfile::Chrome152),
+                            false,
+                            tcp,
+                            Some((0, false)),
+                            |tcp| AsyncResidentTcpStream::new(tcp, None),
+                        )
+                        .await?;
+                        let mut payload = [0; 4];
+                        tls.read_exact(&mut payload).await.unwrap();
+                        assert_eq!(&payload, b"pass");
+                        Ok::<(), String>(())
+                    }
+                    #[cfg(not(feature = "experiment-rustls-tcp"))]
+                    {
+                        let tls = connect_boring_with_anchor_retry(
+                            &connector,
+                            connector.configure().unwrap(),
+                            name,
+                            AsyncResidentTcpStream::new_boring(tcp, None),
+                            Some((addr, 0, false)),
+                            "test group",
+                            |_| Ok(()),
+                            |tcp| AsyncResidentTcpStream::new_boring(tcp, None),
+                        )
+                        .await?;
+                        assert_eq!(tls.ssl().verify_result(), Ok(()));
+                        assert!(!tls.ssl().session_reused());
+                        Ok::<(), String>(())
+                    }
                 },
                 async {
                     for attempt in 0..attempts {
                         let (tcp, _) = listener.accept().await.unwrap();
+                        let accepted = tokio_boring::accept(&acceptor, tcp).await;
                         assert_eq!(
-                            tokio_boring::accept(&acceptor, tcp).await.is_ok(),
-                            succeed && attempt == attempts - 1
+                            accepted.is_ok(),
+                            succeed && attempt == attempts - 1,
+                            "{version} {name} attempt {attempt}: {:?}",
+                            accepted.as_ref().err()
                         );
+                        if let Ok(mut tls) = accepted {
+                            assert!(!tls.ssl().session_reused());
+                            tls.write_all(b"pass").await.unwrap();
+                        }
                     }
                     assert!(
                         time::timeout(std::time::Duration::from_millis(25), listener.accept())
@@ -270,10 +317,6 @@ async fn trust_anchor_group_selects_a_chain_and_recovers_with_individual_id() {
             "{version}: {:?}",
             result.as_ref().err()
         );
-        if let Ok(tls) = result {
-            assert_eq!(tls.ssl().verify_result(), Ok(()));
-            assert!(!tls.ssl().session_reused());
-        }
     }
 }
 
@@ -414,6 +457,47 @@ async fn trust_anchor_mtc_checks_proof_name_time_and_revocations() {
                 (Err(err), expected) => panic!("{case}: {err}, expected {expected:?}"),
                 (Ok(_), Some(expected)) => panic!("{case}: expected verification error {expected}"),
             }
+        }
+        #[cfg(feature = "experiment-rustls-tcp")]
+        {
+            let fingerprint =
+                dae_outbound::shared_transport::resolve_utls_client_hello_id("chrome_152").unwrap();
+            let mut proxy = utls_template_boring::capture_tests::test_tls_proxy(&fingerprint);
+            proxy.server_name = name.into();
+            let policy = ResidentTlsPolicy::from_proxy(&proxy);
+            let (result, server) = time::timeout(std::time::Duration::from_secs(5), async {
+                tokio::join!(
+                    async {
+                        let tcp = TokioTcpStream::connect(addr).await.unwrap();
+                        let mut tls = rustls_tcp::connect(
+                            &policy,
+                            Some(&ca),
+                            ResidentTlsClientConfigKey::from_proxy(&proxy, Some(&ca)),
+                            Some(rustls::client::ClientHelloProfile::Chrome152),
+                            false,
+                            tcp,
+                            Some((0, false)),
+                            |tcp| AsyncResidentTcpStream::new(tcp, None),
+                        )
+                        .await?;
+                        let mut response = [0; 8];
+                        tls.read_exact(&mut response).await.unwrap();
+                        assert_eq!(&response, b"verified");
+                        Ok::<(), String>(())
+                    },
+                    async {
+                        let (tcp, _) = listener.accept().await.unwrap();
+                        let mut tls = tokio_boring::accept(&acceptor, tcp).await?;
+                        assert!(!tls.ssl().session_reused());
+                        tls.write_all(b"verified").await.unwrap();
+                        Ok::<_, tokio_boring::HandshakeError<TokioTcpStream>>(())
+                    },
+                )
+            })
+            .await
+            .unwrap();
+            assert_eq!(result.is_ok(), error.is_none(), "{case}: {result:?}");
+            assert_eq!(server.is_ok(), error.is_none(), "{case}: {server:?}");
         }
     }
 }

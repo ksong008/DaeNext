@@ -70,7 +70,7 @@ mod reality_boring;
 #[cfg(feature = "experiment-rustls-tcp")]
 mod reality_rustls;
 #[cfg(feature = "experiment-rustls-tcp")]
-mod rustls_tcp;
+pub(crate) mod rustls_tcp;
 use self::reality_boring::*;
 mod reality_boring_cert;
 use self::reality_boring_cert::*;

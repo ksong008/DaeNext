@@ -1,5 +1,5 @@
 use super::*;
-use rustls::client::{ClientHelloProfile, EchConfig, EchGreaseConfig, EchStatus};
+use rustls::client::{ClientHelloProfile, EchConfig, EchStatus};
 use rustls::internal::msgs::codec::Codec;
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, RootCertStore};
@@ -17,19 +17,9 @@ pub(super) fn supports_proxy(proxy: &ResidentProxyPlan, policy: &ResidentTlsPoli
             | ResidentPeerVerificationPolicy::ExplicitInsecure
     ) && proxy.execution_plan().security.is_standard_tls_stream()
         && (proxy.utls_fingerprint.is_none()
-            || tcp_hello_profile(proxy.utls_fingerprint.as_ref(), policy).is_some())
+            || hello_profile(proxy.utls_fingerprint.as_ref()).is_some())
         && proxy.ech.is_none()
         && policy.session == ResidentTlsSessionPolicy::ProviderManagedNoEarlyData
-}
-
-fn tcp_hello_profile(
-    fingerprint: Option<&ResidentUtlsFingerprintPlan>,
-    policy: &ResidentTlsPolicy,
-) -> Option<ClientHelloProfile> {
-    if policy.verification.allow_insecure() && fingerprint?.canonical == "chrome_152" {
-        return Some(ClientHelloProfile::Chrome152);
-    }
-    hello_profile(fingerprint)
 }
 
 pub(super) fn hello_profile(
@@ -40,6 +30,7 @@ pub(super) fn hello_profile(
         "firefox_105" => Some(ClientHelloProfile::Firefox105),
         "safari_16_0" => Some(ClientHelloProfile::Safari16_0),
         "chrome_132" => Some(ClientHelloProfile::Chrome132),
+        "chrome_152" => Some(ClientHelloProfile::Chrome152),
         _ => None,
     }
 }
@@ -54,41 +45,35 @@ pub(super) fn with_profile(
     if !profile.uses_modern_chrome_tcp_extensions() {
         return Ok(config);
     }
-    use rustls::crypto::aws_lc_rs::hpke::DH_KEM_X25519_HKDF_SHA256_AES_128;
-    use rustls::crypto::hpke::Hpke;
-
-    static GREASE: OnceLock<EchGreaseConfig> = OnceLock::new();
-    let grease = if let Some(grease) = GREASE.get() {
-        grease
-    } else {
-        let suite = DH_KEM_X25519_HKDF_SHA256_AES_128;
-        let (key, _) = suite
-            .generate_key_pair()
-            .map_err(|err| format!("generate ECH GREASE key: {err}"))?;
-        GREASE.get_or_init(|| EchGreaseConfig::new(suite, key))
-    };
-    Ok(config.with_ech_grease(grease.clone()))
+    dae_tls::with_chrome_ech_grease(config)
+        .map_err(|error| format!("configure ECH GREASE: {error}"))
 }
 
 pub(super) async fn open_proxy(
     proxy: &ResidentProxyPlan,
     policy: &ResidentTlsPolicy,
     tcp: TokioTcpStream,
+    retry_dial: Option<(u32, bool)>,
 ) -> Result<AsyncVlessTlsClient, String> {
     let snapshot = snapshot_for_policy(policy)?;
     let key = ResidentTlsClientConfigKey::from_proxy(proxy, snapshot.as_deref());
     let vision = proxy.execution_plan().protocol == ResidentProtocolShape::VlessVision;
-    connect(
-        policy,
-        snapshot.as_deref(),
-        key,
-        tcp_hello_profile(proxy.utls_fingerprint.as_ref(), policy),
-        vision && proxy.utls_fingerprint.is_none(),
+    let wrap = |tcp| {
         if vision && proxy.vless_encryption().ok().flatten().is_none() {
             AsyncResidentTcpStream::new_vision(tcp, proxy.tls_fragment.clone())
         } else {
             AsyncResidentTcpStream::new(tcp, proxy.tls_fragment.clone())
-        },
+        }
+    };
+    connect(
+        policy,
+        snapshot.as_deref(),
+        key,
+        hello_profile(proxy.utls_fingerprint.as_ref()),
+        vision && proxy.utls_fingerprint.is_none(),
+        tcp,
+        retry_dial,
+        wrap,
     )
     .await
 }
@@ -103,7 +88,7 @@ pub(super) fn supports_xhttp_endpoint(
             | ResidentPeerVerificationPolicy::ExplicitInsecure
     ) && endpoint.ech.is_none()
         && (endpoint.utls_fingerprint.is_none()
-            || tcp_hello_profile(endpoint.utls_fingerprint.as_ref(), policy).is_some())
+            || hello_profile(endpoint.utls_fingerprint.as_ref()).is_some())
         && policy.session == ResidentTlsSessionPolicy::ProviderManagedNoEarlyData
 }
 
@@ -111,6 +96,7 @@ pub(super) async fn open_xhttp_endpoint(
     endpoint: &ResidentXhttpEndpointPlan,
     policy: &ResidentTlsPolicy,
     tcp: TokioTcpStream,
+    retry_dial: (u32, bool),
 ) -> Result<AsyncVlessTlsClient, String> {
     let snapshot = snapshot_for_policy(policy)?;
     let key = ResidentTlsClientConfigKey::from_xhttp_endpoint(endpoint, snapshot.as_deref());
@@ -118,9 +104,11 @@ pub(super) async fn open_xhttp_endpoint(
         policy,
         snapshot.as_deref(),
         key,
-        tcp_hello_profile(endpoint.utls_fingerprint.as_ref(), policy),
+        hello_profile(endpoint.utls_fingerprint.as_ref()),
         false,
-        AsyncResidentTcpStream::new(tcp, endpoint.tls_fragment.clone()),
+        tcp,
+        Some(retry_dial),
+        |tcp| AsyncResidentTcpStream::new(tcp, endpoint.tls_fragment.clone()),
     )
     .await
 }
@@ -129,7 +117,9 @@ pub(super) fn supports_ech(
     policy: &ResidentTlsPolicy,
     fingerprint: Option<&ResidentUtlsFingerprintPlan>,
 ) -> bool {
-    (fingerprint.is_none() || hello_profile(fingerprint) == Some(ClientHelloProfile::Chrome132))
+    (fingerprint.is_none()
+        || hello_profile(fingerprint)
+            .is_some_and(ClientHelloProfile::uses_modern_chrome_tcp_extensions))
         && policy.verification == ResidentPeerVerificationPolicy::SystemRoots
         && policy.session == ResidentTlsSessionPolicy::ProviderManagedNoEarlyData
 }
@@ -149,6 +139,7 @@ pub(super) async fn open_ech(
         stream,
         config_list,
         hello_profile(fingerprint),
+        Some(&snapshot),
     )
     .await
 }
@@ -159,6 +150,7 @@ pub(super) async fn connect_ech(
     stream: AsyncResidentTcpStream,
     config_list: &[u8],
     profile: Option<ClientHelloProfile>,
+    snapshot: Option<&SystemCaSnapshot>,
 ) -> Result<AsyncVlessTlsClient, ResidentEchHandshakeError> {
     use ResidentEchHandshakeError::Failed;
     use rustls::crypto::aws_lc_rs::hpke::ALL_SUPPORTED_SUITES;
@@ -167,18 +159,39 @@ pub(super) async fn connect_ech(
         .map_err(|err| Failed(format!("invalid TLS server name: {err}")))?;
     let ech = EchConfig::new(config_list.to_vec().into(), ALL_SUPPORTED_SUITES)
         .map_err(|err| Failed(format!("configure Craftls ECH: {err}")))?;
-    let mut config = ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::aws_lc_rs::default_provider(),
-    ))
-    .with_ech(ech.into())
-    .map_err(|err| Failed(format!("configure Craftls ECH: {err}")))?
-    .with_root_certificates(roots.clone())
-    .with_no_client_auth();
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let builder = ClientConfig::builder_with_provider(provider.clone())
+        .with_ech(ech.into())
+        .map_err(|err| Failed(format!("configure Craftls ECH: {err}")))?;
+    let trust_snapshot = snapshot.filter(|_| profile == Some(ClientHelloProfile::Chrome152));
+    let mut config = if let Some(snapshot) = trust_snapshot {
+        builder
+            .dangerous()
+            .with_custom_certificate_verifier(
+                snapshot
+                    .chrome_152_rustls_verifier(provider)
+                    .map_err(|err| Failed(format!("configure Craftls ECH verifier: {err}")))?,
+            )
+            .with_no_client_auth()
+    } else {
+        builder
+            .with_root_certificates(roots.clone())
+            .with_no_client_auth()
+    };
     configure_alpn(&mut config, policy).map_err(Failed)?;
     if let Some(profile) = profile {
         config = config
             .with_client_hello_profile(profile)
             .map_err(|err| Failed(format!("configure Craftls ECH profile: {err}")))?;
+    }
+    if let Some(snapshot) = trust_snapshot {
+        let ids =
+            snapshot.chrome_152_requested_trust_anchor_ids(rustls::pki_types::UnixTime::now());
+        if !ids.is_empty() {
+            config = config
+                .with_requested_trust_anchor_ids(ids)
+                .map_err(|err| Failed(format!("configure Craftls ECH trust anchors: {err}")))?;
+        }
     }
 
     let tls = time::timeout(
@@ -221,18 +234,64 @@ fn snapshot_for_policy(
     .map_err(|err| format!("load system CA bundle: {err}"))
 }
 
-async fn connect(
+pub(crate) async fn connect_carrier<S>(
+    policy: &ResidentTlsPolicy,
+    stream: S,
+) -> Result<tokio_rustls::client::TlsStream<S>, String>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let name = ServerName::try_from(policy.server_name.clone())
+        .map_err(|error| format!("invalid TLS server name: {error}"))?;
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let builder = ClientConfig::builder_with_provider(provider.clone())
+        .with_safe_default_protocol_versions()
+        .map_err(|error| error.to_string())?;
+    let mut config = match policy.verification {
+        ResidentPeerVerificationPolicy::SystemRoots => builder
+            .with_root_certificates(
+                system_ca_snapshot()
+                    .map_err(|error| error.to_string())?
+                    .rustls_roots()
+                    .clone(),
+            )
+            .with_no_client_auth(),
+        ResidentPeerVerificationPolicy::ExplicitInsecure => builder
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(InsecureVerifier {
+                algorithms: provider.signature_verification_algorithms,
+            }))
+            .with_no_client_auth(),
+        ResidentPeerVerificationPolicy::Reality { .. } => {
+            return Err("REALITY requires its authenticated TLS factory".into());
+        }
+    };
+    configure_alpn(&mut config, policy)?;
+    tokio_rustls::TlsConnector::from(Arc::new(config))
+        .connect(name, stream)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn connect(
     policy: &ResidentTlsPolicy,
     snapshot: Option<&SystemCaSnapshot>,
     key: ResidentTlsClientConfigKey,
     profile: Option<ClientHelloProfile>,
     tls13_only: bool,
-    stream: AsyncResidentTcpStream,
+    tcp: TokioTcpStream,
+    retry_dial: Option<(u32, bool)>,
+    wrap: impl Fn(TokioTcpStream) -> AsyncResidentTcpStream,
 ) -> Result<AsyncVlessTlsClient, String> {
+    let trust_snapshot = snapshot.filter(|_| profile == Some(ClientHelloProfile::Chrome152));
+    let cache_config = !trust_snapshot.is_some_and(SystemCaSnapshot::has_mtc_trust);
     let server_name = ServerName::try_from(policy.server_name.clone())
         .map_err(|err| format!("invalid TLS server name: {err}"))?;
     let cache = CONNECTORS.get_or_init(|| Mutex::new(ResidentTlsConfigCache::default()));
-    let existing = lock_tls_config_cache(cache).get(&key);
+    let existing = cache_config
+        .then(|| lock_tls_config_cache(cache).get(&key))
+        .flatten();
     let config = if let Some(config) = existing {
         config
     } else {
@@ -249,6 +308,15 @@ async fn connect(
         }
         .map_err(|err| format!("configure rustls versions: {err}"))?;
         let mut config = match policy.verification {
+            ResidentPeerVerificationPolicy::SystemRoots if trust_snapshot.is_some() => builder
+                .dangerous()
+                .with_custom_certificate_verifier(
+                    trust_snapshot
+                        .unwrap()
+                        .chrome_152_rustls_verifier(provider.clone())
+                        .map_err(|error| format!("configure Craftls trust verifier: {error}"))?,
+                )
+                .with_no_client_auth(),
             ResidentPeerVerificationPolicy::SystemRoots => builder
                 .with_root_certificates(
                     snapshot
@@ -271,15 +339,63 @@ async fn connect(
         if let Some(profile) = profile {
             config = with_profile(config, profile)?;
         }
-        lock_tls_config_cache(cache).insert_or_get(key, Arc::new(config))
+        if let Some(ids) = trust_snapshot
+            .map(|snapshot| {
+                snapshot.chrome_152_requested_trust_anchor_ids(rustls::pki_types::UnixTime::now())
+            })
+            .filter(|ids| !ids.is_empty())
+        {
+            config = config
+                .with_requested_trust_anchor_ids(ids)
+                .map_err(|err| err.to_string())?;
+        }
+        if cache_config {
+            lock_tls_config_cache(cache).insert_or_get(key, Arc::new(config))
+        } else {
+            config.resumption = rustls::client::Resumption::disabled();
+            Arc::new(config)
+        }
     };
-    let tls = time::timeout(
-        RESIDENT_CONNECT_TIMEOUT,
-        tokio_rustls::TlsConnector::from(config).connect(server_name, stream),
-    )
+    let retry = retry_dial
+        .and_then(|(mark, mptcp)| tcp.peer_addr().ok().map(|peer| (peer, mark, mptcp)))
+        .zip(trust_snapshot.map(SystemCaSnapshot::chrome_152_trust_anchor_ids))
+        .filter(|(_, trusted)| !trusted.is_empty());
+    let tls = time::timeout(RESIDENT_CONNECT_TIMEOUT, async {
+        let first = tokio_rustls::TlsConnector::from(config.clone())
+            .connect(server_name.clone(), wrap(tcp))
+            .await;
+        let failure = match first {
+            Ok(tls) => return Ok(tls),
+            Err(failure) => failure,
+        };
+        let offered = failure
+            .get_ref()
+            .and_then(|err| err.downcast_ref::<rustls::Error>())
+            .and_then(|err| match err {
+                rustls::Error::UnknownIssuerWithTrustAnchorIds(ids) => Some(ids.as_slice()),
+                _ => None,
+            });
+        let Some((((peer, mark, mptcp), trusted), offered)) = retry.zip(offered) else {
+            return Err(format!("rustls handshake: {failure}"));
+        };
+        let Some(id) = dae_tls::select_trusted_id(offered, trusted) else {
+            return Err(format!("rustls handshake: {failure}"));
+        };
+        let mut retry_config = (*config)
+            .clone()
+            .with_requested_trust_anchor_ids(id.to_vec())
+            .map_err(|err| err.to_string())?;
+        retry_config.resumption = rustls::client::Resumption::disabled();
+        let connected = open_direct_tcp_connection_async(peer.to_string(), mark, mptcp).await?;
+        let tcp = TokioTcpStream::from_std(connected.stream)
+            .map_err(|err| format!("adopt Craftls trust anchor retry socket: {err}"))?;
+        tokio_rustls::TlsConnector::from(Arc::new(retry_config))
+            .connect(server_name, wrap(tcp))
+            .await
+            .map_err(|err| format!("rustls handshake after one trust anchor retry: {err}"))
+    })
     .await
-    .map_err(|_| "rustls handshake timed out".to_owned())?
-    .map_err(|error| format!("rustls handshake: {error}"))?;
+    .map_err(|_| "rustls handshake timed out".to_owned())??;
     Ok(AsyncVlessTlsClient {
         engine: AsyncVlessTlsEngine::Rustls { tls: Box::new(tls) },
     })

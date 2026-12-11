@@ -228,6 +228,7 @@ async fn craftls_ech_attempt(
         AsyncResidentTcpStream::new(tcp, None),
         config_list,
         profile,
+        None,
     )
     .await?;
     assert!(matches!(client.engine, AsyncVlessTlsEngine::Rustls { .. }));
@@ -369,7 +370,7 @@ fn run_resident_ech_exchange(ca_path: std::path::PathBuf) {
             time::timeout(std::time::Duration::from_secs(5), async {
                 let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
                 let address = listener.local_addr().unwrap();
-                for fingerprint in [None, Some("chrome_132")] {
+                for fingerprint in [None, Some("chrome_132"), Some("chrome_152")] {
                     proxy.utls_fingerprint = fingerprint.map(|name| {
                         let fingerprint = resolve_utls_client_hello_id(name).unwrap();
                         utls_template_boring::capture_tests::test_tls_proxy(&fingerprint)

@@ -4,7 +4,7 @@ use boring::x509::{X509StoreContext, X509StoreContextRef, X509VerifyError};
 use foreign_types::ForeignTypeRef;
 
 /// Certificate selection feedback for a single, normally verified TLS handshake.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct TrustAnchorRetry {
     trusted_ids: Arc<[u8]>,
     selected: Arc<Mutex<Option<Vec<u8>>>>,
@@ -45,8 +45,7 @@ impl TrustAnchorRetry {
         }
         if !list.is_null() && len != 0 {
             let offered = unsafe { std::slice::from_raw_parts(list, len) };
-            *self.selected.lock().unwrap_or_else(|err| err.into_inner()) =
-                select_trusted_id(offered, &self.trusted_ids).map(<[u8]>::to_vec);
+            self.record_offered(offered);
         }
         false
     }
@@ -57,6 +56,18 @@ impl TrustAnchorRetry {
             .lock()
             .unwrap_or_else(|err| err.into_inner())
             .take()
+    }
+
+    fn record_offered(&self, offered: &[u8]) {
+        *self.selected.lock().unwrap_or_else(|err| err.into_inner()) =
+            select_trusted_id(offered, &self.trusted_ids).map(<[u8]>::to_vec);
+    }
+}
+
+#[cfg(feature = "experiment-rustls-tcp")]
+impl rustls::client::TrustAnchorOfferObserver for TrustAnchorRetry {
+    fn unknown_issuer(&self, ids: &[u8]) {
+        self.record_offered(ids);
     }
 }
 
@@ -73,6 +84,7 @@ fn entries(mut list: &[u8]) -> impl Iterator<Item = &[u8]> {
     })
 }
 
-fn select_trusted_id<'a>(offered: &'a [u8], trusted: &[u8]) -> Option<&'a [u8]> {
+/// Return the first offered ID that matches local trust, including its wire length.
+pub fn select_trusted_id<'a>(offered: &'a [u8], trusted: &[u8]) -> Option<&'a [u8]> {
     entries(offered).find(|offered_id| entries(trusted).any(|trusted_id| offered_id == &trusted_id))
 }

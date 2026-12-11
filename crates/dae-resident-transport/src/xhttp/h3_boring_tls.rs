@@ -21,6 +21,8 @@ pub(super) fn xhttp_h3_tls_policy(
             BoringQuicClientHelloProfile::ChromeHybrid
         }
         ResidentXhttpQuicTlsProvider::Chrome152 => BoringQuicClientHelloProfile::Chrome152,
+        #[cfg(feature = "experiment-rustls-h3")]
+        ResidentXhttpQuicTlsProvider::RustlsChrome152 => BoringQuicClientHelloProfile::Chrome152,
     };
     BoringQuicClientPolicy::new([b"h3".as_slice()])
         .map(|policy| {

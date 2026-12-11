@@ -282,6 +282,9 @@ fn emit_client_hello_for_retry(
     };
 
     if supported_versions.tls13 {
+        if cx.data.ech_status != EchStatus::Rejected {
+            exts.requested_trust_anchor_ids = config.requested_trust_anchor_ids.clone();
+        }
         if let Some(cas_extension) = config.verifier.root_hint_subjects() {
             exts.certificate_authority_names = Some(cas_extension.to_owned());
         }
@@ -453,7 +456,8 @@ fn emit_client_hello_for_retry(
                 &chp_payload,
                 config
                     .hello_profile
-                    .is_some_and(super::ClientHelloProfile::uses_modern_chrome_tcp_extensions),
+                    .and_then(super::ClientHelloProfile::application_settings_protocol)
+                    .is_some(),
             )),
             _ => None,
         });

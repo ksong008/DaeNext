@@ -21,7 +21,7 @@ use crate::crypto::{ActiveKeyExchange, SharedSecret};
 use crate::enums::{
     AlertDescription, ContentType, HandshakeType, ProtocolVersion, SignatureScheme,
 };
-use crate::error::{Error, InvalidMessage, PeerIncompatible, PeerMisbehaved};
+use crate::error::{CertificateError, Error, InvalidMessage, PeerIncompatible, PeerMisbehaved};
 use crate::hash_hs::{HandshakeHash, HandshakeHashBuffer};
 use crate::log::{debug, trace, warn};
 use crate::msgs::base::{Payload, PayloadU8};
@@ -503,6 +503,15 @@ impl State<ClientConnectionData> for ExpectEncryptedExtensions {
         self.transcript.add_message(&m);
 
         validate_encrypted_extensions(cx.common, &self.hello, exts)?;
+        if let Some(ids) = &exts.available_trust_anchor_ids {
+            if !super::hello_profile::valid_trust_anchor_ids(&ids.0) {
+                return Err(cx.common.send_fatal_alert(
+                    AlertDescription::DecodeError,
+                    InvalidMessage::InvalidTrustAnchorIds,
+                ));
+            }
+            cx.data.available_trust_anchor_ids = Some(ids.0.clone());
+        }
         hs::process_alpn_protocol(
             cx.common,
             &self.hello.alpn_protocols,
@@ -512,16 +521,16 @@ impl State<ClientConnectionData> for ExpectEncryptedExtensions {
             self.config.check_selected_alpn,
         )?;
         if exts.application_settings.is_some() {
-            if cx.common.alpn_protocol() != Some(b"h2")
-                || exts.early_data_ack.is_some()
-                || cx.common.is_quic()
+            let expected = self.config.hello_profile
+                .and_then(super::ClientHelloProfile::application_settings_protocol);
+            if expected.is_none() || cx.common.alpn_protocol() != expected || exts.early_data_ack.is_some()
             {
                 return Err(cx.common.send_fatal_alert(
                     AlertDescription::IllegalParameter,
                     PeerMisbehaved::DisallowedEncryptedExtension,
                 ));
             }
-            cx.data.h2_application_settings = true;
+            cx.data.send_application_settings = true;
         }
         hs::process_client_cert_type_extension(
             cx.common,
@@ -1153,6 +1162,18 @@ impl State<ClientConnectionData> for ExpectCertificate {
             ));
         }
 
+        if cert_chain.entries.iter().enumerate().any(|(index, entry)| {
+            entry.extensions.matched_trust_anchor.is_some()
+                && (index != 0
+                    || self.config.requested_trust_anchor_ids.is_none()
+                    || cx.data.ech_status == EchStatus::Rejected)
+        }) {
+            return Err(cx.common.send_fatal_alert(
+                AlertDescription::UnsupportedExtension,
+                PeerMisbehaved::UnsolicitedCertExtension,
+            ));
+        }
+
         let end_entity_ocsp = cert_chain.end_entity_ocsp().to_vec();
         let server_cert = ServerCertDetails::new(
             cert_chain
@@ -1231,6 +1252,17 @@ impl State<ClientConnectionData> for ExpectCertificateVerify<'_> {
                 now,
             )
             .map_err(|err| {
+                if let (Error::InvalidCertificate(CertificateError::UnknownIssuer), Some(ids)) =
+                    (&err, cx.data.available_trust_anchor_ids.take())
+                {
+                    if let Some(observer) = &self.config.trust_anchor_observer {
+                        observer.unknown_issuer(&ids);
+                    }
+                    return cx.common.send_fatal_alert(
+                        AlertDescription::UnknownCA,
+                        Error::UnknownIssuerWithTrustAnchorIds(ids),
+                    );
+                }
                 cx.common
                     .send_cert_verify_error_alert(err)
             })?;
@@ -1418,7 +1450,7 @@ impl State<ClientConnectionData> for ExpectFinished {
         }
 
         let mut flight = HandshakeFlightTls13::new(&mut st.transcript);
-        if cx.data.h2_application_settings {
+        if cx.data.send_application_settings {
             flight.add(HandshakeMessagePayload(HandshakePayload::EncryptedExtensions(
                 Box::new(ServerExtensions {
                     application_settings: Some(Payload::new([])),

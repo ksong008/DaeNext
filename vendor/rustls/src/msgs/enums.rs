@@ -145,6 +145,7 @@ enum_builder! {
         NextProtocolNegotiation => 0x3374,
         ApplicationSettings => 0x44cd,
         ChannelId => 0x754f,
+        TrustAnchorIds => 0xca34,
         RenegotiationInfo => 0xff01,
         TransportParametersDraft => 0xffa5,
         EncryptedClientHello => 0xfe0d, // https://datatracker.ietf.org/doc/html/draft-ietf-tls-esni-18#section-11.1

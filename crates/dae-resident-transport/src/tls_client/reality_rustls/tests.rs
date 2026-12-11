@@ -13,6 +13,7 @@ fn product_reality_authenticates_actual_classical_and_hybrid_client_hellos() {
                 None,
                 Some("chrome"),
                 Some("chrome_132"),
+                Some("chrome_152"),
                 Some("firefox"),
                 Some("safari"),
             ] {

@@ -78,6 +78,13 @@ pub enum Error {
     /// implementation.
     InvalidCertificate(CertificateError),
 
+    /// TLS 1.3 certificate verification failed with an unknown issuer.
+    ///
+    /// The list contains the peer's trust anchor IDs in u8 length-prefixed
+    /// wire format. A retry must select a locally trusted ID and independently
+    /// verify the new handshake.
+    UnknownIssuerWithTrustAnchorIds(Vec<u8>),
+
     /// A provided certificate revocation list (CRL) was invalid.
     InvalidCertRevocationList(CertRevocationListError),
 
@@ -167,6 +174,8 @@ pub enum InvalidMessage {
     InvalidKeyUpdate,
     /// A peer's server name could not be decoded
     InvalidServerName,
+    /// A peer sent an invalid TLS trust anchor ID list.
+    InvalidTrustAnchorIds,
     /// A TLS message payload was larger then allowed by the specification.
     MessageTooLarge,
     /// Message is shorter than the expected length
@@ -989,6 +998,9 @@ impl fmt::Display for Error {
             Self::AlertReceived(alert) => write!(f, "received fatal alert: {alert:?}"),
             Self::InvalidCertificate(err) => {
                 write!(f, "invalid peer certificate: {err}")
+            }
+            Self::UnknownIssuerWithTrustAnchorIds(_) => {
+                write!(f, "invalid peer certificate: unknown issuer with alternate trust anchor IDs")
             }
             Self::InvalidCertRevocationList(err) => {
                 write!(f, "invalid certificate revocation list: {err:?}")

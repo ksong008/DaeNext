@@ -604,7 +604,7 @@ pub mod client {
     #[cfg(any(feature = "std", feature = "hashbrown"))]
     pub use handy::ClientSessionMemoryCache;
     pub use hello_authentication::ClientHelloAuthentication;
-    pub use hello_profile::ClientHelloProfile;
+    pub use hello_profile::{ClientHelloProfile, TrustAnchorOfferObserver};
 
     /// Dangerous configuration that should be audited and used with extreme care.
     pub mod danger {

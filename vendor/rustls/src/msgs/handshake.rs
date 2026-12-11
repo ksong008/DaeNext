@@ -920,6 +920,10 @@ extension_struct! {
         ExtensionType::ApplicationSettings =>
             pub(crate) application_settings_protocols: Option<Vec<ProtocolName>>,
 
+        /// Trust anchor IDs requested from the server.
+        ExtensionType::TrustAnchorIds =>
+            pub(crate) requested_trust_anchor_ids: Option<PayloadU16>,
+
         /// Available client certificate types (RFC7250)
         ExtensionType::ClientCertificateType =>
             pub(crate) client_certificate_types: Option<Vec<CertificateType>>,
@@ -1019,6 +1023,7 @@ impl ClientExtensions<'_> {
             signature_schemes,
             protocols,
             application_settings_protocols,
+            requested_trust_anchor_ids,
             client_certificate_types,
             server_certificate_types,
             extended_master_secret_request,
@@ -1053,6 +1058,7 @@ impl ClientExtensions<'_> {
             signature_schemes,
             protocols,
             application_settings_protocols,
+            requested_trust_anchor_ids,
             client_certificate_types,
             server_certificate_types,
             extended_master_secret_request,
@@ -1287,6 +1293,10 @@ extension_struct! {
         ExtensionType::ApplicationSettings =>
             pub(crate) application_settings: Option<Payload<'a>>,
 
+        /// Trust anchor IDs available from this server.
+        ExtensionType::TrustAnchorIds =>
+            pub(crate) available_trust_anchor_ids: Option<PayloadU16<NonEmpty>>,
+
         /// Acknowledgement of a request for zero server padding.
         ExtensionType::ServerPadding =>
             pub(crate) server_padding_ack: Option<()>,
@@ -1352,6 +1362,7 @@ impl ServerExtensions<'_> {
             renegotiation_info,
             selected_protocol,
             application_settings,
+            available_trust_anchor_ids,
             server_padding_ack,
             key_share,
             preshared_key,
@@ -1374,6 +1385,7 @@ impl ServerExtensions<'_> {
             renegotiation_info,
             selected_protocol,
             application_settings: application_settings.map(|settings| settings.into_owned()),
+            available_trust_anchor_ids,
             server_padding_ack,
             key_share,
             preshared_key,
@@ -1827,6 +1839,8 @@ extension_struct! {
             pub(crate) status: Option<CertificateStatus<'a>>,
         ExtensionType::SCT =>
             pub(crate) signed_certificate_timestamps: Option<PayloadU16<NonEmpty>>,
+        ExtensionType::TrustAnchorIds =>
+            pub(crate) matched_trust_anchor: Option<()>,
     }
 }
 
@@ -1835,6 +1849,7 @@ impl CertificateExtensions<'_> {
         CertificateExtensions {
             status: self.status.map(|s| s.into_owned()),
             signed_certificate_timestamps: self.signed_certificate_timestamps,
+            matched_trust_anchor: self.matched_trust_anchor,
         }
     }
 }

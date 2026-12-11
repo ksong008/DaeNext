@@ -1,6 +1,6 @@
 # Craftls 移植实验
 
-本地 Craftls fork 当前为 `cf0a93d`，以官方 rustls `v/0.23.48` 为基线，按提交维护 ClientHello 集成和指纹模板。DaeNext 实验使用独立 Cargo 工作区。脚本校验官方 crate 的 SHA256，再应用从 fork 导出的补丁。 [本地 fork 维护说明](/root/project/Craftls/CRAFTLS.md) · [SockRocket 模板源码](https://github.com/sockrockets/sockrocket/blob/a2761b2631976caab2fcad23cb545424072ec9c3/crates/craftls/src/craft/fingerprints.rs)
+本地 Craftls fork 当前为 `04a6448`，以官方 rustls `v/0.23.48` 为基线，按提交维护 ClientHello 集成和指纹模板。DaeNext 实验使用独立 Cargo 工作区。脚本校验官方 crate 的 SHA256，再应用从 fork 导出的补丁。 [本地 fork 维护说明](/root/project/Craftls/CRAFTLS.md) · [SockRocket 模板源码](https://github.com/sockrockets/sockrocket/blob/a2761b2631976caab2fcad23cb545424072ec9c3/crates/craftls/src/craft/fingerprints.rs)
 
 ```sh
 RUSTUP_TOOLCHAIN=1.100.0 bash experiments/craftls-port/run.sh
@@ -22,10 +22,10 @@ python3 experiments/craftls-port/fingerprint_coverage.py ../187-baseline > ../18
 - QUIC 样本采用 Craftls Chrome 115 的部分字段。检查 X25519、`h3` ALPN 与 QUIC transport parameters，使用 Quinn 在真实 UDP socket 上完成握手和双向流回显。 [测试夹具](harness/tests/interop.rs)
 - 混合组验收使用仅接受 X25519MLKEM768 的对端。TCP Chrome 133 和通用 QUIC 夹具直接断言协商组，QUIC 在真实 HTTP/3 连接上校验 POST、状态码和双向正文。DaeNext 的普通 TCP、XHTTP/H2 TLS 和通用 H3 配置入口也有混合组回归。
 
-- 实验产品的 XHTTP/H3 工厂可选 Chrome 与 Chrome Hybrid。真实 H3 请求验证两种指纹的套件、组、份额、ALPN、GREASE、SCT 和 Brotli 声明。混合组对端只接受 X25519MLKEM768，收到响应并核对完整正文。
+- 实验产品的 XHTTP/H3 工厂可选 Chrome、Chrome Hybrid 与 Chrome 152。真实 H3 请求验证两种指纹的套件、组、份额、ALPN、GREASE、SCT 和 Brotli 声明。混合组对端只接受 X25519MLKEM768，收到响应并核对完整正文。
 
 ## 覆盖边界
 
-Chrome 样本复用 rustls 的扩展随机排序，Firefox 和 Safari 使用固定顺序。比较覆盖双方共有的算法，完整模板还涉及旧套件、密钥份额、ALPS、SCT、ECH、delegated credentials、record size limit 和 padding。Chrome QUIC 的现有参考还包含 RSA/SHA-1 签名值，候选使用当前认证算法。Chrome 152 的 ALPS、ECH GREASE 和信任锚重试仍走原有后端。 [导出的补丁](rustls-clienthello.patch)
+Chrome 样本复用 rustls 的扩展随机排序，Firefox 和 Safari 使用固定顺序。比较覆盖双方共有的算法，完整模板还涉及旧套件、密钥份额、ALPS、SCT、ECH、delegated credentials、record size limit 和 padding。Chrome QUIC 的现有参考还包含 RSA/SHA-1 签名值，候选使用当前认证算法。Chrome 152 的 Craftls 模板包含 ALPS、ECH GREASE、服务器填充和信任锚协商。 [导出的补丁](rustls-clienthello.patch)
 
-REALITY 的逐连接认证已绑定实际 ClientHello 和同一次 X25519 密钥交换，支持经典与 X25519MLKEM768、Ed25519 认证证书和 ML-DSA65 PQV。实验产品入口包括普通代理和 xHTTP endpoint，当前 Craftls 产品入口包括无指纹、默认 Chrome、Chrome 132、Firefox 105 家族和 Safari 16.0 家族。默认 Chrome 的 REALITY 使用混合组。Chrome 132 TCP 支持 ALPS 和 ECH GREASE。Chrome 152 的显式 `allowInsecure` 普通 TCP 走 Craftls。需要证书验证、实际 ECH 配置或 QUIC 时使用 BoringSSL。TLS Vision 已接入逐记录读取和交接门禁。完整移植仍需精确模板、指纹 ECH、其余 QUIC 指纹、信任策略及最终发布验收。 [SockRocket REALITY](https://github.com/sockrockets/sockrocket/blob/a2761b2631976caab2fcad23cb545424072ec9c3/crates/craftls/src/reality.rs#L235) · [SockRocket Vision](https://github.com/sockrockets/sockrocket/blob/a2761b2631976caab2fcad23cb545424072ec9c3/crates/sockrocket-core/src/proxy/vision.rs#L223)
+REALITY 的逐连接认证已绑定实际 ClientHello 和同一次 X25519 密钥交换，支持经典与 X25519MLKEM768、Ed25519 认证证书和 ML-DSA65 PQV。实验产品入口包括普通代理和 xHTTP endpoint，当前 Craftls 产品入口包括无指纹、默认 Chrome、Chrome 132、Firefox 105 家族和 Safari 16.0 家族。默认 Chrome 的 REALITY 使用混合组。Chrome 132 TCP 支持 ALPS 和 ECH GREASE。在 Craftls 实验特性开启时，Chrome 152 普通 TCP、真实 ECH、REALITY 和 XHTTP/H3 均接入 Craftls。验证路径仅在本地信任快照存在匹配 ID 且首次握手返回未知签发者时重拨同一对端。MTC 配置逐次验证有效期、吊销和证明。TLS Vision 已接入逐记录读取和交接门禁。完整移植仍需精确模板、指纹 ECH、其余 QUIC 指纹、信任策略及最终发布验收。 [SockRocket REALITY](https://github.com/sockrockets/sockrocket/blob/a2761b2631976caab2fcad23cb545424072ec9c3/crates/craftls/src/reality.rs#L235) · [SockRocket Vision](https://github.com/sockrockets/sockrocket/blob/a2761b2631976caab2fcad23cb545424072ec9c3/crates/sockrocket-core/src/proxy/vision.rs#L223)

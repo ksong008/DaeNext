@@ -414,6 +414,7 @@ impl EchState {
 
         // Construct the encoded inner hello and update the transcript.
         let encoded_inner_hello = self.encode_inner_hello(&outer_hello, retry_req, resuming);
+        outer_hello.requested_trust_anchor_ids = None;
 
         // Complete the ClientHelloOuterAAD with an ech extension, the payload should be a placeholder
         // of size L, all zeroes. L == length of encrypting encoded client hello inner w/ the selected

@@ -51,7 +51,7 @@ async fn open_async_resident_tls_client_over_stream(
     }
     #[cfg(feature = "experiment-rustls-tcp")]
     if rustls_tcp::supports_proxy(proxy, policy) {
-        return rustls_tcp::open_proxy(proxy, policy, tcp).await;
+        return rustls_tcp::open_proxy(proxy, policy, tcp, retry_dial).await;
     }
     match selection.provider {
         ResidentTlsProvider::FingerprintAwareBoring => {
@@ -116,7 +116,7 @@ async fn open_async_xhttp_endpoint_tls_client_over_stream(
     }
     #[cfg(feature = "experiment-rustls-tcp")]
     if rustls_tcp::supports_xhttp_endpoint(endpoint, &selection.policy) {
-        return rustls_tcp::open_xhttp_endpoint(endpoint, &selection.policy, tcp).await;
+        return rustls_tcp::open_xhttp_endpoint(endpoint, &selection.policy, tcp, retry_dial).await;
     }
     match selection.provider {
         ResidentTlsProvider::FingerprintAwareBoring

@@ -34,12 +34,6 @@ async fn registered_fingerprints_preserve_alpn_and_select_the_expected_tls_engin
             resolve_utls_client_hello_id(fingerprint.name).unwrap(),
             *fingerprint
         );
-        let verified = utls_template_boring::capture_tests::test_tls_proxy(fingerprint);
-        let policy = ResidentTlsPolicy::from_proxy(&verified);
-        assert_eq!(
-            rustls_tcp::supports_proxy(&verified, &policy),
-            fingerprint.name != "chrome_152"
-        );
         for explicit_alpn in [false, true] {
             let mut proxy = utls_template_boring::capture_tests::test_tls_proxy(fingerprint);
             proxy.allow_insecure = true;

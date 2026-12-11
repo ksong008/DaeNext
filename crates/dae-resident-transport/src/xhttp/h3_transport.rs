@@ -220,7 +220,7 @@ async fn open_xhttp_h3_connection(
         |remote, deadline, cancellation| {
             let config = match &anchor_configs {
                 Some(configs) => {
-                    let (config, observed) = configs.observe_selection_failure();
+                    let (config, observed) = configs.observe_selection_failure()?;
                     observed_selection.push((remote, observed));
                     config
                 }
@@ -242,7 +242,7 @@ async fn open_xhttp_h3_connection(
             if deadline.remaining_at(Instant::now()).is_none() {
                 return Err(first_failure);
             }
-            let retry = configs.retry(id);
+            let retry = configs.retry(id)?;
             connect_quic_endpoint_candidates_async(
                 &[remote],
                 &endpoint.server_name,
@@ -310,7 +310,7 @@ pub(super) fn xhttp_h3_client_builder(
     tls_provider: ResidentXhttpQuicTlsProvider,
 ) -> h3::client::Builder {
     let mut builder = h3::client::builder();
-    if tls_provider == ResidentXhttpQuicTlsProvider::Chrome152 {
+    if tls_provider.uses_chrome_152_settings() {
         builder.max_field_section_size(256 * 1024);
     }
     builder
@@ -769,12 +769,40 @@ pub(super) fn build_xhttp_h3_client_config(
         .map(|(config, _)| config)
 }
 
+enum XhttpH3TrustAnchorConfig {
+    Boring(BoringQuicTrustAnchorConfig),
+    #[cfg(feature = "experiment-rustls-h3")]
+    Craftls(dae_outbound_quic::runtime_tls::QuicTrustAnchorConfig),
+}
+
+impl XhttpH3TrustAnchorConfig {
+    fn observe_selection_failure(
+        &self,
+    ) -> Result<(quinn::ClientConfig, dae_tls::TrustAnchorRetry), String> {
+        match self {
+            Self::Boring(config) => Ok(config.observe_selection_failure()),
+            #[cfg(feature = "experiment-rustls-h3")]
+            Self::Craftls(config) => config
+                .observe_selection_failure()
+                .map_err(|error| error.to_string()),
+        }
+    }
+
+    fn retry(&self, id: Vec<u8>) -> Result<quinn::ClientConfig, String> {
+        match self {
+            Self::Boring(config) => Ok(config.retry(id)),
+            #[cfg(feature = "experiment-rustls-h3")]
+            Self::Craftls(config) => config.retry(id).map_err(|error| error.to_string()),
+        }
+    }
+}
+
 fn build_xhttp_h3_client_config_with_system_ca(
     endpoint: &ResidentXhttpEndpointPlan,
     tls_provider: ResidentXhttpQuicTlsProvider,
     system_ca: Option<Arc<dae_outbound_quic::system_ca::SystemCaSnapshot>>,
     session_cache: Option<XhttpH3SessionCaches>,
-) -> Result<(quinn::ClientConfig, Option<BoringQuicTrustAnchorConfig>), String> {
+) -> Result<(quinn::ClientConfig, Option<XhttpH3TrustAnchorConfig>), String> {
     if endpoint.ech.is_some() {
         return Err(format!(
             "xHTTP H3 ECH is unavailable with {}: the QUIC TLS provider does not expose per-connection ECH acceptance and authenticated retry configs",
@@ -798,14 +826,15 @@ fn build_xhttp_h3_client_config_with_system_ca(
         ResidentXhttpQuicTlsProvider::Rustls
             | ResidentXhttpQuicTlsProvider::RustlsChrome
             | ResidentXhttpQuicTlsProvider::RustlsChromeHybrid
+            | ResidentXhttpQuicTlsProvider::RustlsChrome152
     ) {
-        return dae_outbound_quic::runtime_tls::build_client_config_with_snapshot(
+        return dae_outbound_quic::runtime_tls::QuicTrustAnchorConfig::build(
             &policy,
             transport,
             session_cache.map(|caches| caches.craftls),
             system_ca,
         )
-        .map(|client| (client, None))
+        .map(|(client, retry)| (client, retry.map(XhttpH3TrustAnchorConfig::Craftls)))
         .map_err(|err| format!("build xHTTP H3 Craftls QUIC config: {err}"));
     }
     BoringQuicTrustAnchorConfig::build(
@@ -814,6 +843,7 @@ fn build_xhttp_h3_client_config_with_system_ca(
         session_cache.map(|caches| caches.boring),
         system_ca,
     )
+    .map(|(client, retry)| (client, retry.map(XhttpH3TrustAnchorConfig::Boring)))
     .map_err(|err| format!("build xHTTP H3 BoringSSL QUIC config: {err}"))
 }
 
@@ -833,7 +863,7 @@ pub(super) fn xhttp_h3_transport_config_for_provider(
     ));
     transport.datagram_receive_buffer_size(None);
     transport.datagram_send_buffer_size(0);
-    if tls_provider == ResidentXhttpQuicTlsProvider::Chrome152 {
+    if tls_provider.uses_chrome_152_settings() {
         transport.receive_window((15 * 1024 * 1024_u32).into());
         transport.stream_receive_window((6 * 1024 * 1024_u32).into());
         transport.max_concurrent_uni_streams(103_u32.into());

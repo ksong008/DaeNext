@@ -51,6 +51,9 @@ async fn chrome_152_quic_resumes_after_a_slow_reader() {
 
     const PAYLOAD: usize = 8 << 20;
     let plan = endpoint_plan();
+    #[cfg(feature = "experiment-rustls-h3")]
+    let profile = ResidentXhttpQuicTlsProvider::RustlsChrome152;
+    #[cfg(not(feature = "experiment-rustls-h3"))]
     let profile = ResidentXhttpQuicTlsProvider::Chrome152;
     let server =
         boring_quic_server_endpoint(server_config(c"X25519"), "127.0.0.1:0".parse().unwrap())
@@ -124,6 +127,9 @@ async fn chrome_152_h3_sends_bounded_settings_and_static_qpack_headers() {
     )
     .unwrap();
     let plan = endpoint_plan();
+    #[cfg(feature = "experiment-rustls-h3")]
+    let profile = ResidentXhttpQuicTlsProvider::RustlsChrome152;
+    #[cfg(not(feature = "experiment-rustls-h3"))]
     let profile = ResidentXhttpQuicTlsProvider::Chrome152;
     client.set_default_client_config(build_xhttp_h3_client_config(&plan, profile, None).unwrap());
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -283,6 +289,12 @@ async fn chrome_profiles_complete_h3_with_x25519_and_hybrid_peers() {
             &[0x11ec, 29][..],
             c"X25519MLKEM768",
         ),
+        #[cfg(feature = "experiment-rustls-h3")]
+        (
+            ResidentXhttpQuicTlsProvider::RustlsChrome152,
+            &[0x11ec, 29][..],
+            c"X25519MLKEM768",
+        ),
         (
             ResidentXhttpQuicTlsProvider::ChromeBoring,
             &[29_u16][..],
@@ -332,6 +344,7 @@ async fn check_chrome_client_hello(
         tls_provider,
         ResidentXhttpQuicTlsProvider::RustlsChrome
             | ResidentXhttpQuicTlsProvider::RustlsChromeHybrid
+            | ResidentXhttpQuicTlsProvider::RustlsChrome152
     );
     #[cfg(not(feature = "experiment-rustls-h3"))]
     let retry = false;
@@ -427,7 +440,7 @@ async fn check_chrome_client_hello(
             "missing group {required}: {groups:?}"
         );
     }
-    if tls_provider == ResidentXhttpQuicTlsProvider::Chrome152 {
+    if tls_provider.uses_chrome_152_settings() {
         for required in [0x12e0, 0x44cd, 0xfe0d] {
             assert!(extensions.contains(&required), "missing {required:04x}");
         }
@@ -435,11 +448,15 @@ async fn check_chrome_client_hello(
         assert_eq!(hello_extension(&record, 0x44cd), [0, 3, 2, b'h', b'3']);
         assert!(!extensions.iter().copied().any(is_grease));
         assert!(!groups.iter().copied().any(is_grease));
+        let mut signatures = vec![
+            0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601,
+        ];
+        if tls_provider == ResidentXhttpQuicTlsProvider::Chrome152 {
+            signatures.push(0x0201);
+        }
         assert_eq!(
             numeric_profile_values(profile.signature_schemes.as_ref().unwrap()),
-            [
-                0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601, 0x0201
-            ]
+            signatures
         );
         let params = hello_extension(&record, 57);
         let mut pending = params;

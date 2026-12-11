@@ -14,6 +14,8 @@ use boring::x509::store::{X509Store, X509StoreBuilder};
 use foreign_types::ForeignType;
 
 mod chrome_trust_anchors;
+#[cfg(feature = "experiment-rustls-tcp")]
+mod mtc;
 mod trust_metadata;
 
 use chrome_trust_anchors::CHROME_152_TRUST_ANCHORS;
@@ -43,6 +45,8 @@ pub struct SystemCaSnapshot {
     boring_store: X509Store,
     #[cfg(feature = "experiment-rustls-tcp")]
     rustls_roots: rustls::RootCertStore,
+    #[cfg(feature = "experiment-rustls-tcp")]
+    rustls_mtc: mtc::MtcTrust,
     trust_metadata: trust_metadata::TrustMetadata,
 }
 
@@ -63,6 +67,37 @@ impl SystemCaSnapshot {
     /// Chrome 152 X.509 trust anchor IDs present in this CA bundle, in TLS wire format.
     pub fn chrome_152_trust_anchor_ids(&self) -> &[u8] {
         &self.trust_metadata.individual_x509_ids
+    }
+
+    /// Initial anchor selection, using group IDs where all members are trusted.
+    pub fn chrome_152_requested_x509_ids(&self) -> &[u8] {
+        &self.trust_metadata.requested_x509_ids
+    }
+
+    #[cfg(feature = "experiment-rustls-tcp")]
+    pub fn chrome_152_requested_trust_anchor_ids(
+        &self,
+        now: rustls::pki_types::UnixTime,
+    ) -> Vec<u8> {
+        let mut ids = self.chrome_152_requested_x509_ids().to_vec();
+        ids.extend_from_slice(self.rustls_mtc.advertised_ids(now));
+        ids
+    }
+
+    #[cfg(feature = "experiment-rustls-tcp")]
+    pub fn chrome_152_rustls_verifier(
+        &self,
+        provider: Arc<rustls::crypto::CryptoProvider>,
+    ) -> Result<
+        Arc<dyn rustls::client::danger::ServerCertVerifier>,
+        rustls::client::VerifierBuilderError,
+    > {
+        let webpki = rustls::client::WebPkiServerVerifier::builder_with_provider(
+            Arc::new(self.rustls_roots.clone()),
+            provider,
+        )
+        .build()?;
+        Ok(self.rustls_mtc.verifier(webpki))
     }
 
     pub fn has_mtc_trust(&self) -> bool {
@@ -211,7 +246,18 @@ impl SystemCaSnapshot {
                 .unwrap_or_else(|| path.clone()),
             message,
         })?;
+        #[cfg(feature = "experiment-rustls-tcp")]
+        let rustls_mtc = mtc::MtcTrust::from_wire(&trust_metadata.mtc).ok_or_else(|| {
+            SystemCaError::TrustMetadata {
+                path: metadata
+                    .map(|source| source.path.clone())
+                    .unwrap_or_else(|| path.clone()),
+                message: "invalid Craftls MTC metadata".to_owned(),
+            }
+        })?;
         Ok(Self {
+            #[cfg(feature = "experiment-rustls-tcp")]
+            rustls_mtc,
             #[cfg(feature = "experiment-rustls-tcp")]
             rustls_roots: {
                 let mut roots = rustls::RootCertStore::empty();

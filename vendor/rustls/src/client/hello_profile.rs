@@ -1,15 +1,23 @@
 //! Opt-in ClientHello shaping for the DaeNext Craftls port experiment.
 
 use alloc::vec;
+use alloc::vec::Vec;
 
 use super::ClientConfig;
 use crate::NamedGroup;
 use crate::enums::{CipherSuite, SignatureScheme};
 use crate::error::Error;
-use crate::msgs::base::PayloadU8;
+use crate::msgs::base::{PayloadU8, PayloadU16};
 use crate::msgs::enums::ExtensionType;
 use crate::msgs::handshake::{ClientHelloPayload, ClientSessionTicket, KeyShareEntry, ProtocolName};
 use crate::sync::Arc;
+
+/// Receives alternate trust anchor IDs when certificate verification fails
+/// with an unknown issuer. The callback cannot change the verification result.
+pub trait TrustAnchorOfferObserver: core::fmt::Debug + Send + Sync {
+    /// Observe the peer's u8-length-prefixed trust anchor IDs.
+    fn unknown_issuer(&self, ids: &[u8]);
+}
 
 /// Browser-derived ClientHello preferences for the experimental client.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -30,6 +38,8 @@ pub enum ClientHelloProfile {
     ChromeQuic,
     /// DaeNext Chrome QUIC profile with X25519MLKEM768 and GREASE.
     ChromeHybridQuic,
+    /// DaeNext Chrome 152 profile with X25519MLKEM768 and H3 application settings.
+    Chrome152Quic,
     /// Firefox 105 preferences for TLS over TCP.
     Firefox105,
     /// Safari 16.0 preferences for TLS over TCP, including GREASE.
@@ -185,6 +195,24 @@ fn grease(seed: u8) -> u16 {
 }
 
 impl ClientConfig {
+    /// Observe certificate selection failures for a single connection attempt.
+    pub fn with_trust_anchor_observer(mut self, observer: Arc<dyn TrustAnchorOfferObserver>) -> Self {
+        self.trust_anchor_observer = Some(observer);
+        self
+    }
+
+    /// Request trust anchor IDs from the server in a TLS 1.3 handshake.
+    ///
+    /// IDs are a concatenation of u8-length-prefixed ASN.1 relative OIDs.
+    /// Certificate verification still uses the configured verifier.
+    pub fn with_requested_trust_anchor_ids(mut self, ids: Vec<u8>) -> Result<Self, Error> {
+        if !valid_trust_anchor_ids(&ids) || ids.len() > usize::from(u16::MAX) - 2 {
+            return Err(Error::General("invalid requested TLS trust anchor IDs".into()));
+        }
+        self.requested_trust_anchor_ids = Some(PayloadU16::new(ids));
+        Ok(self)
+    }
+
     /// Apply a ClientHello profile using this config's existing crypto provider.
     ///
     /// Advertised algorithms remain backed by the provider. The caller supplies
@@ -219,7 +247,8 @@ impl ClientConfig {
             ClientHelloProfile::Chrome132
             | ClientHelloProfile::Chrome152
             | ClientHelloProfile::Chrome133
-            | ClientHelloProfile::ChromeHybridQuic => CHROME_GROUPS,
+            | ClientHelloProfile::ChromeHybridQuic
+            | ClientHelloProfile::Chrome152Quic => CHROME_GROUPS,
             ClientHelloProfile::ChromeDefault
             | ClientHelloProfile::Chrome102
             | ClientHelloProfile::Chrome115Quic
@@ -236,6 +265,7 @@ impl ClientConfig {
                 | ClientHelloProfile::Safari16_0
                 | ClientHelloProfile::ChromeQuic
                 | ClientHelloProfile::ChromeHybridQuic
+                | ClientHelloProfile::Chrome152Quic
         ) {
             provider
                 .kx_groups
@@ -251,6 +281,7 @@ impl ClientConfig {
             ClientHelloProfile::Chrome132
                 | ClientHelloProfile::Chrome152
                 | ClientHelloProfile::ChromeHybridQuic
+                | ClientHelloProfile::Chrome152Quic
         ) && !provider
             .kx_groups
             .iter()
@@ -271,7 +302,8 @@ impl ClientConfig {
             | ClientHelloProfile::Chrome132
             | ClientHelloProfile::Chrome152
             | ClientHelloProfile::ChromeQuic
-            | ClientHelloProfile::ChromeHybridQuic => self
+            | ClientHelloProfile::ChromeHybridQuic
+            | ClientHelloProfile::Chrome152Quic => self
                 .cert_decompressors
                 .retain(|decoder| {
                     decoder.algorithm() == crate::CertificateCompressionAlgorithm::Brotli
@@ -292,6 +324,28 @@ impl ClientConfig {
     }
 }
 
+pub(super) fn valid_trust_anchor_ids(mut ids: &[u8]) -> bool {
+    while let Some((&length, rest)) = ids.split_first() {
+        let length = usize::from(length);
+        if !(1..=32).contains(&length) || length > rest.len() {
+            return false;
+        }
+        let (id, remaining) = rest.split_at(length);
+        let mut at_component_start = true;
+        for &byte in id {
+            if at_component_start && byte == 0x80 {
+                return false;
+            }
+            at_component_start = byte & 0x80 == 0;
+        }
+        if !at_component_start {
+            return false;
+        }
+        ids = remaining;
+    }
+    true
+}
+
 impl ClientHelloProfile {
     fn dae_chrome_tcp_ciphers(self) -> Option<&'static [u16]> {
         match self {
@@ -304,6 +358,14 @@ impl ClientHelloProfile {
     /// Whether the TCP profile uses ALPS and supports ECH.
     pub fn uses_modern_chrome_tcp_extensions(self) -> bool {
         matches!(self, Self::Chrome132 | Self::Chrome152)
+    }
+
+    pub(super) fn application_settings_protocol(self) -> Option<&'static [u8]> {
+        match self {
+            Self::Chrome132 | Self::Chrome152 => Some(b"h2"),
+            Self::Chrome152Quic => Some(b"h3"),
+            _ => None,
+        }
     }
 
     pub(super) fn padding_target(self) -> Option<usize> {
@@ -336,6 +398,7 @@ impl ClientHelloProfile {
                 | Self::Firefox105
                 | Self::ChromeQuic
                 | Self::ChromeHybridQuic
+                | Self::Chrome152Quic
         )
     }
 
@@ -357,7 +420,7 @@ impl ClientHelloProfile {
         if quic
             != matches!(
                 self,
-                Self::Chrome115Quic | Self::ChromeQuic | Self::ChromeHybridQuic
+                Self::Chrome115Quic | Self::ChromeQuic | Self::ChromeHybridQuic | Self::Chrome152Quic
             )
         {
             return Err(Error::General(
@@ -392,7 +455,9 @@ impl ClientHelloProfile {
                 } else {
                     CHROME_SIGNATURES
                 };
-                if self.dae_chrome_tcp_ciphers().is_some() && !authenticated_hello {
+                if (self.dae_chrome_tcp_ciphers().is_some() || self == Self::Chrome152Quic)
+                    && !authenticated_hello
+                {
                     schemes.retain(|scheme| order.contains(scheme));
                 }
                 schemes.sort_by_key(|scheme| preference(order, *scheme));
@@ -409,19 +474,24 @@ impl ClientHelloProfile {
         if self.requests_sct() {
             hello.signed_certificate_timestamps_request = Some(());
         }
-        if self == Self::ChromeDefault {
+        if matches!(self, Self::ChromeDefault | Self::Chrome152Quic) {
             hello.certificate_status_request = None;
         }
-        if self == Self::Chrome152 {
+        if matches!(self, Self::Chrome152 | Self::Chrome152Quic) {
             hello.server_padding_request = Some(0);
         }
-        if self.uses_modern_chrome_tcp_extensions()
-            && hello.supported_versions.is_some_and(|versions| versions.tls13)
-            && hello.protocols.as_ref().is_some_and(|protocols| {
-                protocols.iter().any(|protocol| protocol.as_ref() == b"h2")
-            })
-        {
-            hello.application_settings_protocols = Some(vec![ProtocolName::from(b"h2".to_vec())]);
+        if let Some(alps) = self.application_settings_protocol() {
+            if hello.supported_versions.is_some_and(|versions| versions.tls13)
+                && hello.protocols.as_ref().is_some_and(|protocols| {
+                    protocols.iter().any(|protocol| protocol.as_ref() == alps)
+                })
+            {
+                hello.application_settings_protocols = Some(vec![ProtocolName::from(alps.to_vec())]);
+            }
+        }
+        if self == Self::Chrome152Quic {
+            hello.extended_master_secret_request = None;
+            hello.ec_point_formats = None;
         }
         if matches!(self, Self::ChromeQuic | Self::ChromeHybridQuic) {
             hello.extended_master_secret_request = None;

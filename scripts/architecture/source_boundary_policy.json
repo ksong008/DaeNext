@@ -46,8 +46,8 @@
       "tests": 172
     },
     "dae-outbound-quic": {
-      "production": 6270,
-      "tests": 978
+      "production": 6406,
+      "tests": 1197
     },
     "dae-outbound-stream": {
       "production": 26408,
@@ -58,8 +58,8 @@
       "tests": 36856
     },
     "dae-resident-transport": {
-      "production": 38684,
-      "tests": 12322
+      "production": 38731,
+      "tests": 12413
     },
     "dae-resident-tcp": {
       "production": 14295,
@@ -109,5 +109,6 @@
   "interface_recovery_rationale": "2026-12-08: account for measured interface recovery regression coverage.",
   "dns_validation_rationale": "2026-12-08: account for the shared DNS compiler entry and measured DNS regression coverage.",
   "craftls_https_rationale": "2026-12-11: measured product HTTPS backend integration and isolated CA refresh, HTTP framing, truncation and issuer classification regressions.",
-  "craftls_vision_rationale": "2026-12-11: measured Craftls Vision record-boundary integration, real raw handoff regression, explicit test-only QUIC constructors and GOAWAY response-stage rejection coverage."
+  "craftls_vision_rationale": "2026-12-11: measured Craftls Vision record-boundary integration, real raw handoff regression, explicit test-only QUIC constructors and GOAWAY response-stage rejection coverage.",
+  "craftls_chrome_trust_rationale": "Measured Chrome 152 TCP and QUIC trust selection, CA and leaf pin, ECH, HTTP/3 and mKCP TLS integration."
 }

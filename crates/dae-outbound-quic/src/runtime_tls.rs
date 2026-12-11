@@ -10,7 +10,8 @@ mod craftls;
 
 #[cfg(feature = "experiment-rustls-h3")]
 pub use craftls::{
-    QuicSessionCache, build_client_config, build_client_config_with_snapshot, new_session_cache,
+    QuicSessionCache, QuicTrustAnchorConfig, build_client_config,
+    build_client_config_with_snapshot, new_session_cache,
 };
 
 #[cfg(any(test, feature = "test-support"))]

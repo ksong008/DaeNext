@@ -290,6 +290,8 @@ pub struct ClientConfig {
     /// How to offer Encrypted Client Hello (ECH). The default is to not offer ECH.
     pub(super) ech_mode: Option<EchMode>,
     pub(super) hello_profile: Option<super::ClientHelloProfile>,
+    pub(super) requested_trust_anchor_ids: Option<crate::msgs::base::PayloadU16>,
+    pub(super) trust_anchor_observer: Option<Arc<dyn super::TrustAnchorOfferObserver>>,
 
     /// Request a specific number of TLS 1.3 session tickets via [RFC 9149].
     ///
@@ -1089,7 +1091,8 @@ impl std::error::Error for EarlyDataError {}
 pub struct ClientConnectionData {
     pub(super) early_data: EarlyData,
     pub(super) ech_status: EchStatus,
-    pub(super) h2_application_settings: bool,
+    pub(super) send_application_settings: bool,
+    pub(super) available_trust_anchor_ids: Option<Vec<u8>>,
 }
 
 impl ClientConnectionData {
@@ -1097,7 +1100,8 @@ impl ClientConnectionData {
         Self {
             early_data: EarlyData::new(),
             ech_status: EchStatus::NotOffered,
-            h2_application_settings: false,
+            send_application_settings: false,
+            available_trust_anchor_ids: None,
         }
     }
 }

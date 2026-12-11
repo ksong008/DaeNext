@@ -21,19 +21,25 @@
 +++ b/src/client/builder.rs
 @@ -168,0 +169 @@
 +            hello_authentication: None,
-@@ -187,0 +189 @@
+@@ -187,0 +189,3 @@
 +            hello_profile: None,
++            requested_trust_anchor_ids: None,
++            trust_anchor_observer: None,
 --- a/src/client/client_conn.rs
 +++ b/src/client/client_conn.rs
 @@ -164,0 +165,2 @@
 +    /// Optional per-connection ClientHello session-ID authentication.
 +    pub hello_authentication: Option<Arc<dyn super::ClientHelloAuthentication>>,
-@@ -289,0 +292 @@
+@@ -289,0 +292,3 @@
 +    pub(super) hello_profile: Option<super::ClientHelloProfile>,
-@@ -1088,0 +1092 @@
-+    pub(super) h2_application_settings: bool,
-@@ -1095,0 +1100 @@
-+            h2_application_settings: false,
++    pub(super) requested_trust_anchor_ids: Option<crate::msgs::base::PayloadU16>,
++    pub(super) trust_anchor_observer: Option<Arc<dyn super::TrustAnchorOfferObserver>>,
+@@ -1088,0 +1094,2 @@
++    pub(super) send_application_settings: bool,
++    pub(super) available_trust_anchor_ids: Option<Vec<u8>>,
+@@ -1095,0 +1103,2 @@
++            send_application_settings: false,
++            available_trust_anchor_ids: None,
 --- a/src/client/ech.rs
 +++ b/src/client/ech.rs
 @@ -18 +18 @@
@@ -73,14 +79,16 @@
 +                .len()
 +        };
 +        let payload_len = padded_inner_len
-@@ -671 +687,5 @@
+@@ -400,0 +417 @@
++        outer_hello.requested_trust_anchor_ids = None;
+@@ -671 +688,5 @@
 -            if ext.ech_compress() {
 +            // A profiled outer Hello adds a GREASE version during encoding.
 +            // Keep the actual inner versions in the authenticated inner transcript.
 +            if ext.ech_compress()
 +                && !(ext == ExtensionType::SupportedVersions && outer_hello.profile_grease.is_some())
 +            {
-@@ -868,0 +889 @@
+@@ -868,0 +890 @@
 +    use crate::msgs::enums::HpkeKem;
 --- /dev/null
 +++ b/src/client/hello_authentication.rs
@@ -272,19 +280,27 @@
 +}
 --- /dev/null
 +++ b/src/client/hello_profile.rs
-@@ -0,0 +1,494 @@
+@@ -0,0 +1,564 @@
 +//! Opt-in ClientHello shaping for the DaeNext Craftls port experiment.
 +
 +use alloc::vec;
++use alloc::vec::Vec;
 +
 +use super::ClientConfig;
 +use crate::NamedGroup;
 +use crate::enums::{CipherSuite, SignatureScheme};
 +use crate::error::Error;
-+use crate::msgs::base::PayloadU8;
++use crate::msgs::base::{PayloadU8, PayloadU16};
 +use crate::msgs::enums::ExtensionType;
 +use crate::msgs::handshake::{ClientHelloPayload, ClientSessionTicket, KeyShareEntry, ProtocolName};
 +use crate::sync::Arc;
++
++/// Receives alternate trust anchor IDs when certificate verification fails
++/// with an unknown issuer. The callback cannot change the verification result.
++pub trait TrustAnchorOfferObserver: core::fmt::Debug + Send + Sync {
++    /// Observe the peer's u8-length-prefixed trust anchor IDs.
++    fn unknown_issuer(&self, ids: &[u8]);
++}
 +
 +/// Browser-derived ClientHello preferences for the experimental client.
 +#[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -305,6 +321,8 @@
 +    ChromeQuic,
 +    /// DaeNext Chrome QUIC profile with X25519MLKEM768 and GREASE.
 +    ChromeHybridQuic,
++    /// DaeNext Chrome 152 profile with X25519MLKEM768 and H3 application settings.
++    Chrome152Quic,
 +    /// Firefox 105 preferences for TLS over TCP.
 +    Firefox105,
 +    /// Safari 16.0 preferences for TLS over TCP, including GREASE.
@@ -460,6 +478,24 @@
 +}
 +
 +impl ClientConfig {
++    /// Observe certificate selection failures for a single connection attempt.
++    pub fn with_trust_anchor_observer(mut self, observer: Arc<dyn TrustAnchorOfferObserver>) -> Self {
++        self.trust_anchor_observer = Some(observer);
++        self
++    }
++
++    /// Request trust anchor IDs from the server in a TLS 1.3 handshake.
++    ///
++    /// IDs are a concatenation of u8-length-prefixed ASN.1 relative OIDs.
++    /// Certificate verification still uses the configured verifier.
++    pub fn with_requested_trust_anchor_ids(mut self, ids: Vec<u8>) -> Result<Self, Error> {
++        if !valid_trust_anchor_ids(&ids) || ids.len() > usize::from(u16::MAX) - 2 {
++            return Err(Error::General("invalid requested TLS trust anchor IDs".into()));
++        }
++        self.requested_trust_anchor_ids = Some(PayloadU16::new(ids));
++        Ok(self)
++    }
++
 +    /// Apply a ClientHello profile using this config's existing crypto provider.
 +    ///
 +    /// Advertised algorithms remain backed by the provider. The caller supplies
@@ -494,7 +530,8 @@
 +            ClientHelloProfile::Chrome132
 +            | ClientHelloProfile::Chrome152
 +            | ClientHelloProfile::Chrome133
-+            | ClientHelloProfile::ChromeHybridQuic => CHROME_GROUPS,
++            | ClientHelloProfile::ChromeHybridQuic
++            | ClientHelloProfile::Chrome152Quic => CHROME_GROUPS,
 +            ClientHelloProfile::ChromeDefault
 +            | ClientHelloProfile::Chrome102
 +            | ClientHelloProfile::Chrome115Quic
@@ -511,6 +548,7 @@
 +                | ClientHelloProfile::Safari16_0
 +                | ClientHelloProfile::ChromeQuic
 +                | ClientHelloProfile::ChromeHybridQuic
++                | ClientHelloProfile::Chrome152Quic
 +        ) {
 +            provider
 +                .kx_groups
@@ -526,6 +564,7 @@
 +            ClientHelloProfile::Chrome132
 +                | ClientHelloProfile::Chrome152
 +                | ClientHelloProfile::ChromeHybridQuic
++                | ClientHelloProfile::Chrome152Quic
 +        ) && !provider
 +            .kx_groups
 +            .iter()
@@ -546,7 +585,8 @@
 +            | ClientHelloProfile::Chrome132
 +            | ClientHelloProfile::Chrome152
 +            | ClientHelloProfile::ChromeQuic
-+            | ClientHelloProfile::ChromeHybridQuic => self
++            | ClientHelloProfile::ChromeHybridQuic
++            | ClientHelloProfile::Chrome152Quic => self
 +                .cert_decompressors
 +                .retain(|decoder| {
 +                    decoder.algorithm() == crate::CertificateCompressionAlgorithm::Brotli
@@ -567,6 +607,28 @@
 +    }
 +}
 +
++pub(super) fn valid_trust_anchor_ids(mut ids: &[u8]) -> bool {
++    while let Some((&length, rest)) = ids.split_first() {
++        let length = usize::from(length);
++        if !(1..=32).contains(&length) || length > rest.len() {
++            return false;
++        }
++        let (id, remaining) = rest.split_at(length);
++        let mut at_component_start = true;
++        for &byte in id {
++            if at_component_start && byte == 0x80 {
++                return false;
++            }
++            at_component_start = byte & 0x80 == 0;
++        }
++        if !at_component_start {
++            return false;
++        }
++        ids = remaining;
++    }
++    true
++}
++
 +impl ClientHelloProfile {
 +    fn dae_chrome_tcp_ciphers(self) -> Option<&'static [u16]> {
 +        match self {
@@ -579,6 +641,14 @@
 +    /// Whether the TCP profile uses ALPS and supports ECH.
 +    pub fn uses_modern_chrome_tcp_extensions(self) -> bool {
 +        matches!(self, Self::Chrome132 | Self::Chrome152)
++    }
++
++    pub(super) fn application_settings_protocol(self) -> Option<&'static [u8]> {
++        match self {
++            Self::Chrome132 | Self::Chrome152 => Some(b"h2"),
++            Self::Chrome152Quic => Some(b"h3"),
++            _ => None,
++        }
 +    }
 +
 +    pub(super) fn padding_target(self) -> Option<usize> {
@@ -611,6 +681,7 @@
 +                | Self::Firefox105
 +                | Self::ChromeQuic
 +                | Self::ChromeHybridQuic
++                | Self::Chrome152Quic
 +        )
 +    }
 +
@@ -632,7 +703,7 @@
 +        if quic
 +            != matches!(
 +                self,
-+                Self::Chrome115Quic | Self::ChromeQuic | Self::ChromeHybridQuic
++                Self::Chrome115Quic | Self::ChromeQuic | Self::ChromeHybridQuic | Self::Chrome152Quic
 +            )
 +        {
 +            return Err(Error::General(
@@ -667,7 +738,9 @@
 +                } else {
 +                    CHROME_SIGNATURES
 +                };
-+                if self.dae_chrome_tcp_ciphers().is_some() && !authenticated_hello {
++                if (self.dae_chrome_tcp_ciphers().is_some() || self == Self::Chrome152Quic)
++                    && !authenticated_hello
++                {
 +                    schemes.retain(|scheme| order.contains(scheme));
 +                }
 +                schemes.sort_by_key(|scheme| preference(order, *scheme));
@@ -684,19 +757,24 @@
 +        if self.requests_sct() {
 +            hello.signed_certificate_timestamps_request = Some(());
 +        }
-+        if self == Self::ChromeDefault {
++        if matches!(self, Self::ChromeDefault | Self::Chrome152Quic) {
 +            hello.certificate_status_request = None;
 +        }
-+        if self == Self::Chrome152 {
++        if matches!(self, Self::Chrome152 | Self::Chrome152Quic) {
 +            hello.server_padding_request = Some(0);
 +        }
-+        if self.uses_modern_chrome_tcp_extensions()
-+            && hello.supported_versions.is_some_and(|versions| versions.tls13)
-+            && hello.protocols.as_ref().is_some_and(|protocols| {
-+                protocols.iter().any(|protocol| protocol.as_ref() == b"h2")
-+            })
-+        {
-+            hello.application_settings_protocols = Some(vec![ProtocolName::from(b"h2".to_vec())]);
++        if let Some(alps) = self.application_settings_protocol() {
++            if hello.supported_versions.is_some_and(|versions| versions.tls13)
++                && hello.protocols.as_ref().is_some_and(|protocols| {
++                    protocols.iter().any(|protocol| protocol.as_ref() == alps)
++                })
++            {
++                hello.application_settings_protocols = Some(vec![ProtocolName::from(alps.to_vec())]);
++            }
++        }
++        if self == Self::Chrome152Quic {
++            hello.extended_master_secret_request = None;
++            hello.ec_point_formats = None;
 +        }
 +        if matches!(self, Self::ChromeQuic | Self::ChromeHybridQuic) {
 +            hello.extended_master_secret_request = None;
@@ -807,11 +885,15 @@
 +    if let Some(profile) = config.hello_profile {
 +        profile.check_protocol(cx.common.is_quic())?;
 +    }
-@@ -296,0 +326,3 @@
+@@ -255,0 +285,3 @@
++        if cx.data.ech_status != EchStatus::Rejected {
++            exts.requested_trust_anchor_ids = config.requested_trust_anchor_ids.clone();
++        }
+@@ -296,0 +329,3 @@
 +            if let Some(extra) = &input.profile_key_share {
 +                shares.push(KeyShareEntry::new(extra.group(), extra.pub_key()));
 +            }
-@@ -404,0 +437,9 @@
+@@ -404,0 +440,9 @@
 +    if let Some(profile) = config.hello_profile {
 +        profile.shape_hello(
 +            &mut chp_payload,
@@ -821,11 +903,12 @@
 +        );
 +    }
 +
-@@ -412,0 +454,3 @@
+@@ -412,0 +457,4 @@
 +                config
 +                    .hello_profile
-+                    .is_some_and(super::ClientHelloProfile::uses_modern_chrome_tcp_extensions),
-@@ -444,0 +489,50 @@
++                    .and_then(super::ClientHelloProfile::application_settings_protocol)
++                    .is_some(),
+@@ -444,0 +493,50 @@
 +    if let Some(target) = config
 +        .hello_profile
 +        .filter(|_| config.hello_authentication.is_none())
@@ -876,13 +959,13 @@
 +        chp_payload.session_id = input.session_id;
 +    }
 +
-@@ -696,0 +791,5 @@
+@@ -696,0 +795,5 @@
 +        if let Some(authentication) = &config.hello_authentication {
 +            if let MessagePayload::Handshake { encoded, .. } = &m.payload {
 +                authentication.server_hello(encoded.bytes())?;
 +            }
 +        }
-@@ -833,0 +933,18 @@
+@@ -833,0 +937,18 @@
 +                let mut input = self.input;
 +                let primary = self.offered_key_share.unwrap();
 +                let selected = match input.profile_key_share.take() {
@@ -901,18 +984,18 @@
 +                    }
 +                    _ => primary,
 +                };
-@@ -841,2 +958 @@
+@@ -841,2 +962 @@
 -                    // We always send a key share when TLS 1.3 is enabled.
 -                    self.offered_key_share.unwrap(),
 +                    selected,
-@@ -845 +961 @@
+@@ -845 +965 @@
 -                    self.input,
 +                    input,
-@@ -887 +1003,2 @@
+@@ -887 +1007,2 @@
 -        let config = &self.next.input.config;
 +        let mut input = self.next.input;
 +        let config = &input.config;
-@@ -897 +1014,7 @@
+@@ -897 +1018,7 @@
 -            if req_group == offered_key_share.group() || Some(req_group) == offered_hybrid {
 +            if req_group == offered_key_share.group()
 +                || Some(req_group) == offered_hybrid
@@ -921,14 +1004,14 @@
 +                    .as_ref()
 +                    .is_some_and(|share| share.group() == req_group)
 +            {
-@@ -942 +1065 @@
+@@ -942 +1069 @@
 -        if hrr.session_id != self.next.input.session_id {
 +        if hrr.session_id != input.session_id {
-@@ -1037,0 +1161,3 @@
+@@ -1037,0 +1165,3 @@
 +        if hrr.key_share.is_some() {
 +            input.profile_key_share = None;
 +        }
-@@ -1044 +1170 @@
+@@ -1044 +1174 @@
 -            self.next.input,
 +            input,
 --- a/src/client/tls12.rs
@@ -1209,26 +1292,39 @@
 -        cx.common.kx_state.complete();
 --- a/src/client/tls13.rs
 +++ b/src/client/tls13.rs
+@@ -24 +24 @@
+-use crate::error::{Error, InvalidMessage, PeerIncompatible, PeerMisbehaved};
++use crate::error::{CertificateError, Error, InvalidMessage, PeerIncompatible, PeerMisbehaved};
 @@ -314,0 +315,5 @@
 +        .filter(|_| {
 +            config
 +                .hello_profile
 +                .map_or(true, super::ClientHelloProfile::uses_cached_key_share_hint)
 +        })
-@@ -508,0 +514,12 @@
+@@ -500,0 +506,9 @@
++        if let Some(ids) = &exts.available_trust_anchor_ids {
++            if !super::hello_profile::valid_trust_anchor_ids(&ids.0) {
++                return Err(cx.common.send_fatal_alert(
++                    AlertDescription::DecodeError,
++                    InvalidMessage::InvalidTrustAnchorIds,
++                ));
++            }
++            cx.data.available_trust_anchor_ids = Some(ids.0.clone());
++        }
+@@ -508,0 +523,12 @@
 +        if exts.application_settings.is_some() {
-+            if cx.common.alpn_protocol() != Some(b"h2")
-+                || exts.early_data_ack.is_some()
-+                || cx.common.is_quic()
++            let expected = self.config.hello_profile
++                .and_then(super::ClientHelloProfile::application_settings_protocol);
++            if expected.is_none() || cx.common.alpn_protocol() != expected || exts.early_data_ack.is_some()
 +            {
 +                return Err(cx.common.send_fatal_alert(
 +                    AlertDescription::IllegalParameter,
 +                    PeerMisbehaved::DisallowedEncryptedExtension,
 +                ));
 +            }
-+            cx.data.h2_application_settings = true;
++            cx.data.send_application_settings = true;
 +        }
-@@ -1121,0 +1139,17 @@
+@@ -1121,0 +1148,29 @@
 +        if !self
 +            .config
 +            .hello_profile
@@ -1246,8 +1342,32 @@
 +            ));
 +        }
 +
-@@ -1386,0 +1421,8 @@
-+        if cx.data.h2_application_settings {
++        if cert_chain.entries.iter().enumerate().any(|(index, entry)| {
++            entry.extensions.matched_trust_anchor.is_some()
++                && (index != 0
++                    || self.config.requested_trust_anchor_ids.is_none()
++                    || cx.data.ech_status == EchStatus::Rejected)
++        }) {
++            return Err(cx.common.send_fatal_alert(
++                AlertDescription::UnsupportedExtension,
++                PeerMisbehaved::UnsolicitedCertExtension,
++            ));
++        }
++
+@@ -1199,0 +1255,11 @@
++                if let (Error::InvalidCertificate(CertificateError::UnknownIssuer), Some(ids)) =
++                    (&err, cx.data.available_trust_anchor_ids.take())
++                {
++                    if let Some(observer) = &self.config.trust_anchor_observer {
++                        observer.unknown_issuer(&ids);
++                    }
++                    return cx.common.send_fatal_alert(
++                        AlertDescription::UnknownCA,
++                        Error::UnknownIssuerWithTrustAnchorIds(ids),
++                    );
++                }
+@@ -1386,0 +1453,8 @@
++        if cx.data.send_application_settings {
 +            flight.add(HandshakeMessagePayload(HandshakePayload::EncryptedExtensions(
 +                Box::new(ServerExtensions {
 +                    application_settings: Some(Payload::new([])),
@@ -1782,6 +1902,23 @@
 +        _: &[u8],
 +        _: &[u8],
 +    ) -> Box<dyn MessageEncrypter> {
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -80,0 +81,7 @@
++    /// TLS 1.3 certificate verification failed with an unknown issuer.
++    ///
++    /// The list contains the peer's trust anchor IDs in u8 length-prefixed
++    /// wire format. A retry must select a locally trusted ID and independently
++    /// verify the new handshake.
++    UnknownIssuerWithTrustAnchorIds(Vec<u8>),
++
+@@ -169,0 +177,2 @@
++    /// A peer sent an invalid TLS trust anchor ID list.
++    InvalidTrustAnchorIds,
+@@ -991,0 +1001,3 @@
++            }
++            Self::UnknownIssuerWithTrustAnchorIds(_) => {
++                write!(f, "invalid peer certificate: unknown issuer with alternate trust anchor IDs")
 --- a/src/lib.rs
 +++ b/src/lib.rs
 @@ -585,0 +586,2 @@
@@ -1789,13 +1926,15 @@
 +    mod hello_profile;
 @@ -603,0 +606,2 @@
 +    pub use hello_authentication::ClientHelloAuthentication;
-+    pub use hello_profile::ClientHelloProfile;
++    pub use hello_profile::{ClientHelloProfile, TrustAnchorOfferObserver};
 --- a/src/msgs/enums.rs
 +++ b/src/msgs/enums.rs
 @@ -129,0 +130 @@
 +        ServerPadding => 0x12e0,
 @@ -144,0 +146 @@
 +        ApplicationSettings => 0x44cd,
+@@ -145,0 +148 @@
++        TrustAnchorIds => 0xca34,
 --- a/src/msgs/handshake.rs
 +++ b/src/msgs/handshake.rs
 @@ -169,0 +170,3 @@
@@ -1815,37 +1954,43 @@
 +        ExtensionType::ServerPadding =>
 +            pub(crate) server_padding_request: Option<u16>,
 +
-@@ -903,0 +919,4 @@
+@@ -903,0 +919,8 @@
 +        /// Protocols for which the client supports application settings.
 +        ExtensionType::ApplicationSettings =>
 +            pub(crate) application_settings_protocols: Option<Vec<ProtocolName>>,
 +
-@@ -980,0 +1000,6 @@
++        /// Trust anchor IDs requested from the server.
++        ExtensionType::TrustAnchorIds =>
++            pub(crate) requested_trust_anchor_ids: Option<PayloadU16>,
++
+@@ -980,0 +1004,6 @@
 +
 +        /// Extra GREASE extension values used by opt-in client profiles.
 +        pub(crate) profile_grease: Option<[u16; 3]>,
 +
 +        /// Preferred extension order for an opt-in client profile.
 +        pub(crate) profile_extension_order: &'static [ExtensionType],
-@@ -988,0 +1014,3 @@
+@@ -988,0 +1018,3 @@
 +            signed_certificate_timestamps_request,
 +            padding,
 +            server_padding_request,
-@@ -992,0 +1021 @@
+@@ -992,0 +1025,2 @@
 +            application_settings_protocols,
-@@ -1012,0 +1042,2 @@
++            requested_trust_anchor_ids,
+@@ -1012,0 +1047,2 @@
 +            profile_grease,
 +            profile_extension_order,
-@@ -1016,0 +1048,3 @@
+@@ -1016,0 +1053,3 @@
 +            signed_certificate_timestamps_request,
 +            padding: padding.map(|bytes| bytes.into_owned()),
 +            server_padding_request,
-@@ -1020,0 +1055 @@
+@@ -1020,0 +1060,2 @@
 +            application_settings_protocols,
-@@ -1040,0 +1076,2 @@
++            requested_trust_anchor_ids,
+@@ -1040,0 +1082,2 @@
 +            profile_grease,
 +            profile_extension_order,
-@@ -1093,0 +1131,9 @@
+@@ -1093,0 +1137,9 @@
 +        if !self.profile_extension_order.is_empty() {
 +            order.sort_by_key(|ext| {
 +                self.profile_extension_order
@@ -1855,14 +2000,14 @@
 +            });
 +        }
 +
-@@ -1097,0 +1144,6 @@
+@@ -1097,0 +1150,6 @@
 +fn encode_profile_grease_tail(id: u16, output: &mut Vec<u8>) {
 +    ExtensionType::from(id).encode(output);
 +    1_u16.encode(output);
 +    0_u8.encode(output);
 +}
 +
-@@ -1106,0 +1159,7 @@
+@@ -1106,0 +1165,7 @@
 +        let mut grease_tail = self
 +            .profile_grease
 +            .map(|[first, last, _]| {
@@ -1870,7 +2015,7 @@
 +                0_u16.encode(body.buf);
 +                last
 +            });
-@@ -1108 +1167,26 @@
+@@ -1108 +1173,26 @@
 -            self.encode_one(item, body.buf);
 +            if matches!(item, ExtensionType::Padding | ExtensionType::PreSharedKey) {
 +                if let Some(last) = grease_tail.take() {
@@ -1898,34 +2043,43 @@
 +        }
 +        if let Some(last) = grease_tail {
 +            encode_profile_grease_tail(last, body.buf);
-@@ -1201,0 +1286,8 @@
+@@ -1201,0 +1292,12 @@
 +        /// Opaque settings for the selected application protocol.
 +        ExtensionType::ApplicationSettings =>
 +            pub(crate) application_settings: Option<Payload<'a>>,
++
++        /// Trust anchor IDs available from this server.
++        ExtensionType::TrustAnchorIds =>
++            pub(crate) available_trust_anchor_ids: Option<PayloadU16<NonEmpty>>,
 +
 +        /// Acknowledgement of a request for zero server padding.
 +        ExtensionType::ServerPadding =>
 +            pub(crate) server_padding_ack: Option<()>,
 +
-@@ -1261,0 +1354,2 @@
+@@ -1261,0 +1364,3 @@
 +            application_settings,
++            available_trust_anchor_ids,
 +            server_padding_ack,
-@@ -1281,0 +1376,2 @@
+@@ -1281,0 +1387,3 @@
 +            application_settings: application_settings.map(|settings| settings.into_owned()),
++            available_trust_anchor_ids,
 +            server_padding_ack,
-@@ -1731,0 +1828,2 @@
+@@ -1731,0 +1840,4 @@
 +        ExtensionType::SCT =>
 +            pub(crate) signed_certificate_timestamps: Option<PayloadU16<NonEmpty>>,
-@@ -1738,0 +1837 @@
++        ExtensionType::TrustAnchorIds =>
++            pub(crate) matched_trust_anchor: Option<()>,
+@@ -1738,0 +1851,2 @@
 +            signed_certificate_timestamps: self.signed_certificate_timestamps,
-@@ -1906,0 +2006,2 @@
++            matched_trust_anchor: self.matched_trust_anchor,
+@@ -1906,0 +2021,2 @@
 +    /// TLS 1.2 client-only RSA key transport with the certified public key.
 +    RSA,
-@@ -1978,0 +2080 @@
+@@ -1978,0 +2095 @@
 +            RSA => return Err(InvalidMessage::MissingKeyExchange),
-@@ -2118,0 +2221 @@
+@@ -2118,0 +2236 @@
 +            KeyExchangeAlgorithm::RSA => unreachable!("a NamedGroup is never an RSA key"),
-@@ -2144,0 +2248 @@
+@@ -2144,0 +2263 @@
 +            RSA => return Err(InvalidMessage::MissingKeyExchange),
 --- a/src/msgs/handshake_test.rs
 +++ b/src/msgs/handshake_test.rs

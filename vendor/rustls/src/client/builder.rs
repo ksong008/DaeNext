@@ -187,6 +187,8 @@ impl ConfigBuilder<ClientConfig, WantsClientCert> {
             cert_decompressors: compress::default_cert_decompressors().to_vec(),
             ech_mode: self.state.client_ech_mode,
             hello_profile: None,
+            requested_trust_anchor_ids: None,
+            trust_anchor_observer: None,
             send_ticket_request: None,
         }
     }

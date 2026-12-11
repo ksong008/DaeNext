@@ -177,6 +177,20 @@ pub fn signed_tls_certificate_chain_with_leaf_key(
     validity: TestCertificateValidity,
     leaf_key: PKey<Private>,
 ) -> Result<TestTlsCertificateChain, OutboundError> {
+    signed_tls_certificate_chain_with_root_name(
+        server_name,
+        validity,
+        leaf_key,
+        "DaeNext BoringSSL test root",
+    )
+}
+
+pub fn signed_tls_certificate_chain_with_root_name(
+    server_name: &str,
+    validity: TestCertificateValidity,
+    leaf_key: PKey<Private>,
+    root_name: &str,
+) -> Result<TestTlsCertificateChain, OutboundError> {
     if server_name.is_empty() {
         return Err(test_tls_error("test TLS chain requires a server name"));
     }
@@ -186,7 +200,7 @@ pub fn signed_tls_certificate_chain_with_leaf_key(
             .map_err(|error| test_tls_error(format!("generate root RSA key: {error}")))?,
     )
     .map_err(|error| test_tls_error(format!("create root private key: {error}")))?;
-    let root_name = certificate_name("DaeNext BoringSSL test root")?;
+    let root_name = certificate_name(root_name)?;
     let mut root = X509::builder()
         .map_err(|error| test_tls_error(format!("create root certificate builder: {error}")))?;
     root.set_version(2)

@@ -91,6 +91,7 @@ fn builder_xhttp_h3_admits_chrome_profiles() {
             (true, ResidentXhttpQuicTlsProvider::ChromeBoringHybrid) => {
                 "quinn-rustls-chrome-hybrid"
             }
+            (true, ResidentXhttpQuicTlsProvider::Chrome152) => "quinn-rustls-chrome-152",
             _ => provider.as_str(),
         };
         let graph = proxy.executable_graph_value();
