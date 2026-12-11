@@ -148,7 +148,7 @@ pub(super) async fn open_ech(
 
 pub(super) async fn connect_ech(
     policy: &ResidentTlsPolicy,
-    roots: Option<&RootCertStore>,
+    roots: Option<&Arc<RootCertStore>>,
     stream: AsyncResidentTcpStream,
     config_list: &[u8],
     profile: Option<ClientHelloProfile>,

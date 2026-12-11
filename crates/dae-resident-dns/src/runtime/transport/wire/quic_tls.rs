@@ -49,7 +49,7 @@ impl DnsQuicSessionCache {
         ))
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|err| format!("configure DNS QUIC TLS versions: {err}"))?
-        .with_root_certificates(snapshot.rustls_roots().clone())
+        .with_root_certificates(Arc::clone(snapshot.rustls_roots()))
         .with_no_client_auth();
         tls.alpn_protocols = vec![alpn.as_bytes().to_vec()];
         let crypto = quinn::crypto::rustls::QuicClientConfig::try_from(tls)

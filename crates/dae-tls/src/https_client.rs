@@ -6,20 +6,14 @@ fn client_config(
     std::sync::Arc<rustls::ClientConfig>,
     rustls::pki_types::ServerName<'static>,
 )> {
-    use std::sync::Arc;
-
     let name = rustls::pki_types::ServerName::try_from(name.to_owned())
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
     let snapshot = crate::system_ca_snapshot()
         .map_err(|error| io::Error::other(format!("load system CA bundle: {error}")))?;
-    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::aws_lc_rs::default_provider(),
+    Ok((
+        snapshot.https_client_config().map_err(io::Error::other)?,
+        name,
     ))
-    .with_safe_default_protocol_versions()
-    .map_err(io::Error::other)?
-    .with_root_certificates(snapshot.rustls_roots().clone())
-    .with_no_client_auth();
-    Ok((Arc::new(config), name))
 }
 
 pub fn connect_https_sync<S: io::Read + io::Write>(

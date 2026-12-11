@@ -38,7 +38,8 @@ pub struct SystemCaIdentity {
 
 pub struct SystemCaSnapshot {
     identity: SystemCaIdentity,
-    rustls_roots: rustls::RootCertStore,
+    rustls_roots: Arc<rustls::RootCertStore>,
+    https_client_config: OnceLock<Result<Arc<rustls::ClientConfig>, rustls::Error>>,
 
     rustls_mtc: mtc::MtcTrust,
     trust_metadata: trust_metadata::TrustMetadata,
@@ -49,8 +50,25 @@ impl SystemCaSnapshot {
         &self.identity
     }
 
-    pub fn rustls_roots(&self) -> &rustls::RootCertStore {
+    pub fn rustls_roots(&self) -> &Arc<rustls::RootCertStore> {
         &self.rustls_roots
+    }
+
+    pub(crate) fn https_client_config(&self) -> Result<Arc<rustls::ClientConfig>, rustls::Error> {
+        self.https_client_config
+            .get_or_init(|| {
+                let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(
+                    rustls::crypto::aws_lc_rs::default_provider(),
+                ))
+                .with_safe_default_protocol_versions()?
+                .with_root_certificates(Arc::clone(&self.rustls_roots))
+                .with_no_client_auth();
+                // This helper serves independent HTTPS callers that may reach
+                // different peers with the same certificate name.
+                config.resumption = rustls::client::Resumption::disabled();
+                Ok(Arc::new(config))
+            })
+            .clone()
     }
 
     /// Chrome 152 X.509 trust anchor IDs present in this CA bundle, in TLS wire format.
@@ -80,7 +98,7 @@ impl SystemCaSnapshot {
         rustls::client::VerifierBuilderError,
     > {
         let webpki = rustls::client::WebPkiServerVerifier::builder_with_provider(
-            Arc::new(self.rustls_roots.clone()),
+            Arc::clone(&self.rustls_roots),
             provider,
         )
         .build()?;
@@ -186,7 +204,8 @@ impl SystemCaSnapshot {
         Ok(Self {
             rustls_mtc,
 
-            rustls_roots,
+            rustls_roots: Arc::new(rustls_roots),
+            https_client_config: OnceLock::new(),
             identity: SystemCaIdentity {
                 path,
                 sha256: bundle_sha256,
@@ -473,7 +492,7 @@ mod tests {
         use rustls::client::danger::ServerCertVerifier;
         use rustls::pki_types::{ServerName, UnixTime};
         let verifier = rustls::client::WebPkiServerVerifier::builder_with_provider(
-            Arc::new(snapshot.rustls_roots().clone()),
+            Arc::clone(snapshot.rustls_roots()),
             Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
         )
         .build()
@@ -638,10 +657,22 @@ mod tests {
         let old =
             cached_system_ca_snapshot(&cache, || SystemCaSnapshot::load_from_path(path.clone()))
                 .unwrap();
-        fs::write(&path, ca_pem()).unwrap();
+        let old_config = old.https_client_config().unwrap();
         let refresh = || refresh_system_ca_snapshot_from(&cache, || Ok(path.clone()), None);
+        let identical = refresh().unwrap();
+        assert!(Arc::ptr_eq(old.rustls_roots(), identical.rustls_roots()));
+        assert!(Arc::ptr_eq(
+            &old_config,
+            &identical.https_client_config().unwrap()
+        ));
+        fs::write(&path, ca_pem()).unwrap();
         let new = refresh().unwrap();
         assert_ne!(old.identity(), new.identity());
+        assert!(!Arc::ptr_eq(old.rustls_roots(), new.rustls_roots()));
+        assert!(!Arc::ptr_eq(
+            &old_config,
+            &new.https_client_config().unwrap()
+        ));
         fs::remove_file(&path).unwrap();
         assert!(refresh().is_err());
         assert!(

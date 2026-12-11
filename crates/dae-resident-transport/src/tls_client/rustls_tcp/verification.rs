@@ -11,7 +11,7 @@ pub(super) fn client_config(
     builder: ConfigBuilder<ClientConfig, WantsVerifier>,
     provider: Arc<CryptoProvider>,
     policy: &ResidentTlsPolicy,
-    roots: Option<&RootCertStore>,
+    roots: Option<&Arc<RootCertStore>>,
     trust_snapshot: Option<&SystemCaSnapshot>,
 ) -> Result<ClientConfig, String> {
     let node_trust = policy.tcp_tls_trust.as_deref();
@@ -33,7 +33,8 @@ pub(super) fn client_config(
         .and_then(ResidentTcpTlsTrust::ca_der)
         .map(dae_tls::node_ca_root_store)
         .transpose()
-        .map_err(|error| format!("load node TLS CA: {error}"))?;
+        .map_err(|error| format!("load node TLS CA: {error}"))?
+        .map(Arc::new);
     let roots = custom_roots
         .as_ref()
         .or(roots)
@@ -41,7 +42,7 @@ pub(super) fn client_config(
     let pin = node_trust.and_then(ResidentTcpTlsTrust::leaf_pin);
     if trust_snapshot.is_none() && pin.is_none() {
         return Ok(builder
-            .with_root_certificates(roots.clone())
+            .with_root_certificates(Arc::clone(roots))
             .with_no_client_auth());
     }
     let mut verifier: Arc<dyn ServerCertVerifier> = if let Some(snapshot) = trust_snapshot {
@@ -49,7 +50,7 @@ pub(super) fn client_config(
             .chrome_152_rustls_verifier(provider)
             .map_err(|error| format!("configure Craftls trust verifier: {error}"))?
     } else {
-        WebPkiServerVerifier::builder_with_provider(Arc::new(roots.clone()), provider)
+        WebPkiServerVerifier::builder_with_provider(Arc::clone(roots), provider)
             .build()
             .map_err(|error| format!("configure TCP TLS verifier: {error}"))?
     };

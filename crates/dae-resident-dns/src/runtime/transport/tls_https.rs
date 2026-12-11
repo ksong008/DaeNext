@@ -275,7 +275,7 @@ fn build_dns_tls_config(
     ))
     .with_safe_default_protocol_versions()
     .map_err(|err| format!("configure DNS TLS versions: {err}"))?
-    .with_root_certificates(snapshot.rustls_roots().clone())
+    .with_root_certificates(Arc::clone(snapshot.rustls_roots()))
     .with_no_client_auth();
     config.alpn_protocols = alpn
         .iter()
