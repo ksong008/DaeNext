@@ -55,7 +55,7 @@
     },
     "dae-resident-dataplane": {
       "production": 33561,
-      "tests": 36781
+      "tests": 36856
     },
     "dae-resident-transport": {
       "production": 38655,

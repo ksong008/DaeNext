@@ -9,13 +9,57 @@ use dae_resident_core::RESIDENT_RUNTIME_RESOURCE_DRAIN_GRACE;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn routed_doh3_reuses_one_outer_relay_and_inner_client_for_large_responses() {
+    exercise_doh3_bridge(None).await;
+}
+
+#[cfg(feature = "experiment-rustls-h3")]
+#[test]
+fn routed_doh3_uses_craftls_on_the_real_socks5_bridge() {
+    const CHILD: &str = "DAE_TEST_ROUTED_DOH3_CA";
+    if let Some(root) = std::env::var_os(CHILD) {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(exercise_doh3_bridge(Some(std::path::Path::new(&root))));
+        return;
+    }
+    let root = std::env::temp_dir().join(format!(
+        "dae-routed-doh3-{}-{:016x}.pem",
+        std::process::id(),
+        fastrand::u64(..),
+    ));
+    let name = concat!(
+        module_path!(),
+        "::routed_doh3_uses_craftls_on_the_real_socks5_bridge"
+    );
+    let (_, name) = name.split_once("::").unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture"])
+        .env(CHILD, &root)
+        .env("SSL_CERT_FILE", &root)
+        .env_remove("DAE_TLS_TRUST_METADATA_FILE")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(root);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+async fn exercise_doh3_bridge(trust_root: Option<&std::path::Path>) {
     let generation = 7_343;
     let expected_small = dns_test_response(1_500, 0x53);
     let expected_large = dns_test_response(4_096, 0x64);
-    let server = DnsQuicTestServer::start_with_response_delay(
+    let server = DnsQuicTestServer::start_with_trust_root(
         DnsQuicTestProtocol::Doh3,
         vec![expected_small.clone(), expected_large.clone()],
         std::time::Duration::from_millis(200),
+        trust_root,
     )
     .await;
     let socks = Socks5UdpRelay::start().await;
@@ -36,7 +80,9 @@ async fn routed_doh3_reuses_one_outer_relay_and_inner_client_for_large_responses
     let forwarder = cache
         .proxy_h3_forwarder(&upstream, server.address(), binding, &selection)
         .unwrap();
-    forwarder.lock().await.client_config_override = Some(server.client_config());
+    if trust_root.is_none() {
+        forwarder.lock().await.client_config_override = Some(server.client_config());
+    }
     let first_query = build_dns_query_packet(0x3431, "small.example", DNS_QTYPE_A).unwrap();
     let second_query = build_dns_query_packet(0x3432, "large.example", DNS_QTYPE_AAAA).unwrap();
 
@@ -48,6 +94,15 @@ async fn routed_doh3_reuses_one_outer_relay_and_inner_client_for_large_responses
     )
     .await
     .unwrap();
+    #[cfg(feature = "experiment-rustls-h3")]
+    if trust_root.is_some() {
+        let owner = forwarder.lock().await;
+        let data = owner.connection.as_ref().unwrap().handshake_data().unwrap();
+        let tls = data
+            .downcast::<quinn::crypto::rustls::HandshakeData>()
+            .unwrap();
+        assert_eq!(tls.protocol.as_deref(), Some(b"h3".as_slice()));
+    }
     let first_connection_id = forwarder
         .lock()
         .await
