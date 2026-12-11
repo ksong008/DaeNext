@@ -39,14 +39,14 @@ pub(super) async fn open_proxy(
 ) -> Result<AsyncVlessTlsClient, String> {
     let snapshot = snapshot_for_policy(policy)?;
     let key = ResidentTlsClientConfigKey::from_proxy(proxy, snapshot.as_deref());
+    let vision = proxy.execution_plan().protocol == ResidentProtocolShape::VlessVision;
     connect(
         policy,
         snapshot.as_deref(),
         key,
         hello_profile(proxy.utls_fingerprint.as_ref()),
-        if proxy.execution_plan().protocol == ResidentProtocolShape::VlessVision
-            && proxy.vless_encryption().ok().flatten().is_none()
-        {
+        vision && proxy.utls_fingerprint.is_none(),
+        if vision && proxy.vless_encryption().ok().flatten().is_none() {
             AsyncResidentTcpStream::new_vision(tcp, proxy.tls_fragment.clone())
         } else {
             AsyncResidentTcpStream::new(tcp, proxy.tls_fragment.clone())
@@ -81,6 +81,7 @@ pub(super) async fn open_xhttp_endpoint(
         snapshot.as_deref(),
         key,
         hello_profile(endpoint.utls_fingerprint.as_ref()),
+        false,
         AsyncResidentTcpStream::new(tcp, endpoint.tls_fragment.clone()),
     )
     .await
@@ -173,6 +174,7 @@ async fn connect(
     snapshot: Option<&SystemCaSnapshot>,
     key: ResidentTlsClientConfigKey,
     profile: Option<ClientHelloProfile>,
+    tls13_only: bool,
     stream: AsyncResidentTcpStream,
 ) -> Result<AsyncVlessTlsClient, String> {
     let server_name = ServerName::try_from(policy.server_name.clone())
@@ -187,9 +189,13 @@ async fn connect(
         } else {
             rustls::crypto::aws_lc_rs::default_provider()
         });
-        let builder = ClientConfig::builder_with_provider(provider.clone())
-            .with_safe_default_protocol_versions()
-            .map_err(|err| format!("configure rustls versions: {err}"))?;
+        let builder = ClientConfig::builder_with_provider(provider.clone());
+        let builder = if tls13_only {
+            builder.with_protocol_versions(&[&rustls::version::TLS13])
+        } else {
+            builder.with_safe_default_protocol_versions()
+        }
+        .map_err(|err| format!("configure rustls versions: {err}"))?;
         let mut config = match policy.verification {
             ResidentPeerVerificationPolicy::SystemRoots => builder
                 .with_root_certificates(

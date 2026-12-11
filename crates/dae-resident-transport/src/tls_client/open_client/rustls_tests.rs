@@ -405,3 +405,93 @@ fn craftls_browser_profiles_complete_legacy_tls12_with_boringssl() {
         },
     );
 }
+
+#[test]
+fn unprofiled_vision_preserves_the_tls13_requirement() {
+    run_with_system_ca(
+        concat!(
+            module_path!(),
+            "::unprofiled_vision_preserves_the_tls13_requirement"
+        ),
+        |ca_path| {
+            let chain = signed_tls_certificate_chain("localhost", TestCertificateValidity::Current)
+                .unwrap();
+            std::fs::write(ca_path, chain.root_pem().unwrap()).unwrap();
+            let tls = rustls::ServerConfig::builder_with_provider(Arc::new(
+                rustls::crypto::aws_lc_rs::default_provider(),
+            ))
+            .with_protocol_versions(&[&rustls::version::TLS12])
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![chain.leaf_identity.certificate_der().unwrap().into()],
+                PrivatePkcs8KeyDer::from(
+                    chain
+                        .leaf_identity
+                        .private_key
+                        .private_key_to_der_pkcs8()
+                        .unwrap(),
+                )
+                .into(),
+            )
+            .unwrap();
+            let mut proxy = utls_template_boring::capture_tests::test_tls_proxy(
+                &resolve_utls_client_hello_id("chrome").unwrap(),
+            );
+            proxy.utls_fingerprint = None;
+            proxy.server_name = "localhost".into();
+            let mut vision = proxy.clone();
+            vision.handler = ResidentProxyProtocolPlan::VlessVisionTcpTls {
+                key: [0; 16],
+                encryption: None,
+            };
+            vision.flow = "xtls-rprx-vision".into();
+            proxy.materialize_execution();
+            vision.materialize_execution();
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                    let candidates = [listener.local_addr().unwrap()];
+                    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls));
+                    for (plan, allowed) in [(&proxy, true), (&vision, false), (&proxy, true)] {
+                        let peer = async {
+                            let (tcp, _) = listener.accept().await.unwrap();
+                            acceptor.accept(tcp).await
+                        };
+                        let client = open_async_vless_tls_client_with_flow_at_candidates(
+                            plan,
+                            &candidates,
+                            0,
+                            false,
+                        );
+                        let (peer, client) =
+                            time::timeout(std::time::Duration::from_secs(5), async {
+                                tokio::join!(peer, client)
+                            })
+                            .await
+                            .unwrap();
+                        if allowed {
+                            assert!(peer.is_ok());
+                            let client = client.unwrap();
+                            let AsyncVlessTlsEngine::Rustls { tls } = client.engine else {
+                                panic!("expected Rustls TCP underlay");
+                            };
+                            assert_eq!(
+                                tls.get_ref().1.protocol_version(),
+                                Some(rustls::ProtocolVersion::TLSv1_2)
+                            );
+                        } else {
+                            assert!(peer.is_err());
+                            match client {
+                                Err(error) => assert!(error.contains("ProtocolVersion"), "{error}"),
+                                Ok(_) => panic!("unprofiled Vision accepted a TLS 1.2-only peer"),
+                            }
+                        }
+                    }
+                });
+        },
+    );
+}
