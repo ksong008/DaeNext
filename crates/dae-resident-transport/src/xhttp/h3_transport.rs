@@ -400,7 +400,10 @@ fn xhttp_h3_tls_provider(
 ) -> Result<ResidentXhttpQuicTlsProvider, String> {
     match role {
         QuicEndpointIdentityRole::XhttpPrimary | QuicEndpointIdentityRole::XhttpDownload => {
-            ResidentXhttpQuicTlsProvider::for_endpoint(endpoint.utls_fingerprint.as_ref())
+            ResidentXhttpQuicTlsProvider::for_connection(
+                endpoint.utls_fingerprint.as_ref(),
+                endpoint.allow_insecure,
+            )
         }
         _ => Err("xHTTP H3 received a non-xHTTP endpoint identity role".to_owned()),
     }
@@ -778,17 +781,30 @@ fn build_xhttp_h3_client_config_with_system_ca(
             tls_provider.as_str()
         ));
     }
+    let transport = Arc::new(xhttp_h3_transport_config_for_provider(
+        endpoint,
+        tls_provider,
+    )?);
+    #[cfg(feature = "experiment-rustls-h3")]
+    if tls_provider == ResidentXhttpQuicTlsProvider::Rustls {
+        let system_ca = system_ca.ok_or("xHTTP H3 rustls requires a system CA snapshot")?;
+        let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|err| format!("configure xHTTP H3 rustls versions: {err}"))?
+        .with_root_certificates(system_ca.rustls_roots().clone())
+        .with_no_client_auth();
+        tls.alpn_protocols = vec![b"h3".to_vec()];
+        let crypto = quinn::crypto::rustls::QuicClientConfig::try_from(tls)
+            .map_err(|err| format!("build xHTTP H3 rustls QUIC config: {err}"))?;
+        let mut client = quinn::ClientConfig::new(Arc::new(crypto));
+        client.transport_config(transport);
+        return Ok((client, None));
+    }
     let policy = xhttp_h3_boring_policy(endpoint, tls_provider)?;
-    BoringQuicTrustAnchorConfig::build(
-        &policy,
-        Arc::new(xhttp_h3_transport_config_for_provider(
-            endpoint,
-            tls_provider,
-        )?),
-        session_cache,
-        system_ca,
-    )
-    .map_err(|err| format!("build xHTTP H3 BoringSSL QUIC config: {err}"))
+    BoringQuicTrustAnchorConfig::build(&policy, transport, session_cache, system_ca)
+        .map_err(|err| format!("build xHTTP H3 BoringSSL QUIC config: {err}"))
 }
 
 pub(super) fn xhttp_h3_transport_config_for_provider(

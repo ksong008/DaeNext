@@ -163,9 +163,10 @@ impl XhttpXmuxKey {
         };
         let fingerprint = endpoint.utls_fingerprint.as_ref();
         let quic_tls_provider = match carrier_protocol {
-            XhttpCarrierProtocol::Http3 => {
-                Some(ResidentXhttpQuicTlsProvider::for_endpoint(fingerprint)?)
-            }
+            XhttpCarrierProtocol::Http3 => Some(ResidentXhttpQuicTlsProvider::for_connection(
+                fingerprint,
+                endpoint.allow_insecure,
+            )?),
             XhttpCarrierProtocol::Http2 => None,
         };
         let system_ca = xhttp_system_ca_identity(endpoint)?;

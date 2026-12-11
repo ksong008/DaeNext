@@ -78,8 +78,11 @@ impl ResidentExecutableGraphDescriptor {
         let xhttp_primary_quic_tls_provider = (proxy.net == "xhttp"
             && xhttp_primary_http_version == ResidentXhttpHttpVersion::H3)
             .then(|| {
-                ResidentXhttpQuicTlsProvider::for_endpoint(proxy.utls_fingerprint.as_ref())
-                    .expect("accepted xHTTP H3 primary endpoint has a supported TLS provider")
+                ResidentXhttpQuicTlsProvider::for_connection(
+                    proxy.utls_fingerprint.as_ref(),
+                    proxy.allow_insecure,
+                )
+                .expect("accepted xHTTP H3 primary endpoint has a supported TLS provider")
             });
         let xhttp_download_http_version = proxy
             .xhttp_download
@@ -87,8 +90,11 @@ impl ResidentExecutableGraphDescriptor {
             .map(|download| download.http_version());
         let xhttp_download_quic_tls_provider = proxy.xhttp_download.as_ref().and_then(|download| {
             (download.http_version() == ResidentXhttpHttpVersion::H3).then(|| {
-                ResidentXhttpQuicTlsProvider::for_endpoint(download.utls_fingerprint.as_ref())
-                    .expect("accepted xHTTP H3 download endpoint has a supported TLS provider")
+                ResidentXhttpQuicTlsProvider::for_connection(
+                    download.utls_fingerprint.as_ref(),
+                    download.allow_insecure,
+                )
+                .expect("accepted xHTTP H3 download endpoint has a supported TLS provider")
             })
         });
         Self {
@@ -295,9 +301,12 @@ impl ResidentExecutableGraphDescriptor {
         });
         let quic_provider = (self.security_underlay == "quic-tls").then(|| {
             if self.stream_wrapper == "xhttp" {
-                ResidentXhttpQuicTlsProvider::for_endpoint(self.utls_fingerprint.as_ref())
-                    .map(ResidentXhttpQuicTlsProvider::as_str)
-                    .unwrap_or("unsupported")
+                ResidentXhttpQuicTlsProvider::for_connection(
+                    self.utls_fingerprint.as_ref(),
+                    self.allow_insecure,
+                )
+                .map(ResidentXhttpQuicTlsProvider::as_str)
+                .unwrap_or("unsupported")
             } else {
                 "quinn-boringssl"
             }

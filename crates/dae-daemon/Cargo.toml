@@ -25,6 +25,7 @@ product-api = [
 ]
 resident-runtime = ["service-contract"]
 experiment-rustls-tcp = ["dae-resident-dataplane/experiment-rustls-tcp"]
+experiment-rustls-h3 = ["dae-resident-dataplane/experiment-rustls-h3"]
 service-contract = []
 native-ebpf = ["dae-ebpf-loader/native-ebpf", "dae-ebpf-support/aya-loader"]
 allocator-system = []

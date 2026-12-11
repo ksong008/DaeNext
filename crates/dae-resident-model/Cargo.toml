@@ -7,6 +7,7 @@ repository.workspace = true
 
 [features]
 default = []
+experiment-rustls-h3 = []
 test-support = []
 
 [dependencies]

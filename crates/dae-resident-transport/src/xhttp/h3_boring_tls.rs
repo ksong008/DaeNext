@@ -8,6 +8,10 @@ pub(super) fn xhttp_h3_boring_policy(
 ) -> Result<BoringQuicClientPolicy, String> {
     let profile = match tls_provider {
         ResidentXhttpQuicTlsProvider::Boring => BoringQuicClientHelloProfile::Generic,
+        #[cfg(feature = "experiment-rustls-h3")]
+        ResidentXhttpQuicTlsProvider::Rustls => {
+            return Err("xHTTP H3 rustls provider does not use a BoringSSL policy".into());
+        }
         ResidentXhttpQuicTlsProvider::ChromeBoring => BoringQuicClientHelloProfile::Chrome,
         ResidentXhttpQuicTlsProvider::ChromeBoringHybrid => {
             BoringQuicClientHelloProfile::ChromeHybrid

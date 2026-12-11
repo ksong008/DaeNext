@@ -20,12 +20,26 @@ pub struct ResidentUtlsFingerprintPlan {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ResidentXhttpQuicTlsProvider {
     Boring,
+    #[cfg(feature = "experiment-rustls-h3")]
+    Rustls,
     ChromeBoring,
     ChromeBoringHybrid,
     Chrome152,
 }
 
 impl ResidentXhttpQuicTlsProvider {
+    pub fn for_connection(
+        fingerprint: Option<&ResidentUtlsFingerprintPlan>,
+        allow_insecure: bool,
+    ) -> Result<Self, String> {
+        #[cfg(feature = "experiment-rustls-h3")]
+        if fingerprint.is_none() && !allow_insecure {
+            return Ok(Self::Rustls);
+        }
+        let _ = allow_insecure;
+        Self::for_endpoint(fingerprint)
+    }
+
     pub fn for_endpoint(fingerprint: Option<&ResidentUtlsFingerprintPlan>) -> Result<Self, String> {
         let Some(fingerprint) = fingerprint else {
             return Ok(Self::Boring);
@@ -49,6 +63,8 @@ impl ResidentXhttpQuicTlsProvider {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Boring => "quinn-boringssl",
+            #[cfg(feature = "experiment-rustls-h3")]
+            Self::Rustls => "quinn-rustls",
             Self::ChromeBoring => "quinn-boringssl-chrome",
             Self::ChromeBoringHybrid => "quinn-boringssl-chrome-hybrid",
             Self::Chrome152 => "quinn-boringssl-chrome-152",
