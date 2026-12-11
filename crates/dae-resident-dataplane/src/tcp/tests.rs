@@ -1119,9 +1119,7 @@ fn proxy_failure_event_carries_relay_diagnostics() {
         proxy_to_client: 64,
         response_header_stripped: true,
         vision_unpadding_blocks: 2,
-        vision_direct_command_seen: false,
-        vision_raw_direct_recovered: false,
-        vision_downlink_direct_active: false,
+        ..RelayStats::default()
     };
     let err = RelayError::new("read proxy plaintext: sample failure", &stats);
 
