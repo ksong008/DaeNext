@@ -152,6 +152,8 @@ impl SupportedCipherSuite {
     pub(crate) fn key_exchange_algorithms(&self) -> &[KeyExchangeAlgorithm] {
         match self {
             #[cfg(feature = "tls12")]
+            Self::Tls12(tls12) if tls12.kx == KeyExchangeAlgorithm::RSA => &[],
+            #[cfg(feature = "tls12")]
             Self::Tls12(tls12) => core::slice::from_ref(&tls12.kx),
             Self::Tls13(_) => ALL_KEY_EXCHANGE_ALGORITHMS,
         }

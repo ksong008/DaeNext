@@ -240,9 +240,10 @@ impl<S: ConfigSide> ConfigBuilder<S, WantsVersions> {
 
         for cs in self.provider.cipher_suites.iter() {
             let cs_kx = cs.key_exchange_algorithms();
-            if cs_kx
-                .iter()
-                .any(|kx| supported_kx_algos.contains(kx))
+            if cs_kx.is_empty()
+                || cs_kx
+                    .iter()
+                    .any(|kx| supported_kx_algos.contains(kx))
             {
                 continue;
             }

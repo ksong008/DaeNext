@@ -1,0 +1,244 @@
+//! TLS 1.2 compatibility suites for browser-shaped clients.
+//!
+//! AWS-LC performs the combined CBC padding and MAC check. The record layer
+//! never inspects unauthenticated padding or exposes partial plaintext.
+
+use alloc::boxed::Box;
+
+use craftls_aws_lc_record::{BLOCK_LEN, MAC_LEN, OpeningKey, SealingKey};
+
+use super::tls12::{TLS12_ECDSA_SCHEMES, TLS12_RSA_SCHEMES, Tls12Prf};
+use crate::crypto::SecureRandom;
+use crate::crypto::cipher::{
+    AeadKey, InboundOpaqueMessage, InboundPlainMessage, KeyBlockShape, MessageDecrypter,
+    MessageEncrypter, OutboundOpaqueMessage, OutboundPlainMessage, PrefixedPayload,
+    Tls12AeadAlgorithm, UnsupportedOperationError, make_tls12_aad,
+};
+use crate::enums::CipherSuite;
+use crate::error::Error;
+use crate::msgs::fragmenter::MAX_FRAGMENT_LEN;
+use crate::suites::{CipherSuiteCommon, ConnectionTrafficSecrets, SupportedCipherSuite};
+use crate::tls12::Tls12CipherSuite;
+
+pub(super) static CIPHER_SUITES: &[SupportedCipherSuite] = &[
+    SupportedCipherSuite::Tls12(&suite(
+        CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA,
+        TLS12_ECDSA_SCHEMES,
+        &AES_128,
+    )),
+    SupportedCipherSuite::Tls12(&suite(
+        CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA,
+        TLS12_ECDSA_SCHEMES,
+        &AES_256,
+    )),
+    SupportedCipherSuite::Tls12(&suite(
+        CipherSuite::TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA,
+        TLS12_RSA_SCHEMES,
+        &AES_128,
+    )),
+    SupportedCipherSuite::Tls12(&suite(
+        CipherSuite::TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,
+        TLS12_RSA_SCHEMES,
+        &AES_256,
+    )),
+];
+
+pub(super) static RSA_CIPHER_SUITES: &[SupportedCipherSuite] = &[
+    SupportedCipherSuite::Tls12(&rsa_suite(
+        CipherSuite::TLS_RSA_WITH_AES_128_GCM_SHA256,
+        &super::tls12::AES128_GCM,
+        &super::hash::SHA256,
+        &RSA_PRF_SHA256,
+    )),
+    SupportedCipherSuite::Tls12(&rsa_suite(
+        CipherSuite::TLS_RSA_WITH_AES_256_GCM_SHA384,
+        &super::tls12::AES256_GCM,
+        &super::hash::SHA384,
+        &RSA_PRF_SHA384,
+    )),
+    SupportedCipherSuite::Tls12(&rsa_suite(
+        CipherSuite::TLS_RSA_WITH_AES_128_CBC_SHA,
+        &AES_128,
+        &super::hash::SHA256,
+        &RSA_PRF_SHA256,
+    )),
+    SupportedCipherSuite::Tls12(&rsa_suite(
+        CipherSuite::TLS_RSA_WITH_AES_256_CBC_SHA,
+        &AES_256,
+        &super::hash::SHA256,
+        &RSA_PRF_SHA256,
+    )),
+];
+
+const fn rsa_suite(
+    name: CipherSuite,
+    algorithm: &'static dyn Tls12AeadAlgorithm,
+    hash_provider: &'static dyn crate::crypto::hash::Hash,
+    prf: &'static Tls12Prf,
+) -> Tls12CipherSuite {
+    Tls12CipherSuite {
+        common: CipherSuiteCommon {
+            suite: name,
+            hash_provider,
+            confidentiality_limit: 1 << 23,
+        },
+        kx: crate::crypto::KeyExchangeAlgorithm::RSA,
+        sign: TLS12_RSA_SCHEMES,
+        aead_alg: algorithm,
+        prf_provider: prf,
+    }
+}
+
+static RSA_PRF_SHA256: Tls12Prf = Tls12Prf(&aws_lc_rs::tls_prf::P_SHA256);
+static RSA_PRF_SHA384: Tls12Prf = Tls12Prf(&aws_lc_rs::tls_prf::P_SHA384);
+
+const fn suite(
+    name: CipherSuite,
+    signatures: &'static [crate::SignatureScheme],
+    algorithm: &'static CbcAlgorithm,
+) -> Tls12CipherSuite {
+    Tls12CipherSuite {
+        common: CipherSuiteCommon {
+            suite: name,
+            hash_provider: &super::hash::SHA256,
+            confidentiality_limit: 1 << 23,
+        },
+        kx: crate::crypto::KeyExchangeAlgorithm::ECDHE,
+        sign: signatures,
+        aead_alg: algorithm,
+        prf_provider: &Tls12Prf(&aws_lc_rs::tls_prf::P_SHA256),
+    }
+}
+
+static AES_128: CbcAlgorithm = CbcAlgorithm(16);
+static AES_256: CbcAlgorithm = CbcAlgorithm(32);
+struct CbcAlgorithm(usize);
+
+impl Tls12AeadAlgorithm for CbcAlgorithm {
+    fn encrypter(
+        &self,
+        key: AeadKey,
+        _: &[u8],
+        _: &[u8],
+        mac_key: &[u8],
+    ) -> Box<dyn MessageEncrypter> {
+        match SealingKey::new(key.as_ref(), mac_key) {
+            Ok(key) => Box::new(CbcEncrypter(key)),
+            Err(_) => <dyn MessageEncrypter>::invalid(),
+        }
+    }
+
+    fn decrypter(&self, key: AeadKey, _: &[u8], mac_key: &[u8]) -> Box<dyn MessageDecrypter> {
+        match OpeningKey::new(key.as_ref(), mac_key) {
+            Ok(key) => Box::new(CbcDecrypter(key)),
+            Err(_) => <dyn MessageDecrypter>::invalid(),
+        }
+    }
+
+    fn mac_key_len(&self) -> usize {
+        MAC_LEN
+    }
+
+    fn key_block_shape(&self) -> KeyBlockShape {
+        KeyBlockShape {
+            enc_key_len: self.0,
+            fixed_iv_len: 0,
+            explicit_nonce_len: 0,
+        }
+    }
+
+    fn extract_keys(
+        &self,
+        _: AeadKey,
+        _: &[u8],
+        _: &[u8],
+    ) -> Result<ConnectionTrafficSecrets, UnsupportedOperationError> {
+        Err(UnsupportedOperationError)
+    }
+}
+
+struct CbcEncrypter(SealingKey);
+struct CbcDecrypter(OpeningKey);
+
+impl MessageEncrypter for CbcEncrypter {
+    fn encrypt(
+        &mut self,
+        msg: OutboundPlainMessage<'_>,
+        seq: u64,
+    ) -> Result<OutboundOpaqueMessage, Error> {
+        let plain_len = msg.payload.len();
+        let total_len = self.encrypted_payload_len(plain_len);
+        let mut payload = PrefixedPayload::with_capacity(total_len);
+        let mut iv = [0; BLOCK_LEN];
+        super::AwsLcRs.fill(&mut iv)?;
+        payload.extend_from_slice(&iv);
+        payload.extend_from_chunks(&msg.payload);
+        payload.extend_from_slice(&[0; MAC_LEN + BLOCK_LEN][..total_len - BLOCK_LEN - plain_len]);
+        let aad = make_tls12_aad(seq, msg.typ, msg.version, 0);
+        let ciphertext = &mut payload.as_mut()[BLOCK_LEN..];
+        let written = self
+            .0
+            .seal_in_place(&iv, aad[..11].try_into().unwrap(), ciphertext, plain_len)
+            .map_err(|_| Error::EncryptError)?;
+        payload.truncate(BLOCK_LEN + written);
+        Ok(OutboundOpaqueMessage::new(msg.typ, msg.version, payload))
+    }
+
+    fn encrypted_payload_len(&self, payload_len: usize) -> usize {
+        BLOCK_LEN + ((payload_len + MAC_LEN) / BLOCK_LEN + 1) * BLOCK_LEN
+    }
+}
+
+impl MessageDecrypter for CbcDecrypter {
+    fn decrypt<'a>(
+        &mut self,
+        mut msg: InboundOpaqueMessage<'a>,
+        seq: u64,
+    ) -> Result<InboundPlainMessage<'a>, Error> {
+        if msg.payload.len() < BLOCK_LEN * 3 {
+            return Err(Error::DecryptError);
+        }
+        let aad = make_tls12_aad(seq, msg.typ, msg.version, 0);
+        let (iv, ciphertext) = msg.payload.split_at_mut(BLOCK_LEN);
+        let written = self
+            .0
+            .open_in_place(
+                (&*iv).try_into().unwrap(),
+                aad[..11].try_into().unwrap(),
+                ciphertext,
+            )
+            .map_err(|_| Error::DecryptError)?;
+        if written > MAX_FRAGMENT_LEN {
+            return Err(Error::PeerSentOversizedRecord);
+        }
+        Ok(msg.into_plain_message_range(BLOCK_LEN..BLOCK_LEN + written))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec;
+
+    use rcgen::{CertificateParams, KeyPair, KeyUsagePurpose, PKCS_RSA_SHA256};
+
+    #[test]
+    fn static_rsa_requires_a_certificate_key_that_can_encipher() {
+        let key = KeyPair::generate_for(&PKCS_RSA_SHA256).unwrap();
+        let mut params = CertificateParams::new(vec!["localhost".into()]).unwrap();
+        params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+        let signing = params.self_signed(&key).unwrap();
+        let secret = [0x42; 48];
+        assert!(
+            craftls_aws_lc_record::encrypt_rsa_premaster(signing.der().as_ref(), &secret).is_err()
+        );
+        params
+            .key_usages
+            .push(KeyUsagePurpose::KeyEncipherment);
+        let encipherment = params.self_signed(&key).unwrap();
+        let encrypted =
+            craftls_aws_lc_record::encrypt_rsa_premaster(encipherment.der().as_ref(), &secret)
+                .unwrap();
+        assert_eq!(encrypted.len(), 256);
+        assert!(craftls_aws_lc_record::encrypt_rsa_premaster(&[0; 24], &secret).is_err());
+    }
+}

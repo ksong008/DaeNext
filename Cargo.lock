@@ -548,6 +548,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "craftls-aws-lc-record"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-sys",
+ "zeroize",
+]
+
+[[package]]
 name = "crc32fast"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2540,6 +2548,7 @@ name = "rustls"
 version = "0.23.48"
 dependencies = [
  "aws-lc-rs",
+ "craftls-aws-lc-record",
  "once_cell",
  "rustls-pki-types",
  "rustls-webpki",

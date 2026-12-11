@@ -67,6 +67,7 @@ brotli = [
     "std",
 ]
 custom-provider = []
+craftls-tls12-compat = ["aws_lc_rs", "tls12", "dep:craftls-aws-lc-record"]
 default = [
     "aws_lc_rs",
     "logging",
@@ -115,6 +116,10 @@ required-features = ["aws_lc_rs"]
 version = "1.18"
 optional = true
 default-features = false
+
+[dependencies.craftls-aws-lc-record]
+path = "../craftls-aws-lc-record"
+optional = true
 
 [dependencies.brotli]
 version = "8"

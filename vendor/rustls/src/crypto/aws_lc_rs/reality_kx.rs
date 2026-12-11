@@ -36,7 +36,7 @@ impl Exchange {
         }
         agreement::agree(
             &self.private,
-            &UnparsedPublicKey::new(&agreement::X25519, peer),
+            UnparsedPublicKey::new(&agreement::X25519, peer),
             Error::PeerMisbehaved(PeerMisbehaved::InvalidKeyShare),
             |secret| Ok(SharedSecret::from(secret)),
         )

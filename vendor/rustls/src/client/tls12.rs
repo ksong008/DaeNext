@@ -266,7 +266,7 @@ impl State<ClientConnectionData> for ExpectCertificate {
         } else {
             let server_cert = ServerCertDetails::new(server_cert_chain, vec![]);
 
-            Ok(Box::new(ExpectServerKx {
+            Ok(ExpectServerKx {
                 config: self.config,
                 resuming_session: self.resuming_session,
                 session_id: self.session_id,
@@ -277,7 +277,8 @@ impl State<ClientConnectionData> for ExpectCertificate {
                 suite: self.suite,
                 server_cert,
                 must_issue_new_ticket: self.must_issue_new_ticket,
-            }))
+            }
+            .after_certificate())
         }
     }
 
@@ -308,27 +309,14 @@ impl State<ClientConnectionData> for ExpectCertificateStatusOrServerKx<'_> {
     where
         Self: 'm,
     {
-        match m.payload {
-            MessagePayload::Handshake {
-                parsed: HandshakeMessagePayload(HandshakePayload::ServerKeyExchange(..)),
-                ..
-            } => Box::new(ExpectServerKx {
-                config: self.config,
-                resuming_session: self.resuming_session,
-                session_id: self.session_id,
-                server_name: self.server_name,
-                randoms: self.randoms,
-                using_ems: self.using_ems,
-                transcript: self.transcript,
-                suite: self.suite,
-                server_cert: ServerCertDetails::new(self.server_cert_chain, vec![]),
-                must_issue_new_ticket: self.must_issue_new_ticket,
-            })
-            .handle(cx, m),
+        if matches!(
+            m.payload,
             MessagePayload::Handshake {
                 parsed: HandshakeMessagePayload(HandshakePayload::CertificateStatus(..)),
                 ..
-            } => Box::new(ExpectCertificateStatus {
+            }
+        ) {
+            return Box::new(ExpectCertificateStatus {
                 config: self.config,
                 resuming_session: self.resuming_session,
                 session_id: self.session_id,
@@ -340,16 +328,22 @@ impl State<ClientConnectionData> for ExpectCertificateStatusOrServerKx<'_> {
                 server_cert_chain: self.server_cert_chain,
                 must_issue_new_ticket: self.must_issue_new_ticket,
             })
-            .handle(cx, m),
-            payload => Err(inappropriate_handshake_message(
-                &payload,
-                &[ContentType::Handshake],
-                &[
-                    HandshakeType::ServerKeyExchange,
-                    HandshakeType::CertificateStatus,
-                ],
-            )),
+            .handle(cx, m);
         }
+        ExpectServerKx {
+            config: self.config,
+            resuming_session: self.resuming_session,
+            session_id: self.session_id,
+            server_name: self.server_name,
+            randoms: self.randoms,
+            using_ems: self.using_ems,
+            transcript: self.transcript,
+            suite: self.suite,
+            server_cert: ServerCertDetails::new(self.server_cert_chain, vec![]),
+            must_issue_new_ticket: self.must_issue_new_ticket,
+        }
+        .after_certificate()
+        .handle(cx, m)
     }
 
     fn into_owned(self: Box<Self>) -> hs::NextState<'static> {
@@ -405,7 +399,7 @@ impl State<ClientConnectionData> for ExpectCertificateStatus<'_> {
 
         let server_cert = ServerCertDetails::new(self.server_cert_chain, server_cert_ocsp_response);
 
-        Ok(Box::new(ExpectServerKx {
+        Ok(ExpectServerKx {
             config: self.config,
             resuming_session: self.resuming_session,
             session_id: self.session_id,
@@ -416,7 +410,8 @@ impl State<ClientConnectionData> for ExpectCertificateStatus<'_> {
             suite: self.suite,
             server_cert,
             must_issue_new_ticket: self.must_issue_new_ticket,
-        }))
+        }
+        .after_certificate())
     }
 
     fn into_owned(self: Box<Self>) -> hs::NextState<'static> {
@@ -446,6 +441,32 @@ struct ExpectServerKx<'a> {
     suite: &'static Tls12CipherSuite,
     server_cert: ServerCertDetails<'a>,
     must_issue_new_ticket: bool,
+}
+
+impl<'a> ExpectServerKx<'a> {
+    fn after_certificate(self) -> hs::NextState<'a> {
+        if self.suite.kx == KeyExchangeAlgorithm::RSA {
+            self.after_key_exchange(None)
+        } else {
+            Box::new(self)
+        }
+    }
+
+    fn after_key_exchange(self, server_kx: Option<ServerKxDetails>) -> hs::NextState<'a> {
+        Box::new(ExpectServerDoneOrCertReq {
+            config: self.config,
+            resuming_session: self.resuming_session,
+            session_id: self.session_id,
+            server_name: self.server_name,
+            randoms: self.randoms,
+            using_ems: self.using_ems,
+            transcript: self.transcript,
+            suite: self.suite,
+            server_cert: self.server_cert,
+            server_kx,
+            must_issue_new_ticket: self.must_issue_new_ticket,
+        })
+    }
 }
 
 impl State<ClientConnectionData> for ExpectServerKx<'_> {
@@ -490,19 +511,7 @@ impl State<ClientConnectionData> for ExpectServerKx<'_> {
             }
         }
 
-        Ok(Box::new(ExpectServerDoneOrCertReq {
-            config: self.config,
-            resuming_session: self.resuming_session,
-            session_id: self.session_id,
-            server_name: self.server_name,
-            randoms: self.randoms,
-            using_ems: self.using_ems,
-            transcript: self.transcript,
-            suite: self.suite,
-            server_cert: self.server_cert,
-            server_kx,
-            must_issue_new_ticket: self.must_issue_new_ticket,
-        }))
+        Ok(self.after_key_exchange(Some(server_kx)))
     }
 
     fn into_owned(self: Box<Self>) -> hs::NextState<'static> {
@@ -548,9 +557,11 @@ fn emit_client_kx(
         KeyExchangeAlgorithm::ECDHE => ClientKeyExchangeParams::Ecdh(ClientEcdhParams {
             public: PayloadU8::new(pub_key.to_vec()),
         }),
-        KeyExchangeAlgorithm::DHE => ClientKeyExchangeParams::Dh(ClientDhParams {
-            public: PayloadU16::new(pub_key.to_vec()),
-        }),
+        KeyExchangeAlgorithm::DHE | KeyExchangeAlgorithm::RSA => {
+            ClientKeyExchangeParams::Dh(ClientDhParams {
+                public: PayloadU16::new(pub_key.to_vec()),
+            })
+        }
     }
     .encode(&mut buf);
     let pubkey = Payload::new(buf);
@@ -647,7 +658,7 @@ struct ExpectServerDoneOrCertReq<'a> {
     transcript: HandshakeHash,
     suite: &'static Tls12CipherSuite,
     server_cert: ServerCertDetails<'a>,
-    server_kx: ServerKxDetails,
+    server_kx: Option<ServerKxDetails>,
     must_issue_new_ticket: bool,
 }
 
@@ -729,7 +740,7 @@ struct ExpectCertificateRequest<'a> {
     transcript: HandshakeHash,
     suite: &'static Tls12CipherSuite,
     server_cert: ServerCertDetails<'a>,
-    server_kx: ServerKxDetails,
+    server_kx: Option<ServerKxDetails>,
     must_issue_new_ticket: bool,
 }
 
@@ -820,7 +831,7 @@ struct ExpectServerDone<'a> {
     transcript: HandshakeHash,
     suite: &'static Tls12CipherSuite,
     server_cert: ServerCertDetails<'a>,
-    server_kx: ServerKxDetails,
+    server_kx: Option<ServerKxDetails>,
     client_auth: Option<ClientAuthDetails>,
     must_issue_new_ticket: bool,
 }
@@ -897,9 +908,9 @@ impl State<ClientConnectionData> for ExpectServerDone<'_> {
         // 2.
         // Build up the contents of the signed message.
         // It's ClientHello.random || ServerHello.random || ServerKeyExchange.params
-        let sig_verified = {
+        let sig_verified = if let Some(server_kx) = &st.server_kx {
             // Check the signature is compatible with the ciphersuite.
-            let sig = &st.server_kx.kx_sig;
+            let sig = &server_kx.kx_sig;
             let Some(sig_alg) = sig.scheme.algorithm() else {
                 return Err(cx.common.send_fatal_alert(
                     AlertDescription::IllegalParameter,
@@ -910,7 +921,7 @@ impl State<ClientConnectionData> for ExpectServerDone<'_> {
             let mut message = Vec::new();
             message.extend_from_slice(&st.randoms.client);
             message.extend_from_slice(&st.randoms.server);
-            message.extend_from_slice(&st.server_kx.kx_params);
+            message.extend_from_slice(&server_kx.kx_params);
 
             if !SupportedCipherSuite::from(suite).usable_for_signature_algorithm(sig_alg) {
                 warn!(
@@ -931,8 +942,11 @@ impl State<ClientConnectionData> for ExpectServerDone<'_> {
                     cx.common
                         .send_cert_verify_error_alert(err)
                 })?
+        } else {
+            // With RSA key transport the server proves possession by sending
+            // its correct Finished under the transported secret.
+            verify::HandshakeSignatureValid::assertion()
         };
-        cx.common.peer_certificates = Some(st.server_cert.cert_chain.into_owned());
 
         // 3.
         if let Some(client_auth) = &st.client_auth {
@@ -943,64 +957,93 @@ impl State<ClientConnectionData> for ExpectServerDone<'_> {
             emit_certificate(&mut st.transcript, certs, cx.common);
         }
 
-        // 4a.
-        let kx_params = tls12::decode_kx_params::<ServerKeyExchangeParams>(
-            st.suite.kx,
-            cx.common,
-            &st.server_kx.kx_params,
-        )?;
-        let maybe_skxg = match &kx_params {
-            ServerKeyExchangeParams::Ecdh(ecdh) => st
-                .config
-                .find_kx_group(ecdh.curve_params.named_group, ProtocolVersion::TLSv1_2),
-            ServerKeyExchangeParams::Dh(dh) => {
-                let ffdhe_group = dh.as_ffdhe_group();
+        let mut transcript = st.transcript;
+        let secrets = if let Some(server_kx) = st.server_kx {
+            let kx_params = tls12::decode_kx_params::<ServerKeyExchangeParams>(
+                st.suite.kx,
+                cx.common,
+                &server_kx.kx_params,
+            )?;
+            let maybe_skxg = match &kx_params {
+                ServerKeyExchangeParams::Ecdh(ecdh) => st
+                    .config
+                    .find_kx_group(ecdh.curve_params.named_group, ProtocolVersion::TLSv1_2),
+                ServerKeyExchangeParams::Dh(dh) => {
+                    let ffdhe_group = dh.as_ffdhe_group();
 
+                    st.config
+                        .provider
+                        .kx_groups
+                        .iter()
+                        .find(|kxg| kxg.ffdhe_group() == Some(ffdhe_group))
+                        .copied()
+                }
+            };
+            let Some(skxg) = maybe_skxg else {
+                return Err(cx.common.send_fatal_alert(
+                    AlertDescription::IllegalParameter,
+                    PeerMisbehaved::SelectedUnofferedKxGroup,
+                ));
+            };
+            cx.common.kx_state = KxState::Start(skxg);
+            let kx = skxg.start()?;
+
+            // 4b.
+            emit_client_kx(&mut transcript, st.suite.kx, cx.common, kx.pub_key());
+            // Note: EMS handshake hash only runs up to ClientKeyExchange.
+            let ems_seed = st
+                .using_ems
+                .then(|| transcript.current_hash());
+
+            // 4d. Derive secrets.
+            // An alert at this point will be sent in plaintext.  That must happen
+            // prior to the CCS, or else the peer will try to decrypt it.
+            let secrets = ConnectionSecrets::from_key_exchange(
+                kx,
+                kx_params.pub_key(),
+                ems_seed,
+                st.randoms,
+                suite,
+            )
+            .map_err(|err| {
+                cx.common
+                    .send_fatal_alert(AlertDescription::IllegalParameter, err)
+            })?;
+            cx.common.kx_state.complete();
+            secrets
+        } else {
+            #[cfg(all(feature = "craftls-tls12-compat", not(feature = "fips")))]
+            {
+                let mut premaster = zeroize::Zeroizing::new([0; 48]);
+                premaster[..2].copy_from_slice(&ProtocolVersion::TLSv1_2.to_array());
                 st.config
                     .provider
-                    .kx_groups
-                    .iter()
-                    .find(|kxg| kxg.ffdhe_group() == Some(ffdhe_group))
-                    .copied()
+                    .secure_random
+                    .fill(&mut premaster[2..])?;
+                let encrypted =
+                    craftls_aws_lc_record::encrypt_rsa_premaster(end_entity.as_ref(), &premaster)
+                        .map_err(|_| {
+                        cx.common.send_fatal_alert(
+                            AlertDescription::UnsupportedCertificate,
+                            Error::InvalidCertificate(crate::CertificateError::InvalidPurpose),
+                        )
+                    })?;
+                emit_client_kx(&mut transcript, suite.kx, cx.common, &encrypted);
+                cx.common.kx_state = KxState::None;
+                let ems_seed = st
+                    .using_ems
+                    .then(|| transcript.current_hash());
+                ConnectionSecrets::from_rsa_premaster(&premaster, ems_seed, st.randoms, suite)
             }
-        };
-        let Some(skxg) = maybe_skxg else {
-            return Err(cx.common.send_fatal_alert(
-                AlertDescription::IllegalParameter,
-                PeerMisbehaved::SelectedUnofferedKxGroup,
+            #[cfg(not(all(feature = "craftls-tls12-compat", not(feature = "fips"))))]
+            return Err(Error::General(
+                "TLS 1.2 RSA key transport is disabled".into(),
             ));
         };
-        cx.common.kx_state = KxState::Start(skxg);
-        let kx = skxg.start()?;
-
-        // 4b.
-        let mut transcript = st.transcript;
-        emit_client_kx(&mut transcript, st.suite.kx, cx.common, kx.pub_key());
-        // Note: EMS handshake hash only runs up to ClientKeyExchange.
-        let ems_seed = st
-            .using_ems
-            .then(|| transcript.current_hash());
-
-        // 4c.
+        cx.common.peer_certificates = Some(st.server_cert.cert_chain.into_owned());
         if let Some(ClientAuthDetails::Verify { signer, .. }) = &st.client_auth {
             emit_certverify(&mut transcript, signer.as_ref(), cx.common)?;
         }
-
-        // 4d. Derive secrets.
-        // An alert at this point will be sent in plaintext.  That must happen
-        // prior to the CCS, or else the peer will try to decrypt it.
-        let secrets = ConnectionSecrets::from_key_exchange(
-            kx,
-            kx_params.pub_key(),
-            ems_seed,
-            st.randoms,
-            suite,
-        )
-        .map_err(|err| {
-            cx.common
-                .send_fatal_alert(AlertDescription::IllegalParameter, err)
-        })?;
-        cx.common.kx_state.complete();
 
         // 4e. CCS. We are definitely going to switch on encryption.
         emit_ccs(cx.common);

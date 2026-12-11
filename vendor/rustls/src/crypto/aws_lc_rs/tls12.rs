@@ -102,14 +102,14 @@ pub static TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384: SupportedCipherSuite =
         prf_provider: &Tls12Prf(&tls_prf::P_SHA384),
     });
 
-static TLS12_ECDSA_SCHEMES: &[SignatureScheme] = &[
+pub(super) static TLS12_ECDSA_SCHEMES: &[SignatureScheme] = &[
     SignatureScheme::ED25519,
     SignatureScheme::ECDSA_NISTP521_SHA512,
     SignatureScheme::ECDSA_NISTP384_SHA384,
     SignatureScheme::ECDSA_NISTP256_SHA256,
 ];
 
-static TLS12_RSA_SCHEMES: &[SignatureScheme] = &[
+pub(super) static TLS12_RSA_SCHEMES: &[SignatureScheme] = &[
     SignatureScheme::RSA_PSS_SHA512,
     SignatureScheme::RSA_PSS_SHA384,
     SignatureScheme::RSA_PSS_SHA256,
@@ -124,7 +124,7 @@ pub(crate) static AES256_GCM: GcmAlgorithm = GcmAlgorithm(&aead::AES_256_GCM);
 pub(crate) struct GcmAlgorithm(&'static aead::Algorithm);
 
 impl Tls12AeadAlgorithm for GcmAlgorithm {
-    fn decrypter(&self, dec_key: AeadKey, dec_iv: &[u8]) -> Box<dyn MessageDecrypter> {
+    fn decrypter(&self, dec_key: AeadKey, dec_iv: &[u8], _: &[u8]) -> Box<dyn MessageDecrypter> {
         // safety: see `encrypter()`.
         let dec_key =
             aead::TlsRecordOpeningKey::new(self.0, aead::TlsProtocolId::TLS12, dec_key.as_ref())
@@ -145,6 +145,7 @@ impl Tls12AeadAlgorithm for GcmAlgorithm {
         enc_key: AeadKey,
         write_iv: &[u8],
         explicit: &[u8],
+        _: &[u8],
     ) -> Box<dyn MessageEncrypter> {
         // safety: `TlsRecordSealingKey::new` fails if
         // - `enc_key`'s length is wrong for `algorithm`.  But the length is defined by
@@ -195,7 +196,7 @@ impl Tls12AeadAlgorithm for GcmAlgorithm {
 pub(crate) struct ChaCha20Poly1305;
 
 impl Tls12AeadAlgorithm for ChaCha20Poly1305 {
-    fn decrypter(&self, dec_key: AeadKey, iv: &[u8]) -> Box<dyn MessageDecrypter> {
+    fn decrypter(&self, dec_key: AeadKey, iv: &[u8], _: &[u8]) -> Box<dyn MessageDecrypter> {
         let dec_key = aead::LessSafeKey::new(
             aead::UnboundKey::new(&aead::CHACHA20_POLY1305, dec_key.as_ref()).unwrap(),
         );
@@ -205,7 +206,13 @@ impl Tls12AeadAlgorithm for ChaCha20Poly1305 {
         })
     }
 
-    fn encrypter(&self, enc_key: AeadKey, enc_iv: &[u8], _: &[u8]) -> Box<dyn MessageEncrypter> {
+    fn encrypter(
+        &self,
+        enc_key: AeadKey,
+        enc_iv: &[u8],
+        _: &[u8],
+        _: &[u8],
+    ) -> Box<dyn MessageEncrypter> {
         let enc_key = aead::LessSafeKey::new(
             aead::UnboundKey::new(&aead::CHACHA20_POLY1305, enc_key.as_ref()).unwrap(),
         );
@@ -425,7 +432,7 @@ fn gcm_iv(write_iv: &[u8], explicit: &[u8]) -> Iv {
     Iv::new(iv)
 }
 
-struct Tls12Prf(&'static tls_prf::Algorithm);
+pub(super) struct Tls12Prf(pub(super) &'static tls_prf::Algorithm);
 
 impl Prf for Tls12Prf {
     fn for_secret(&self, output: &mut [u8], secret: &[u8], label: &[u8], seed: &[u8]) {

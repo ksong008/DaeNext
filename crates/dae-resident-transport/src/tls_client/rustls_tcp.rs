@@ -182,7 +182,11 @@ async fn connect(
     let config = if let Some(config) = existing {
         config
     } else {
-        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let provider = Arc::new(if profile.is_some() {
+            rustls::crypto::aws_lc_rs::browser_compatibility_provider()
+        } else {
+            rustls::crypto::aws_lc_rs::default_provider()
+        });
         let builder = ClientConfig::builder_with_provider(provider.clone())
             .with_safe_default_protocol_versions()
             .map_err(|err| format!("configure rustls versions: {err}"))?;

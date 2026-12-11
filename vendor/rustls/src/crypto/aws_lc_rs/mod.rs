@@ -38,6 +38,8 @@ mod reality_kx;
 pub(crate) mod ticketer;
 #[cfg(feature = "tls12")]
 pub(crate) mod tls12;
+#[cfg(all(feature = "craftls-tls12-compat", not(feature = "fips")))]
+mod tls12_cbc;
 pub(crate) mod tls13;
 
 /// A `CryptoProvider` backed by aws-lc-rs.
@@ -49,6 +51,20 @@ pub fn default_provider() -> CryptoProvider {
         secure_random: &AwsLcRs,
         key_provider: &AwsLcRs,
     }
+}
+
+/// AWS-LC provider with TLS 1.2 compatibility suites used by older browser profiles.
+/// These suites are available only when explicitly requested by a caller.
+#[cfg(all(feature = "craftls-tls12-compat", not(feature = "fips")))]
+pub fn browser_compatibility_provider() -> CryptoProvider {
+    let mut provider = default_provider();
+    provider
+        .cipher_suites
+        .extend_from_slice(tls12_cbc::CIPHER_SUITES);
+    provider
+        .cipher_suites
+        .extend_from_slice(tls12_cbc::RSA_CIPHER_SUITES);
+    provider
 }
 
 fn default_kx_groups() -> Vec<&'static dyn SupportedKxGroup> {

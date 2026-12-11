@@ -1,0 +1,10 @@
+[package]
+name = "craftls-aws-lc-record"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR ISC OR MIT"
+publish = false
+
+[dependencies]
+aws-lc-sys = "0.47"
+zeroize = { version = "1.8", default-features = false }

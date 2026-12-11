@@ -1,3 +1,24 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -69,0 +70 @@
++craftls-tls12-compat = ["aws_lc_rs", "tls12", "dep:craftls-aws-lc-record"]
+@@ -117,0 +119,4 @@
++
++[dependencies.craftls-aws-lc-record]
++path = "../craftls-aws-lc-record"
++optional = true
+diff --git a/src/builder.rs b/src/builder.rs
+index f8ff614..272a594 100644
+--- a/src/builder.rs
++++ b/src/builder.rs
+@@ -243,3 +243,4 @@ impl<S: ConfigSide> ConfigBuilder<S, WantsVersions> {
+-            if cs_kx
+-                .iter()
+-                .any(|kx| supported_kx_algos.contains(kx))
++            if cs_kx.is_empty()
++                || cs_kx
++                    .iter()
++                    .any(|kx| supported_kx_algos.contains(kx))
 diff --git a/src/client/builder.rs b/src/client/builder.rs
 index ccecde2..ad3f768 100644
 --- a/src/client/builder.rs
@@ -550,15 +571,312 @@ index 5e90b6a..b1e9184 100644
 +                authentication.server_hello(encoded.bytes())?;
 +            }
 +        }
+diff --git a/src/client/tls12.rs b/src/client/tls12.rs
+index d1a493e..517867e 100644
+--- a/src/client/tls12.rs
++++ b/src/client/tls12.rs
+@@ -269 +269 @@ impl State<ClientConnectionData> for ExpectCertificate {
+-            Ok(Box::new(ExpectServerKx {
++            Ok(ExpectServerKx {
+@@ -280 +280,2 @@ impl State<ClientConnectionData> for ExpectCertificate {
+-            }))
++            }
++            .after_certificate())
+@@ -311,17 +312,2 @@ impl State<ClientConnectionData> for ExpectCertificateStatusOrServerKx<'_> {
+-        match m.payload {
+-            MessagePayload::Handshake {
+-                parsed: HandshakeMessagePayload(HandshakePayload::ServerKeyExchange(..)),
+-                ..
+-            } => Box::new(ExpectServerKx {
+-                config: self.config,
+-                resuming_session: self.resuming_session,
+-                session_id: self.session_id,
+-                server_name: self.server_name,
+-                randoms: self.randoms,
+-                using_ems: self.using_ems,
+-                transcript: self.transcript,
+-                suite: self.suite,
+-                server_cert: ServerCertDetails::new(self.server_cert_chain, vec![]),
+-                must_issue_new_ticket: self.must_issue_new_ticket,
+-            })
+-            .handle(cx, m),
++        if matches!(
++            m.payload,
+@@ -331 +317,3 @@ impl State<ClientConnectionData> for ExpectCertificateStatusOrServerKx<'_> {
+-            } => Box::new(ExpectCertificateStatus {
++            }
++        ) {
++            return Box::new(ExpectCertificateStatus {
+@@ -343,9 +331 @@ impl State<ClientConnectionData> for ExpectCertificateStatusOrServerKx<'_> {
+-            .handle(cx, m),
+-            payload => Err(inappropriate_handshake_message(
+-                &payload,
+-                &[ContentType::Handshake],
+-                &[
+-                    HandshakeType::ServerKeyExchange,
+-                    HandshakeType::CertificateStatus,
+-                ],
+-            )),
++            .handle(cx, m);
+@@ -352,0 +333,14 @@ impl State<ClientConnectionData> for ExpectCertificateStatusOrServerKx<'_> {
++        ExpectServerKx {
++            config: self.config,
++            resuming_session: self.resuming_session,
++            session_id: self.session_id,
++            server_name: self.server_name,
++            randoms: self.randoms,
++            using_ems: self.using_ems,
++            transcript: self.transcript,
++            suite: self.suite,
++            server_cert: ServerCertDetails::new(self.server_cert_chain, vec![]),
++            must_issue_new_ticket: self.must_issue_new_ticket,
++        }
++        .after_certificate()
++        .handle(cx, m)
+@@ -408 +402 @@ impl State<ClientConnectionData> for ExpectCertificateStatus<'_> {
+-        Ok(Box::new(ExpectServerKx {
++        Ok(ExpectServerKx {
+@@ -419 +413,2 @@ impl State<ClientConnectionData> for ExpectCertificateStatus<'_> {
+-        }))
++        }
++        .after_certificate())
+@@ -450,0 +446,26 @@ struct ExpectServerKx<'a> {
++impl<'a> ExpectServerKx<'a> {
++    fn after_certificate(self) -> hs::NextState<'a> {
++        if self.suite.kx == KeyExchangeAlgorithm::RSA {
++            self.after_key_exchange(None)
++        } else {
++            Box::new(self)
++        }
++    }
++
++    fn after_key_exchange(self, server_kx: Option<ServerKxDetails>) -> hs::NextState<'a> {
++        Box::new(ExpectServerDoneOrCertReq {
++            config: self.config,
++            resuming_session: self.resuming_session,
++            session_id: self.session_id,
++            server_name: self.server_name,
++            randoms: self.randoms,
++            using_ems: self.using_ems,
++            transcript: self.transcript,
++            suite: self.suite,
++            server_cert: self.server_cert,
++            server_kx,
++            must_issue_new_ticket: self.must_issue_new_ticket,
++        })
++    }
++}
++
+@@ -493,13 +514 @@ impl State<ClientConnectionData> for ExpectServerKx<'_> {
+-        Ok(Box::new(ExpectServerDoneOrCertReq {
+-            config: self.config,
+-            resuming_session: self.resuming_session,
+-            session_id: self.session_id,
+-            server_name: self.server_name,
+-            randoms: self.randoms,
+-            using_ems: self.using_ems,
+-            transcript: self.transcript,
+-            suite: self.suite,
+-            server_cert: self.server_cert,
+-            server_kx,
+-            must_issue_new_ticket: self.must_issue_new_ticket,
+-        }))
++        Ok(self.after_key_exchange(Some(server_kx)))
+@@ -551,3 +560,5 @@ fn emit_client_kx(
+-        KeyExchangeAlgorithm::DHE => ClientKeyExchangeParams::Dh(ClientDhParams {
+-            public: PayloadU16::new(pub_key.to_vec()),
+-        }),
++        KeyExchangeAlgorithm::DHE | KeyExchangeAlgorithm::RSA => {
++            ClientKeyExchangeParams::Dh(ClientDhParams {
++                public: PayloadU16::new(pub_key.to_vec()),
++            })
++        }
+@@ -650 +661 @@ struct ExpectServerDoneOrCertReq<'a> {
+-    server_kx: ServerKxDetails,
++    server_kx: Option<ServerKxDetails>,
+@@ -732 +743 @@ struct ExpectCertificateRequest<'a> {
+-    server_kx: ServerKxDetails,
++    server_kx: Option<ServerKxDetails>,
+@@ -823 +834 @@ struct ExpectServerDone<'a> {
+-    server_kx: ServerKxDetails,
++    server_kx: Option<ServerKxDetails>,
+@@ -900 +911 @@ impl State<ClientConnectionData> for ExpectServerDone<'_> {
+-        let sig_verified = {
++        let sig_verified = if let Some(server_kx) = &st.server_kx {
+@@ -902 +913 @@ impl State<ClientConnectionData> for ExpectServerDone<'_> {
+-            let sig = &st.server_kx.kx_sig;
++            let sig = &server_kx.kx_sig;
+@@ -913 +924 @@ impl State<ClientConnectionData> for ExpectServerDone<'_> {
+-            message.extend_from_slice(&st.server_kx.kx_params);
++            message.extend_from_slice(&server_kx.kx_params);
+@@ -933,0 +945,4 @@ impl State<ClientConnectionData> for ExpectServerDone<'_> {
++        } else {
++            // With RSA key transport the server proves possession by sending
++            // its correct Finished under the transported secret.
++            verify::HandshakeSignatureValid::assertion()
+@@ -935 +949,0 @@ impl State<ClientConnectionData> for ExpectServerDone<'_> {
+-        cx.common.peer_certificates = Some(st.server_cert.cert_chain.into_owned());
+@@ -946,13 +960,59 @@ impl State<ClientConnectionData> for ExpectServerDone<'_> {
+-        // 4a.
+-        let kx_params = tls12::decode_kx_params::<ServerKeyExchangeParams>(
+-            st.suite.kx,
+-            cx.common,
+-            &st.server_kx.kx_params,
+-        )?;
+-        let maybe_skxg = match &kx_params {
+-            ServerKeyExchangeParams::Ecdh(ecdh) => st
+-                .config
+-                .find_kx_group(ecdh.curve_params.named_group, ProtocolVersion::TLSv1_2),
+-            ServerKeyExchangeParams::Dh(dh) => {
+-                let ffdhe_group = dh.as_ffdhe_group();
+-
++        let mut transcript = st.transcript;
++        let secrets = if let Some(server_kx) = st.server_kx {
++            let kx_params = tls12::decode_kx_params::<ServerKeyExchangeParams>(
++                st.suite.kx,
++                cx.common,
++                &server_kx.kx_params,
++            )?;
++            let maybe_skxg = match &kx_params {
++                ServerKeyExchangeParams::Ecdh(ecdh) => st
++                    .config
++                    .find_kx_group(ecdh.curve_params.named_group, ProtocolVersion::TLSv1_2),
++                ServerKeyExchangeParams::Dh(dh) => {
++                    let ffdhe_group = dh.as_ffdhe_group();
++
++                    st.config
++                        .provider
++                        .kx_groups
++                        .iter()
++                        .find(|kxg| kxg.ffdhe_group() == Some(ffdhe_group))
++                        .copied()
++                }
++            };
++            let Some(skxg) = maybe_skxg else {
++                return Err(cx.common.send_fatal_alert(
++                    AlertDescription::IllegalParameter,
++                    PeerMisbehaved::SelectedUnofferedKxGroup,
++                ));
++            };
++            cx.common.kx_state = KxState::Start(skxg);
++            let kx = skxg.start()?;
++
++            // 4b.
++            emit_client_kx(&mut transcript, st.suite.kx, cx.common, kx.pub_key());
++            // Note: EMS handshake hash only runs up to ClientKeyExchange.
++            let ems_seed = st
++                .using_ems
++                .then(|| transcript.current_hash());
++
++            // 4d. Derive secrets.
++            // An alert at this point will be sent in plaintext.  That must happen
++            // prior to the CCS, or else the peer will try to decrypt it.
++            let secrets = ConnectionSecrets::from_key_exchange(
++                kx,
++                kx_params.pub_key(),
++                ems_seed,
++                st.randoms,
++                suite,
++            )
++            .map_err(|err| {
++                cx.common
++                    .send_fatal_alert(AlertDescription::IllegalParameter, err)
++            })?;
++            cx.common.kx_state.complete();
++            secrets
++        } else {
++            #[cfg(all(feature = "craftls-tls12-compat", not(feature = "fips")))]
++            {
++                let mut premaster = zeroize::Zeroizing::new([0; 48]);
++                premaster[..2].copy_from_slice(&ProtocolVersion::TLSv1_2.to_array());
+@@ -961,4 +1021,16 @@ impl State<ClientConnectionData> for ExpectServerDone<'_> {
+-                    .kx_groups
+-                    .iter()
+-                    .find(|kxg| kxg.ffdhe_group() == Some(ffdhe_group))
+-                    .copied()
++                    .secure_random
++                    .fill(&mut premaster[2..])?;
++                let encrypted =
++                    craftls_aws_lc_record::encrypt_rsa_premaster(end_entity.as_ref(), &premaster)
++                        .map_err(|_| {
++                        cx.common.send_fatal_alert(
++                            AlertDescription::UnsupportedCertificate,
++                            Error::InvalidCertificate(crate::CertificateError::InvalidPurpose),
++                        )
++                    })?;
++                emit_client_kx(&mut transcript, suite.kx, cx.common, &encrypted);
++                cx.common.kx_state = KxState::None;
++                let ems_seed = st
++                    .using_ems
++                    .then(|| transcript.current_hash());
++                ConnectionSecrets::from_rsa_premaster(&premaster, ems_seed, st.randoms, suite)
+@@ -966,5 +1038,3 @@ impl State<ClientConnectionData> for ExpectServerDone<'_> {
+-        };
+-        let Some(skxg) = maybe_skxg else {
+-            return Err(cx.common.send_fatal_alert(
+-                AlertDescription::IllegalParameter,
+-                PeerMisbehaved::SelectedUnofferedKxGroup,
++            #[cfg(not(all(feature = "craftls-tls12-compat", not(feature = "fips"))))]
++            return Err(Error::General(
++                "TLS 1.2 RSA key transport is disabled".into(),
+@@ -973,12 +1043 @@ impl State<ClientConnectionData> for ExpectServerDone<'_> {
+-        cx.common.kx_state = KxState::Start(skxg);
+-        let kx = skxg.start()?;
+-
+-        // 4b.
+-        let mut transcript = st.transcript;
+-        emit_client_kx(&mut transcript, st.suite.kx, cx.common, kx.pub_key());
+-        // Note: EMS handshake hash only runs up to ClientKeyExchange.
+-        let ems_seed = st
+-            .using_ems
+-            .then(|| transcript.current_hash());
+-
+-        // 4c.
++        cx.common.peer_certificates = Some(st.server_cert.cert_chain.into_owned());
+@@ -989,16 +1047,0 @@ impl State<ClientConnectionData> for ExpectServerDone<'_> {
+-        // 4d. Derive secrets.
+-        // An alert at this point will be sent in plaintext.  That must happen
+-        // prior to the CCS, or else the peer will try to decrypt it.
+-        let secrets = ConnectionSecrets::from_key_exchange(
+-            kx,
+-            kx_params.pub_key(),
+-            ems_seed,
+-            st.randoms,
+-            suite,
+-        )
+-        .map_err(|err| {
+-            cx.common
+-                .send_fatal_alert(AlertDescription::IllegalParameter, err)
+-        })?;
+-        cx.common.kx_state.complete();
+-
 diff --git a/src/crypto/aws_lc_rs/mod.rs b/src/crypto/aws_lc_rs/mod.rs
-index 8f912e9..c1fe125 100644
+index 8f912e9..2eb5ccb 100644
 --- a/src/crypto/aws_lc_rs/mod.rs
 +++ b/src/crypto/aws_lc_rs/mod.rs
 @@ -35,0 +36 @@ pub(crate) mod quic;
 +mod reality_kx;
-@@ -246,0 +248 @@ pub mod kx_group {
+@@ -39,0 +41,2 @@ pub(crate) mod tls12;
++#[cfg(all(feature = "craftls-tls12-compat", not(feature = "fips")))]
++mod tls12_cbc;
+@@ -52,0 +56,14 @@ pub fn default_provider() -> CryptoProvider {
++/// AWS-LC provider with TLS 1.2 compatibility suites used by older browser profiles.
++/// These suites are available only when explicitly requested by a caller.
++#[cfg(all(feature = "craftls-tls12-compat", not(feature = "fips")))]
++pub fn browser_compatibility_provider() -> CryptoProvider {
++    let mut provider = default_provider();
++    provider
++        .cipher_suites
++        .extend_from_slice(tls12_cbc::CIPHER_SUITES);
++    provider
++        .cipher_suites
++        .extend_from_slice(tls12_cbc::RSA_CIPHER_SUITES);
++    provider
++}
++
+@@ -246,0 +264 @@ pub mod kx_group {
 +    pub use super::pq::REALITY_X25519MLKEM768;
-@@ -247,0 +250 @@ pub mod kx_group {
+@@ -247,0 +266 @@ pub mod kx_group {
 +    pub use super::reality_kx::X25519 as REALITY_X25519;
 diff --git a/src/crypto/aws_lc_rs/pq/hybrid.rs b/src/crypto/aws_lc_rs/pq/hybrid.rs
 index 8e30d78..1278410 100644
@@ -589,7 +907,7 @@ index 2a61dd8..2b0ac80 100644
 +
 diff --git a/src/crypto/aws_lc_rs/reality_kx.rs b/src/crypto/aws_lc_rs/reality_kx.rs
 new file mode 100644
-index 0000000..25ea52b
+index 0000000..c5f9a81
 --- /dev/null
 +++ b/src/crypto/aws_lc_rs/reality_kx.rs
 @@ -0,0 +1,113 @@
@@ -631,7 +949,7 @@ index 0000000..25ea52b
 +        }
 +        agreement::agree(
 +            &self.private,
-+            &UnparsedPublicKey::new(&agreement::X25519, peer),
++            UnparsedPublicKey::new(&agreement::X25519, peer),
 +            Error::PeerMisbehaved(PeerMisbehaved::InvalidKeyShare),
 +            |secret| Ok(SharedSecret::from(secret)),
 +        )
@@ -706,6 +1024,310 @@ index 0000000..25ea52b
 +        }
 +    }
 +}
+diff --git a/src/crypto/aws_lc_rs/tls12.rs b/src/crypto/aws_lc_rs/tls12.rs
+index 3845af5..d034acb 100644
+--- a/src/crypto/aws_lc_rs/tls12.rs
++++ b/src/crypto/aws_lc_rs/tls12.rs
+@@ -105 +105 @@ pub static TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384: SupportedCipherSuite =
+-static TLS12_ECDSA_SCHEMES: &[SignatureScheme] = &[
++pub(super) static TLS12_ECDSA_SCHEMES: &[SignatureScheme] = &[
+@@ -112 +112 @@ static TLS12_ECDSA_SCHEMES: &[SignatureScheme] = &[
+-static TLS12_RSA_SCHEMES: &[SignatureScheme] = &[
++pub(super) static TLS12_RSA_SCHEMES: &[SignatureScheme] = &[
+@@ -127 +127 @@ impl Tls12AeadAlgorithm for GcmAlgorithm {
+-    fn decrypter(&self, dec_key: AeadKey, dec_iv: &[u8]) -> Box<dyn MessageDecrypter> {
++    fn decrypter(&self, dec_key: AeadKey, dec_iv: &[u8], _: &[u8]) -> Box<dyn MessageDecrypter> {
+@@ -147,0 +148 @@ impl Tls12AeadAlgorithm for GcmAlgorithm {
++        _: &[u8],
+@@ -198 +199 @@ impl Tls12AeadAlgorithm for ChaCha20Poly1305 {
+-    fn decrypter(&self, dec_key: AeadKey, iv: &[u8]) -> Box<dyn MessageDecrypter> {
++    fn decrypter(&self, dec_key: AeadKey, iv: &[u8], _: &[u8]) -> Box<dyn MessageDecrypter> {
+@@ -208 +209,7 @@ impl Tls12AeadAlgorithm for ChaCha20Poly1305 {
+-    fn encrypter(&self, enc_key: AeadKey, enc_iv: &[u8], _: &[u8]) -> Box<dyn MessageEncrypter> {
++    fn encrypter(
++        &self,
++        enc_key: AeadKey,
++        enc_iv: &[u8],
++        _: &[u8],
++        _: &[u8],
++    ) -> Box<dyn MessageEncrypter> {
+@@ -428 +435 @@ fn gcm_iv(write_iv: &[u8], explicit: &[u8]) -> Iv {
+-struct Tls12Prf(&'static tls_prf::Algorithm);
++pub(super) struct Tls12Prf(pub(super) &'static tls_prf::Algorithm);
+diff --git a/src/crypto/aws_lc_rs/tls12_cbc.rs b/src/crypto/aws_lc_rs/tls12_cbc.rs
+new file mode 100644
+index 0000000..7d2bc56
+--- /dev/null
++++ b/src/crypto/aws_lc_rs/tls12_cbc.rs
+@@ -0,0 +1,244 @@
++//! TLS 1.2 compatibility suites for browser-shaped clients.
++//!
++//! AWS-LC performs the combined CBC padding and MAC check. The record layer
++//! never inspects unauthenticated padding or exposes partial plaintext.
++
++use alloc::boxed::Box;
++
++use craftls_aws_lc_record::{BLOCK_LEN, MAC_LEN, OpeningKey, SealingKey};
++
++use super::tls12::{TLS12_ECDSA_SCHEMES, TLS12_RSA_SCHEMES, Tls12Prf};
++use crate::crypto::SecureRandom;
++use crate::crypto::cipher::{
++    AeadKey, InboundOpaqueMessage, InboundPlainMessage, KeyBlockShape, MessageDecrypter,
++    MessageEncrypter, OutboundOpaqueMessage, OutboundPlainMessage, PrefixedPayload,
++    Tls12AeadAlgorithm, UnsupportedOperationError, make_tls12_aad,
++};
++use crate::enums::CipherSuite;
++use crate::error::Error;
++use crate::msgs::fragmenter::MAX_FRAGMENT_LEN;
++use crate::suites::{CipherSuiteCommon, ConnectionTrafficSecrets, SupportedCipherSuite};
++use crate::tls12::Tls12CipherSuite;
++
++pub(super) static CIPHER_SUITES: &[SupportedCipherSuite] = &[
++    SupportedCipherSuite::Tls12(&suite(
++        CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA,
++        TLS12_ECDSA_SCHEMES,
++        &AES_128,
++    )),
++    SupportedCipherSuite::Tls12(&suite(
++        CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA,
++        TLS12_ECDSA_SCHEMES,
++        &AES_256,
++    )),
++    SupportedCipherSuite::Tls12(&suite(
++        CipherSuite::TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA,
++        TLS12_RSA_SCHEMES,
++        &AES_128,
++    )),
++    SupportedCipherSuite::Tls12(&suite(
++        CipherSuite::TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,
++        TLS12_RSA_SCHEMES,
++        &AES_256,
++    )),
++];
++
++pub(super) static RSA_CIPHER_SUITES: &[SupportedCipherSuite] = &[
++    SupportedCipherSuite::Tls12(&rsa_suite(
++        CipherSuite::TLS_RSA_WITH_AES_128_GCM_SHA256,
++        &super::tls12::AES128_GCM,
++        &super::hash::SHA256,
++        &RSA_PRF_SHA256,
++    )),
++    SupportedCipherSuite::Tls12(&rsa_suite(
++        CipherSuite::TLS_RSA_WITH_AES_256_GCM_SHA384,
++        &super::tls12::AES256_GCM,
++        &super::hash::SHA384,
++        &RSA_PRF_SHA384,
++    )),
++    SupportedCipherSuite::Tls12(&rsa_suite(
++        CipherSuite::TLS_RSA_WITH_AES_128_CBC_SHA,
++        &AES_128,
++        &super::hash::SHA256,
++        &RSA_PRF_SHA256,
++    )),
++    SupportedCipherSuite::Tls12(&rsa_suite(
++        CipherSuite::TLS_RSA_WITH_AES_256_CBC_SHA,
++        &AES_256,
++        &super::hash::SHA256,
++        &RSA_PRF_SHA256,
++    )),
++];
++
++const fn rsa_suite(
++    name: CipherSuite,
++    algorithm: &'static dyn Tls12AeadAlgorithm,
++    hash_provider: &'static dyn crate::crypto::hash::Hash,
++    prf: &'static Tls12Prf,
++) -> Tls12CipherSuite {
++    Tls12CipherSuite {
++        common: CipherSuiteCommon {
++            suite: name,
++            hash_provider,
++            confidentiality_limit: 1 << 23,
++        },
++        kx: crate::crypto::KeyExchangeAlgorithm::RSA,
++        sign: TLS12_RSA_SCHEMES,
++        aead_alg: algorithm,
++        prf_provider: prf,
++    }
++}
++
++static RSA_PRF_SHA256: Tls12Prf = Tls12Prf(&aws_lc_rs::tls_prf::P_SHA256);
++static RSA_PRF_SHA384: Tls12Prf = Tls12Prf(&aws_lc_rs::tls_prf::P_SHA384);
++
++const fn suite(
++    name: CipherSuite,
++    signatures: &'static [crate::SignatureScheme],
++    algorithm: &'static CbcAlgorithm,
++) -> Tls12CipherSuite {
++    Tls12CipherSuite {
++        common: CipherSuiteCommon {
++            suite: name,
++            hash_provider: &super::hash::SHA256,
++            confidentiality_limit: 1 << 23,
++        },
++        kx: crate::crypto::KeyExchangeAlgorithm::ECDHE,
++        sign: signatures,
++        aead_alg: algorithm,
++        prf_provider: &Tls12Prf(&aws_lc_rs::tls_prf::P_SHA256),
++    }
++}
++
++static AES_128: CbcAlgorithm = CbcAlgorithm(16);
++static AES_256: CbcAlgorithm = CbcAlgorithm(32);
++struct CbcAlgorithm(usize);
++
++impl Tls12AeadAlgorithm for CbcAlgorithm {
++    fn encrypter(
++        &self,
++        key: AeadKey,
++        _: &[u8],
++        _: &[u8],
++        mac_key: &[u8],
++    ) -> Box<dyn MessageEncrypter> {
++        match SealingKey::new(key.as_ref(), mac_key) {
++            Ok(key) => Box::new(CbcEncrypter(key)),
++            Err(_) => <dyn MessageEncrypter>::invalid(),
++        }
++    }
++
++    fn decrypter(&self, key: AeadKey, _: &[u8], mac_key: &[u8]) -> Box<dyn MessageDecrypter> {
++        match OpeningKey::new(key.as_ref(), mac_key) {
++            Ok(key) => Box::new(CbcDecrypter(key)),
++            Err(_) => <dyn MessageDecrypter>::invalid(),
++        }
++    }
++
++    fn mac_key_len(&self) -> usize {
++        MAC_LEN
++    }
++
++    fn key_block_shape(&self) -> KeyBlockShape {
++        KeyBlockShape {
++            enc_key_len: self.0,
++            fixed_iv_len: 0,
++            explicit_nonce_len: 0,
++        }
++    }
++
++    fn extract_keys(
++        &self,
++        _: AeadKey,
++        _: &[u8],
++        _: &[u8],
++    ) -> Result<ConnectionTrafficSecrets, UnsupportedOperationError> {
++        Err(UnsupportedOperationError)
++    }
++}
++
++struct CbcEncrypter(SealingKey);
++struct CbcDecrypter(OpeningKey);
++
++impl MessageEncrypter for CbcEncrypter {
++    fn encrypt(
++        &mut self,
++        msg: OutboundPlainMessage<'_>,
++        seq: u64,
++    ) -> Result<OutboundOpaqueMessage, Error> {
++        let plain_len = msg.payload.len();
++        let total_len = self.encrypted_payload_len(plain_len);
++        let mut payload = PrefixedPayload::with_capacity(total_len);
++        let mut iv = [0; BLOCK_LEN];
++        super::AwsLcRs.fill(&mut iv)?;
++        payload.extend_from_slice(&iv);
++        payload.extend_from_chunks(&msg.payload);
++        payload.extend_from_slice(&[0; MAC_LEN + BLOCK_LEN][..total_len - BLOCK_LEN - plain_len]);
++        let aad = make_tls12_aad(seq, msg.typ, msg.version, 0);
++        let ciphertext = &mut payload.as_mut()[BLOCK_LEN..];
++        let written = self
++            .0
++            .seal_in_place(&iv, aad[..11].try_into().unwrap(), ciphertext, plain_len)
++            .map_err(|_| Error::EncryptError)?;
++        payload.truncate(BLOCK_LEN + written);
++        Ok(OutboundOpaqueMessage::new(msg.typ, msg.version, payload))
++    }
++
++    fn encrypted_payload_len(&self, payload_len: usize) -> usize {
++        BLOCK_LEN + ((payload_len + MAC_LEN) / BLOCK_LEN + 1) * BLOCK_LEN
++    }
++}
++
++impl MessageDecrypter for CbcDecrypter {
++    fn decrypt<'a>(
++        &mut self,
++        mut msg: InboundOpaqueMessage<'a>,
++        seq: u64,
++    ) -> Result<InboundPlainMessage<'a>, Error> {
++        if msg.payload.len() < BLOCK_LEN * 3 {
++            return Err(Error::DecryptError);
++        }
++        let aad = make_tls12_aad(seq, msg.typ, msg.version, 0);
++        let (iv, ciphertext) = msg.payload.split_at_mut(BLOCK_LEN);
++        let written = self
++            .0
++            .open_in_place(
++                (&*iv).try_into().unwrap(),
++                aad[..11].try_into().unwrap(),
++                ciphertext,
++            )
++            .map_err(|_| Error::DecryptError)?;
++        if written > MAX_FRAGMENT_LEN {
++            return Err(Error::PeerSentOversizedRecord);
++        }
++        Ok(msg.into_plain_message_range(BLOCK_LEN..BLOCK_LEN + written))
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use alloc::vec;
++
++    use rcgen::{CertificateParams, KeyPair, KeyUsagePurpose, PKCS_RSA_SHA256};
++
++    #[test]
++    fn static_rsa_requires_a_certificate_key_that_can_encipher() {
++        let key = KeyPair::generate_for(&PKCS_RSA_SHA256).unwrap();
++        let mut params = CertificateParams::new(vec!["localhost".into()]).unwrap();
++        params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
++        let signing = params.self_signed(&key).unwrap();
++        let secret = [0x42; 48];
++        assert!(
++            craftls_aws_lc_record::encrypt_rsa_premaster(signing.der().as_ref(), &secret).is_err()
++        );
++        params
++            .key_usages
++            .push(KeyUsagePurpose::KeyEncipherment);
++        let encipherment = params.self_signed(&key).unwrap();
++        let encrypted =
++            craftls_aws_lc_record::encrypt_rsa_premaster(encipherment.der().as_ref(), &secret)
++                .unwrap();
++        assert_eq!(encrypted.len(), 256);
++        assert!(craftls_aws_lc_record::encrypt_rsa_premaster(&[0; 24], &secret).is_err());
++    }
++}
+diff --git a/src/crypto/cipher.rs b/src/crypto/cipher.rs
+index b5a6046..9c40089 100644
+--- a/src/crypto/cipher.rs
++++ b/src/crypto/cipher.rs
+@@ -53 +53,7 @@ pub trait Tls12AeadAlgorithm: Send + Sync + 'static {
+-    fn encrypter(&self, key: AeadKey, iv: &[u8], extra: &[u8]) -> Box<dyn MessageEncrypter>;
++    fn encrypter(
++        &self,
++        key: AeadKey,
++        iv: &[u8],
++        extra: &[u8],
++        mac_key: &[u8],
++    ) -> Box<dyn MessageEncrypter>;
+@@ -60 +66,6 @@ pub trait Tls12AeadAlgorithm: Send + Sync + 'static {
+-    fn decrypter(&self, key: AeadKey, iv: &[u8]) -> Box<dyn MessageDecrypter>;
++    fn decrypter(&self, key: AeadKey, iv: &[u8], mac_key: &[u8]) -> Box<dyn MessageDecrypter>;
++
++    /// Length of each directional MAC key. AEAD suites use zero.
++    fn mac_key_len(&self) -> usize {
++        0
++    }
+@@ -109,2 +119,0 @@ impl std::error::Error for UnsupportedOperationError {}
+-///
+-/// Note: ciphersuites with non-zero `mac_key_length` are  not currently supported.
 diff --git a/src/crypto/mod.rs b/src/crypto/mod.rs
 index 090ebc3..3b625ce 100644
 --- a/src/crypto/mod.rs
@@ -717,6 +1339,27 @@ index 090ebc3..3b625ce 100644
 +    fn reality_shared_secret(&self, _peer: &[u8; 32]) -> Result<Option<SharedSecret>, Error> {
 +        Ok(None)
 +    }
+diff --git a/src/crypto/ring/tls12.rs b/src/crypto/ring/tls12.rs
+index 63dfae8..4a107cb 100644
+--- a/src/crypto/ring/tls12.rs
++++ b/src/crypto/ring/tls12.rs
+@@ -125 +125 @@ impl Tls12AeadAlgorithm for GcmAlgorithm {
+-    fn decrypter(&self, dec_key: AeadKey, dec_iv: &[u8]) -> Box<dyn MessageDecrypter> {
++    fn decrypter(&self, dec_key: AeadKey, dec_iv: &[u8], _: &[u8]) -> Box<dyn MessageDecrypter> {
+@@ -143,0 +144 @@ impl Tls12AeadAlgorithm for GcmAlgorithm {
++        _: &[u8],
+@@ -181 +182 @@ impl Tls12AeadAlgorithm for ChaCha20Poly1305 {
+-    fn decrypter(&self, dec_key: AeadKey, iv: &[u8]) -> Box<dyn MessageDecrypter> {
++    fn decrypter(&self, dec_key: AeadKey, iv: &[u8], _: &[u8]) -> Box<dyn MessageDecrypter> {
+@@ -191 +192,7 @@ impl Tls12AeadAlgorithm for ChaCha20Poly1305 {
+-    fn encrypter(&self, enc_key: AeadKey, enc_iv: &[u8], _: &[u8]) -> Box<dyn MessageEncrypter> {
++    fn encrypter(
++        &self,
++        enc_key: AeadKey,
++        enc_iv: &[u8],
++        _: &[u8],
++        _: &[u8],
++    ) -> Box<dyn MessageEncrypter> {
 diff --git a/src/lib.rs b/src/lib.rs
 index 2a20882..5675309 100644
 --- a/src/lib.rs
@@ -728,7 +1371,7 @@ index 2a20882..5675309 100644
 +    pub use hello_authentication::ClientHelloAuthentication;
 +    pub use hello_profile::ClientHelloProfile;
 diff --git a/src/msgs/handshake.rs b/src/msgs/handshake.rs
-index 63b836a..223a0e2 100644
+index 63b836a..50016ca 100644
 --- a/src/msgs/handshake.rs
 +++ b/src/msgs/handshake.rs
 @@ -169,0 +170,3 @@ impl SessionId {
@@ -801,3 +1444,101 @@ index 63b836a..223a0e2 100644
 +        }
 +        if let Some(last) = grease_tail {
 +            encode_profile_grease_tail(last, body.buf);
+@@ -1906,0 +1967,2 @@ pub enum KeyExchangeAlgorithm {
++    /// TLS 1.2 client-only RSA key transport with the certified public key.
++    RSA,
+@@ -1978,0 +2041 @@ impl KxDecode<'_> for ClientKeyExchangeParams {
++            RSA => return Err(InvalidMessage::MissingKeyExchange),
+@@ -2118,0 +2182 @@ impl ServerKeyExchangeParams {
++            KeyExchangeAlgorithm::RSA => unreachable!("a NamedGroup is never an RSA key"),
+@@ -2144,0 +2209 @@ impl KxDecode<'_> for ServerKeyExchangeParams {
++            RSA => return Err(InvalidMessage::MissingKeyExchange),
+diff --git a/src/server/hs.rs b/src/server/hs.rs
+index 98081ab..20ca4de 100644
+--- a/src/server/hs.rs
++++ b/src/server/hs.rs
+@@ -581,0 +582 @@ impl ExpectClientHello {
++                KeyExchangeAlgorithm::RSA => unreachable!("a NamedGroup is never an RSA key"),
+diff --git a/src/suites.rs b/src/suites.rs
+index 097f9cb..9ce8063 100644
+--- a/src/suites.rs
++++ b/src/suites.rs
+@@ -153,0 +154,2 @@ impl SupportedCipherSuite {
++            #[cfg(feature = "tls12")]
++            Self::Tls12(tls12) if tls12.kx == KeyExchangeAlgorithm::RSA => &[],
+diff --git a/src/tls12/mod.rs b/src/tls12/mod.rs
+index c927185..ffe34cb 100644
+--- a/src/tls12/mod.rs
++++ b/src/tls12/mod.rs
+@@ -6 +6 @@ use core::fmt;
+-use zeroize::Zeroize;
++use zeroize::{Zeroize, Zeroizing};
+@@ -139,0 +140,31 @@ impl ConnectionSecrets {
++    #[cfg(all(feature = "craftls-tls12-compat", not(feature = "fips")))]
++    pub(crate) fn from_rsa_premaster(
++        premaster: &[u8; 48],
++        ems_seed: Option<hash::Output>,
++        randoms: ConnectionRandoms,
++        suite: &'static Tls12CipherSuite,
++    ) -> Self {
++        let mut secrets = Self {
++            randoms,
++            suite,
++            master_secret: [0; 48],
++        };
++        let (label, seed) = match ems_seed {
++            Some(seed) => ("extended master secret", Seed::Ems(seed)),
++            None => (
++                "master secret",
++                Seed::Randoms(join_randoms(
++                    &secrets.randoms.client,
++                    &secrets.randoms.server,
++                )),
++            ),
++        };
++        suite.prf_provider.for_secret(
++            &mut secrets.master_secret,
++            premaster,
++            label.as_bytes(),
++            seed.as_ref(),
++        );
++        secrets
++    }
++
+@@ -159 +189,0 @@ impl ConnectionSecrets {
+-        // Note: we don't implement any ciphersuites with nonzero mac_key_len.
+@@ -162,0 +193,3 @@ impl ConnectionSecrets {
++        let mac_len = self.suite.aead_alg.mac_key_len();
++        let (client_mac, key_block) = key_block.split_at(mac_len);
++        let (server_mac, key_block) = key_block.split_at(mac_len);
+@@ -168 +201 @@ impl ConnectionSecrets {
+-        let (write_key, write_iv, read_key, read_iv) = match side {
++        let (write_key, write_iv, write_mac, read_key, read_iv, read_mac) = match side {
+@@ -171,0 +205 @@ impl ConnectionSecrets {
++                client_mac,
+@@ -173,0 +208 @@ impl ConnectionSecrets {
++                server_mac,
+@@ -177,0 +213 @@ impl ConnectionSecrets {
++                server_mac,
+@@ -179,0 +216 @@ impl ConnectionSecrets {
++                client_mac,
+@@ -186 +223 @@ impl ConnectionSecrets {
+-                .decrypter(AeadKey::new(read_key), read_iv),
++                .decrypter(AeadKey::new(read_key), read_iv, read_mac),
+@@ -189 +226 @@ impl ConnectionSecrets {
+-                .encrypter(AeadKey::new(write_key), write_iv, extra),
++                .encrypter(AeadKey::new(write_key), write_iv, extra, write_mac),
+@@ -193 +230 @@ impl ConnectionSecrets {
+-    fn make_key_block(&self) -> Vec<u8> {
++    fn make_key_block(&self) -> Zeroizing<Vec<u8>> {
+@@ -196 +233,2 @@ impl ConnectionSecrets {
+-        let len = (shape.enc_key_len + shape.fixed_iv_len) * 2 + shape.explicit_nonce_len;
++        let len = (self.suite.aead_alg.mac_key_len() + shape.enc_key_len + shape.fixed_iv_len) * 2
++            + shape.explicit_nonce_len;
+@@ -198 +236 @@ impl ConnectionSecrets {
+-        let mut out = vec![0u8; len];
++        let mut out = Zeroizing::new(vec![0u8; len]);
+@@ -262,0 +301,3 @@ impl ConnectionSecrets {
++        if self.suite.aead_alg.mac_key_len() != 0 {
++            return Err(crypto::cipher::UnsupportedOperationError.into());
++        }

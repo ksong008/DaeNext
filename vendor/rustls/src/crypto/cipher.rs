@@ -50,14 +50,25 @@ pub trait Tls12AeadAlgorithm: Send + Sync + 'static {
     /// The length of `iv` is set by [`KeyBlockShape::fixed_iv_len`].
     ///
     /// The length of `extra` is set by [`KeyBlockShape::explicit_nonce_len`].
-    fn encrypter(&self, key: AeadKey, iv: &[u8], extra: &[u8]) -> Box<dyn MessageEncrypter>;
+    fn encrypter(
+        &self,
+        key: AeadKey,
+        iv: &[u8],
+        extra: &[u8],
+        mac_key: &[u8],
+    ) -> Box<dyn MessageEncrypter>;
 
     /// Build a `MessageDecrypter` for the given key/iv.
     ///
     /// The length of `key` is set by [`KeyBlockShape::enc_key_len`].
     ///
     /// The length of `iv` is set by [`KeyBlockShape::fixed_iv_len`].
-    fn decrypter(&self, key: AeadKey, iv: &[u8]) -> Box<dyn MessageDecrypter>;
+    fn decrypter(&self, key: AeadKey, iv: &[u8], mac_key: &[u8]) -> Box<dyn MessageDecrypter>;
+
+    /// Length of each directional MAC key. AEAD suites use zero.
+    fn mac_key_len(&self) -> usize {
+        0
+    }
 
     /// Return a `KeyBlockShape` that defines how large the `key_block` is and how it
     /// is split up prior to calling `encrypter()`, `decrypter()` and/or `extract_keys()`.
@@ -106,8 +117,6 @@ impl fmt::Display for UnsupportedOperationError {
 impl std::error::Error for UnsupportedOperationError {}
 
 /// How a TLS1.2 `key_block` is partitioned.
-///
-/// Note: ciphersuites with non-zero `mac_key_length` are  not currently supported.
 pub struct KeyBlockShape {
     /// How long keys are.
     ///

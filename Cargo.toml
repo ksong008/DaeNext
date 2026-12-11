@@ -49,6 +49,7 @@ exclude = [
     "vendor/boring-sys-v4-compat",
     "vendor/quinn-boring",
     "vendor/rustls",
+    "vendor/craftls-aws-lc-record",
 ]
 resolver = "3"
 

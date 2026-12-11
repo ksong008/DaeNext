@@ -288,3 +288,120 @@ fn run_hybrid_tcp_exchange(ca_path: std::path::PathBuf) {
             .unwrap();
         });
 }
+
+#[test]
+fn craftls_browser_profiles_complete_legacy_tls12_with_boringssl() {
+    run_with_system_ca(
+        concat!(
+            module_path!(),
+            "::craftls_browser_profiles_complete_legacy_tls12_with_boringssl"
+        ),
+        |ca_path| {
+            let chain = signed_tls_certificate_chain("localhost", TestCertificateValidity::Current)
+                .unwrap();
+            std::fs::write(ca_path, chain.root_pem().unwrap()).unwrap();
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                    let address = listener.local_addr().unwrap();
+                    for (cipher, suite) in [
+                        (
+                            "ECDHE-RSA-AES128-SHA",
+                            rustls::CipherSuite::TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA,
+                        ),
+                        (
+                            "ECDHE-RSA-AES256-SHA",
+                            rustls::CipherSuite::TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,
+                        ),
+                        (
+                            "AES128-GCM-SHA256",
+                            rustls::CipherSuite::TLS_RSA_WITH_AES_128_GCM_SHA256,
+                        ),
+                        (
+                            "AES256-GCM-SHA384",
+                            rustls::CipherSuite::TLS_RSA_WITH_AES_256_GCM_SHA384,
+                        ),
+                        (
+                            "AES128-SHA",
+                            rustls::CipherSuite::TLS_RSA_WITH_AES_128_CBC_SHA,
+                        ),
+                        (
+                            "AES256-SHA",
+                            rustls::CipherSuite::TLS_RSA_WITH_AES_256_CBC_SHA,
+                        ),
+                    ] {
+                        let mut acceptor = boring::ssl::SslAcceptor::mozilla_intermediate_v5(
+                            boring::ssl::SslMethod::tls(),
+                        )
+                        .unwrap();
+                        acceptor
+                            .set_min_proto_version(Some(boring::ssl::SslVersion::TLS1_2))
+                            .unwrap();
+                        acceptor
+                            .set_max_proto_version(Some(boring::ssl::SslVersion::TLS1_2))
+                            .unwrap();
+                        acceptor.set_cipher_list(cipher).unwrap();
+                        acceptor
+                            .set_certificate(&chain.leaf_identity.certificate)
+                            .unwrap();
+                        acceptor
+                            .set_private_key(&chain.leaf_identity.private_key)
+                            .unwrap();
+                        let acceptor = acceptor.build();
+                        for profile in ["firefox_105", "safari_16_0"] {
+                            let mut proxy = utls_template_boring::capture_tests::test_tls_proxy(
+                                &resolve_utls_client_hello_id(profile).unwrap(),
+                            );
+                            proxy.server_name = "localhost".into();
+                            proxy.materialize_execution();
+                            time::timeout(std::time::Duration::from_secs(5), async {
+                                let serve = async {
+                                    let (tcp, _) = listener.accept().await.unwrap();
+                                    let mut tls =
+                                        tokio_boring::accept(&acceptor, tcp).await.unwrap();
+                                    assert_eq!(tls.ssl().current_cipher().unwrap().name(), cipher);
+                                    let mut body = vec![0; 32769];
+                                    tls.read_exact(&mut body).await.unwrap();
+                                    tls.write_all(&body).await.unwrap();
+                                    tls.flush().await.unwrap();
+                                };
+                                let dial = async {
+                                    let mut client =
+                                        open_async_vless_tls_client_with_flow_at_candidates(
+                                            &proxy,
+                                            &[address],
+                                            0,
+                                            false,
+                                        )
+                                        .await
+                                        .unwrap_or_else(
+                                            |error| panic!("{profile} {cipher}: {error}"),
+                                        );
+                                    let AsyncVlessTlsEngine::Rustls { tls } = &client.engine else {
+                                        panic!("expected Craftls for {profile}");
+                                    };
+                                    assert_eq!(
+                                        tls.get_ref().1.negotiated_cipher_suite().unwrap().suite(),
+                                        suite
+                                    );
+                                    let expected =
+                                        (0..32769).map(|i| (i % 251) as u8).collect::<Vec<_>>();
+                                    client.write_all(&expected).await.unwrap();
+                                    client.flush().await.unwrap();
+                                    let mut echo = vec![0; expected.len()];
+                                    client.read_exact(&mut echo).await.unwrap();
+                                    assert_eq!(echo, expected);
+                                };
+                                tokio::join!(serve, dial);
+                            })
+                            .await
+                            .unwrap();
+                        }
+                    }
+                });
+        },
+    );
+}
