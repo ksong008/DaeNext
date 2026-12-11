@@ -1632,6 +1632,7 @@ async fn build_anytls_physical(
     )
     .await
     .map_err(|_| "AnyTLS physical TLS connect deadline elapsed".to_owned())??;
+    client.enable_read_buffer_reuse();
     let auth = match &proxy.handler {
         ResidentProxyProtocolPlan::AnyTlsTcpTls { auth } => auth,
         _ => unreachable!(),

@@ -23,6 +23,12 @@ impl AsyncVlessTlsClient {
         self.tcp_mut().enable_vision_record_handoff();
     }
 
+    pub(crate) fn enable_read_buffer_reuse(&mut self) {
+        match &mut self.engine {
+            AsyncVlessTlsEngine::Rustls { tls } => tls.get_mut().1.enable_read_buffer_reuse(),
+        }
+    }
+
     pub fn poll_plain_read(
         &mut self,
         cx: &mut Context<'_>,
