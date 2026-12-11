@@ -240,7 +240,16 @@ impl DeframerVecBuffer {
         // make sure to reduce the buffer size again (large messages should be rare).
         // Also, reduce the buffer size if there are neither full nor partial messages in it,
         // which usually means that the other side suspended sending data.
-        let need_capacity = Ord::min(allow_max, self.used + READ_SIZE);
+        let mut need_capacity = Ord::min(allow_max, self.used + READ_SIZE);
+        if !is_joining_hs && self.used >= READ_SIZE {
+            // Finish a partial record in one read when the socket has enough
+            // data. Keep the initial read and handshake limits unchanged.
+            let body_len = usize::from(u16::from_be_bytes([self.buf[3], self.buf[4]]));
+            let complete_record = 5 + body_len;
+            if complete_record <= allow_max {
+                need_capacity = Ord::max(need_capacity, complete_record);
+            }
+        }
         if need_capacity > self.buf.len() {
             self.buf.resize(need_capacity, 0);
         } else if self.used == 0 || self.buf.len() > allow_max {
@@ -264,6 +273,46 @@ impl DeframerVecBuffer {
         self.buf[start..end].copy_from_slice(bytes);
         self.used += len;
         Range { start, end }
+    }
+}
+
+#[cfg(all(test, feature = "std"))]
+mod tests {
+    use super::*;
+    use alloc::vec;
+
+    #[test]
+    fn large_partial_record_can_be_completed_in_one_read() {
+        let mut buffer = DeframerVecBuffer::default();
+        let mut record = vec![0; 16_389];
+        record[..5].copy_from_slice(&[23, 3, 3, 0x40, 0]);
+        let mut input = record.as_slice();
+        assert_eq!(buffer.read(&mut input, false).unwrap(), 4096);
+        assert_eq!(buffer.read(&mut input, false).unwrap(), 12_293);
+        assert_eq!(buffer.filled(), record.as_slice());
+        buffer.discard(record.len());
+        assert_eq!(buffer.read(&mut input, false).unwrap(), 0);
+        assert_eq!(buffer.buf.len(), 4096);
+    }
+
+    #[test]
+    fn incomplete_or_invalid_record_keeps_bounded_read_size() {
+        for (length, joins_handshake) in [(0xffffu16, false), (0x4000, true)] {
+            let mut buffer = DeframerVecBuffer::default();
+            let mut prefix = vec![0; 4096];
+            let [high, low] = length.to_be_bytes();
+            prefix[..5].copy_from_slice(&[22, 3, 3, high, low]);
+            assert_eq!(
+                buffer
+                    .read(&mut prefix.as_slice(), joins_handshake)
+                    .unwrap(),
+                4096
+            );
+            buffer
+                .prepare_read(joins_handshake)
+                .unwrap();
+            assert_eq!(buffer.buf.len(), 8192);
+        }
     }
 }
 
