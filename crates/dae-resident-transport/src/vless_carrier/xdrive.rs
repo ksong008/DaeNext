@@ -18,8 +18,7 @@ pub(super) async fn open(folder: &str) -> Result<SpawnedLogicalStream, String> {
     let root = PathBuf::from(folder);
     check_storage_dir(&root).await.map_err(xdrive_error)?;
     let mut random = [0; 16];
-    boring::rand::rand_bytes(&mut random)
-        .map_err(|error| format!("create XDrive session ID: {error}"))?;
+    getrandom::fill(&mut random).map_err(|error| format!("create XDrive session ID: {error}"))?;
     let id: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
     let announce_time = SystemTime::now()
         .duration_since(UNIX_EPOCH)

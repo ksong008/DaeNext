@@ -5,7 +5,6 @@ use super::{
 };
 use aes::Aes256;
 use aes::cipher::{BlockEncrypt, KeyInit as BlockKeyInit};
-#[cfg(feature = "experiment-aws-lc-encryption")]
 use aws_lc_rs::aead::{self, Aad, LessSafeKey, Nonce, UnboundKey};
 use getrandom::fill as random_fill;
 use std::future::Future;
@@ -15,11 +14,6 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
-#[cfg(not(feature = "experiment-aws-lc-encryption"))]
-use {
-    boring::aead::{AeadCtx, Algorithm},
-    foreign_types::ForeignType,
-};
 
 use super::mlkem::{DecapsulationKey, EncapsulationKey};
 use x25519_dalek::{PublicKey, StaticSecret};
@@ -37,12 +31,7 @@ const SERVER_PFS_RESPONSE_LEN: usize = 1088 + 32 + 16;
 static SECRET_WIPE_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 pub(super) fn cleanse_secret(bytes: &mut [u8]) {
-    #[cfg(feature = "experiment-aws-lc-encryption")]
     zeroize::Zeroize::zeroize(bytes);
-    #[cfg(not(feature = "experiment-aws-lc-encryption"))]
-    unsafe {
-        boring_sys::OPENSSL_cleanse(bytes.as_mut_ptr().cast(), bytes.len());
-    }
     #[cfg(test)]
     SECRET_WIPE_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
@@ -144,10 +133,7 @@ impl AeadAlgorithm {
 }
 
 struct AeadState {
-    #[cfg(feature = "experiment-aws-lc-encryption")]
     cipher: LessSafeKey,
-    #[cfg(not(feature = "experiment-aws-lc-encryption"))]
-    cipher: AeadCtx,
     algorithm: AeadAlgorithm,
     nonce: [u8; 12],
 }
@@ -155,7 +141,6 @@ struct AeadState {
 impl AeadState {
     fn new(algorithm: AeadAlgorithm, context: &[u8], key_material: &[u8]) -> Result<Self> {
         let key = SecretArray::from(derive_key_bytes(context, key_material));
-        #[cfg(feature = "experiment-aws-lc-encryption")]
         let cipher = {
             let backend = match algorithm {
                 AeadAlgorithm::Aes => &aead::AES_256_GCM,
@@ -165,14 +150,6 @@ impl AeadState {
                 .map(LessSafeKey::new)
                 .map_err(|_| io_other("VLESS Encryption could not initialize AEAD"))?
         };
-        #[cfg(not(feature = "experiment-aws-lc-encryption"))]
-        let backend = match algorithm {
-            AeadAlgorithm::Aes => Algorithm::aes_256_gcm(),
-            AeadAlgorithm::ChaCha => Algorithm::chacha20_poly1305(),
-        };
-        #[cfg(not(feature = "experiment-aws-lc-encryption"))]
-        let cipher = AeadCtx::new(&backend, &key[..], AEAD_TAG_LEN)
-            .map_err(|_| io_other("VLESS Encryption could not initialize AEAD"))?;
         Ok(Self {
             cipher,
             algorithm,
@@ -210,7 +187,6 @@ impl AeadState {
         self.seal_append(nonce, plaintext, aad, output)
     }
 
-    #[cfg(feature = "experiment-aws-lc-encryption")]
     fn seal_append(
         &self,
         nonce: [u8; 12],
@@ -242,46 +218,6 @@ impl AeadState {
         Ok(())
     }
 
-    #[cfg(not(feature = "experiment-aws-lc-encryption"))]
-    fn seal_append(
-        &self,
-        nonce: [u8; 12],
-        plaintext: &[u8],
-        aad: &[u8],
-        output: &mut Vec<u8>,
-    ) -> Result<()> {
-        let length = plaintext.len() + AEAD_TAG_LEN;
-        output.reserve(length);
-        let slot = &mut output.spare_capacity_mut()[..length];
-        let mut written = 0;
-        // SAFETY: The reserved output is writable for `length` bytes and does not
-        // overlap the inputs. BoringSSL initializes the reported bytes on success.
-        let ok = unsafe {
-            boring_sys::EVP_AEAD_CTX_seal(
-                self.cipher.as_ptr(),
-                slot.as_mut_ptr().cast(),
-                &mut written,
-                slot.len(),
-                nonce.as_ptr(),
-                nonce.len(),
-                plaintext.as_ptr(),
-                plaintext.len(),
-                aad.as_ptr(),
-                aad.len(),
-            )
-        };
-        if ok != 1 || written != length {
-            let _ = boring::error::ErrorStack::get();
-            return Err(Error::new(
-                ErrorKind::InvalidData,
-                "VLESS Encryption seal failed",
-            ));
-        }
-        // SAFETY: The successful seal initialized exactly `written` spare bytes.
-        unsafe { output.set_len(output.len() + written) };
-        Ok(())
-    }
-
     fn open_next(&mut self, ciphertext: &[u8], aad: &[u8]) -> Result<Vec<u8>> {
         let nonce = Self::nonce_next(&mut self.nonce);
         self.open_with_nonce(&nonce, ciphertext, aad)
@@ -306,7 +242,6 @@ impl AeadState {
     ) -> Result<()> {
         let payload_len = Self::payload_len(ciphertext.len())?;
         let (payload, tag) = ciphertext.split_at_mut(payload_len);
-        #[cfg(feature = "experiment-aws-lc-encryption")]
         self.cipher
             .open_in_place_separate_tag(
                 Nonce::assume_unique_for_key(*nonce),
@@ -314,10 +249,6 @@ impl AeadState {
                 tag,
                 payload,
             )
-            .map_err(|_| io_other("VLESS Encryption open failed"))?;
-        #[cfg(not(feature = "experiment-aws-lc-encryption"))]
-        self.cipher
-            .open_in_place_mut(nonce, payload, tag, aad)
             .map_err(|_| io_other("VLESS Encryption open failed"))?;
         ciphertext.truncate(payload_len);
         Ok(())
@@ -346,7 +277,6 @@ impl AeadState {
         self.open_into(nonce, ciphertext, tag, aad, output)
     }
 
-    #[cfg(feature = "experiment-aws-lc-encryption")]
     fn open_into(
         &self,
         nonce: [u8; 12],
@@ -366,43 +296,6 @@ impl AeadState {
                 slot,
             )
             .map_err(|_| io_other("VLESS Encryption open failed"))?;
-        output.advance(length);
-        Ok(())
-    }
-
-    #[cfg(not(feature = "experiment-aws-lc-encryption"))]
-    fn open_into(
-        &self,
-        nonce: [u8; 12],
-        ciphertext: &[u8],
-        tag: &[u8],
-        aad: &[u8],
-        output: &mut ReadBuf<'_>,
-    ) -> Result<()> {
-        let length = ciphertext.len();
-        // SAFETY: The destination has room for the full record and is disjoint
-        // from the inputs. BoringSSL writes but does not read the destination.
-        let ok = unsafe {
-            let slot = &mut output.unfilled_mut()[..length];
-            boring_sys::EVP_AEAD_CTX_open_gather(
-                self.cipher.as_ptr(),
-                slot.as_mut_ptr().cast(),
-                nonce.as_ptr(),
-                nonce.len(),
-                ciphertext.as_ptr(),
-                ciphertext.len(),
-                tag.as_ptr(),
-                tag.len(),
-                aad.as_ptr(),
-                aad.len(),
-            )
-        };
-        if ok != 1 {
-            let _ = boring::error::ErrorStack::get();
-            return Err(io_other("VLESS Encryption open failed"));
-        }
-        // SAFETY: Authentication succeeded and BoringSSL initialized the output.
-        unsafe { output.assume_init(length) };
         output.advance(length);
         Ok(())
     }

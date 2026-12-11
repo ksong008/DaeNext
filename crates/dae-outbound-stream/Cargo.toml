@@ -7,24 +7,21 @@ repository.workspace = true
 
 [features]
 default = []
-experiment-aws-lc-encryption = ["dep:aws-lc-rs", "dep:zeroize"]
+experiment-aws-lc-encryption = []
 test-support = []
 
 [dependencies]
 aes.workspace = true
 aes-gcm.workspace = true
-aws-lc-rs = { workspace = true, optional = true }
-boring.workspace = true
+aws-lc-rs.workspace = true
 base64.workspace = true
 bytes.workspace = true
 blake3.workspace = true
-boring-sys.workspace = true
 dae-outbound-core.workspace = true
 dae-core-types.workspace = true
 dae-netutil.workspace = true
 md-5.workspace = true
 fastrand.workspace = true
-foreign-types.workspace = true
 getrandom.workspace = true
 chacha20poly1305.workspace = true
 hkdf.workspace = true
@@ -36,7 +33,9 @@ serde_json.workspace = true
 tokio.workspace = true
 url.workspace = true
 x25519-dalek.workspace = true
-zeroize = { workspace = true, optional = true }
+zeroize.workspace = true
 
 [dev-dependencies]
+boring.workspace = true
+boring-sys.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
