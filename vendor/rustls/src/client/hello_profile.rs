@@ -216,9 +216,17 @@ impl ClientConfig {
     /// Apply a ClientHello profile using this config's existing crypto provider.
     ///
     /// Advertised algorithms remain backed by the provider. The caller supplies
-    /// its own ALPN list and verification settings. Chrome 132 can use TLS 1.3 ECH.
+    /// its own ALPN list and verification settings.
     pub fn with_client_hello_profile(mut self, profile: ClientHelloProfile) -> Result<Self, Error> {
-        if self.ech_mode.is_some() && !profile.uses_modern_chrome_tcp_extensions() {
+        if self.ech_mode.is_some()
+            && !profile.uses_modern_chrome_tcp_extensions()
+            && !matches!(
+                profile,
+                ClientHelloProfile::ChromeDefault
+                    | ClientHelloProfile::Firefox105
+                    | ClientHelloProfile::Safari16_0
+            )
+        {
             return Err(Error::General(
                 "experimental ClientHello profiles do not support ECH".into(),
             ));

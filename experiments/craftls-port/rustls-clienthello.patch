@@ -45,7 +45,10 @@
 @@ -18 +18 @@
 -use crate::msgs::enums::{ExtensionType, HpkeKem};
 +use crate::msgs::enums::ExtensionType;
-@@ -71,0 +72,10 @@
+@@ -68,0 +69,10 @@
++    }
++}
++
 +impl ClientConfig {
 +    /// Send a synthetic ECH extension when real ECH is not configured.
 +    ///
@@ -53,9 +56,6 @@
 +    pub fn with_ech_grease(mut self, config: EchGreaseConfig) -> Self {
 +        self.ech_mode.get_or_insert(EchMode::Grease(config));
 +        self
-+    }
-+}
-+
 @@ -221,0 +232 @@
 +        chrome_tcp_profile: bool,
 @@ -238 +249 @@
@@ -280,7 +280,7 @@
 +}
 --- /dev/null
 +++ b/src/client/hello_profile.rs
-@@ -0,0 +1,564 @@
+@@ -0,0 +1,572 @@
 +//! Opt-in ClientHello shaping for the DaeNext Craftls port experiment.
 +
 +use alloc::vec;
@@ -499,9 +499,17 @@
 +    /// Apply a ClientHello profile using this config's existing crypto provider.
 +    ///
 +    /// Advertised algorithms remain backed by the provider. The caller supplies
-+    /// its own ALPN list and verification settings. Chrome 132 can use TLS 1.3 ECH.
++    /// its own ALPN list and verification settings.
 +    pub fn with_client_hello_profile(mut self, profile: ClientHelloProfile) -> Result<Self, Error> {
-+        if self.ech_mode.is_some() && !profile.uses_modern_chrome_tcp_extensions() {
++        if self.ech_mode.is_some()
++            && !profile.uses_modern_chrome_tcp_extensions()
++            && !matches!(
++                profile,
++                ClientHelloProfile::ChromeDefault
++                    | ClientHelloProfile::Firefox105
++                    | ClientHelloProfile::Safari16_0
++            )
++        {
 +            return Err(Error::General(
 +                "experimental ClientHello profiles do not support ECH".into(),
 +            ));
@@ -869,7 +877,8 @@
 @@ -143 +158 @@
 -        self,
 +        mut self,
-@@ -165,0 +181,11 @@
+@@ -164,0 +180,11 @@
++
 +        if let (Some(profile), Some(primary)) = (self.config.hello_profile, &key_share) {
 +            self.profile_key_share = profile
 +                .additional_key_share_group(primary.group())
@@ -880,7 +889,6 @@
 +                .map(|group| group.start())
 +                .transpose()?;
 +        }
-+
 @@ -201,0 +228,3 @@
 +    if let Some(profile) = config.hello_profile {
 +        profile.check_protocol(cx.common.is_quic())?;
@@ -908,7 +916,9 @@
 +                    .hello_profile
 +                    .and_then(super::ClientHelloProfile::application_settings_protocol)
 +                    .is_some(),
-@@ -444,0 +493,50 @@
+@@ -442,0 +491,50 @@
++    }
++
 +    if let Some(target) = config
 +        .hello_profile
 +        .filter(|_| config.hello_authentication.is_none())
@@ -957,8 +967,6 @@
 +            .get_encoding();
 +        input.session_id = SessionId::from_bytes(authentication.authenticate(exchange, &hello)?);
 +        chp_payload.session_id = input.session_id;
-+    }
-+
 @@ -696,0 +795,5 @@
 +        if let Some(authentication) = &config.hello_authentication {
 +            if let MessagePayload::Handshake { encoded, .. } = &m.payload {
@@ -1048,7 +1056,7 @@
 +            }
 +        ) {
 +            return Box::new(ExpectCertificateStatus {
-@@ -343,9 +331 @@
+@@ -343,10 +331,16 @@
 -            .handle(cx, m),
 -            payload => Err(inappropriate_handshake_message(
 -                &payload,
@@ -1058,8 +1066,9 @@
 -                    HandshakeType::CertificateStatus,
 -                ],
 -            )),
+-        }
 +            .handle(cx, m);
-@@ -352,0 +333,14 @@
++        }
 +        ExpectServerKx {
 +            config: self.config,
 +            resuming_session: self.resuming_session,
@@ -1081,7 +1090,9 @@
 -        }))
 +        }
 +        .after_certificate())
-@@ -450,0 +446,26 @@
+@@ -448,0 +444,26 @@
++}
++
 +impl<'a> ExpectServerKx<'a> {
 +    fn after_certificate(self) -> hs::NextState<'a> {
 +        if self.suite.kx == KeyExchangeAlgorithm::RSA {
@@ -1106,8 +1117,6 @@
 +            must_issue_new_ticket: self.must_issue_new_ticket,
 +        })
 +    }
-+}
-+
 @@ -493,13 +514 @@
 -        Ok(Box::new(ExpectServerDoneOrCertReq {
 -            config: self.config,
@@ -1157,7 +1166,7 @@
 +            verify::HandshakeSignatureValid::assertion()
 @@ -935 +949,0 @@
 -        cx.common.peer_certificates = Some(st.server_cert.cert_chain.into_owned());
-@@ -946,12 +960,30 @@
+@@ -946,13 +960,59 @@
 -        // 4a.
 -        let kx_params = tls12::decode_kx_params::<ServerKeyExchangeParams>(
 -            st.suite.kx,
@@ -1170,6 +1179,7 @@
 -                .find_kx_group(ecdh.curve_params.named_group, ProtocolVersion::TLSv1_2),
 -            ServerKeyExchangeParams::Dh(dh) => {
 -                let ffdhe_group = dh.as_ffdhe_group();
+-
 +        let mut transcript = st.transcript;
 +        let secrets = if let Some(server_kx) = st.server_kx {
 +            let kx_params = tls12::decode_kx_params::<ServerKeyExchangeParams>(
@@ -1200,7 +1210,7 @@
 +            };
 +            cx.common.kx_state = KxState::Start(skxg);
 +            let kx = skxg.start()?;
-@@ -958,0 +991,28 @@
++
 +            // 4b.
 +            emit_client_kx(&mut transcript, st.suite.kx, cx.common, kx.pub_key());
 +            // Note: EMS handshake hash only runs up to ClientKeyExchange.
@@ -1382,7 +1392,9 @@
 @@ -39,0 +41,2 @@
 +#[cfg(all(feature = "craftls-tls12-compat", not(feature = "fips")))]
 +mod tls12_cbc;
-@@ -52,0 +56,19 @@
+@@ -50,0 +54,19 @@
++}
++
 +/// AWS-LC provider with TLS 1.2 compatibility suites and P-521 for browser profiles.
 +/// These suites are available only when explicitly requested by a caller.
 +#[cfg(all(feature = "craftls-tls12-compat", not(feature = "fips")))]
@@ -1400,8 +1412,6 @@
 +        .cipher_suites
 +        .extend_from_slice(tls12_cbc::RSA_CIPHER_SUITES);
 +    provider
-+}
-+
 @@ -246,0 +269 @@
 +    pub use super::pq::REALITY_X25519MLKEM768;
 @@ -247,0 +271 @@
@@ -1415,10 +1425,7 @@
 +    }
 --- a/src/crypto/aws_lc_rs/pq/mod.rs
 +++ b/src/crypto/aws_lc_rs/pq/mod.rs
-@@ -25,0 +26,13 @@
-+/// X25519MLKEM768 with REALITY authentication using the same X25519 component.
-+pub static REALITY_X25519MLKEM768: &dyn SupportedKxGroup = &hybrid::Hybrid {
-+    classical: super::reality_kx::X25519,
+@@ -15,0 +16,13 @@
 +    post_quantum: MLKEM768,
 +    name: NamedGroup::X25519MLKEM768,
 +    layout: hybrid::Layout {
@@ -1429,6 +1436,9 @@
 +    },
 +};
 +
++/// X25519MLKEM768 with REALITY authentication using the same X25519 component.
++pub static REALITY_X25519MLKEM768: &dyn SupportedKxGroup = &hybrid::Hybrid {
++    classical: super::reality_kx::X25519,
 --- /dev/null
 +++ b/src/crypto/aws_lc_rs/reality_kx.rs
 @@ -0,0 +1,113 @@
@@ -1904,21 +1914,21 @@
 +    ) -> Box<dyn MessageEncrypter> {
 --- a/src/error.rs
 +++ b/src/error.rs
-@@ -80,0 +81,7 @@
+@@ -79,0 +80,7 @@
++
 +    /// TLS 1.3 certificate verification failed with an unknown issuer.
 +    ///
 +    /// The list contains the peer's trust anchor IDs in u8 length-prefixed
 +    /// wire format. A retry must select a locally trusted ID and independently
 +    /// verify the new handshake.
 +    UnknownIssuerWithTrustAnchorIds(Vec<u8>),
-+
 @@ -169,0 +177,2 @@
 +    /// A peer sent an invalid TLS trust anchor ID list.
 +    InvalidTrustAnchorIds,
-@@ -991,0 +1001,3 @@
-+            }
+@@ -992,0 +1002,3 @@
 +            Self::UnknownIssuerWithTrustAnchorIds(_) => {
 +                write!(f, "invalid peer certificate: unknown issuer with alternate trust anchor IDs")
++            }
 --- a/src/lib.rs
 +++ b/src/lib.rs
 @@ -585,0 +586,2 @@
@@ -1954,7 +1964,8 @@
 +        ExtensionType::ServerPadding =>
 +            pub(crate) server_padding_request: Option<u16>,
 +
-@@ -903,0 +919,8 @@
+@@ -902,0 +918,8 @@
++
 +        /// Protocols for which the client supports application settings.
 +        ExtensionType::ApplicationSettings =>
 +            pub(crate) application_settings_protocols: Option<Vec<ProtocolName>>,
@@ -1962,7 +1973,6 @@
 +        /// Trust anchor IDs requested from the server.
 +        ExtensionType::TrustAnchorIds =>
 +            pub(crate) requested_trust_anchor_ids: Option<PayloadU16>,
-+
 @@ -980,0 +1004,6 @@
 +
 +        /// Extra GREASE extension values used by opt-in client profiles.
@@ -2000,13 +2010,13 @@
 +            });
 +        }
 +
-@@ -1097,0 +1150,6 @@
+@@ -1095,0 +1148,6 @@
++}
++
 +fn encode_profile_grease_tail(id: u16, output: &mut Vec<u8>) {
 +    ExtensionType::from(id).encode(output);
 +    1_u16.encode(output);
 +    0_u8.encode(output);
-+}
-+
 @@ -1106,0 +1165,7 @@
 +        let mut grease_tail = self
 +            .profile_grease
@@ -2091,9 +2101,9 @@
 +                KeyExchangeAlgorithm::RSA => unreachable!("a NamedGroup is never an RSA key"),
 --- a/src/suites.rs
 +++ b/src/suites.rs
-@@ -154,0 +155,2 @@
-+            Self::Tls12(tls12) if tls12.kx == KeyExchangeAlgorithm::RSA => &[],
+@@ -153,0 +154,2 @@
 +            #[cfg(feature = "tls12")]
++            Self::Tls12(tls12) if tls12.kx == KeyExchangeAlgorithm::RSA => &[],
 --- a/src/tls12/mod.rs
 +++ b/src/tls12/mod.rs
 @@ -6 +6 @@
@@ -2157,12 +2167,13 @@
 @@ -193 +230 @@
 -    fn make_key_block(&self) -> Vec<u8> {
 +    fn make_key_block(&self) -> Zeroizing<Vec<u8>> {
-@@ -196 +233,2 @@
+@@ -196,3 +233,4 @@
 -        let len = (shape.enc_key_len + shape.fixed_iv_len) * 2 + shape.explicit_nonce_len;
+-
+-        let mut out = vec![0u8; len];
 +        let len = (self.suite.aead_alg.mac_key_len() + shape.enc_key_len + shape.fixed_iv_len) * 2
 +            + shape.explicit_nonce_len;
-@@ -198 +236 @@
--        let mut out = vec![0u8; len];
++
 +        let mut out = Zeroizing::new(vec![0u8; len]);
 @@ -262,0 +301,3 @@
 +        if self.suite.aead_alg.mac_key_len() != 0 {
