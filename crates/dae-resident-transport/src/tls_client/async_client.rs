@@ -1,13 +1,13 @@
 use super::*;
 
 impl AsyncVlessTlsClient {
-    fn tls(&self) -> &dyn crate::VlessCarrierIo {
+    fn tls(&self) -> &tokio_rustls::client::TlsStream<AsyncResidentTcpStream> {
         match &self.engine {
             AsyncVlessTlsEngine::Rustls { tls } => tls.as_ref(),
         }
     }
 
-    fn tls_mut(&mut self) -> &mut dyn crate::VlessCarrierIo {
+    fn tls_mut(&mut self) -> &mut tokio_rustls::client::TlsStream<AsyncResidentTcpStream> {
         match &mut self.engine {
             AsyncVlessTlsEngine::Rustls { tls } => tls.as_mut(),
         }

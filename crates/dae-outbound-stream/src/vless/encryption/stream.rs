@@ -120,11 +120,17 @@ enum AeadAlgorithm {
 
 impl AeadAlgorithm {
     fn preferred() -> Self {
-        // Keep the existing wire AEAD preference. Either algorithm is
-        // supported by the record and handshake codecs.
+        // Prefer AES-GCM where the CPU accelerates both AES and GHASH.
+        // Both algorithms use the existing VLESS Encryption wire format.
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         if std::arch::is_x86_feature_detected!("aes")
             && std::arch::is_x86_feature_detected!("pclmulqdq")
+        {
+            return Self::Aes;
+        }
+        #[cfg(target_arch = "aarch64")]
+        if std::arch::is_aarch64_feature_detected!("aes")
+            && std::arch::is_aarch64_feature_detected!("pmull")
         {
             return Self::Aes;
         }
