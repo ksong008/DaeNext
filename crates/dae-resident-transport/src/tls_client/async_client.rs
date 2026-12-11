@@ -1,20 +1,34 @@
 use super::*;
 
 impl AsyncVlessTlsClient {
-    fn tls(&self) -> &tokio_boring::SslStream<AsyncResidentTcpStream> {
+    fn tls(&self) -> &dyn crate::VlessCarrierIo {
         match &self.engine {
+            #[cfg(feature = "experiment-rustls-tcp")]
+            AsyncVlessTlsEngine::Rustls { tls } => tls.as_ref(),
             AsyncVlessTlsEngine::Boring { tls } | AsyncVlessTlsEngine::RealityBoring { tls } => tls,
         }
     }
 
-    fn tls_mut(&mut self) -> &mut tokio_boring::SslStream<AsyncResidentTcpStream> {
+    fn tls_mut(&mut self) -> &mut dyn crate::VlessCarrierIo {
         match &mut self.engine {
+            #[cfg(feature = "experiment-rustls-tcp")]
+            AsyncVlessTlsEngine::Rustls { tls } => tls.as_mut(),
             AsyncVlessTlsEngine::Boring { tls } | AsyncVlessTlsEngine::RealityBoring { tls } => tls,
+        }
+    }
+
+    fn tcp_mut(&mut self) -> &mut AsyncResidentTcpStream {
+        match &mut self.engine {
+            #[cfg(feature = "experiment-rustls-tcp")]
+            AsyncVlessTlsEngine::Rustls { tls } => tls.get_mut().0,
+            AsyncVlessTlsEngine::Boring { tls } | AsyncVlessTlsEngine::RealityBoring { tls } => {
+                tls.get_mut()
+            }
         }
     }
 
     pub fn enable_vision_record_handoff(&mut self) {
-        self.tls_mut().get_mut().enable_vision_record_handoff();
+        self.tcp_mut().enable_vision_record_handoff();
     }
 
     pub fn poll_plain_read(
@@ -74,12 +88,12 @@ impl AsyncVlessTlsClient {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
-        let raw = self.tls_mut().get_mut().raw_mut();
+        let raw = self.tcp_mut().raw_mut();
         Pin::new(raw).poll_read(cx, buf)
     }
 
     pub fn take_vision_record_handoff(&mut self) -> bool {
-        self.tls_mut().get_mut().take_vision_record_handoff()
+        self.tcp_mut().take_vision_record_handoff()
     }
 
     pub fn poll_raw_write(
@@ -87,22 +101,28 @@ impl AsyncVlessTlsClient {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
-        let raw = self.tls_mut().get_mut().raw_mut();
+        let raw = self.tcp_mut().raw_mut();
         Pin::new(raw).poll_write(cx, buf)
     }
 
     pub fn poll_raw_flush(&mut self, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        let raw = self.tls_mut().get_mut().raw_mut();
+        let raw = self.tcp_mut().raw_mut();
         Pin::new(raw).poll_flush(cx)
     }
 
     pub fn poll_raw_shutdown(&mut self, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        let raw = self.tls_mut().get_mut().raw_mut();
+        let raw = self.tcp_mut().raw_mut();
         Pin::new(raw).poll_shutdown(cx)
     }
 
     pub fn negotiated_alpn(&self) -> Option<&[u8]> {
-        self.tls().ssl().selected_alpn_protocol()
+        match &self.engine {
+            #[cfg(feature = "experiment-rustls-tcp")]
+            AsyncVlessTlsEngine::Rustls { tls } => tls.get_ref().1.alpn_protocol(),
+            AsyncVlessTlsEngine::Boring { tls } | AsyncVlessTlsEngine::RealityBoring { tls } => {
+                tls.ssl().selected_alpn_protocol()
+            }
+        }
     }
 
     pub async fn write_plain_all(&mut self, payload: &[u8], label: &str) -> Result<(), String> {

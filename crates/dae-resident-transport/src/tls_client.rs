@@ -67,6 +67,8 @@ use self::parent_transport::*;
 mod config;
 use self::config::*;
 mod reality_boring;
+#[cfg(feature = "experiment-rustls-tcp")]
+mod rustls_tcp;
 use self::reality_boring::*;
 mod reality_boring_cert;
 use self::reality_boring_cert::*;

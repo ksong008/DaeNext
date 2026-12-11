@@ -41,6 +41,8 @@ pub struct SystemCaIdentity {
 pub struct SystemCaSnapshot {
     identity: SystemCaIdentity,
     boring_store: X509Store,
+    #[cfg(feature = "experiment-rustls-tcp")]
+    rustls_roots: rustls::RootCertStore,
     trust_metadata: trust_metadata::TrustMetadata,
 }
 
@@ -51,6 +53,11 @@ impl SystemCaSnapshot {
 
     pub fn boring_store(&self) -> X509Store {
         self.boring_store.clone()
+    }
+
+    #[cfg(feature = "experiment-rustls-tcp")]
+    pub fn rustls_roots(&self) -> &rustls::RootCertStore {
+        &self.rustls_roots
     }
 
     /// Chrome 152 X.509 trust anchor IDs present in this CA bundle, in TLS wire format.
@@ -205,6 +212,12 @@ impl SystemCaSnapshot {
             message,
         })?;
         Ok(Self {
+            #[cfg(feature = "experiment-rustls-tcp")]
+            rustls_roots: {
+                let mut roots = rustls::RootCertStore::empty();
+                roots.add_parsable_certificates(unique_der.into_iter().map(Into::into));
+                roots
+            },
             identity: SystemCaIdentity {
                 path,
                 sha256: bundle_sha256,

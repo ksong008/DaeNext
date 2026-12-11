@@ -7,6 +7,7 @@ repository.workspace = true
 
 [features]
 default = []
+experiment-rustls-tcp = ["dep:rustls", "dep:tokio-rustls", "dae-tls/experiment-rustls-tcp"]
 test-support = [
     "dae-resident-core/test-support",
     "dae-resident-model/test-support",
@@ -44,11 +45,13 @@ http.workspace = true
 libc.workspace = true
 quinn.workspace = true
 quinn-boring.workspace = true
+rustls = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tokio = { workspace = true, features = ["fs", "rt-multi-thread"] }
 tokio-boring.workspace = true
+tokio-rustls = { workspace = true, optional = true }
 tokio-util.workspace = true
 tls-parser.workspace = true
 udp.workspace = true

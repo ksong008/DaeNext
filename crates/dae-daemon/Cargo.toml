@@ -24,6 +24,7 @@ product-api = [
     "dep:rusqlite",
 ]
 resident-runtime = ["service-contract"]
+experiment-rustls-tcp = ["dae-resident-dataplane/experiment-rustls-tcp"]
 service-contract = []
 native-ebpf = ["dae-ebpf-loader/native-ebpf", "dae-ebpf-support/aya-loader"]
 allocator-system = []

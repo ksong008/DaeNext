@@ -8,6 +8,10 @@ pub struct AsyncVlessTlsClient {
 pub type AsyncResidentTlsClient = AsyncVlessTlsClient;
 
 pub(crate) enum AsyncVlessTlsEngine {
+    #[cfg(feature = "experiment-rustls-tcp")]
+    Rustls {
+        tls: Box<tokio_rustls::client::TlsStream<AsyncResidentTcpStream>>,
+    },
     RealityBoring {
         tls: tokio_boring::SslStream<AsyncResidentTcpStream>,
     },
@@ -233,6 +237,10 @@ impl ResidentTlsConfigCache<ResidentBoringTlsContextEntry> {
 }
 
 pub fn clear_resident_tls_config_caches() -> ResidentTlsConfigCacheClearReport {
+    #[cfg(feature = "experiment-rustls-tcp")]
+    if let Some(cache) = rustls_tcp::CONNECTORS.get() {
+        lock_tls_config_cache(cache).clear();
+    }
     let (boring, boring_sessions) = BORING_CONNECTOR_CACHE
         .get()
         .map(|cache| lock_tls_config_cache(cache).clear_boring())
@@ -263,6 +271,10 @@ pub fn retain_resident_tls_config_cache_for_plans<'a>(
             &mut exact,
             &mut ca_agnostic,
         );
+    }
+    #[cfg(feature = "experiment-rustls-tcp")]
+    if let Some(cache) = rustls_tcp::CONNECTORS.get() {
+        lock_tls_config_cache(cache).retain_active(&exact, &ca_agnostic);
     }
     BORING_CONNECTOR_CACHE
         .get()

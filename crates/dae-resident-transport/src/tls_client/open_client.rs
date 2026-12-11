@@ -45,6 +45,10 @@ async fn open_async_resident_tls_client_over_stream(
 ) -> Result<AsyncResidentTlsClient, String> {
     let selection = ResidentTlsFactorySelection::from_proxy(proxy)?;
     let policy = &selection.policy;
+    #[cfg(feature = "experiment-rustls-tcp")]
+    if rustls_tcp::supports_proxy(proxy, policy) {
+        return rustls_tcp::open_proxy(proxy, policy, tcp).await;
+    }
     match selection.provider {
         ResidentTlsProvider::FingerprintAwareBoring => {
             open_async_boring_resident_tls_client(proxy, policy, tcp, retry_dial).await

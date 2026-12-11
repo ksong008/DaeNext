@@ -5,10 +5,14 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+experiment-rustls-tcp = ["dep:rustls"]
+
 [dependencies]
 boring.workspace = true
 boring-sys.workspace = true
 foreign-types.workspace = true
+rustls = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
