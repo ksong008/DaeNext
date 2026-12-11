@@ -2,12 +2,9 @@ use crate::shared_transport::UtlsFingerprint;
 
 use super::UtlsTemplateMode;
 
-mod android;
 mod apple;
-mod chrome;
 mod common;
 mod firefox;
-mod other;
 
 pub const UTLS_TEMPLATE_GREASE: u16 = 0x0a0a;
 
@@ -43,23 +40,9 @@ pub struct UtlsRuntimeTemplateCapabilities {
 pub fn resolve_utls_runtime_template(
     fingerprint: &UtlsFingerprint,
 ) -> Option<&'static UtlsRuntimeTemplate> {
-    match fingerprint.name {
-        "360_11_0" => Some(&other::BROWSER_360_11_0),
-        "chrome_102" => Some(&chrome::CHROME_102),
-        "edge_106" => Some(&chrome::EDGE_106),
-        "firefox" => Some(&firefox::FIREFOX),
-        "firefox_auto" => Some(&firefox::FIREFOX_AUTO),
-        "firefox_55" => Some(&firefox::FIREFOX_55),
-        "firefox_56" => Some(&firefox::FIREFOX_56),
-        "firefox_63" => Some(&firefox::FIREFOX_63),
-        "firefox_65" => Some(&firefox::FIREFOX_65),
-        "firefox_99" => Some(&firefox::FIREFOX_99),
-        "firefox_102" => Some(&firefox::FIREFOX_102),
+    match fingerprint.canonical {
         "firefox_105" => Some(&firefox::FIREFOX_105),
         "safari_16_0" => Some(&apple::SAFARI_16_0),
-        "ios_14" => Some(&apple::IOS_14),
-        "android_11_okhttp" => Some(&android::ANDROID_11_OKHTTP),
-        "qq_11_1" => Some(&chrome::QQ_11_1),
         _ => None,
     }
 }

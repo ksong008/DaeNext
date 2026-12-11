@@ -1,5 +1,5 @@
 use super::*;
-use rustls::client::{ClientHelloProfile, EchConfig, EchStatus};
+use rustls::client::{ClientHelloProfile, EchConfig, EchGreaseConfig, EchStatus};
 use rustls::internal::msgs::codec::Codec;
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, RootCertStore};
@@ -25,16 +25,39 @@ pub(super) fn supports_proxy(proxy: &ResidentProxyPlan, policy: &ResidentTlsPoli
 pub(super) fn hello_profile(
     fingerprint: Option<&ResidentUtlsFingerprintPlan>,
 ) -> Option<ClientHelloProfile> {
-    match fingerprint?.name.as_str() {
-        // These names use the same ordered TLS options in the runtime registry.
-        "firefox" | "firefox_auto" | "firefox_102" | "firefox_105" => {
-            Some(ClientHelloProfile::Firefox105)
-        }
+    match fingerprint?.canonical.as_str() {
+        "chrome_auto" => Some(ClientHelloProfile::ChromeDefault),
+        "firefox_105" => Some(ClientHelloProfile::Firefox105),
         "safari_16_0" => Some(ClientHelloProfile::Safari16_0),
-        "chrome_102" | "edge_106" => Some(ClientHelloProfile::Chrome102),
         "chrome_132" => Some(ClientHelloProfile::Chrome132),
         _ => None,
     }
+}
+
+pub(super) fn with_profile(
+    config: ClientConfig,
+    profile: ClientHelloProfile,
+) -> Result<ClientConfig, String> {
+    let config = config
+        .with_client_hello_profile(profile)
+        .map_err(|err| format!("configure Craftls profile: {err}"))?;
+    if profile != ClientHelloProfile::Chrome132 {
+        return Ok(config);
+    }
+    use rustls::crypto::aws_lc_rs::hpke::DH_KEM_X25519_HKDF_SHA256_AES_128;
+    use rustls::crypto::hpke::Hpke;
+
+    static GREASE: OnceLock<EchGreaseConfig> = OnceLock::new();
+    let grease = if let Some(grease) = GREASE.get() {
+        grease
+    } else {
+        let suite = DH_KEM_X25519_HKDF_SHA256_AES_128;
+        let (key, _) = suite
+            .generate_key_pair()
+            .map_err(|err| format!("generate ECH GREASE key: {err}"))?;
+        GREASE.get_or_init(|| EchGreaseConfig::new(suite, key))
+    };
+    Ok(config.with_ech_grease(grease.clone()))
 }
 
 pub(super) async fn open_proxy(
@@ -96,7 +119,7 @@ pub(super) fn supports_ech(
     policy: &ResidentTlsPolicy,
     fingerprint: Option<&ResidentUtlsFingerprintPlan>,
 ) -> bool {
-    fingerprint.is_none()
+    (fingerprint.is_none() || hello_profile(fingerprint) == Some(ClientHelloProfile::Chrome132))
         && policy.verification == ResidentPeerVerificationPolicy::SystemRoots
         && policy.session == ResidentTlsSessionPolicy::ProviderManagedNoEarlyData
 }
@@ -105,11 +128,19 @@ pub(super) async fn open_ech(
     policy: &ResidentTlsPolicy,
     stream: AsyncResidentTcpStream,
     config_list: &[u8],
+    fingerprint: Option<&ResidentUtlsFingerprintPlan>,
 ) -> Result<AsyncVlessTlsClient, ResidentEchHandshakeError> {
     let snapshot = system_ca_snapshot().map_err(|err| {
         ResidentEchHandshakeError::Failed(format!("load system CA bundle: {err}"))
     })?;
-    connect_ech(policy, snapshot.rustls_roots(), stream, config_list).await
+    connect_ech(
+        policy,
+        snapshot.rustls_roots(),
+        stream,
+        config_list,
+        hello_profile(fingerprint),
+    )
+    .await
 }
 
 pub(super) async fn connect_ech(
@@ -117,6 +148,7 @@ pub(super) async fn connect_ech(
     roots: &RootCertStore,
     stream: AsyncResidentTcpStream,
     config_list: &[u8],
+    profile: Option<ClientHelloProfile>,
 ) -> Result<AsyncVlessTlsClient, ResidentEchHandshakeError> {
     use ResidentEchHandshakeError::Failed;
     use rustls::crypto::aws_lc_rs::hpke::ALL_SUPPORTED_SUITES;
@@ -133,6 +165,11 @@ pub(super) async fn connect_ech(
     .with_root_certificates(roots.clone())
     .with_no_client_auth();
     configure_alpn(&mut config, policy).map_err(Failed)?;
+    if let Some(profile) = profile {
+        config = config
+            .with_client_hello_profile(profile)
+            .map_err(|err| Failed(format!("configure Craftls ECH profile: {err}")))?;
+    }
 
     let tls = time::timeout(
         RESIDENT_CONNECT_TIMEOUT,
@@ -222,9 +259,7 @@ async fn connect(
         };
         configure_alpn(&mut config, policy)?;
         if let Some(profile) = profile {
-            config = config
-                .with_client_hello_profile(profile)
-                .map_err(|err| format!("configure Craftls TCP profile: {err}"))?;
+            config = with_profile(config, profile)?;
         }
         lock_tls_config_cache(cache).insert_or_get(key, Arc::new(config))
     };

@@ -1,7 +1,7 @@
 use super::*;
 
 const XHTTP_H3_ALPN: &str = "h3";
-const XHTTP_H3_UNSUPPORTED_FINGERPRINT: &str = "chrome_102";
+const XHTTP_H3_UNSUPPORTED_FINGERPRINT: &str = "safari_16_0";
 const REALITY_PUBLIC_KEY_LEN: usize = 32;
 
 const XHTTP_H3_FRAGMENT_CONFIG: &str = r#"
@@ -131,7 +131,7 @@ fn builder_xhttp_h3_download_uses_its_own_fingerprint_provider() {
 
 #[test]
 fn builder_xhttp_h3_download_rejects_unsupported_fingerprint() {
-    let extra = r#"{"downloadSettings":{"address":"download.transport.invalid","port":18444,"network":"xhttp","security":"tls","tlsSettings":{"serverName":"download.sni.invalid","alpn":["h3"],"allowInsecure":true,"fingerprint":"chrome_102"},"xhttpSettings":{"host":"download.host.invalid","path":"/down","mode":"packet-up"}}}"#;
+    let extra = r#"{"downloadSettings":{"address":"download.transport.invalid","port":18444,"network":"xhttp","security":"tls","tlsSettings":{"serverName":"download.sni.invalid","alpn":["h3"],"allowInsecure":true,"fingerprint":"safari_16_0"},"xhttpSettings":{"host":"download.host.invalid","path":"/down","mode":"packet-up"}}}"#;
     let error = build(&vless_xhttp_parser_fixture_url("packet-up", "h2", extra)).unwrap_err();
     assert!(error.contains(
         "download xHTTP HTTP/3 QUIC TLS supports only chrome/chrome_auto/chrome_132/chrome_152"

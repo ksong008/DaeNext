@@ -9,16 +9,20 @@ fn product_reality_authenticates_actual_classical_and_hybrid_client_hellos() {
         .build()
         .unwrap()
         .block_on(async {
-            for profile in [None, Some("firefox_105"), Some("safari_16_0")] {
+            for profile in [
+                None,
+                Some("chrome"),
+                Some("chrome_132"),
+                Some("firefox"),
+                Some("safari"),
+            ] {
                 for use_endpoint in [false, true] {
                     let private = PrivateKey::generate(&agreement::X25519).unwrap();
                     let public = private.compute_public_key().unwrap();
                     let mut proxy = utls_template_boring::capture_tests::test_tls_proxy(
-                        &resolve_utls_client_hello_id("firefox_105").unwrap(),
+                        &resolve_utls_client_hello_id(profile.unwrap_or("chrome")).unwrap(),
                     );
-                    if let Some(profile) = profile {
-                        proxy.utls_fingerprint.as_mut().unwrap().name = profile.into();
-                    } else {
+                    if profile.is_none() {
                         proxy.utls_fingerprint = None;
                     }
                     proxy.tls = "reality".into();
@@ -89,7 +93,11 @@ fn product_reality_authenticates_actual_classical_and_hybrid_client_hellos() {
                     assert_eq!(hello[38], 32);
                     let session = hello[39..71].to_vec();
                     let shares = shares(&hello);
-                    let expected = if profile.is_none() { 0x11ec } else { 29 };
+                    let expected = if matches!(profile, Some("firefox" | "safari")) {
+                        29
+                    } else {
+                        0x11ec
+                    };
                     assert!(shares.iter().any(|(group, _)| *group == expected));
                     let component = shares.iter().find(|(group, _)| *group == 29).unwrap().1;
                     let secret = agreement::agree(

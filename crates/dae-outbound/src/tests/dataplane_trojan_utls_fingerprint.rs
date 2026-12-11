@@ -2,37 +2,19 @@ use super::*;
 
 #[test]
 fn case_utls_fingerprint_map_covers_native_client_hello_ids() {
-    assert_eq!(shared_transport::supported_utls_fingerprint_count(), 49);
-    let names = shared_transport::utls_fingerprint_names();
-    for expected in [
-        "random",
-        "randomized",
-        "randomizedalpn",
-        "randomizednoalpn",
-        "firefox",
-        "firefox_auto",
-        "firefox_105",
-        "firefox_150",
-        "chrome",
-        "chrome_auto",
-        "chrome_102",
-        "chrome_132",
-        "chrome_152",
-        "ios",
-        "ios_14",
-        "android_11_okhttp",
-        "edge",
-        "edge_106",
-        "safari",
-        "safari_16_0",
-        "safari_27_2",
-        "360",
-        "360_11_0",
-        "qq",
-        "qq_11_1",
-    ] {
-        assert!(names.contains(&expected), "missing {expected}");
-    }
+    assert_eq!(
+        shared_transport::utls_fingerprint_names(),
+        [
+            "firefox",
+            "firefox_105",
+            "chrome",
+            "chrome_auto",
+            "chrome_132",
+            "chrome_152",
+            "safari",
+            "safari_16_0"
+        ]
+    );
 }
 
 #[test]
@@ -42,22 +24,30 @@ fn case_utls_fingerprint_aliases_match_native_boundaries() {
     assert_eq!(chrome.family, "chrome");
     assert!(chrome.auto_alias);
 
-    let randomized = shared_transport::resolve_utls_client_hello_id("randomized").unwrap();
-    assert_eq!(randomized.canonical, "random");
-    assert!(randomized.randomized);
-
-    let no_alpn = shared_transport::resolve_utls_client_hello_id("randomizednoalpn").unwrap();
-    assert_eq!(
-        no_alpn.alpn_policy,
-        shared_transport::UTLS_ALPN_POLICY_RANDOMIZED_NO_ALPN
-    );
-    assert!(shared_transport::utls_fingerprint_default_alpn_protocols(&no_alpn).is_empty());
-
-    let err = shared_transport::resolve_utls_client_hello_id("Chrome").unwrap_err();
-    assert!(
-        err.to_string()
-            .contains("unknown uTLS Client Hello ID: Chrome")
-    );
+    for (name, canonical) in [("firefox", "firefox_105"), ("safari", "safari_16_0")] {
+        let fingerprint = shared_transport::resolve_utls_client_hello_id(name).unwrap();
+        assert_eq!(fingerprint.canonical, canonical);
+        assert!(fingerprint.auto_alias);
+    }
+    for name in [
+        "Chrome",
+        "chrome_102",
+        "firefox_auto",
+        "safari_auto",
+        "ios",
+        "edge",
+        "qq",
+        "360",
+        "randomized",
+        "android_11_okhttp",
+    ] {
+        let error = shared_transport::resolve_utls_client_hello_id(name).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("unknown uTLS Client Hello ID: {name}"))
+        );
+    }
 }
 
 #[test]

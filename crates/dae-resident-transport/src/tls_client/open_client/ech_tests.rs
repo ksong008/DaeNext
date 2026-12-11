@@ -213,6 +213,7 @@ async fn craftls_ech_attempt(
     address: std::net::SocketAddr,
     roots: &rustls::RootCertStore,
     config_list: &[u8],
+    profile: Option<rustls::client::ClientHelloProfile>,
 ) -> Result<(), ResidentEchHandshakeError> {
     let policy = ResidentTlsPolicy {
         server_name: INNER_NAME.into(),
@@ -226,6 +227,7 @@ async fn craftls_ech_attempt(
         roots,
         AsyncResidentTcpStream::new(tcp, None),
         config_list,
+        profile,
     )
     .await?;
     assert!(matches!(client.engine, AsyncVlessTlsEngine::Rustls { .. }));
@@ -249,7 +251,7 @@ async fn craftls_ech_loopback_uses_authenticated_retry_and_limits_it_to_one() {
     )
     .await;
     let stale = STANDARD.decode(ECH_CONFIG_LIST).unwrap();
-    let retry = match craftls_ech_attempt(address, &roots, &stale).await {
+    let retry = match craftls_ech_attempt(address, &roots, &stale, None).await {
         Err(ResidentEchHandshakeError::Rejected(retry)) => validated_ech_retry_config(retry)
             .expect("authenticated retry must encode a valid ECHConfigList"),
         result => panic!("expected authenticated ECH rejection, got {result:?}"),
@@ -269,7 +271,7 @@ async fn craftls_ech_loopback_uses_authenticated_retry_and_limits_it_to_one() {
     )
     .await;
     finish_boring_ech_retry_result(
-        craftls_ech_attempt(address, &roots, retry.bytes()).await,
+        craftls_ech_attempt(address, &roots, retry.bytes(), None).await,
         "test",
     )
     .unwrap();
@@ -277,7 +279,7 @@ async fn craftls_ech_loopback_uses_authenticated_retry_and_limits_it_to_one() {
 
     let (address, server) =
         spawn_ech_server(ech_acceptor(&public.leaf_identity, ECH_CONFIG, ECH_KEY), 1).await;
-    let result = craftls_ech_attempt(address, &roots, retry.bytes()).await;
+    let result = craftls_ech_attempt(address, &roots, retry.bytes(), None).await;
     assert!(matches!(
         result,
         Err(ResidentEchHandshakeError::Rejected(_))
@@ -294,7 +296,12 @@ async fn craftls_ech_loopback_uses_authenticated_retry_and_limits_it_to_one() {
 async fn craftls_ech_loopback_rejects_unauthenticated_retry_configs() {
     let stale = STANDARD.decode(ECH_CONFIG_LIST).unwrap();
     let chain = signed_tls_certificate_chain(INNER_NAME, TestCertificateValidity::Current).unwrap();
-    for trusted in [false, true] {
+    for (trusted, profile) in [
+        (false, None),
+        (true, None),
+        (false, Some(rustls::client::ClientHelloProfile::Chrome132)),
+        (true, Some(rustls::client::ClientHelloProfile::Chrome132)),
+    ] {
         let (address, server) = spawn_ech_server(
             ech_acceptor(&chain.leaf_identity, ECH_CONFIG_2, ECH_KEY_2),
             1,
@@ -306,7 +313,7 @@ async fn craftls_ech_loopback_rejects_unauthenticated_retry_configs() {
                 .add(chain.root_certificate.to_der().unwrap().into())
                 .unwrap();
         }
-        let result = craftls_ech_attempt(address, &roots, &stale).await;
+        let result = craftls_ech_attempt(address, &roots, &stale, profile).await;
         let Err(ResidentEchHandshakeError::Failed(error)) = result else {
             panic!("expected ECH certificate failure, got {result:?}");
         };
@@ -349,12 +356,9 @@ fn run_resident_ech_exchange(ca_path: std::path::PathBuf) {
         &resolve_utls_client_hello_id("chrome").unwrap(),
     );
     proxy.server_name = INNER_NAME.into();
-    proxy.utls_fingerprint = None;
     proxy.ech = Some(dae_resident_model::ResidentEchPlan::new(
         EchConfigList::parse_base64(ECH_CONFIG_LIST).unwrap(),
     ));
-    proxy.materialize_execution();
-    let endpoint = ResidentXhttpEndpointPlan::from_proxy(&proxy);
     let rejector = ech_acceptor(&public.leaf_identity, ECH_CONFIG_2, ECH_KEY_2);
     let acceptor = ech_acceptor(&inner.leaf_identity, ECH_CONFIG_2, ECH_KEY_2);
     tokio::runtime::Builder::new_current_thread()
@@ -365,43 +369,53 @@ fn run_resident_ech_exchange(ca_path: std::path::PathBuf) {
             time::timeout(std::time::Duration::from_secs(5), async {
                 let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
                 let address = listener.local_addr().unwrap();
-                for xhttp in [false, true] {
-                    let peer = async {
-                        let (tcp, _) = listener.accept().await.unwrap();
-                        let _ = tokio_boring::accept(&rejector, tcp).await;
-                        let (tcp, _) = listener.accept().await.unwrap();
-                        let mut tls = tokio_boring::accept(&acceptor, tcp).await.unwrap();
-                        assert!(tls.ssl().ech_accepted());
-                        let mut data = [0; 4];
-                        tls.read_exact(&mut data).await.unwrap();
-                        tls.write_all(&data).await.unwrap();
-                    };
-                    let dial = async {
-                        let mut client = if xhttp {
-                            open_async_xhttp_endpoint_tls_client_at_candidates(
-                                &endpoint,
-                                &[address],
-                                0,
-                                false,
-                            )
-                            .await
-                        } else {
-                            open_async_vless_tls_client_with_flow_at_candidates(
-                                &proxy,
-                                &[address],
-                                0,
-                                false,
-                            )
-                            .await
-                        }
-                        .unwrap();
-                        assert!(matches!(client.engine, AsyncVlessTlsEngine::Rustls { .. }));
-                        client.write_all(b"ping").await.unwrap();
-                        let mut data = [0; 4];
-                        client.read_exact(&mut data).await.unwrap();
-                        assert_eq!(&data, b"ping");
-                    };
-                    tokio::join!(peer, dial);
+                for fingerprint in [None, Some("chrome_132")] {
+                    proxy.utls_fingerprint = fingerprint.map(|name| {
+                        let fingerprint = resolve_utls_client_hello_id(name).unwrap();
+                        utls_template_boring::capture_tests::test_tls_proxy(&fingerprint)
+                            .utls_fingerprint
+                            .unwrap()
+                    });
+                    proxy.materialize_execution();
+                    let endpoint = ResidentXhttpEndpointPlan::from_proxy(&proxy);
+                    for xhttp in [false, true] {
+                        let peer = async {
+                            let (tcp, _) = listener.accept().await.unwrap();
+                            let _ = tokio_boring::accept(&rejector, tcp).await;
+                            let (tcp, _) = listener.accept().await.unwrap();
+                            let mut tls = tokio_boring::accept(&acceptor, tcp).await.unwrap();
+                            assert!(tls.ssl().ech_accepted());
+                            let mut data = [0; 4];
+                            tls.read_exact(&mut data).await.unwrap();
+                            tls.write_all(&data).await.unwrap();
+                        };
+                        let dial = async {
+                            let mut client = if xhttp {
+                                open_async_xhttp_endpoint_tls_client_at_candidates(
+                                    &endpoint,
+                                    &[address],
+                                    0,
+                                    false,
+                                )
+                                .await
+                            } else {
+                                open_async_vless_tls_client_with_flow_at_candidates(
+                                    &proxy,
+                                    &[address],
+                                    0,
+                                    false,
+                                )
+                                .await
+                            }
+                            .unwrap();
+                            assert!(matches!(client.engine, AsyncVlessTlsEngine::Rustls { .. }));
+                            client.write_all(b"ping").await.unwrap();
+                            let mut data = [0; 4];
+                            client.read_exact(&mut data).await.unwrap();
+                            assert_eq!(&data, b"ping");
+                        };
+                        tokio::join!(peer, dial);
+                    }
                 }
             })
             .await

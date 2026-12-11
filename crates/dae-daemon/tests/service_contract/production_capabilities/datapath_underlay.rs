@@ -130,12 +130,6 @@ pub(crate) fn assert_datapath_and_outbound_underlay_contract(report: &Value) {
             .as_u64()
             .unwrap()
     );
-    assert!(
-        report["outbound_fingerprint_underlay_typed_report"]["template_coverage"]["randomized"]
-            .as_u64()
-            .unwrap()
-            > 0
-    );
     assert_eq!(
         report["outbound_fingerprint_underlay_typed_report"]["template_coverage"]
             ["unsupported_exact_templates"]
@@ -145,19 +139,19 @@ pub(crate) fn assert_datapath_and_outbound_underlay_contract(report: &Value) {
     );
     assert_eq!(
         report["outbound_fingerprint_underlay_typed_report"]["template_coverage"]["supported_fingerprints"],
-        49
+        8
     );
     assert_eq!(
         report["outbound_fingerprint_underlay_typed_report"]["template_coverage"]["exact_fixtures"],
-        16
+        4
     );
     assert_eq!(
         report["outbound_fingerprint_underlay_typed_report"]["template_coverage"]["family_approximations"],
-        29
+        4
     );
     assert_eq!(
         report["outbound_fingerprint_underlay_typed_report"]["template_coverage"]["randomized"],
-        4
+        0
     );
     let template_modes = report["outbound_fingerprint_underlay_typed_report"]["template_modes"]
         .as_array()
@@ -175,7 +169,7 @@ pub(crate) fn assert_datapath_and_outbound_underlay_contract(report: &Value) {
     assert!(
         template_modes
             .iter()
-            .any(|row| row["mode"].as_str().unwrap() == "Randomized")
+            .all(|row| row["mode"].as_str().unwrap() != "Randomized")
     );
     assert!(
         template_modes

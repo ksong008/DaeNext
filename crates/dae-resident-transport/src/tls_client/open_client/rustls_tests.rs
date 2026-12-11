@@ -4,6 +4,7 @@ use dae_outbound::shared_transport::test_support::{
 };
 use dae_outbound_stream::shared_transport::resolve_utls_client_hello_id;
 use dae_resident_model::ResidentProxyProtocolPlan;
+use foreign_types::ForeignTypeRef;
 use rustls::{NamedGroup, pki_types::PrivatePkcs8KeyDer};
 use tokio::net::TcpListener;
 
@@ -29,6 +30,10 @@ async fn registered_fingerprints_preserve_alpn_and_select_the_expected_tls_engin
     let address = listener.local_addr().unwrap();
 
     for fingerprint in SUPPORTED_UTLS_FINGERPRINTS {
+        assert_eq!(
+            resolve_utls_client_hello_id(fingerprint.name).unwrap(),
+            *fingerprint
+        );
         for explicit_alpn in [false, true] {
             let mut proxy = utls_template_boring::capture_tests::test_tls_proxy(fingerprint);
             proxy.allow_insecure = true;
@@ -39,21 +44,26 @@ async fn registered_fingerprints_preserve_alpn_and_select_the_expected_tls_engin
             proxy.materialize_execution();
             let expected_rustls = matches!(
                 fingerprint.name,
-                "firefox"
-                    | "firefox_auto"
-                    | "firefox_102"
-                    | "firefox_105"
-                    | "safari_16_0"
-                    | "chrome_102"
-                    | "edge_106"
+                "chrome"
+                    | "chrome_auto"
                     | "chrome_132"
+                    | "firefox"
+                    | "firefox_105"
+                    | "safari"
+                    | "safari_16_0"
             );
             let server = async {
                 let (tcp, _) = listener.accept().await.unwrap();
-                let mut tls = tokio_boring::accept(&acceptor, tcp).await.unwrap();
+                let mut ssl = Ssl::new(acceptor.context()).unwrap();
+                utls_template_boring::configure_alps_h2(&mut ssl, true).unwrap();
+                let mut tls = tokio_boring::SslStreamBuilder::new(ssl, tcp)
+                    .accept()
+                    .await
+                    .unwrap();
                 let alpn = tls.ssl().selected_alpn_protocol().map(<[u8]>::to_vec);
+                let alps = unsafe { boring_sys::SSL_has_application_settings(tls.ssl().as_ptr()) };
                 tls.write_all(b"fingerprint").await.unwrap();
-                alpn
+                (alpn, alps)
             };
             let client = async {
                 let mut tls = open_async_vless_tls_client_with_flow_at_candidates(
@@ -70,20 +80,115 @@ async fn registered_fingerprints_preserve_alpn_and_select_the_expected_tls_engin
                 tls.read_exact(&mut body).await.unwrap();
                 assert_eq!(&body, b"fingerprint");
             };
-            let (alpn, ()) = time::timeout(std::time::Duration::from_secs(5), async {
+            let ((alpn, alps), ()) = time::timeout(std::time::Duration::from_secs(5), async {
                 tokio::join!(server, client)
             })
             .await
             .unwrap();
-            if explicit_alpn {
-                let expected = match fingerprint.name {
-                    "randomizednoalpn" | "android_11_okhttp" => None,
-                    _ => Some(&b"http/1.1"[..]),
-                };
-                assert_eq!(alpn.as_deref(), expected, "{}", fingerprint.name);
+            let expected: &[u8] = if explicit_alpn { b"http/1.1" } else { b"h2" };
+            assert_eq!(
+                alpn.as_deref(),
+                Some(expected),
+                "{} (explicit ALPN: {explicit_alpn})",
+                fingerprint.name
+            );
+            let expected_alps =
+                !explicit_alpn && matches!(fingerprint.name, "chrome_132" | "chrome_152");
+            assert_eq!(alps, i32::from(expected_alps), "{}", fingerprint.name);
+        }
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn craftls_browser_aliases_send_the_same_client_hello_as_their_named_profiles() {
+    for (alias, canonical) in [
+        ("chrome", "chrome_auto"),
+        ("firefox", "firefox_105"),
+        ("safari", "safari_16_0"),
+    ] {
+        let alias_hello = capture_craftls_client_hello(alias).await;
+        let canonical_hello = capture_craftls_client_hello(canonical).await;
+        assert_eq!(alias_hello, canonical_hello, "{alias} and {canonical}");
+        assert_eq!(alias_hello.alpn.as_deref().unwrap(), ["h2", "http/1.1"]);
+        assert_eq!(alias_hello.session_id_len, 32);
+        assert_eq!(alias_hello.sni.as_deref(), Some("utls-profiles.invalid"));
+        if alias == "chrome" {
+            assert_eq!(
+                alias_hello.supported_groups.as_deref().unwrap(),
+                ["0a0a", "001d", "0017", "0018"]
+            );
+            assert_eq!(
+                alias_hello.key_share_groups.as_deref().unwrap(),
+                ["0a0a", "001d"]
+            );
+        }
+    }
+    let hybrid = capture_craftls_client_hello("chrome_132").await;
+    assert!(hybrid.extension_types.iter().any(|code| code == "fe0d"));
+    assert!(hybrid.extension_types.iter().any(|code| code == "44cd"));
+    assert_eq!(
+        hybrid.supported_versions.as_deref().unwrap(),
+        ["0a0a", "0304", "0303"]
+    );
+}
+
+async fn capture_craftls_client_hello(
+    name: &str,
+) -> dae_outbound_stream::shared_transport::UtlsClientHelloProfile {
+    use dae_outbound_stream::shared_transport::parse_utls_client_hello_record;
+
+    let mut proxy = utls_template_boring::capture_tests::test_tls_proxy(
+        &resolve_utls_client_hello_id(name).unwrap(),
+    );
+    proxy.allow_insecure = true;
+    proxy.materialize_execution();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = async {
+        let (mut tcp, _) = listener.accept().await.unwrap();
+        let mut header = [0; 5];
+        tcp.read_exact(&mut header).await.unwrap();
+        let mut record = header.to_vec();
+        record.resize(
+            5 + usize::from(u16::from_be_bytes([header[3], header[4]])),
+            0,
+        );
+        tcp.read_exact(&mut record[5..]).await.unwrap();
+        record
+    };
+    let candidates = [address];
+    let client = open_async_vless_tls_client_with_flow_at_candidates(&proxy, &candidates, 0, false);
+    let (record, result) = time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(server, client)
+    })
+    .await
+    .unwrap();
+    assert!(
+        result.err().unwrap().starts_with("rustls handshake:"),
+        "{name}"
+    );
+    let mut captured = parse_utls_client_hello_record(&record).unwrap();
+    for values in [
+        Some(&mut captured.cipher_suites),
+        Some(&mut captured.extension_types),
+        captured.supported_versions.as_mut(),
+        captured.supported_groups.as_mut(),
+        captured.key_share_groups.as_mut(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        for value in values {
+            let code = u16::from_str_radix(value, 16).unwrap();
+            if code.to_be_bytes()[0] == code.to_be_bytes()[1] && code & 0x0f0f == 0x0a0a {
+                *value = "0a0a".into();
             }
         }
     }
+    if name.starts_with("chrome") {
+        captured.extension_types.sort_unstable();
+    }
+    captured
 }
 
 #[test]
@@ -428,13 +533,7 @@ fn craftls_browser_profiles_complete_legacy_tls12_with_boringssl() {
                             .set_private_key(&chain.leaf_identity.private_key)
                             .unwrap();
                         let acceptor = acceptor.build();
-                        for profile in [
-                            "firefox_105",
-                            "safari_16_0",
-                            "chrome_102",
-                            "edge_106",
-                            "chrome_132",
-                        ] {
+                        for profile in ["firefox_105", "safari_16_0", "chrome_132"] {
                             let mut proxy = utls_template_boring::capture_tests::test_tls_proxy(
                                 &resolve_utls_client_hello_id(profile).unwrap(),
                             );

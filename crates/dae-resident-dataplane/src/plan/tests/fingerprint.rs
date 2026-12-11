@@ -117,17 +117,14 @@ pub(super) fn resident_dataplane_plan_carries_generic_link_fingerprint() {
 }
 
 #[test]
-pub(super) fn resident_dataplane_graph_reports_non_exact_fingerprint_modes() {
-    for (fingerprint, expected_mode) in [
-        ("chrome_58", "FamilyApproximation"),
-        ("randomized", "Randomized"),
-    ] {
+pub(super) fn resident_dataplane_graph_reports_family_approximation() {
+    for fingerprint in ["chrome", "chrome_152"] {
         let proxy = default_proxy_for_source("", vless_vision_fixture_url(fingerprint));
         let graph = proxy.executable_graph_value();
 
         assert_eq!(
             graph["runtimeComponents"]["underlayFactory"]["fingerprint"]["templateMode"],
-            expected_mode,
+            "FamilyApproximation",
             "{fingerprint}"
         );
         assert_eq!(
@@ -153,12 +150,12 @@ pub(super) fn resident_standard_tls_fingerprint_uses_browser_default_alpn_at_raw
         "tls",
     ))
     .unwrap();
-    vmess.fingerprint = "chrome_102".to_owned();
+    vmess.fingerprint = "chrome_132".to_owned();
 
     let mut https_proxy =
         HttpProxyLink::parse(&https_proxy_fixture_url(&primary, primary_port)).unwrap();
     https_proxy.alpn.clear();
-    https_proxy.utls_imitate = "chrome_102".to_owned();
+    https_proxy.utls_imitate = "chrome_132".to_owned();
     let mut https_proxy_link = https_proxy.export_url();
     let separator = if https_proxy_link.contains('?') {
         '&'
@@ -166,13 +163,13 @@ pub(super) fn resident_standard_tls_fingerprint_uses_browser_default_alpn_at_raw
         '?'
     };
     https_proxy_link.push(separator);
-    https_proxy_link.push_str("utlsImitate=chrome_102");
+    https_proxy_link.push_str("utlsImitate=chrome_132");
 
     let http_1_1 = vec![dae_outbound::shared_transport::UTLS_ALPN_HTTP_1_1.to_owned()];
     for (label, proxy, expected_utls, expected_alpn) in [
         (
             "vless-tcp-link-fp",
-            default_proxy_for_source("", vless_vision_without_flow_fixture_url("chrome_102")),
+            default_proxy_for_source("", vless_vision_without_flow_fixture_url("chrome_132")),
             true,
             browser_default_alpn(),
         ),
@@ -187,7 +184,7 @@ pub(super) fn resident_standard_tls_fingerprint_uses_browser_default_alpn_at_raw
             default_proxy_for_source(
                 r#"
                 tls_implementation: utls
-                utls_imitate: chrome_102
+                utls_imitate: chrome_132
                 "#,
                 trojan_fixture_url("", &primary, primary_port),
             ),
@@ -222,9 +219,9 @@ pub(super) fn resident_standard_tls_fingerprint_keeps_protocol_required_or_expli
         "tls",
     ))
     .unwrap();
-    vmess_grpc.fingerprint = "chrome_102".to_owned();
+    vmess_grpc.fingerprint = "chrome_132".to_owned();
 
-    let mut vless_explicit = VLESSLink::parse(&vless_vision_fixture_url("chrome_102")).unwrap();
+    let mut vless_explicit = VLESSLink::parse(&vless_vision_fixture_url("chrome_132")).unwrap();
     vless_explicit.alpn = dae_outbound::shared_transport::UTLS_ALPN_HTTP_1_1.to_owned();
     let vless_websocket = vless_fixture_url(
         "",
@@ -235,7 +232,7 @@ pub(super) fn resident_standard_tls_fingerprint_keeps_protocol_required_or_expli
         "/resource",
         &fixture_host(FixtureEndpoint::Authority),
         "",
-        "chrome_102",
+        "chrome_132",
     );
 
     for (label, proxy, expected_utls, expected_alpn) in [
@@ -256,7 +253,7 @@ pub(super) fn resident_standard_tls_fingerprint_keeps_protocol_required_or_expli
             default_proxy_for_source(
                 r#"
                 tls_implementation: utls
-                utls_imitate: chrome_102
+                utls_imitate: chrome_132
                 "#,
                 trojan_grpc_fixture_url("", &primary, primary_port),
             ),
@@ -285,7 +282,7 @@ pub(super) fn resident_global_utls_is_limited_to_raw_tls_boundaries() {
     let primary_port = fixture_port(FixtureEndpoint::Primary.slot());
     let global = r#"
         tls_implementation: utls
-        utls_imitate: chrome_102
+        utls_imitate: chrome_132
         "#;
 
     let vless_ws = vless_fixture_url(
@@ -345,7 +342,10 @@ pub(super) fn resident_global_utls_is_limited_to_raw_tls_boundaries() {
 
 #[test]
 pub(super) fn resident_dataplane_plan_carries_reality_link_fingerprint_without_losing_reality() {
-    let config = fingerprint_config("", vless_reality_fixture_url_with_fingerprint("ios_14"));
+    let config = fingerprint_config(
+        "",
+        vless_reality_fixture_url_with_fingerprint("safari_16_0"),
+    );
     let plan = build_resident_dataplane_plan(&config).unwrap();
     let proxy = plan.default_proxy_snapshot().unwrap();
     assert!(plan.enabled);
@@ -355,8 +355,8 @@ pub(super) fn resident_dataplane_plan_carries_reality_link_fingerprint_without_l
     assert!(proxy.reality.is_some());
     let utls = proxy.utls_fingerprint.as_ref().unwrap();
     assert_eq!(utls.source, "link fp");
-    assert_eq!(utls.requested, "ios_14");
-    assert_eq!(utls.family, "ios");
+    assert_eq!(utls.requested, "safari_16_0");
+    assert_eq!(utls.family, "safari");
     assert_eq!(utls.default_alpn, browser_default_alpn());
     assert_eq!(proxy.alpn, utls.default_alpn);
 
@@ -368,8 +368,8 @@ pub(super) fn resident_dataplane_plan_carries_reality_link_fingerprint_without_l
     assert_eq!(underlay["provider"], "reality-boringssl");
     assert_eq!(underlay["securityUnderlay"], "reality");
     assert!(underlay["unsupportedReason"].is_null());
-    assert_eq!(underlay["fingerprint"]["requested"], "ios_14");
-    assert_eq!(underlay["fingerprint"]["family"], "ios");
+    assert_eq!(underlay["fingerprint"]["requested"], "safari_16_0");
+    assert_eq!(underlay["fingerprint"]["family"], "safari");
 }
 
 #[test]
@@ -485,7 +485,7 @@ pub(super) fn resident_dataplane_plan_uses_global_utls_when_link_does_not_set_fp
     let utls = proxy.utls_fingerprint.as_ref().unwrap();
     assert_eq!(utls.source, "global utls_imitate");
     assert_eq!(utls.requested, "safari");
-    assert_eq!(utls.canonical, "safari_auto");
+    assert_eq!(utls.canonical, "safari_16_0");
     assert_eq!(utls.family, "safari");
 }
 
@@ -494,7 +494,7 @@ pub(super) fn resident_dataplane_plan_uses_global_utls_when_link_fp_is_empty() {
     let config = fingerprint_config(
         r#"
         tls_implementation: utls
-        utls_imitate: edge
+        utls_imitate: firefox
         "#,
         vless_vision_empty_fingerprint_fixture_url(),
     );
@@ -502,9 +502,9 @@ pub(super) fn resident_dataplane_plan_uses_global_utls_when_link_fp_is_empty() {
     let proxy = plan.default_proxy_snapshot().unwrap();
     let utls = proxy.utls_fingerprint.as_ref().unwrap();
     assert_eq!(utls.source, "global utls_imitate");
-    assert_eq!(utls.requested, "edge");
-    assert_eq!(utls.canonical, "edge_auto");
-    assert_eq!(utls.family, "edge");
+    assert_eq!(utls.requested, "firefox");
+    assert_eq!(utls.canonical, "firefox_105");
+    assert_eq!(utls.family, "firefox");
 }
 
 #[test]
@@ -527,10 +527,12 @@ pub(super) fn resident_dataplane_plan_uses_document_default_when_global_utls_has
 
 #[test]
 pub(super) fn resident_dataplane_plan_rejects_unknown_utls_fingerprint() {
-    let config = fingerprint_config("", vless_vision_fixture_url("Chrome"));
-    let err = build_resident_dataplane_plan(&config).unwrap_err();
-    assert!(err.contains("unsupported link fp Chrome"));
-    assert!(err.contains("unknown uTLS Client Hello ID: Chrome"));
+    for name in ["Chrome", "chrome_102", "randomized", "ios_14"] {
+        let config = fingerprint_config("", vless_vision_fixture_url(name));
+        let err = build_resident_dataplane_plan(&config).unwrap_err();
+        assert!(err.contains(&format!("unsupported link fp {name}")));
+        assert!(err.contains(&format!("unknown uTLS Client Hello ID: {name}")));
+    }
 }
 
 #[test]
@@ -547,53 +549,29 @@ pub(super) fn resident_dataplane_plan_rejects_non_document_no_fingerprint_aliase
 pub(super) fn resident_utls_fingerprint_resolution_uses_generic_registry() {
     for (name, canonical, family) in [
         ("chrome", "chrome_auto", "chrome"),
+        ("chrome_132", "chrome_132", "chrome"),
+        ("firefox", "firefox_105", "firefox"),
         ("firefox_105", "firefox_105", "firefox"),
+        ("safari", "safari_16_0", "safari"),
         ("safari_16_0", "safari_16_0", "safari"),
-        ("ios_14", "ios_14", "ios"),
-        ("edge_106", "edge_106", "edge"),
-        ("android_11_okhttp", "android_11_okhttp", "android"),
-        ("randomizednoalpn", "randomizednoalpn", "random"),
     ] {
         let plan = resolve_resident_utls_fingerprint("test", name).unwrap();
         assert_eq!(plan.name, name);
         assert_eq!(plan.canonical, canonical);
         assert_eq!(plan.family, family);
     }
-
-    let randomized_no_alpn = resolve_resident_utls_fingerprint("test", "randomizednoalpn").unwrap();
-    assert!(randomized_no_alpn.randomized);
-    assert_eq!(
-        randomized_no_alpn.alpn_policy,
-        dae_outbound::shared_transport::UTLS_ALPN_POLICY_RANDOMIZED_NO_ALPN
-    );
-    assert!(randomized_no_alpn.default_alpn.is_empty());
 }
 
 #[test]
 pub(super) fn resident_reality_alpn_defaults_follow_fingerprint_registry_without_link_alpn() {
-    for (fingerprint, expected) in [
-        (
-            "chrome",
-            dae_outbound::shared_transport::UTLS_BROWSER_DEFAULT_ALPN.to_vec(),
-        ),
-        (
-            "ios",
-            dae_outbound::shared_transport::UTLS_BROWSER_DEFAULT_ALPN.to_vec(),
-        ),
-        (
-            "safari",
-            dae_outbound::shared_transport::UTLS_BROWSER_DEFAULT_ALPN.to_vec(),
-        ),
-        ("randomizednoalpn", Vec::<&str>::new()),
-        ("android_11_okhttp", Vec::<&str>::new()),
-    ] {
+    for fingerprint in ["chrome", "firefox", "safari"] {
         let mut link =
             VLESSLink::parse(&vless_reality_fixture_url_with_fingerprint(fingerprint)).unwrap();
         link.alpn.clear();
         let config = fingerprint_config("", link.export_url());
         let plan = build_resident_dataplane_plan(&config).unwrap();
         let proxy = plan.default_proxy_snapshot().unwrap();
-        let expected = expected.into_iter().map(str::to_owned).collect::<Vec<_>>();
+        let expected = browser_default_alpn();
         assert_eq!(proxy.alpn, expected, "fingerprint={fingerprint}");
     }
 }

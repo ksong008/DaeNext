@@ -119,7 +119,7 @@ fn config_for(profile: TlsProfile) -> Config {
           so_mark_from_dae: 1234
           mptcp: false
           tls_implementation: {tls_implementation}
-          utls_imitate: chrome_102
+          utls_imitate: chrome_132
           {fragment}
         }}
         routing {{

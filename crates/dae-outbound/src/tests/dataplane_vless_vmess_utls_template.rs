@@ -14,23 +14,22 @@ fn case_utls_clienthello_fixtures_normalize_to_typed_templates() {
     let samples = fixture["samples"].as_array().unwrap();
     assert!(!samples.is_empty());
 
-    for sample in samples {
-        let fingerprint_name = sample["fingerprint"].as_str().unwrap();
-        let fingerprint = resolve_utls_client_hello_id(fingerprint_name).unwrap();
+    for fingerprint in crate::shared_transport::SUPPORTED_UTLS_FINGERPRINTS {
+        if resolve_utls_runtime_template(fingerprint).is_none() {
+            continue;
+        }
+        let fingerprint_name = fingerprint.name;
+        let sample = samples
+            .iter()
+            .find(|sample| sample["fingerprint"] == fingerprint.canonical)
+            .unwrap();
         let profile = parse_utls_client_hello_record_hex(sample["record_hex"].as_str().unwrap())
             .unwrap_or_else(|err| panic!("{fingerprint_name}: {err}"));
-        let template = normalize_utls_template_profile(&fingerprint, &profile);
+        let template = normalize_utls_template_profile(fingerprint, &profile);
 
         assert_eq!(template.fingerprint_name, fingerprint.name);
         assert_eq!(template.canonical_name, fingerprint.canonical);
-        assert_eq!(
-            template.mode,
-            if fingerprint.randomized {
-                UtlsTemplateMode::Randomized
-            } else {
-                UtlsTemplateMode::ExactFixture
-            }
-        );
+        assert_eq!(template.mode, UtlsTemplateMode::ExactFixture);
         assert_eq!(template.random_len, 32);
         assert_eq!(template.session_id.len, profile.session_id_len);
         assert_eq!(template.sni, UtlsServerNameTemplate::Dynamic);
@@ -66,29 +65,29 @@ fn case_utls_clienthello_fixtures_normalize_to_typed_templates() {
 fn case_utls_template_normalizer_preserves_family_without_string_matching_runtime_callers() {
     let fixture = utls_clienthello_fixture();
     let samples = fixture["samples"].as_array().unwrap();
-    let chrome = samples
+    let firefox = samples
         .iter()
-        .find(|sample| sample["fingerprint"].as_str().unwrap() == "chrome_102")
+        .find(|sample| sample["fingerprint"].as_str().unwrap() == "firefox_105")
         .unwrap();
     let safari = samples
         .iter()
         .find(|sample| sample["fingerprint"].as_str().unwrap() == "safari_16_0")
         .unwrap();
 
-    let chrome_fingerprint = resolve_utls_client_hello_id("chrome_102").unwrap();
+    let firefox_fingerprint = resolve_utls_client_hello_id("firefox_105").unwrap();
     let safari_fingerprint = resolve_utls_client_hello_id("safari_16_0").unwrap();
-    let chrome_profile =
-        parse_utls_client_hello_record_hex(chrome["record_hex"].as_str().unwrap()).unwrap();
+    let firefox_profile =
+        parse_utls_client_hello_record_hex(firefox["record_hex"].as_str().unwrap()).unwrap();
     let safari_profile =
         parse_utls_client_hello_record_hex(safari["record_hex"].as_str().unwrap()).unwrap();
 
-    let chrome_template = normalize_utls_template_profile(&chrome_fingerprint, &chrome_profile);
+    let firefox_template = normalize_utls_template_profile(&firefox_fingerprint, &firefox_profile);
     let safari_template = normalize_utls_template_profile(&safari_fingerprint, &safari_profile);
 
-    assert_eq!(chrome_template.family, UtlsTemplateFamily::Chrome);
+    assert_eq!(firefox_template.family, UtlsTemplateFamily::Firefox);
     assert_eq!(safari_template.family, UtlsTemplateFamily::Safari);
     assert_ne!(
-        chrome_template.extension_types,
+        firefox_template.extension_types,
         safari_template.extension_types
     );
 }
@@ -97,45 +96,23 @@ fn case_utls_template_normalizer_preserves_family_without_string_matching_runtim
 fn case_runtime_utls_template_coverage_reports_exact_and_non_exact_modes_honestly() {
     let coverage = utls_template_coverage();
 
-    assert_eq!(coverage.supported_fingerprints, 49);
-    assert!(coverage.exact_fixtures > 0);
-    assert!(coverage.family_approximations > 0);
-    assert!(coverage.randomized > 0);
-    assert_eq!(coverage.exact_fixtures, 16);
+    assert_eq!(coverage.supported_fingerprints, 8);
+    assert_eq!(coverage.exact_fixtures, 4);
+    assert_eq!(coverage.family_approximations, 4);
+    assert_eq!(coverage.randomized, 0);
     assert_eq!(coverage.unsupported_exact_templates, 0);
-    assert_eq!(
-        resolve_utls_template_mode("safari_27_2").unwrap(),
-        UtlsTemplateMode::FamilyApproximation
-    );
-    assert_eq!(
-        resolve_utls_template_mode("chrome_102").unwrap(),
-        UtlsTemplateMode::ExactFixture
-    );
-    assert_eq!(
-        resolve_utls_template_mode("chrome").unwrap(),
-        UtlsTemplateMode::FamilyApproximation
-    );
-    assert_eq!(
-        resolve_utls_template_mode("chrome_132").unwrap(),
-        UtlsTemplateMode::FamilyApproximation
-    );
-    assert_eq!(
-        resolve_utls_template_mode("chrome_152").unwrap(),
-        UtlsTemplateMode::FamilyApproximation
-    );
-    assert_eq!(
-        resolve_utls_template_mode("firefox_105").unwrap(),
-        UtlsTemplateMode::ExactFixture
-    );
-    assert_eq!(
-        resolve_utls_template_mode("firefox_150").unwrap(),
-        UtlsTemplateMode::FamilyApproximation
-    );
-    assert_eq!(
-        resolve_utls_template_mode("randomized").unwrap(),
-        UtlsTemplateMode::Randomized
-    );
-    assert!(resolve_utls_template_mode("Chrome").is_err());
+    for name in ["chrome", "chrome_auto", "chrome_132", "chrome_152"] {
+        assert_eq!(
+            resolve_utls_template_mode(name).unwrap(),
+            UtlsTemplateMode::FamilyApproximation
+        );
+    }
+    for name in ["firefox", "firefox_105", "safari", "safari_16_0"] {
+        assert_eq!(
+            resolve_utls_template_mode(name).unwrap(),
+            UtlsTemplateMode::ExactFixture
+        );
+    }
 }
 
 #[test]
@@ -152,7 +129,7 @@ fn case_runtime_exact_templates_have_fixture_semantic_evidence() {
             continue;
         };
         assert!(
-            sample_names.contains(fingerprint.name),
+            sample_names.contains(fingerprint.canonical),
             "{} is reported exact without a fixture sample",
             fingerprint.name
         );
@@ -160,7 +137,7 @@ fn case_runtime_exact_templates_have_fixture_semantic_evidence() {
 
         let sample = samples
             .iter()
-            .find(|sample| sample["fingerprint"].as_str().unwrap() == fingerprint.name)
+            .find(|sample| sample["fingerprint"].as_str().unwrap() == fingerprint.canonical)
             .unwrap();
         let profile =
             parse_utls_client_hello_record_hex(sample["record_hex"].as_str().unwrap()).unwrap();

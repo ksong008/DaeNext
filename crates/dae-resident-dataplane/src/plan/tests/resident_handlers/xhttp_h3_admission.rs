@@ -1,7 +1,7 @@
 use super::*;
 
 const XHTTP_H3_NODE_TAG: &str = "xhttp_h3_quic_tls";
-const XHTTP_H3_FINGERPRINT: &str = "chrome_102";
+const XHTTP_H3_FINGERPRINT: &str = "safari_16_0";
 const XHTTP_H3_ALPN: &str = "h3";
 const XHTTP_DOWNLOAD_PORT: u16 = 18_444;
 const REALITY_PUBLIC_KEY_LEN: usize = 32;

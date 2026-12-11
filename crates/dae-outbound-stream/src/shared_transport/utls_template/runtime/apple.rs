@@ -1,5 +1,5 @@
+use crate::shared_transport::UTLS_FAMILY_SAFARI;
 use crate::shared_transport::utls_template::UtlsTemplateMode;
-use crate::shared_transport::{UTLS_FAMILY_IOS, UTLS_FAMILY_SAFARI};
 
 use super::common::*;
 use super::{UTLS_TEMPLATE_GREASE, UtlsRuntimeTemplate};
@@ -28,36 +28,6 @@ const SAFARI_CIPHERS: &[u16] = &[
     TLS_RSA_WITH_3DES_EDE_CBC_SHA,
 ];
 
-const IOS_CIPHERS: &[u16] = &[
-    UTLS_TEMPLATE_GREASE,
-    TLS_AES_128_GCM_SHA256,
-    TLS_AES_256_GCM_SHA384,
-    TLS_CHACHA20_POLY1305_SHA256,
-    TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
-    TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
-    TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
-    TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
-    TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
-    TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
-    TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384,
-    TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256,
-    TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA,
-    TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA,
-    TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384,
-    TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256,
-    TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,
-    TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA,
-    TLS_RSA_WITH_AES_256_GCM_SHA384,
-    TLS_RSA_WITH_AES_128_GCM_SHA256,
-    TLS_RSA_WITH_AES_256_CBC_SHA256,
-    TLS_RSA_WITH_AES_128_CBC_SHA256,
-    TLS_RSA_WITH_AES_256_CBC_SHA,
-    TLS_RSA_WITH_AES_128_CBC_SHA,
-    TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA,
-    TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA,
-    TLS_RSA_WITH_3DES_EDE_CBC_SHA,
-];
-
 const APPLE_EXTENSIONS: &[u16] = &[
     UTLS_TEMPLATE_GREASE,
     EXT_SERVER_NAME,
@@ -73,24 +43,6 @@ const APPLE_EXTENSIONS: &[u16] = &[
     EXT_PSK_KEY_EXCHANGE_MODES,
     EXT_SUPPORTED_VERSIONS,
     EXT_CERT_COMPRESSION,
-    UTLS_TEMPLATE_GREASE,
-    EXT_PADDING,
-];
-
-const IOS_EXTENSIONS: &[u16] = &[
-    UTLS_TEMPLATE_GREASE,
-    EXT_SERVER_NAME,
-    EXT_EXTENDED_MASTER_SECRET,
-    EXT_RENEGOTIATE,
-    EXT_SUPPORTED_GROUPS,
-    EXT_EC_POINT_FORMATS,
-    EXT_ALPN,
-    EXT_STATUS_REQUEST,
-    EXT_SIGNATURE_ALGORITHMS,
-    EXT_SCT,
-    EXT_KEY_SHARE,
-    EXT_PSK_KEY_EXCHANGE_MODES,
-    EXT_SUPPORTED_VERSIONS,
     UTLS_TEMPLATE_GREASE,
     EXT_PADDING,
 ];
@@ -112,23 +64,4 @@ pub(super) const SAFARI_16_0: UtlsRuntimeTemplate = UtlsRuntimeTemplate {
     empty_extensions: NO_EMPTY_EXTENSIONS,
     padding_target_handshake_len: Some(508),
     capabilities: APPLE_CAPABILITIES,
-};
-
-pub(super) const IOS_14: UtlsRuntimeTemplate = UtlsRuntimeTemplate {
-    name: "ios_14",
-    canonical: "ios_14",
-    family: UTLS_FAMILY_IOS,
-    mode: UtlsTemplateMode::ExactFixture,
-    session_id_len: BROWSER_SESSION_ID_LEN,
-    cipher_suites: IOS_CIPHERS,
-    extension_order: IOS_EXTENSIONS,
-    supported_versions: BROWSER_FULL_SUPPORTED_VERSIONS,
-    supported_groups: APPLE_GROUPS,
-    key_share_groups: APPLE_KEY_SHARES,
-    signature_schemes: APPLE_SIGALGS,
-    delegated_credential_signature_schemes: NO_DELEGATED_CREDENTIAL_SIGNATURE_SCHEMES,
-    record_size_limit: None,
-    empty_extensions: NO_EMPTY_EXTENSIONS,
-    padding_target_handshake_len: Some(508),
-    capabilities: IOS_CAPABILITIES,
 };

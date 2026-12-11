@@ -526,6 +526,7 @@ async fn open_async_boring_ech_resident_tls_attempt(
             &policy,
             AsyncResidentTcpStream::new(tcp, proxy.tls_fragment.clone()),
             ech_config_list,
+            proxy.utls_fingerprint.as_ref(),
         )
         .await;
     }
@@ -651,6 +652,7 @@ async fn open_async_boring_ech_xhttp_attempt(
                 &policy,
                 AsyncResidentTcpStream::new(tcp, endpoint.tls_fragment.clone()),
                 ech_config_list,
+                endpoint.utls_fingerprint.as_ref(),
             )
             .await;
         }

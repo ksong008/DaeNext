@@ -1,6 +1,6 @@
 # Craftls 移植实验
 
-本地 Craftls fork 当前为 `8437122`，以官方 rustls `v/0.23.48` 为基线，按提交维护 ClientHello 集成和指纹模板。DaeNext 实验使用独立 Cargo 工作区。脚本校验官方 crate 的 SHA256，再应用从 fork 导出的补丁。 [本地 fork 维护说明](/root/project/Craftls/CRAFTLS.md) · [SockRocket 模板源码](https://github.com/sockrockets/sockrocket/blob/a2761b2631976caab2fcad23cb545424072ec9c3/crates/craftls/src/craft/fingerprints.rs)
+本地 Craftls fork 当前为 `c77fd47`，以官方 rustls `v/0.23.48` 为基线，按提交维护 ClientHello 集成和指纹模板。DaeNext 实验使用独立 Cargo 工作区。脚本校验官方 crate 的 SHA256，再应用从 fork 导出的补丁。 [本地 fork 维护说明](/root/project/Craftls/CRAFTLS.md) · [SockRocket 模板源码](https://github.com/sockrockets/sockrocket/blob/a2761b2631976caab2fcad23cb545424072ec9c3/crates/craftls/src/craft/fingerprints.rs)
 
 ```sh
 RUSTUP_TOOLCHAIN=1.100.0 bash experiments/craftls-port/run.sh
@@ -11,6 +11,8 @@ RUSTUP_TOOLCHAIN=1.100.0 bash experiments/craftls-port/run.sh
 ```sh
 python3 experiments/craftls-port/fingerprint_coverage.py ../187-baseline > ../187-baseline/fingerprint-coverage.tsv
 ```
+
+用 `--contract PATH` 可以按当前服务契约生成精简后的覆盖表。名称映射有变化时，该项等待独立抓包。上面的命令仍可重建原始 49 项覆盖表。
 
 ## 已通过
 
@@ -26,4 +28,4 @@ python3 experiments/craftls-port/fingerprint_coverage.py ../187-baseline > ../18
 
 Chrome 样本复用 rustls 的扩展随机排序，Firefox 和 Safari 使用固定顺序。比较覆盖双方共有的算法，完整模板还涉及旧套件、密钥份额、ALPS、SCT、ECH、delegated credentials、record size limit 和 padding。Chrome QUIC 的现有参考还包含 RSA/SHA-1 签名值，候选使用当前认证算法。Chrome 152 的 ALPS、ECH GREASE 和信任锚重试仍走原有后端。 [导出的补丁](rustls-clienthello.patch)
 
-REALITY 的逐连接认证已绑定实际 ClientHello 和同一次 X25519 密钥交换，支持经典与 X25519MLKEM768、Ed25519 认证证书和 ML-DSA65 PQV。实验产品入口包括普通代理和 xHTTP endpoint，当前接通无指纹、Firefox 105 家族、Safari 16.0、Chrome 102、Edge 106 和 Chrome 132。TLS Vision 已接入逐记录读取和交接门禁。完整移植仍需精确模板、指纹 ECH、其余 QUIC 指纹、信任策略及最终发布验收。 [SockRocket REALITY](https://github.com/sockrockets/sockrocket/blob/a2761b2631976caab2fcad23cb545424072ec9c3/crates/craftls/src/reality.rs#L235) · [SockRocket Vision](https://github.com/sockrockets/sockrocket/blob/a2761b2631976caab2fcad23cb545424072ec9c3/crates/sockrocket-core/src/proxy/vision.rs#L223)
+REALITY 的逐连接认证已绑定实际 ClientHello 和同一次 X25519 密钥交换，支持经典与 X25519MLKEM768、Ed25519 认证证书和 ML-DSA65 PQV。实验产品入口包括普通代理和 xHTTP endpoint，当前 Craftls 产品入口包括无指纹、默认 Chrome、Chrome 132、Firefox 105 家族和 Safari 16.0 家族。默认 Chrome 的 REALITY 使用混合组。Chrome 132 TCP 支持 ALPS 和 ECH GREASE。Chrome 152 的 TCP 和 QUIC 继续走 BoringSSL。TLS Vision 已接入逐记录读取和交接门禁。完整移植仍需精确模板、指纹 ECH、其余 QUIC 指纹、信任策略及最终发布验收。 [SockRocket REALITY](https://github.com/sockrockets/sockrocket/blob/a2761b2631976caab2fcad23cb545424072ec9c3/crates/craftls/src/reality.rs#L235) · [SockRocket Vision](https://github.com/sockrockets/sockrocket/blob/a2761b2631976caab2fcad23cb545424072ec9c3/crates/sockrocket-core/src/proxy/vision.rs#L223)

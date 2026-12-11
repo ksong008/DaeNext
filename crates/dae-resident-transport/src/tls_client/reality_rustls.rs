@@ -1,7 +1,7 @@
 use super::*;
 use aws_lc_rs::{aead, hkdf, hmac};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::client::{ClientHelloAuthentication, Resumption};
+use rustls::client::{ClientHelloAuthentication, ClientHelloProfile, Resumption};
 use rustls::crypto::{ActiveKeyExchange, WebPkiSupportedAlgorithms, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, Error, NamedGroup, SignatureScheme};
@@ -99,9 +99,11 @@ fn configuration(
         .with_no_client_auth();
     rustls_tcp::configure_alpn(&mut config, policy)?;
     if let Some(profile) = rustls_tcp::hello_profile(fingerprint) {
-        config = config
-            .with_client_hello_profile(profile)
-            .map_err(|error| error.to_string())?;
+        let profile = match profile {
+            ClientHelloProfile::ChromeDefault => ClientHelloProfile::Chrome132,
+            profile => profile,
+        };
+        config = rustls_tcp::with_profile(config, profile)?;
     }
     config.resumption = Resumption::disabled();
     config.hello_authentication = Some(authentication);
