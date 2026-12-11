@@ -264,10 +264,8 @@ pub(crate) struct VlessEncryptionTicket {
 
 impl Drop for VlessEncryptionTicket {
     fn drop(&mut self) {
-        unsafe {
-            boring_sys::OPENSSL_cleanse(self.pfs_key.as_mut_ptr().cast(), self.pfs_key.len());
-            boring_sys::OPENSSL_cleanse(self.ticket.as_mut_ptr().cast(), self.ticket.len());
-        }
+        stream::cleanse_secret(&mut self.pfs_key);
+        stream::cleanse_secret(&mut self.ticket);
     }
 }
 

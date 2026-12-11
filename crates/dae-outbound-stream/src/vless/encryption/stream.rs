@@ -36,7 +36,7 @@ const SERVER_PFS_RESPONSE_LEN: usize = 1088 + 32 + 16;
 #[cfg(test)]
 static SECRET_WIPE_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-fn cleanse_secret(bytes: &mut [u8]) {
+pub(super) fn cleanse_secret(bytes: &mut [u8]) {
     #[cfg(feature = "experiment-aws-lc-encryption")]
     zeroize::Zeroize::zeroize(bytes);
     #[cfg(not(feature = "experiment-aws-lc-encryption"))]
