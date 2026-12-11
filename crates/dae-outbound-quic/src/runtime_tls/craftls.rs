@@ -43,7 +43,7 @@ pub fn build_client_config(
     build_client_config_with_snapshot(policy, transport, sessions, None)
 }
 
-pub(crate) fn build_client_config_with_snapshot(
+pub fn build_client_config_with_snapshot(
     policy: &BoringQuicClientPolicy,
     transport: Arc<quinn::TransportConfig>,
     sessions: Option<QuicSessionCache>,

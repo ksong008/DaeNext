@@ -1,4 +1,4 @@
-use super::h3_boring_tls::xhttp_h3_boring_policy;
+use super::h3_boring_tls::xhttp_h3_tls_policy;
 use super::request::{xhttp_h3_packet_up_request, xhttp_h3_request, xhttp_session_path_suffix};
 use super::xmux::{
     XhttpXmuxClientLease, XhttpXmuxKey, XhttpXmuxRequestHandle, note_xhttp_xmux_request,
@@ -9,7 +9,7 @@ use dae_runtime_control::OwnerGeneration;
 use sha2::{Digest, Sha256};
 
 use crate::RESIDENT_RUNTIME_RESOURCE_DRAIN_GRACE;
-use dae_outbound_quic::boring_quic::BoringQuicTrustAnchorConfig;
+use dae_outbound_quic::boring_quic::{BoringQuicSessionCache, BoringQuicTrustAnchorConfig};
 use dae_resident_model::ResidentXhttpQuicTlsProvider;
 
 pub struct XhttpH3Connection {
@@ -23,6 +23,12 @@ pub struct XhttpH3EndpointClient {
     pub client: h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>,
     pub connection: Option<XhttpH3Connection>,
     pub xmux_lease: Option<XhttpXmuxClientLease>,
+}
+
+pub(super) struct XhttpH3SessionCaches {
+    pub(super) boring: BoringQuicSessionCache,
+    #[cfg(feature = "experiment-rustls-h3")]
+    pub(super) craftls: dae_outbound_quic::runtime_tls::QuicSessionCache,
 }
 
 type XhttpH3OwnerOpenFuture = Pin<
@@ -73,7 +79,7 @@ pub async fn open_xhttp_h3_proxy_client(
                     mark,
                     QuicEndpointIdentityRole::XhttpPrimary,
                     Some(provenance_identity),
-                    session_cache,
+                    Some(session_cache),
                 )
                 .await?;
                 Ok(XhttpH3EndpointClient {
@@ -137,7 +143,7 @@ pub async fn open_xhttp_h3_endpoint_client(
                     mark,
                     QuicEndpointIdentityRole::XhttpDownload,
                     Some(provenance_identity),
-                    session_cache,
+                    Some(session_cache),
                 )
                 .await?;
                 Ok(XhttpH3EndpointClient {
@@ -165,7 +171,7 @@ async fn open_xhttp_h3_connection(
     mark: u32,
     role: QuicEndpointIdentityRole,
     shared_transport_identity: Option<[u8; 32]>,
-    session_cache: Option<dae_outbound_quic::boring_quic::BoringQuicSessionCache>,
+    session_cache: Option<XhttpH3SessionCaches>,
 ) -> Result<XhttpH3Connection, String> {
     let deadline =
         dae_runtime_control::AbsoluteDeadline::from_now(Instant::now(), RESIDENT_CONNECT_TIMEOUT);
@@ -756,7 +762,7 @@ mod packet_up_tests;
 pub(super) fn build_xhttp_h3_client_config(
     endpoint: &ResidentXhttpEndpointPlan,
     tls_provider: ResidentXhttpQuicTlsProvider,
-    session_cache: Option<dae_outbound_quic::boring_quic::BoringQuicSessionCache>,
+    session_cache: Option<XhttpH3SessionCaches>,
 ) -> Result<quinn::ClientConfig, String> {
     let system_ca = xhttp_h3_system_ca_snapshot(endpoint)?;
     build_xhttp_h3_client_config_with_system_ca(endpoint, tls_provider, system_ca, session_cache)
@@ -767,7 +773,7 @@ fn build_xhttp_h3_client_config_with_system_ca(
     endpoint: &ResidentXhttpEndpointPlan,
     tls_provider: ResidentXhttpQuicTlsProvider,
     system_ca: Option<Arc<dae_outbound_quic::system_ca::SystemCaSnapshot>>,
-    session_cache: Option<dae_outbound_quic::boring_quic::BoringQuicSessionCache>,
+    session_cache: Option<XhttpH3SessionCaches>,
 ) -> Result<(quinn::ClientConfig, Option<BoringQuicTrustAnchorConfig>), String> {
     if endpoint.ech.is_some() {
         return Err(format!(
@@ -785,26 +791,25 @@ fn build_xhttp_h3_client_config_with_system_ca(
         endpoint,
         tls_provider,
     )?);
+    let policy = xhttp_h3_tls_policy(endpoint, tls_provider)?;
     #[cfg(feature = "experiment-rustls-h3")]
     if tls_provider == ResidentXhttpQuicTlsProvider::Rustls {
-        let system_ca = system_ca.ok_or("xHTTP H3 rustls requires a system CA snapshot")?;
-        let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::aws_lc_rs::default_provider(),
-        ))
-        .with_protocol_versions(&[&rustls::version::TLS13])
-        .map_err(|err| format!("configure xHTTP H3 rustls versions: {err}"))?
-        .with_root_certificates(system_ca.rustls_roots().clone())
-        .with_no_client_auth();
-        tls.alpn_protocols = vec![b"h3".to_vec()];
-        let crypto = quinn::crypto::rustls::QuicClientConfig::try_from(tls)
-            .map_err(|err| format!("build xHTTP H3 rustls QUIC config: {err}"))?;
-        let mut client = quinn::ClientConfig::new(Arc::new(crypto));
-        client.transport_config(transport);
-        return Ok((client, None));
+        return dae_outbound_quic::runtime_tls::build_client_config_with_snapshot(
+            &policy,
+            transport,
+            session_cache.map(|caches| caches.craftls),
+            system_ca,
+        )
+        .map(|client| (client, None))
+        .map_err(|err| format!("build xHTTP H3 Craftls QUIC config: {err}"));
     }
-    let policy = xhttp_h3_boring_policy(endpoint, tls_provider)?;
-    BoringQuicTrustAnchorConfig::build(&policy, transport, session_cache, system_ca)
-        .map_err(|err| format!("build xHTTP H3 BoringSSL QUIC config: {err}"))
+    BoringQuicTrustAnchorConfig::build(
+        &policy,
+        transport,
+        session_cache.map(|caches| caches.boring),
+        system_ca,
+    )
+    .map_err(|err| format!("build xHTTP H3 BoringSSL QUIC config: {err}"))
 }
 
 pub(super) fn xhttp_h3_transport_config_for_provider(

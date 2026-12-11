@@ -321,7 +321,7 @@ async fn check_chrome_client_hello(
     });
 
     let plan = endpoint_plan();
-    let policy = xhttp_h3_boring_policy(&plan, tls_provider).unwrap();
+    let policy = xhttp_h3_tls_policy(&plan, tls_provider).unwrap();
     let mut crypto =
         dae_outbound_quic::boring_quic::build_boring_quic_client_crypto(&policy).unwrap();
     unsafe {

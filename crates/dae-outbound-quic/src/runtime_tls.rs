@@ -9,10 +9,9 @@ pub use crate::boring_quic::{
 mod craftls;
 
 #[cfg(feature = "experiment-rustls-h3")]
-pub use craftls::{QuicSessionCache, build_client_config, new_session_cache};
-
-#[cfg(all(test, feature = "experiment-rustls-h3"))]
-pub(crate) use craftls::build_client_config_with_snapshot;
+pub use craftls::{
+    QuicSessionCache, build_client_config, build_client_config_with_snapshot, new_session_cache,
+};
 
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn selected_alpn(connection: &quinn::Connection) -> Option<Vec<u8>> {

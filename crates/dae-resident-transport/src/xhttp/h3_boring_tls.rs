@@ -2,16 +2,14 @@ use dae_outbound_quic::boring_quic::{BoringQuicClientHelloProfile, BoringQuicCli
 
 use super::*;
 
-pub(super) fn xhttp_h3_boring_policy(
+pub(super) fn xhttp_h3_tls_policy(
     endpoint: &ResidentXhttpEndpointPlan,
     tls_provider: ResidentXhttpQuicTlsProvider,
 ) -> Result<BoringQuicClientPolicy, String> {
     let profile = match tls_provider {
         ResidentXhttpQuicTlsProvider::Boring => BoringQuicClientHelloProfile::Generic,
         #[cfg(feature = "experiment-rustls-h3")]
-        ResidentXhttpQuicTlsProvider::Rustls => {
-            return Err("xHTTP H3 rustls provider does not use a BoringSSL policy".into());
-        }
+        ResidentXhttpQuicTlsProvider::Rustls => BoringQuicClientHelloProfile::Generic,
         ResidentXhttpQuicTlsProvider::ChromeBoring => BoringQuicClientHelloProfile::Chrome,
         ResidentXhttpQuicTlsProvider::ChromeBoringHybrid => {
             BoringQuicClientHelloProfile::ChromeHybrid
@@ -25,7 +23,7 @@ pub(super) fn xhttp_h3_boring_policy(
                 .zero_rtt(false)
                 .client_hello_profile(profile)
         })
-        .map_err(|err| format!("build xHTTP H3 BoringSSL QUIC policy: {err}"))
+        .map_err(|err| format!("build xHTTP H3 QUIC TLS policy: {err}"))
 }
 
 #[cfg(test)]

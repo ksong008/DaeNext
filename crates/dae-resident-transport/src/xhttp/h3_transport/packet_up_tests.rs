@@ -41,6 +41,19 @@ fn packet_up_endpoint(server: SocketAddr) -> ResidentXhttpEndpointPlan {
 }
 
 #[cfg(feature = "experiment-rustls-h3")]
+fn h3_snapshot(root_pem: &[u8]) -> Arc<dae_tls::SystemCaSnapshot> {
+    let ca_path = std::env::temp_dir().join(format!(
+        "dae-h3-hybrid-ca-{}-{:016x}.pem",
+        std::process::id(),
+        fastrand::u64(..),
+    ));
+    std::fs::write(&ca_path, root_pem).unwrap();
+    let snapshot = dae_tls::SystemCaSnapshot::load_from_path(ca_path.clone());
+    std::fs::remove_file(ca_path).unwrap();
+    Arc::new(snapshot.unwrap())
+}
+
+#[cfg(feature = "experiment-rustls-h3")]
 fn hybrid_h3_fixture() -> (quinn::Endpoint, Arc<dae_tls::SystemCaSnapshot>) {
     use dae_outbound::shared_transport::test_support::{
         TestCertificateValidity, signed_tls_certificate_chain,
@@ -49,14 +62,7 @@ fn hybrid_h3_fixture() -> (quinn::Endpoint, Arc<dae_tls::SystemCaSnapshot>) {
 
     let chain =
         signed_tls_certificate_chain("localhost", TestCertificateValidity::Current).unwrap();
-    let ca_path = std::env::temp_dir().join(format!(
-        "dae-h3-hybrid-ca-{}-{:016x}.pem",
-        std::process::id(),
-        fastrand::u64(..),
-    ));
-    std::fs::write(&ca_path, chain.root_pem().unwrap()).unwrap();
-    let snapshot = dae_tls::SystemCaSnapshot::load_from_path(ca_path.clone());
-    std::fs::remove_file(ca_path).unwrap();
+    let snapshot = h3_snapshot(&chain.root_pem().unwrap());
     let mut provider = rustls::crypto::aws_lc_rs::default_provider();
     provider
         .kx_groups
@@ -79,7 +85,7 @@ fn hybrid_h3_fixture() -> (quinn::Endpoint, Arc<dae_tls::SystemCaSnapshot>) {
         "127.0.0.1:0".parse().unwrap(),
     )
     .unwrap();
-    (server, Arc::new(snapshot.unwrap()))
+    (server, snapshot)
 }
 
 #[cfg(feature = "experiment-rustls-h3")]
@@ -830,6 +836,143 @@ async fn verified_craftls_h3_sends_settings_and_static_qpack_and_reads_a_respons
     .await
     .unwrap();
     client.wait_idle().await;
+    server.close(0_u32.into(), b"test complete");
+    server.wait_idle().await;
+}
+
+#[cfg(feature = "experiment-rustls-h3")]
+#[tokio::test]
+async fn craftls_h3_resumes_only_with_the_same_cache_and_trust_snapshot() {
+    use dae_outbound::shared_transport::test_support::{
+        TestCertificateValidity, signed_tls_certificate_chain,
+    };
+
+    let chain =
+        signed_tls_certificate_chain("localhost", TestCertificateValidity::Current).unwrap();
+    let pem = chain.root_pem().unwrap();
+    let snapshot = h3_snapshot(&pem);
+    let refreshed = h3_snapshot(&pem);
+    let make_server_config = || {
+        boring_quic_server_config(
+            &chain.leaf_identity,
+            &[b"h3".to_vec()],
+            Arc::new(quinn::TransportConfig::default()),
+        )
+        .unwrap()
+    };
+    let server = dae_outbound::shared_transport::test_support::boring_quic_server_endpoint(
+        make_server_config(),
+        "127.0.0.1:0".parse().unwrap(),
+    )
+    .unwrap();
+    let address = server.local_addr().unwrap();
+    let mut endpoint = packet_up_endpoint(address);
+    endpoint.allow_insecure = false;
+    let provider =
+        xhttp_h3_tls_provider(&endpoint, QuicEndpointIdentityRole::XhttpPrimary).unwrap();
+    assert_eq!(provider, ResidentXhttpQuicTlsProvider::Rustls);
+    let cache = dae_outbound_quic::runtime_tls::new_session_cache();
+    let boring = dae_outbound_quic::boring_quic::new_boring_quic_session_cache();
+    // Each attempt uses a new local QUIC endpoint and performs an H3 exchange.
+    for (snapshot, cached, clear, restart, resumed) in [
+        (&snapshot, true, false, false, false),
+        (&snapshot, true, false, false, true),
+        (&refreshed, true, false, false, false),
+        (&refreshed, true, false, false, true),
+        (&refreshed, true, true, false, false),
+        (&refreshed, true, false, true, false),
+        (&refreshed, true, false, false, true),
+        (&refreshed, false, false, false, false),
+    ] {
+        if clear {
+            assert_eq!(cache.clear(), 1);
+        }
+        if restart {
+            server.set_server_config(Some(make_server_config()));
+        }
+        let sessions = cached.then(|| XhttpH3SessionCaches {
+            boring: Arc::clone(&boring),
+            craftls: cache.clone(),
+        });
+        let (config, _) = build_xhttp_h3_client_config_with_system_ca(
+            &endpoint,
+            provider,
+            Some(Arc::clone(snapshot)),
+            sessions,
+        )
+        .unwrap();
+        let client = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
+        let (release, released) = oneshot::channel();
+        time::timeout(Duration::from_secs(5), async {
+            let peer = async {
+                let connection = server.accept().await.unwrap().await.unwrap();
+                let tls = connection
+                    .handshake_data()
+                    .unwrap()
+                    .downcast::<quinn_boring::HandshakeData>()
+                    .unwrap();
+                assert_eq!(tls.session_reused, resumed);
+                let mut h3: server::Connection<_, Bytes> =
+                    server::Connection::new(h3_quinn::Connection::new(connection.clone()))
+                        .await
+                        .unwrap();
+                let (request, mut stream) = h3
+                    .accept()
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .resolve_request()
+                    .await
+                    .unwrap();
+                assert_eq!(request.uri().path(), "/resumption-proof");
+                stream.send_response(http::Response::new(())).await.unwrap();
+                stream
+                    .send_data(Bytes::from_static(b"complete"))
+                    .await
+                    .unwrap();
+                stream.finish().await.unwrap();
+                released.await.unwrap();
+                connection.close(0_u32.into(), b"response received");
+            };
+            let fetch = async {
+                let connection = client
+                    .connect_with(config, address, "localhost")
+                    .unwrap()
+                    .await
+                    .unwrap();
+                let (mut driver, mut requests) = xhttp_h3_client_builder(provider)
+                    .build::<_, _, Bytes>(h3_quinn::Connection::new(connection))
+                    .await
+                    .unwrap();
+                let driver =
+                    tokio::spawn(
+                        async move { std::future::poll_fn(|cx| driver.poll_close(cx)).await },
+                    );
+                let mut request = requests
+                    .send_request(
+                        http::Request::get("https://localhost/resumption-proof")
+                            .body(())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                request.finish().await.unwrap();
+                assert_eq!(request.recv_response().await.unwrap().status(), 200);
+                assert_eq!(
+                    request.recv_data().await.unwrap().unwrap().chunk(),
+                    b"complete"
+                );
+                assert!(request.recv_data().await.unwrap().is_none());
+                release.send(()).unwrap();
+                driver.abort();
+                let _ = driver.await;
+            };
+            tokio::join!(peer, fetch);
+        })
+        .await
+        .unwrap();
+        client.wait_idle().await;
+    }
     server.close(0_u32.into(), b"test complete");
     server.wait_idle().await;
 }
