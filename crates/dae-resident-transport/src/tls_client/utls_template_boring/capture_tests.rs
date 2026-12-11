@@ -567,7 +567,7 @@ async fn capture_boring_client_hello(
         .map_err(|err| format!("parse captured TLS ClientHello: {err}"))
 }
 
-fn extension_body(record: &[u8], extension: u16) -> &[u8] {
+pub(in crate::tls_client) fn extension_body(record: &[u8], extension: u16) -> &[u8] {
     let mut cursor = &record[43..];
     cursor = &cursor[1 + usize::from(cursor[0])..];
     cursor = &cursor[2 + usize::from(u16::from_be_bytes([cursor[0], cursor[1]]))..];

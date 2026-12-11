@@ -451,6 +451,9 @@ fn emit_client_hello_for_retry(
                 config.provider.secure_random,
                 input.server_name.clone(),
                 &chp_payload,
+                config
+                    .hello_profile
+                    .is_some_and(super::ClientHelloProfile::uses_modern_chrome_tcp_extensions),
             )),
             _ => None,
         });

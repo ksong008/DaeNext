@@ -123,6 +123,8 @@ async fn craftls_browser_aliases_send_the_same_client_hello_as_their_named_profi
     let hybrid = capture_craftls_client_hello("chrome_132").await;
     assert!(hybrid.extension_types.iter().any(|code| code == "fe0d"));
     assert!(hybrid.extension_types.iter().any(|code| code == "44cd"));
+    assert!(hybrid.extension_types.iter().any(|code| code == "ff01"));
+    assert!(!hybrid.cipher_suites.iter().any(|code| code == "00ff"));
     assert_eq!(
         hybrid.supported_versions.as_deref().unwrap(),
         ["0a0a", "0304", "0303"]
@@ -173,6 +175,14 @@ async fn capture_craftls_client_hello(
         result.err().unwrap().starts_with("rustls handshake:"),
         "{name}"
     );
+    if matches!(name, "chrome_132" | "chrome_152") {
+        let grease = utls_template_boring::capture_tests::extension_body(&record, 0xfe0d);
+        assert_eq!(grease[0], 0);
+        assert_eq!(u16::from_be_bytes([grease[6], grease[7]]), 32);
+        let length = u16::from_be_bytes([grease[40], grease[41]]);
+        assert_eq!(usize::from(length), grease.len() - 42);
+        assert!(matches!(length, 144 | 176 | 208 | 240));
+    }
     let mut captured = parse_utls_client_hello_record(&record).unwrap();
     for values in [
         Some(&mut captured.cipher_suites),

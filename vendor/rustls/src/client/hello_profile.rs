@@ -458,7 +458,11 @@ impl ClientHelloProfile {
             Self::Safari16_0 => SAFARI_EXTENSIONS,
             _ => &[],
         };
-        if tls12 && (self == Self::ChromeDefault || !hello.profile_extension_order.is_empty()) {
+        if tls12
+            && (self == Self::ChromeDefault
+                || self.uses_modern_chrome_tcp_extensions()
+                || !hello.profile_extension_order.is_empty())
+        {
             hello.renegotiation_info = Some(PayloadU8::empty());
             hello
                 .cipher_suites

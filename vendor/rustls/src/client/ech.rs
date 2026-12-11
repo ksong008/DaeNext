@@ -15,7 +15,7 @@ use crate::hash_hs::{HandshakeHash, HandshakeHashBuffer};
 use crate::log::{debug, trace, warn};
 use crate::msgs::base::{Payload, PayloadU16};
 use crate::msgs::codec::{Codec, Reader};
-use crate::msgs::enums::{ExtensionType, HpkeKem};
+use crate::msgs::enums::ExtensionType;
 use crate::msgs::handshake::{
     ClientExtensions, ClientHelloPayload, EchConfigContents, EchConfigPayload, Encoding,
     EncryptedClientHello, EncryptedClientHelloOuter, HandshakeMessagePayload, HandshakePayload,
@@ -229,6 +229,7 @@ impl EchGreaseConfig {
         secure_random: &'static dyn SecureRandom,
         inner_name: ServerName<'static>,
         outer_hello: &ClientHelloPayload,
+        chrome_tcp_profile: bool,
     ) -> Result<EncryptedClientHello, Error> {
         trace!("Preparing GREASE ECH extension");
 
@@ -245,7 +246,7 @@ impl EchGreaseConfig {
                 config: EchConfigPayload::V18(EchConfigContents {
                     key_config: HpkeKeyConfig {
                         config_id: config_id[0],
-                        kem_id: HpkeKem::DHKEM_P256_HKDF_SHA256,
+                        kem_id: suite.kem,
                         public_key: PayloadU16::new(self.placeholder_key.0.clone()),
                         symmetric_cipher_suites: vec![suite.sym],
                     },
@@ -261,12 +262,17 @@ impl EchGreaseConfig {
             false, // Does not matter if we enable/disable SNI here. Inner hello is not used.
         )?;
 
-        // Construct an inner hello using the outer hello - this allows us to know the size of
-        // dummy payload we should use for the GREASE extension.
-        let encoded_inner_hello = grease_state.encode_inner_hello(outer_hello, None, &None);
-
-        // Generate a payload of random data equivalent in length to a real inner hello.
-        let payload_len = encoded_inner_hello.len()
+        let padded_inner_len = if chrome_tcp_profile {
+            // Chrome samples four consecutive 32-byte sizes starting at 128.
+            let mut sample = [0];
+            secure_random.fill(&mut sample)?;
+            128 + usize::from(sample[0] & 3) * 32
+        } else {
+            grease_state
+                .encode_inner_hello(outer_hello, None, &None)
+                .len()
+        };
+        let payload_len = padded_inner_len
             + suite
                 .sym
                 .aead_id
@@ -880,6 +886,7 @@ pub(crate) fn fatal_alert_required(
 
 #[cfg(test)]
 mod tests {
+    use crate::msgs::enums::HpkeKem;
     use std::string::String;
 
     use super::*;
