@@ -7,6 +7,8 @@ use dae_resident_model::ResidentProxyProtocolPlan;
 use rustls::{NamedGroup, pki_types::PrivatePkcs8KeyDer};
 use tokio::net::TcpListener;
 
+mod insecure_tests;
+
 #[test]
 fn verified_resident_tcp_negotiates_x25519_mlkem768() {
     run_with_system_ca(

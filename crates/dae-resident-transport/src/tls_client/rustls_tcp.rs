@@ -4,6 +4,9 @@ use rustls::internal::msgs::codec::Codec;
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, RootCertStore};
 
+mod insecure;
+use insecure::InsecureVerifier;
+
 pub(super) static CONNECTORS: OnceLock<Mutex<ResidentTlsConfigCache<ClientConfig>>> =
     OnceLock::new();
 
@@ -11,6 +14,7 @@ pub(super) fn supports_proxy(proxy: &ResidentProxyPlan, policy: &ResidentTlsPoli
     matches!(
         policy.verification,
         ResidentPeerVerificationPolicy::SystemRoots
+            | ResidentPeerVerificationPolicy::ExplicitInsecure
     ) && proxy.execution_plan().security.is_standard_tls_stream()
         && (proxy.utls_fingerprint.is_none()
             || hello_profile(proxy.utls_fingerprint.as_ref()).is_some())
@@ -33,11 +37,11 @@ pub(super) async fn open_proxy(
     policy: &ResidentTlsPolicy,
     tcp: TokioTcpStream,
 ) -> Result<AsyncVlessTlsClient, String> {
-    let snapshot = system_ca_snapshot().map_err(|err| format!("load system CA bundle: {err}"))?;
-    let key = ResidentTlsClientConfigKey::from_proxy(proxy, Some(&snapshot));
+    let snapshot = snapshot_for_policy(policy)?;
+    let key = ResidentTlsClientConfigKey::from_proxy(proxy, snapshot.as_deref());
     connect(
         policy,
-        &snapshot,
+        snapshot.as_deref(),
         key,
         hello_profile(proxy.utls_fingerprint.as_ref()),
         if proxy.execution_plan().protocol == ResidentProtocolShape::VlessVision
@@ -58,6 +62,7 @@ pub(super) fn supports_xhttp_endpoint(
     matches!(
         policy.verification,
         ResidentPeerVerificationPolicy::SystemRoots
+            | ResidentPeerVerificationPolicy::ExplicitInsecure
     ) && endpoint.ech.is_none()
         && (endpoint.utls_fingerprint.is_none()
             || hello_profile(endpoint.utls_fingerprint.as_ref()).is_some())
@@ -69,11 +74,11 @@ pub(super) async fn open_xhttp_endpoint(
     policy: &ResidentTlsPolicy,
     tcp: TokioTcpStream,
 ) -> Result<AsyncVlessTlsClient, String> {
-    let snapshot = system_ca_snapshot().map_err(|err| format!("load system CA bundle: {err}"))?;
-    let key = ResidentTlsClientConfigKey::from_xhttp_endpoint(endpoint, Some(&snapshot));
+    let snapshot = snapshot_for_policy(policy)?;
+    let key = ResidentTlsClientConfigKey::from_xhttp_endpoint(endpoint, snapshot.as_deref());
     connect(
         policy,
-        &snapshot,
+        snapshot.as_deref(),
         key,
         hello_profile(endpoint.utls_fingerprint.as_ref()),
         AsyncResidentTcpStream::new(tcp, endpoint.tls_fragment.clone()),
@@ -151,9 +156,21 @@ pub(super) async fn connect_ech(
     })
 }
 
+fn snapshot_for_policy(
+    policy: &ResidentTlsPolicy,
+) -> Result<Option<Arc<SystemCaSnapshot>>, String> {
+    matches!(
+        policy.verification,
+        ResidentPeerVerificationPolicy::SystemRoots
+    )
+    .then(system_ca_snapshot)
+    .transpose()
+    .map_err(|err| format!("load system CA bundle: {err}"))
+}
+
 async fn connect(
     policy: &ResidentTlsPolicy,
-    snapshot: &SystemCaSnapshot,
+    snapshot: Option<&SystemCaSnapshot>,
     key: ResidentTlsClientConfigKey,
     profile: Option<ClientHelloProfile>,
     stream: AsyncResidentTcpStream,
@@ -165,13 +182,29 @@ async fn connect(
     let config = if let Some(config) = existing {
         config
     } else {
-        let mut config = ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::aws_lc_rs::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .map_err(|err| format!("configure rustls versions: {err}"))?
-        .with_root_certificates(snapshot.rustls_roots().clone())
-        .with_no_client_auth();
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let builder = ClientConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()
+            .map_err(|err| format!("configure rustls versions: {err}"))?;
+        let mut config = match policy.verification {
+            ResidentPeerVerificationPolicy::SystemRoots => builder
+                .with_root_certificates(
+                    snapshot
+                        .ok_or("missing system CA snapshot")?
+                        .rustls_roots()
+                        .clone(),
+                )
+                .with_no_client_auth(),
+            ResidentPeerVerificationPolicy::ExplicitInsecure => builder
+                .dangerous()
+                .with_custom_certificate_verifier(Arc::new(InsecureVerifier {
+                    algorithms: provider.signature_verification_algorithms,
+                }))
+                .with_no_client_auth(),
+            ResidentPeerVerificationPolicy::Reality { .. } => {
+                return Err("REALITY requires its authenticated TLS factory".into());
+            }
+        };
         configure_alpn(&mut config, policy)?;
         if let Some(profile) = profile {
             config = config
