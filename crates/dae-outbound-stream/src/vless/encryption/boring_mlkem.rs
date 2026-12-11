@@ -49,7 +49,7 @@ pub(crate) struct EncapsulationKey {
 pub(crate) struct SharedSecret([u8; SHARED_SECRET_BYTES]);
 
 impl SharedSecret {
-    pub(crate) fn as_bytes(&self) -> &[u8; SHARED_SECRET_BYTES] {
+    pub(crate) fn as_ref(&self) -> &[u8] {
         &self.0
     }
 }
@@ -87,11 +87,11 @@ impl EncapsulationKey {
         })
     }
 
-    pub(crate) fn encapsulate(&self) -> ([u8; CIPHERTEXT_BYTES], SharedSecret) {
+    pub(crate) fn encapsulate(&self) -> Result<([u8; CIPHERTEXT_BYTES], SharedSecret)> {
         let mut ciphertext = [0_u8; CIPHERTEXT_BYTES];
         let mut secret = [0_u8; SHARED_SECRET_BYTES];
         unsafe { MLKEM768_encap(ciphertext.as_mut_ptr(), secret.as_mut_ptr(), &self.key.0) };
-        (ciphertext, SharedSecret(secret))
+        Ok((ciphertext, SharedSecret(secret)))
     }
 }
 
@@ -100,7 +100,7 @@ pub(crate) struct DecapsulationKey {
 }
 
 impl DecapsulationKey {
-    pub(crate) fn generate() -> ([u8; PUBLIC_KEY_BYTES], Self) {
+    pub(crate) fn generate() -> Result<([u8; PUBLIC_KEY_BYTES], Self)> {
         let mut public = [0_u8; PUBLIC_KEY_BYTES];
         let mut private = MaybeUninit::<MLKEM768_private_key>::zeroed();
         unsafe {
@@ -110,12 +110,12 @@ impl DecapsulationKey {
                 private.as_mut_ptr(),
             )
         };
-        (
+        Ok((
             public,
             Self {
                 key: SecretKey(unsafe { private.assume_init() }),
             },
-        )
+        ))
     }
 
     pub(crate) fn decapsulate(&self, ciphertext: &[u8]) -> Result<SharedSecret> {
@@ -150,18 +150,18 @@ mod tests {
 
     #[test]
     fn boring_mlkem_round_trip_has_fixed_wire_lengths() {
-        let (public, private) = DecapsulationKey::generate();
+        let (public, private) = DecapsulationKey::generate().unwrap();
         let encapsulation = EncapsulationKey::from_encoded(&public).unwrap();
-        let (ciphertext, sender_secret) = encapsulation.encapsulate();
+        let (ciphertext, sender_secret) = encapsulation.encapsulate().unwrap();
         let receiver_secret = private.decapsulate(&ciphertext).unwrap();
         assert_eq!(ciphertext.len(), CIPHERTEXT_BYTES);
-        assert_eq!(sender_secret.as_bytes(), receiver_secret.as_bytes());
+        assert_eq!(sender_secret.as_ref(), receiver_secret.as_ref());
     }
 
     #[test]
     fn boring_mlkem_rejects_trailing_or_short_public_key() {
         assert!(EncapsulationKey::from_encoded(&[0_u8; PUBLIC_KEY_BYTES - 1]).is_err());
-        let (mut public, _) = DecapsulationKey::generate();
+        let (mut public, _) = DecapsulationKey::generate().unwrap();
         public[0] ^= 0xff;
         let mut trailing = public.to_vec();
         trailing.push(0);
@@ -170,7 +170,7 @@ mod tests {
 
     #[test]
     fn boring_mlkem_rejects_wrong_ciphertext_length() {
-        let (_, private) = DecapsulationKey::generate();
+        let (_, private) = DecapsulationKey::generate().unwrap();
         assert!(private.decapsulate(&[0_u8; CIPHERTEXT_BYTES - 1]).is_err());
     }
 
@@ -202,10 +202,10 @@ mod tests {
             key: SecretKey(unsafe { restored_private.assume_init() }),
         };
         let encapsulation = EncapsulationKey::from_encoded(&public).unwrap();
-        let (ciphertext, sender_secret) = encapsulation.encapsulate();
+        let (ciphertext, sender_secret) = encapsulation.encapsulate().unwrap();
         let generated_secret = generated_private.decapsulate(&ciphertext).unwrap();
         let restored_secret = restored_private.decapsulate(&ciphertext).unwrap();
-        assert_eq!(sender_secret.as_bytes(), generated_secret.as_bytes());
-        assert_eq!(generated_secret.as_bytes(), restored_secret.as_bytes());
+        assert_eq!(sender_secret.as_ref(), generated_secret.as_ref());
+        assert_eq!(generated_secret.as_ref(), restored_secret.as_ref());
     }
 }

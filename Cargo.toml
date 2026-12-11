@@ -90,6 +90,7 @@ repository = "https://github.com/ksong008/DaeNext"
 aho-corasick = "1"
 aes = { version = "0.8", features = ["zeroize"] }
 aes-gcm = { version = "0.10", features = ["zeroize"] }
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"] }
 argon2 = "0.5"
 arc-swap = "1.7"
 aya = { version = "0.16.0", default-features = false }
@@ -182,3 +183,4 @@ tikv-jemalloc-ctl = { version = "0.7", default-features = false, features = ["st
 tikv-jemalloc-sys = { version = "0.7", default-features = false }
 url = "2"
 x25519-dalek = { version = "2", features = ["static_secrets"] }
+zeroize = "1.8"

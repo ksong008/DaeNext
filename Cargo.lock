@@ -912,6 +912,7 @@ version = "3.1.0"
 dependencies = [
  "aes",
  "aes-gcm",
+ "aws-lc-rs",
  "base64",
  "blake3",
  "boring 5.6.0",
@@ -934,6 +935,7 @@ dependencies = [
  "tokio",
  "url",
  "x25519-dalek",
+ "zeroize",
 ]
 
 [[package]]

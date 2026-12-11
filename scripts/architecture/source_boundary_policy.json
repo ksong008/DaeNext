@@ -50,7 +50,7 @@
       "tests": 978
     },
     "dae-outbound-stream": {
-      "production": 26000,
+      "production": 26202,
       "tests": 245
     },
     "dae-resident-dataplane": {

@@ -1,6 +1,9 @@
 use std::fmt;
+#[cfg(any(test, not(feature = "experiment-aws-lc-encryption")))]
 use std::mem::MaybeUninit;
 
+#[cfg(feature = "experiment-aws-lc-encryption")]
+use aws_lc_rs::signature::{ML_DSA_65, ParsedPublicKey};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use sha2::{Digest, Sha256};
 
@@ -79,20 +82,38 @@ impl Mldsa65VerifyKey {
         if signature.len() != MLDSA65_SIGNATURE_BYTES {
             return false;
         }
-        let Some(public_key) = parse_mldsa65_public_key(&self.bytes) else {
-            return false;
-        };
-        unsafe {
-            boring_sys::MLDSA65_verify(
-                &public_key,
-                signature.as_ptr(),
-                signature.len(),
-                message.as_ptr(),
-                message.len(),
-                std::ptr::null(),
-                0,
-            ) == 1
-        }
+        verify_signature(&self.bytes, message, signature)
+    }
+}
+
+#[cfg(feature = "experiment-aws-lc-encryption")]
+fn verify_signature(
+    bytes: &[u8; MLDSA65_PUBLIC_KEY_BYTES],
+    message: &[u8],
+    signature: &[u8],
+) -> bool {
+    parse_mldsa65_public_key(bytes).is_some_and(|key| key.verify_sig(message, signature).is_ok())
+}
+
+#[cfg(not(feature = "experiment-aws-lc-encryption"))]
+fn verify_signature(
+    bytes: &[u8; MLDSA65_PUBLIC_KEY_BYTES],
+    message: &[u8],
+    signature: &[u8],
+) -> bool {
+    let Some(public_key) = parse_mldsa65_public_key(bytes) else {
+        return false;
+    };
+    unsafe {
+        boring_sys::MLDSA65_verify(
+            &public_key,
+            signature.as_ptr(),
+            signature.len(),
+            message.as_ptr(),
+            message.len(),
+            std::ptr::null(),
+            0,
+        ) == 1
     }
 }
 
@@ -161,6 +182,12 @@ fn validate_mldsa65_public_key(
         .ok_or(Mldsa65VerifyKeyError::InvalidPublicKey)
 }
 
+#[cfg(feature = "experiment-aws-lc-encryption")]
+fn parse_mldsa65_public_key(bytes: &[u8; MLDSA65_PUBLIC_KEY_BYTES]) -> Option<ParsedPublicKey> {
+    ParsedPublicKey::new(&ML_DSA_65, bytes).ok()
+}
+
+#[cfg(not(feature = "experiment-aws-lc-encryption"))]
 fn parse_mldsa65_public_key(
     bytes: &[u8; MLDSA65_PUBLIC_KEY_BYTES],
 ) -> Option<boring_sys::MLDSA65_public_key> {

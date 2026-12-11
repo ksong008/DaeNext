@@ -1,5 +1,10 @@
-mod boring_mlkem;
 mod kdf;
+#[cfg_attr(feature = "experiment-aws-lc-encryption", path = "aws_lc_mlkem.rs")]
+#[cfg_attr(
+    not(feature = "experiment-aws-lc-encryption"),
+    path = "boring_mlkem.rs"
+)]
+mod mlkem;
 mod stream;
 
 pub use stream::VlessEncryptedStream;

@@ -5,8 +5,8 @@ use super::{
 };
 use aes::Aes256;
 use aes::cipher::{BlockEncrypt, KeyInit as BlockKeyInit};
-use boring::aead::{AeadCtx, Algorithm};
-use foreign_types::ForeignType;
+#[cfg(feature = "experiment-aws-lc-encryption")]
+use aws_lc_rs::aead::{self, Aad, LessSafeKey, Nonce, UnboundKey};
 use getrandom::fill as random_fill;
 use std::future::Future;
 use std::io::{self, Error, ErrorKind, Result};
@@ -15,8 +15,13 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
+#[cfg(not(feature = "experiment-aws-lc-encryption"))]
+use {
+    boring::aead::{AeadCtx, Algorithm},
+    foreign_types::ForeignType,
+};
 
-use super::boring_mlkem::{DecapsulationKey, EncapsulationKey};
+use super::mlkem::{DecapsulationKey, EncapsulationKey};
 use x25519_dalek::{PublicKey, StaticSecret};
 
 // Keep the encrypted record within the 16 KiB TLS-style payload ceiling.
@@ -32,6 +37,9 @@ const SERVER_PFS_RESPONSE_LEN: usize = 1088 + 32 + 16;
 static SECRET_WIPE_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 fn cleanse_secret(bytes: &mut [u8]) {
+    #[cfg(feature = "experiment-aws-lc-encryption")]
+    zeroize::Zeroize::zeroize(bytes);
+    #[cfg(not(feature = "experiment-aws-lc-encryption"))]
     unsafe {
         boring_sys::OPENSSL_cleanse(bytes.as_mut_ptr().cast(), bytes.len());
     }
@@ -136,6 +144,9 @@ impl AeadAlgorithm {
 }
 
 struct AeadState {
+    #[cfg(feature = "experiment-aws-lc-encryption")]
+    cipher: LessSafeKey,
+    #[cfg(not(feature = "experiment-aws-lc-encryption"))]
     cipher: AeadCtx,
     algorithm: AeadAlgorithm,
     nonce: [u8; 12],
@@ -144,10 +155,22 @@ struct AeadState {
 impl AeadState {
     fn new(algorithm: AeadAlgorithm, context: &[u8], key_material: &[u8]) -> Result<Self> {
         let key = SecretArray::from(derive_key_bytes(context, key_material));
+        #[cfg(feature = "experiment-aws-lc-encryption")]
+        let cipher = {
+            let backend = match algorithm {
+                AeadAlgorithm::Aes => &aead::AES_256_GCM,
+                AeadAlgorithm::ChaCha => &aead::CHACHA20_POLY1305,
+            };
+            UnboundKey::new(backend, &key[..])
+                .map(LessSafeKey::new)
+                .map_err(|_| io_other("VLESS Encryption could not initialize AEAD"))?
+        };
+        #[cfg(not(feature = "experiment-aws-lc-encryption"))]
         let backend = match algorithm {
             AeadAlgorithm::Aes => Algorithm::aes_256_gcm(),
             AeadAlgorithm::ChaCha => Algorithm::chacha20_poly1305(),
         };
+        #[cfg(not(feature = "experiment-aws-lc-encryption"))]
         let cipher = AeadCtx::new(&backend, &key[..], AEAD_TAG_LEN)
             .map_err(|_| io_other("VLESS Encryption could not initialize AEAD"))?;
         Ok(Self {
@@ -184,6 +207,49 @@ impl AeadState {
         output: &mut Vec<u8>,
     ) -> Result<()> {
         let nonce = Self::nonce_next(&mut self.nonce);
+        self.seal_append(nonce, plaintext, aad, output)
+    }
+
+    #[cfg(feature = "experiment-aws-lc-encryption")]
+    fn seal_append(
+        &self,
+        nonce: [u8; 12],
+        plaintext: &[u8],
+        aad: &[u8],
+        output: &mut Vec<u8>,
+    ) -> Result<()> {
+        let original = output.len();
+        output.resize(original + plaintext.len() + AEAD_TAG_LEN, 0);
+        let (ciphertext, tag) = output[original..].split_at_mut(plaintext.len());
+        if self
+            .cipher
+            .seal_out_of_place_scatter(
+                Nonce::assume_unique_for_key(nonce),
+                Aad::from(aad),
+                plaintext,
+                ciphertext,
+                &[],
+                tag,
+            )
+            .is_err()
+        {
+            output.truncate(original);
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "VLESS Encryption seal failed",
+            ));
+        }
+        Ok(())
+    }
+
+    #[cfg(not(feature = "experiment-aws-lc-encryption"))]
+    fn seal_append(
+        &self,
+        nonce: [u8; 12],
+        plaintext: &[u8],
+        aad: &[u8],
+        output: &mut Vec<u8>,
+    ) -> Result<()> {
         let length = plaintext.len() + AEAD_TAG_LEN;
         output.reserve(length);
         let slot = &mut output.spare_capacity_mut()[..length];
@@ -240,6 +306,16 @@ impl AeadState {
     ) -> Result<()> {
         let payload_len = Self::payload_len(ciphertext.len())?;
         let (payload, tag) = ciphertext.split_at_mut(payload_len);
+        #[cfg(feature = "experiment-aws-lc-encryption")]
+        self.cipher
+            .open_in_place_separate_tag(
+                Nonce::assume_unique_for_key(*nonce),
+                Aad::from(aad),
+                tag,
+                payload,
+            )
+            .map_err(|_| io_other("VLESS Encryption open failed"))?;
+        #[cfg(not(feature = "experiment-aws-lc-encryption"))]
         self.cipher
             .open_in_place_mut(nonce, payload, tag, aad)
             .map_err(|_| io_other("VLESS Encryption open failed"))?;
@@ -267,6 +343,43 @@ impl AeadState {
         let length = Self::payload_len(ciphertext.len())?;
         let nonce = Self::nonce_next(&mut self.nonce);
         let (ciphertext, tag) = ciphertext.split_at(length);
+        self.open_into(nonce, ciphertext, tag, aad, output)
+    }
+
+    #[cfg(feature = "experiment-aws-lc-encryption")]
+    fn open_into(
+        &self,
+        nonce: [u8; 12],
+        ciphertext: &[u8],
+        tag: &[u8],
+        aad: &[u8],
+        output: &mut ReadBuf<'_>,
+    ) -> Result<()> {
+        let length = ciphertext.len();
+        let slot = output.initialize_unfilled_to(length);
+        self.cipher
+            .open_separate_gather(
+                Nonce::assume_unique_for_key(nonce),
+                Aad::from(aad),
+                ciphertext,
+                tag,
+                slot,
+            )
+            .map_err(|_| io_other("VLESS Encryption open failed"))?;
+        output.advance(length);
+        Ok(())
+    }
+
+    #[cfg(not(feature = "experiment-aws-lc-encryption"))]
+    fn open_into(
+        &self,
+        nonce: [u8; 12],
+        ciphertext: &[u8],
+        tag: &[u8],
+        aad: &[u8],
+        output: &mut ReadBuf<'_>,
+    ) -> Result<()> {
+        let length = ciphertext.len();
         // SAFETY: The destination has room for the full record and is disjoint
         // from the inputs. BoringSSL writes but does not read the destination.
         let ok = unsafe {
@@ -563,7 +676,7 @@ where
             }
         }
 
-        let (pfs_mlkem_public, pfs_decapsulation) = DecapsulationKey::generate();
+        let (pfs_mlkem_public, pfs_decapsulation) = DecapsulationKey::generate()?;
         let mut x25519_private_bytes = SecretArray::<32>::zeroed();
         random_fill(&mut *x25519_private_bytes).map_err(|error| io_other(error.to_string()))?;
         let x25519_private = StaticSecret::from(x25519_private_bytes.copied());
@@ -659,7 +772,7 @@ where
         );
         let x25519_secret = x25519_private.diffie_hellman(&server_x25519_public);
         let mut pfs_key = SecretArray::<64>::zeroed();
-        pfs_key[..32].copy_from_slice(mlkem_secret.as_bytes());
+        pfs_key[..32].copy_from_slice(mlkem_secret.as_ref());
         pfs_key[32..].copy_from_slice(x25519_secret.as_bytes());
         united_key.extend_from_slice(&*pfs_key);
         united_key.extend_from_slice(&nfs_key);
@@ -1257,9 +1370,9 @@ fn build_relays(spec: &VlessEncryptionSpec, iv: &[u8; 16]) -> Result<(Vec<u8>, S
         } else {
             let key = EncapsulationKey::from_encoded(public_key)
                 .map_err(|_| io_other("invalid VLESS ML-KEM-768 client public key"))?;
-            let (ciphertext, secret) = key.encapsulate();
+            let (ciphertext, secret) = key.encapsulate()?;
             relays.extend_from_slice(&ciphertext);
-            nfs_key = SecretVec::from(secret.as_bytes().to_vec());
+            nfs_key = SecretVec::from(secret.as_ref().to_vec());
             if spec.mode.xor_public_key() {
                 let mut ctr = AesCtr::new(public_key, iv);
                 ctr.apply(&mut relays[relay_offset..relay_offset + 1088]);
