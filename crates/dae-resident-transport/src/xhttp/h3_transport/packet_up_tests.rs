@@ -91,16 +91,27 @@ fn hybrid_h3_fixture() -> (quinn::Endpoint, Arc<dae_tls::SystemCaSnapshot>) {
 #[cfg(feature = "experiment-rustls-h3")]
 #[tokio::test]
 async fn verified_xhttp_h3_delivers_body_with_a_hybrid_only_peer() {
+    check_craftls_hybrid_h3_response(false).await;
+}
+
+#[cfg(feature = "experiment-rustls-h3")]
+#[tokio::test]
+async fn explicit_insecure_xhttp_h3_delivers_a_response_without_configured_roots() {
+    check_craftls_hybrid_h3_response(true).await;
+}
+
+#[cfg(feature = "experiment-rustls-h3")]
+async fn check_craftls_hybrid_h3_response(allow_insecure: bool) {
     let (server, snapshot) = hybrid_h3_fixture();
     let address = server.local_addr().unwrap();
     let mut endpoint = packet_up_endpoint(address);
-    endpoint.allow_insecure = false;
+    endpoint.allow_insecure = allow_insecure;
     let provider =
         xhttp_h3_tls_provider(&endpoint, QuicEndpointIdentityRole::XhttpPrimary).unwrap();
     assert_eq!(provider, ResidentXhttpQuicTlsProvider::Rustls);
+    let system_ca = (!allow_insecure).then_some(snapshot);
     let (config, anchors) =
-        build_xhttp_h3_client_config_with_system_ca(&endpoint, provider, Some(snapshot), None)
-            .unwrap();
+        build_xhttp_h3_client_config_with_system_ca(&endpoint, provider, system_ca, None).unwrap();
     assert!(anchors.is_none());
     let mut client = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
     client.set_default_client_config(config);

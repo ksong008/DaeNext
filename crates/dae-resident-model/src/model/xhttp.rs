@@ -33,7 +33,7 @@ impl ResidentXhttpQuicTlsProvider {
         allow_insecure: bool,
     ) -> Result<Self, String> {
         #[cfg(feature = "experiment-rustls-h3")]
-        if fingerprint.is_none() && !allow_insecure {
+        if fingerprint.is_none() {
             return Ok(Self::Rustls);
         }
         let _ = allow_insecure;
