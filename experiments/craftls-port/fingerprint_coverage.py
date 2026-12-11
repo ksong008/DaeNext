@@ -54,6 +54,9 @@ def main():
 
     baseline = json.loads((evidence / "baseline-hellos.json").read_text())
     candidates = json.loads((evidence / "classical-hellos.json").read_text())
+    explicit_alpn = json.loads((evidence / "fingerprint-explicit-alpn.json").read_text())
+    if explicit_alpn.keys() != names:
+        raise ValueError("explicit ALPN captures do not match the fingerprint registry")
     tls13 = {row["case"]: row for row in matrix(evidence / "fingerprint-matrix.log")}
     tls12 = {row["case"]: row for row in matrix(evidence / "fingerprint-tls12.log")}
     candidate_rows = {row["case"]: row for row in matrix(evidence / "classical-matrix.log")}
@@ -61,7 +64,7 @@ def main():
     writer.writerow([
         "name", "canonical", "alias", "family", "template_mode", "effective_tcp_template",
         "xhttp_h3_profile", "baseline_min_tls", "baseline_capture",
-        "baseline_default_alpn_on_wire", "explicit_alpn_capture",
+        "baseline_default_alpn_on_wire", "baseline_explicit_alpn_on_wire", "explicit_alpn_capture",
         "craftls_status", "craftls_capture",
     ])
     for entry in registry:
@@ -84,6 +87,9 @@ def main():
         capture = row["label"]
         if row["status"] != "pass" or not baseline.get(capture):
             raise ValueError(f"missing successful baseline capture for {name}")
+        explicit = explicit_alpn[name]
+        if explicit["profile"] != entry["canonical"] or not explicit["clientHelloHex"]:
+            raise ValueError(f"missing or incorrect explicit ALPN capture for {name}")
         candidate = candidate_rows.get(case)
         candidate_capture = candidate["label"] if candidate else ""
         status = "pending"
@@ -101,7 +107,7 @@ def main():
         writer.writerow([
             name, entry["canonical"], name != entry["canonical"], entry["family"],
             mode, template, h3_profile, minimum, capture,
-            alpn_protocols(baseline[capture]["alpn_wire"]), "pending",
+            alpn_protocols(baseline[capture]["alpn_wire"]), ",".join(explicit["alpn"]) or "-", name,
             status, candidate_capture,
         ])
 
