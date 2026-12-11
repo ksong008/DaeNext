@@ -511,6 +511,18 @@ impl State<ClientConnectionData> for ExpectEncryptedExtensions {
                 .map(|protocol| protocol.as_ref()),
             self.config.check_selected_alpn,
         )?;
+        if exts.application_settings.is_some() {
+            if cx.common.alpn_protocol() != Some(b"h2")
+                || exts.early_data_ack.is_some()
+                || cx.common.is_quic()
+            {
+                return Err(cx.common.send_fatal_alert(
+                    AlertDescription::IllegalParameter,
+                    PeerMisbehaved::DisallowedEncryptedExtension,
+                ));
+            }
+            cx.data.h2_application_settings = true;
+        }
         hs::process_client_cert_type_extension(
             cx.common,
             &self.config,
@@ -1406,6 +1418,14 @@ impl State<ClientConnectionData> for ExpectFinished {
         }
 
         let mut flight = HandshakeFlightTls13::new(&mut st.transcript);
+        if cx.data.h2_application_settings {
+            flight.add(HandshakeMessagePayload(HandshakePayload::EncryptedExtensions(
+                Box::new(ServerExtensions {
+                    application_settings: Some(Payload::new([])),
+                    ..Default::default()
+                }),
+            )));
+        }
 
         /* Send our authentication/finished messages.  These are still encrypted
          * with our handshake keys. */

@@ -69,6 +69,16 @@ impl From<EchGreaseConfig> for EchMode {
     }
 }
 
+impl ClientConfig {
+    /// Send a synthetic ECH extension when real ECH is not configured.
+    ///
+    /// This preserves the configured TLS versions and the real ECH policy.
+    pub fn with_ech_grease(mut self, config: EchGreaseConfig) -> Self {
+        self.ech_mode.get_or_insert(EchMode::Grease(config));
+        self
+    }
+}
+
 /// Configuration for performing encrypted client hello.
 ///
 /// Note: differs from the protocol-encoded EchConfig (`EchConfigMsg`).
@@ -668,7 +678,11 @@ impl EchState {
 
             // Compressed extensions need to be put aside to include in one contiguous block.
             // Uncompressed extensions get added directly to the inner hello.
-            if ext.ech_compress() {
+            // A profiled outer Hello adds a GREASE version during encoding.
+            // Keep the actual inner versions in the authenticated inner transcript.
+            if ext.ech_compress()
+                && !(ext == ExtensionType::SupportedVersions && outer_hello.profile_grease.is_some())
+            {
                 compressed_exts.push(ext);
             }
 

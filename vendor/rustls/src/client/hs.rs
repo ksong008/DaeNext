@@ -500,7 +500,7 @@ fn emit_client_hello_for_retry(
 
     if let Some(authentication) = &config.hello_authentication {
         if retryreq.is_some()
-            || config.ech_mode.is_some()
+            || matches!(config.ech_mode, Some(EchMode::Enable(_)))
             || input.resuming.is_some()
             || !supported_versions.tls13
             || supported_versions.tls12

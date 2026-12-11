@@ -912,6 +912,10 @@ extension_struct! {
         ExtensionType::ALProtocolNegotiation =>
             pub(crate) protocols: Option<Vec<ProtocolName>>,
 
+        /// Protocols for which the client supports application settings.
+        ExtensionType::ApplicationSettings =>
+            pub(crate) application_settings_protocols: Option<Vec<ProtocolName>>,
+
         /// Available client certificate types (RFC7250)
         ExtensionType::ClientCertificateType =>
             pub(crate) client_certificate_types: Option<Vec<CertificateType>>,
@@ -1009,6 +1013,7 @@ impl ClientExtensions<'_> {
             ec_point_formats,
             signature_schemes,
             protocols,
+            application_settings_protocols,
             client_certificate_types,
             server_certificate_types,
             extended_master_secret_request,
@@ -1041,6 +1046,7 @@ impl ClientExtensions<'_> {
             ec_point_formats,
             signature_schemes,
             protocols,
+            application_settings_protocols,
             client_certificate_types,
             server_certificate_types,
             extended_master_secret_request,
@@ -1271,6 +1277,10 @@ extension_struct! {
         ExtensionType::ALProtocolNegotiation =>
             pub(crate) selected_protocol: Option<SingleProtocolName>,
 
+        /// Opaque settings for the selected application protocol.
+        ExtensionType::ApplicationSettings =>
+            pub(crate) application_settings: Option<Payload<'a>>,
+
         /// Key exchange server share (RFC8446)
         ExtensionType::KeyShare =>
             pub(crate) key_share: Option<KeyShareEntry>,
@@ -1331,6 +1341,7 @@ impl ServerExtensions<'_> {
             session_ticket_ack,
             renegotiation_info,
             selected_protocol,
+            application_settings,
             key_share,
             preshared_key,
             client_certificate_type,
@@ -1351,6 +1362,7 @@ impl ServerExtensions<'_> {
             session_ticket_ack,
             renegotiation_info,
             selected_protocol,
+            application_settings: application_settings.map(|settings| settings.into_owned()),
             key_share,
             preshared_key,
             client_certificate_type,
