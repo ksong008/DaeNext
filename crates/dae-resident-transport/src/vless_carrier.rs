@@ -36,22 +36,32 @@ pub async fn open_vless_carrier(
             if execution.security == ResidentSecurityUnderlayPlan::None {
                 return Ok((Box::new(stream), "none"));
             }
-            let verification = if binding.allow_insecure {
-                dae_tls::BoringTlsVerification::ExplicitInsecure
-            } else {
-                dae_tls::BoringTlsVerification::SystemRoots
+            #[cfg(feature = "experiment-rustls-tcp")]
+            let handshake = async {
+                let policy = dae_resident_model::ResidentTlsPolicy::from_proxy(binding.plan());
+                super::tls_client::rustls_tcp::connect_carrier(&policy, stream)
+                    .await
+                    .map(|tls| (Box::new(tls) as Box<dyn VlessCarrierIo>, "rustls"))
             };
-            let alpn: Vec<_> = binding.alpn.iter().map(|value| value.as_bytes()).collect();
-            let context = dae_tls::build_boring_tls_context_with_alpn(verification, &alpn)
-                .map_err(|error| format!("build VLESS mKCP TLS: {error}"))?;
-            let tls = tokio::time::timeout(
-                dae_resident_core::RESIDENT_CONNECT_TIMEOUT,
-                dae_tls::connect_boring_tls_async(&context, &binding.server_name, stream),
-            )
-            .await
-            .map_err(|_| "VLESS mKCP TLS timeout".to_owned())?
-            .map_err(|error| format!("connect VLESS mKCP TLS: {error}"))?;
-            Ok((Box::new(tls), "boringssl"))
+            #[cfg(not(feature = "experiment-rustls-tcp"))]
+            let handshake = async {
+                let verification = if binding.allow_insecure {
+                    dae_tls::BoringTlsVerification::ExplicitInsecure
+                } else {
+                    dae_tls::BoringTlsVerification::SystemRoots
+                };
+                let alpn: Vec<_> = binding.alpn.iter().map(|value| value.as_bytes()).collect();
+                let context = dae_tls::build_boring_tls_context_with_alpn(verification, &alpn)
+                    .map_err(|error| format!("build VLESS mKCP TLS: {error}"))?;
+                dae_tls::connect_boring_tls_async(&context, &binding.server_name, stream)
+                    .await
+                    .map(|tls| (Box::new(tls) as Box<dyn VlessCarrierIo>, "boringssl"))
+                    .map_err(|error| error.to_string())
+            };
+            tokio::time::timeout(dae_resident_core::RESIDENT_CONNECT_TIMEOUT, handshake)
+                .await
+                .map_err(|_| "VLESS mKCP TLS timeout".to_owned())?
+                .map_err(|error| format!("connect VLESS mKCP TLS: {error}"))
         }
         ResidentStreamWrapperPlan::QuicStream if binding.vless_hysteria.is_some() => {
             let (registry, caller) =

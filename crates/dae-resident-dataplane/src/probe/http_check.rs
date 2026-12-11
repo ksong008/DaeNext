@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use dae_tls::{BoringTlsVerification, build_boring_tls_context, connect_boring_tls_async};
+use dae_tls::connect_https_async;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::time;
 
@@ -45,15 +45,9 @@ pub(crate) async fn read_resident_tcp_probe_https_response_over_stream_async<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let context = build_boring_tls_context(BoringTlsVerification::SystemRoots).map_err(|err| {
-        ResidentTcpProbeHttpError::new(
-            ResidentTcpProbeHttpStage::Security,
-            format!("resident TCP probe create BoringSSL context: {err}"),
-        )
-    })?;
     let mut tls = time::timeout(
         resident_http_probe_remaining(deadline, ResidentTcpProbeHttpStage::Security)?,
-        connect_boring_tls_async(&context, host, stream),
+        connect_https_async(host, stream),
     )
     .await
     .map_err(|_| {
@@ -65,7 +59,7 @@ where
     .map_err(|err| {
         ResidentTcpProbeHttpError::new(
             ResidentTcpProbeHttpStage::Security,
-            format!("resident TCP probe create BoringSSL HTTPS client: {err}"),
+            format!("resident TCP probe create HTTPS client: {err}"),
         )
     })?;
     exchange_resident_tcp_probe_https(&mut tls, host, path, method, deadline).await
