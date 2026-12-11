@@ -46,6 +46,10 @@ async fn open_async_resident_tls_client_over_stream(
     let selection = ResidentTlsFactorySelection::from_proxy(proxy)?;
     let policy = &selection.policy;
     #[cfg(feature = "experiment-rustls-tcp")]
+    if reality_rustls::supports(proxy, policy) {
+        return reality_rustls::open(proxy, policy, tcp).await;
+    }
+    #[cfg(feature = "experiment-rustls-tcp")]
     if rustls_tcp::supports_proxy(proxy, policy) {
         return rustls_tcp::open_proxy(proxy, policy, tcp).await;
     }
@@ -106,6 +110,10 @@ async fn open_async_xhttp_endpoint_tls_client_over_stream(
     retry_dial: (u32, bool),
 ) -> Result<AsyncResidentTlsClient, String> {
     let selection = ResidentTlsFactorySelection::from_xhttp_endpoint(endpoint)?;
+    #[cfg(feature = "experiment-rustls-tcp")]
+    if reality_rustls::supports_xhttp_endpoint(endpoint, &selection.policy) {
+        return reality_rustls::open_xhttp_endpoint(endpoint, &selection.policy, tcp).await;
+    }
     #[cfg(feature = "experiment-rustls-tcp")]
     if rustls_tcp::supports_xhttp_endpoint(endpoint, &selection.policy) {
         return rustls_tcp::open_xhttp_endpoint(endpoint, &selection.policy, tcp).await;

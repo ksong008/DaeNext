@@ -18,7 +18,9 @@ pub(super) fn supports_proxy(proxy: &ResidentProxyPlan, policy: &ResidentTlsPoli
         && policy.session == ResidentTlsSessionPolicy::ProviderManagedNoEarlyData
 }
 
-fn hello_profile(fingerprint: Option<&ResidentUtlsFingerprintPlan>) -> Option<ClientHelloProfile> {
+pub(super) fn hello_profile(
+    fingerprint: Option<&ResidentUtlsFingerprintPlan>,
+) -> Option<ClientHelloProfile> {
     match fingerprint?.name.as_str() {
         "firefox_105" => Some(ClientHelloProfile::Firefox105),
         "safari_16_0" => Some(ClientHelloProfile::Safari16_0),
@@ -190,7 +192,10 @@ async fn connect(
     })
 }
 
-fn configure_alpn(config: &mut ClientConfig, policy: &ResidentTlsPolicy) -> Result<(), String> {
+pub(super) fn configure_alpn(
+    config: &mut ClientConfig,
+    policy: &ResidentTlsPolicy,
+) -> Result<(), String> {
     config.alpn_protocols = policy
         .alpn
         .iter()

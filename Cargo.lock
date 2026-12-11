@@ -1219,6 +1219,7 @@ dependencies = [
 name = "dae-resident-transport"
 version = "3.1.0"
 dependencies = [
+ "aws-lc-rs",
  "base64",
  "blake2",
  "boring 5.6.0",
@@ -1258,6 +1259,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-util",
  "url",
+ "zeroize",
 ]
 
 [[package]]
