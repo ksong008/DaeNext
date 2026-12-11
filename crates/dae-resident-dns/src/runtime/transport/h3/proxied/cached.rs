@@ -417,7 +417,7 @@ pub(in super::super::super) async fn shutdown_cached_proxy_dns_h3(
         });
     };
     state.closing = true;
-    let _ = state.session_cache.clear();
+    state.session_cache.clear();
     let mut resources = take_resources(&mut state);
     let metrics = Arc::clone(&state.metrics);
     drop(state);

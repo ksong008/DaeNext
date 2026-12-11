@@ -1,5 +1,6 @@
 use super::transport::tcp_udp::ResidentDnsTcpUdpHedgeRegistry;
 use super::transport::udp_multiplex::{ResidentDnsUdpActorExecutor, ResidentDnsUdpMultiplexHandle};
+use super::transport::wire::DnsQuicSessionCache;
 use super::*;
 use dae_resident_transport::resolve_host_addrs_with_bootstrap_dns_ttl;
 use std::sync::{
@@ -564,7 +565,7 @@ pub struct ResidentDnsQuicForwarder {
     pub quic_endpoint_transport: Arc<dyn ResidentDnsQuicEndpointTransport>,
     pub endpoint: Option<ObservedQuicEndpoint>,
     pub connection: Option<quinn::Connection>,
-    pub session_cache: dae_outbound_quic::boring_quic::BoringQuicSessionCache,
+    pub session_cache: DnsQuicSessionCache,
     pub permits: Arc<Semaphore>,
     pub open_lock: Arc<AsyncMutex<()>>,
     pub closing: bool,
@@ -581,7 +582,7 @@ pub struct ResidentDnsProxyQuicForwarder {
     pub bridge: Option<Box<dyn ResidentDnsProxyUdpBridge>>,
     pub endpoint: Option<ObservedQuicEndpoint>,
     pub connection: Option<quinn::Connection>,
-    pub session_cache: dae_outbound_quic::boring_quic::BoringQuicSessionCache,
+    pub session_cache: DnsQuicSessionCache,
     pub permits: Arc<Semaphore>,
     pub open_lock: Arc<AsyncMutex<()>>,
     pub closing: bool,
@@ -601,7 +602,7 @@ pub struct ResidentDnsProxyH3Forwarder {
     pub bridge: Option<Box<dyn ResidentDnsProxyUdpBridge>>,
     pub endpoint: Option<ObservedQuicEndpoint>,
     pub connection: Option<quinn::Connection>,
-    pub session_cache: dae_outbound_quic::boring_quic::BoringQuicSessionCache,
+    pub session_cache: DnsQuicSessionCache,
     pub client: Option<h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>>,
     pub driver_task: Option<tokio::task::JoinHandle<()>>,
     pub permits: Arc<Semaphore>,
@@ -723,7 +724,7 @@ pub struct ResidentDnsH3Forwarder {
     pub quic_endpoint_transport: Arc<dyn ResidentDnsQuicEndpointTransport>,
     pub endpoint: Option<ObservedQuicEndpoint>,
     pub connection: Option<quinn::Connection>,
-    pub session_cache: dae_outbound_quic::boring_quic::BoringQuicSessionCache,
+    pub session_cache: DnsQuicSessionCache,
     pub client: Option<h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>>,
     pub driver_task: Option<tokio::task::JoinHandle<()>>,
     pub permits: Arc<Semaphore>,
@@ -733,7 +734,7 @@ pub struct ResidentDnsH3Forwarder {
 
 impl Drop for ResidentDnsQuicForwarder {
     fn drop(&mut self) {
-        let _ = self.session_cache.clear();
+        self.session_cache.clear();
         if let Some(connection) = self.connection.take() {
             connection.close(0_u32.into(), b"dns forwarder dropped");
         }
@@ -742,7 +743,7 @@ impl Drop for ResidentDnsQuicForwarder {
 
 impl Drop for ResidentDnsProxyQuicForwarder {
     fn drop(&mut self) {
-        let _ = self.session_cache.clear();
+        self.session_cache.clear();
         if let Some(connection) = self.connection.take() {
             connection.close(0_u32.into(), b"proxied DNS forwarder dropped");
         }
@@ -754,7 +755,7 @@ impl Drop for ResidentDnsProxyQuicForwarder {
 
 impl Drop for ResidentDnsProxyH3Forwarder {
     fn drop(&mut self) {
-        let _ = self.session_cache.clear();
+        self.session_cache.clear();
         self.client = None;
         if let Some(connection) = self.connection.take() {
             connection.close(0_u32.into(), b"proxied DNS H3 forwarder dropped");
@@ -770,7 +771,7 @@ impl Drop for ResidentDnsProxyH3Forwarder {
 
 impl Drop for ResidentDnsH3Forwarder {
     fn drop(&mut self) {
-        let _ = self.session_cache.clear();
+        self.session_cache.clear();
         if let Some(connection) = self.connection.take() {
             connection.close(0_u32.into(), b"dns forwarder dropped");
         }

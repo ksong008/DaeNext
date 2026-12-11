@@ -98,9 +98,20 @@ where
     Ok(response)
 }
 
+#[cfg(not(feature = "experiment-rustls-h3"))]
+pub use dae_outbound_quic::boring_quic::{
+    BoringQuicSessionCache as DnsQuicSessionCache,
+    new_boring_quic_session_cache as new_dns_quic_session_cache,
+};
+#[cfg(feature = "experiment-rustls-h3")]
+pub use quic_tls::{DnsQuicSessionCache, new_dns_quic_session_cache};
+#[cfg(feature = "experiment-rustls-h3")]
+mod quic_tls;
+
+#[cfg(not(feature = "experiment-rustls-h3"))]
 pub fn resident_dns_quic_client_config(
     alpn: &str,
-    session_cache: dae_outbound_quic::boring_quic::BoringQuicSessionCache,
+    session_cache: DnsQuicSessionCache,
 ) -> Result<quinn::ClientConfig, String> {
     let policy = dae_outbound_quic::boring_quic::BoringQuicClientPolicy::new([alpn.as_bytes()])
         .map_err(|err| format!("build DNS BoringSSL QUIC policy: {err}"))?;
@@ -110,6 +121,16 @@ pub fn resident_dns_quic_client_config(
         Some(session_cache),
     )
     .map_err(|err| format!("build DNS BoringSSL QUIC client config: {err}"))
+}
+
+#[cfg(feature = "experiment-rustls-h3")]
+pub fn resident_dns_quic_client_config(
+    alpn: &str,
+    session_cache: DnsQuicSessionCache,
+) -> Result<quinn::ClientConfig, String> {
+    let snapshot = dae_tls::system_ca_snapshot()
+        .map_err(|err| format!("load DNS QUIC system CA bundle: {err}"))?;
+    session_cache.client_config(alpn, &snapshot)
 }
 
 pub fn http1_doh_request_bytes(doh: &dae_dns::DohRequest, target: &str) -> Vec<u8> {

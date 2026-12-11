@@ -7,8 +7,8 @@ use super::route::{
     resolved_upstream_targets, select_dns_upstream_targets,
 };
 use super::wire::{
-    read_dns_tcp_message_async, resident_dns_quic_client_config, restore_dns_response_id,
-    write_dns_tcp_message_async,
+    DnsQuicSessionCache, read_dns_tcp_message_async, resident_dns_quic_client_config,
+    restore_dns_response_id, write_dns_tcp_message_async,
 };
 use dae_resident_transport::{
     inherit_quic_endpoint_observation, wait_quic_endpoint_idle_after_close_for,
@@ -307,7 +307,7 @@ pub async fn shutdown_cached_dns_quic(
         });
     };
     state.closing = true;
-    let _ = state.session_cache.clear();
+    state.session_cache.clear();
     state.permits.close();
     let connection = state.connection.take();
     let endpoint = state.endpoint.take();
@@ -467,7 +467,7 @@ pub async fn connect_dns_quic_endpoint_async(
     remote: SocketAddr,
     mark: u32,
     contract: DnsQuicEndpointConnectContract,
-    session_cache: dae_outbound_quic::boring_quic::BoringQuicSessionCache,
+    session_cache: DnsQuicSessionCache,
 ) -> Result<(ObservedQuicEndpoint, quinn::Connection), String> {
     let deadline = dae_runtime_control::AbsoluteDeadline::from_now(
         Instant::now(),

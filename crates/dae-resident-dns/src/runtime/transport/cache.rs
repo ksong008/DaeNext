@@ -1,4 +1,5 @@
 use super::super::*;
+use super::wire::new_dns_quic_session_cache;
 use dae_resident_plan::resident_udp_chain_admission;
 use serde_json::{Value, json};
 
@@ -141,7 +142,7 @@ impl ResidentDnsForwarderCache {
                     quic_endpoint_transport: Arc::clone(&self.quic_endpoint_transport),
                     endpoint: None,
                     connection: None,
-                    session_cache: dae_outbound_quic::boring_quic::new_boring_quic_session_cache(),
+                    session_cache: new_dns_quic_session_cache(),
                     permits: Arc::new(Semaphore::new(DNS_MULTIPLEX_MAX_CONCURRENT_STREAMS)),
                     open_lock: Arc::new(AsyncMutex::new(())),
                     closing: false,
@@ -186,7 +187,7 @@ impl ResidentDnsForwarderCache {
                     quic_endpoint_transport: Arc::clone(&self.quic_endpoint_transport),
                     endpoint: None,
                     connection: None,
-                    session_cache: dae_outbound_quic::boring_quic::new_boring_quic_session_cache(),
+                    session_cache: new_dns_quic_session_cache(),
                     permits: Arc::new(Semaphore::new(DNS_MULTIPLEX_MAX_CONCURRENT_STREAMS)),
                     open_lock: Arc::new(AsyncMutex::new(())),
                     closing: false,
@@ -232,7 +233,7 @@ impl ResidentDnsForwarderCache {
                     bridge: None,
                     endpoint: None,
                     connection: None,
-                    session_cache: dae_outbound_quic::boring_quic::new_boring_quic_session_cache(),
+                    session_cache: new_dns_quic_session_cache(),
                     permits: Arc::new(Semaphore::new(DNS_MULTIPLEX_MAX_CONCURRENT_STREAMS)),
                     open_lock: Arc::new(AsyncMutex::new(())),
                     closing: false,
@@ -281,7 +282,7 @@ impl ResidentDnsForwarderCache {
                     bridge: None,
                     endpoint: None,
                     connection: None,
-                    session_cache: dae_outbound_quic::boring_quic::new_boring_quic_session_cache(),
+                    session_cache: new_dns_quic_session_cache(),
                     client: None,
                     driver_task: None,
                     permits: Arc::new(Semaphore::new(DNS_MULTIPLEX_MAX_CONCURRENT_STREAMS)),
@@ -581,7 +582,7 @@ impl ResidentDnsForwarderCache {
                     quic_endpoint_transport: Arc::clone(&self.quic_endpoint_transport),
                     endpoint: None,
                     connection: None,
-                    session_cache: dae_outbound_quic::boring_quic::new_boring_quic_session_cache(),
+                    session_cache: new_dns_quic_session_cache(),
                     client: None,
                     driver_task: None,
                     permits: Arc::new(Semaphore::new(DNS_MULTIPLEX_MAX_CONCURRENT_STREAMS)),

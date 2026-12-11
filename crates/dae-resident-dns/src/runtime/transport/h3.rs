@@ -15,6 +15,9 @@ use serde_json::{Value, json};
 
 pub mod proxied;
 
+#[cfg(all(test, feature = "experiment-rustls-h3"))]
+mod rustls_tests;
+
 use self::proxied::forward_dns_h3_to_proxy_async;
 pub(super) use self::proxied::shutdown_cached_proxy_dns_h3;
 
@@ -390,7 +393,7 @@ pub async fn shutdown_cached_dns_h3(
         });
     };
     state.closing = true;
-    let _ = state.session_cache.clear();
+    state.session_cache.clear();
     state.permits.close();
     state.client = None;
     let connection = state.connection.take();

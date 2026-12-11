@@ -268,7 +268,7 @@ pub(in super::super) async fn shutdown_cached_proxy_dns_quic(
         });
     };
     state.closing = true;
-    let _ = state.session_cache.clear();
+    state.session_cache.clear();
     let connection = state.connection.take();
     let endpoint = state.endpoint.take();
     let bridge = state.bridge.take();
