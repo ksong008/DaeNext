@@ -6,7 +6,7 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-experiment-rustls-tcp = ["dep:rustls"]
+experiment-rustls-tcp = ["dep:rustls", "dep:tokio-rustls"]
 
 [dependencies]
 boring.workspace = true
@@ -17,6 +17,7 @@ serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tokio-boring.workspace = true
+tokio-rustls = { workspace = true, optional = true }
 
 [dev-dependencies]
 sha2.workspace = true

@@ -12,6 +12,7 @@ use dae_product_control::geodata::{
 };
 use sha2::{Digest, Sha256};
 
+mod https_tests;
 mod status_cache;
 mod transaction;
 mod update;

@@ -1,9 +1,9 @@
 use super::*;
 
 #[test]
-fn self_signed_tls_fetch_is_classified_before_node_import() {
-    let fixture = support::FreshProductState::new("subscription-self-signed-fetch");
-    let (port, server) = self_signed_subscription_server();
+fn unknown_issuer_tls_fetch_is_classified_before_node_import() {
+    let fixture = support::FreshProductState::new("subscription-unknown-issuer-fetch");
+    let (port, server) = untrusted_subscription_server();
     let request = HttpRequest {
         method: "POST".to_owned(),
         path: "/api/subscriptions".to_owned(),
@@ -11,7 +11,7 @@ fn self_signed_tls_fetch_is_classified_before_node_import() {
         headers: HashMap::new(),
         body: serde_json::to_vec(&json!({
             "link": format!("https://localhost:{port}/subscription"),
-            "tag": "self-signed",
+            "tag": "unknown-issuer",
             "cronEnable": false,
         }))
         .unwrap(),
@@ -58,15 +58,14 @@ fn self_signed_tls_fetch_is_classified_before_node_import() {
     server.join().unwrap();
 }
 
-fn self_signed_subscription_server() -> (u16, thread::JoinHandle<()>) {
-    let identity =
-        dae_outbound::shared_transport::test_support::self_signed_tls_identity(&["localhost"])
-            .unwrap();
-    let acceptor = dae_outbound::shared_transport::test_support::tls13_acceptor(
-        &identity,
-        &[b"http/1.1".to_vec()],
-    )
-    .unwrap();
+fn untrusted_subscription_server() -> (u16, thread::JoinHandle<()>) {
+    use dae_outbound::shared_transport::test_support::{
+        TestCertificateValidity, signed_tls_certificate_chain, tls13_acceptor,
+    };
+
+    let chain =
+        signed_tls_certificate_chain("localhost", TestCertificateValidity::Current).unwrap();
+    let acceptor = tls13_acceptor(&chain.leaf_identity, &[b"http/1.1".to_vec()]).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = thread::spawn(move || {

@@ -1350,6 +1350,7 @@ dependencies = [
  "sha2",
  "tokio",
  "tokio-boring",
+ "tokio-rustls",
 ]
 
 [[package]]

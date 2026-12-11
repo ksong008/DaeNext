@@ -2,7 +2,7 @@ use super::response::subscription_http_response_limit;
 use super::*;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-use dae_tls::{BoringTlsVerification, build_boring_tls_context, connect_boring_tls_async};
+use dae_tls::connect_https_async;
 
 const SUBSCRIPTION_TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const SUBSCRIPTION_DNS_TIMEOUT: Duration = Duration::from_secs(10);
@@ -52,10 +52,9 @@ async fn exchange_direct_subscription_request_async(
     let addrs = resolve_subscription_endpoint(host, port, &cancellation).await?;
     let stream = connect_subscription_endpoint(&addrs, &cancellation).await?;
     if use_tls {
-        let context = build_boring_tls_context(BoringTlsVerification::SystemRoots)?;
         let mut stream = wait_for_subscription_io(
             &cancellation,
-            connect_boring_tls_async(&context, host, stream),
+            connect_https_async(host, stream),
             "tls connect",
         )
         .await??;
@@ -170,12 +169,38 @@ where
     let mut response = Vec::new();
     let mut buffer = [0_u8; 8192];
     loop {
-        let read = wait_for_subscription_io(
+        let read = match wait_for_subscription_io(
             cancellation,
             stream.read(&mut buffer),
             "read subscription response",
         )
-        .await??;
+        .await?
+        {
+            Ok(read) => read,
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {
+                // A TLS transport EOF is safe only when HTTP framing independently
+                // proves completeness. EOF-delimited bodies remain rejected.
+                let parsed = super::response::parse_subscription_http_response(
+                    &response,
+                    subscription_http_body_limit(),
+                )?;
+                if parsed.headers.contains_key("content-length")
+                    || parsed
+                        .headers
+                        .get("transfer-encoding")
+                        .is_some_and(|values| {
+                            values
+                                .iter()
+                                .flat_map(|value| value.split(','))
+                                .any(|value| value.trim().eq_ignore_ascii_case("chunked"))
+                        })
+                {
+                    return Ok(response);
+                }
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
         if read == 0 {
             return Ok(response);
         }

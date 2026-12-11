@@ -24,7 +24,7 @@ product-api = [
     "dep:rusqlite",
 ]
 resident-runtime = ["service-contract"]
-experiment-rustls-tcp = ["dae-resident-dataplane/experiment-rustls-tcp"]
+experiment-rustls-tcp = ["dae-resident-dataplane/experiment-rustls-tcp", "dae-tls/experiment-rustls-tcp"]
 experiment-aws-lc-encryption = ["dae-resident-dataplane/experiment-aws-lc-encryption"]
 experiment-rustls-h3 = ["dae-resident-dataplane/experiment-rustls-h3"]
 service-contract = []

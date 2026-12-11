@@ -34,8 +34,8 @@
       "tests": 35
     },
     "dae-daemon": {
-      "production": 50958,
-      "tests": 24338
+      "production": 50962,
+      "tests": 24460
     },
     "dae-outbound": {
       "production": 9255,
@@ -82,8 +82,8 @@
   "rationale": "Freeze reviewed baseline with at most 5% growth; preserve stricter existing limits; never rebase automatically in CI.",
   "subtrees": {
     "crates/dae-daemon/src/daed_product": {
-      "production": 20302,
-      "tests": 18186
+      "production": 20307,
+      "tests": 18308
     },
     "crates/dae-daemon/src/production_runtime_owner": {
       "production": 17646,
@@ -107,5 +107,6 @@
   "stale_native_pins_rationale": "2026-11-25: account for the measured 51-line test overage covering TC filters on omitted interfaces, obsolete retry markers and pending cleanup.",
   "allocator_test_isolation_rationale": "2026-11-25: account for the measured test overages from isolating process-wide allocator state in daemon library tests.",
   "interface_recovery_rationale": "2026-12-08: account for measured interface recovery regression coverage.",
-  "dns_validation_rationale": "2026-12-08: account for the shared DNS compiler entry and measured DNS regression coverage."
+  "dns_validation_rationale": "2026-12-08: account for the shared DNS compiler entry and measured DNS regression coverage.",
+  "craftls_https_rationale": "2026-12-11: measured product HTTPS backend integration and isolated CA refresh, HTTP framing, truncation and issuer classification regressions."
 }

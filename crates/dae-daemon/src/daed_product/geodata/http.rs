@@ -6,7 +6,7 @@ use dae_product_control::geodata::{
     geodata_http_response_limit, geodata_http_response_to_file_from_bytes,
     parse_geodata_latest_release, read_geodata_http_response, read_geodata_http_response_to_file,
 };
-use dae_tls::{BoringTlsVerification, build_boring_tls_context, connect_boring_tls_sync};
+use dae_tls::connect_https_sync;
 
 pub(super) fn fetch_geodata_url(
     control_runtime: &ProductControlRuntime,
@@ -133,8 +133,7 @@ fn fetch_geodata_url_once(
     stream.set_write_timeout(Some(Duration::from_secs(30)))?;
 
     let response = if tls {
-        let context = build_boring_tls_context(BoringTlsVerification::SystemRoots)?;
-        let mut tls_stream = connect_boring_tls_sync(&context, host, stream)?;
+        let mut tls_stream = connect_https_sync(host, stream)?;
         tls_stream.write_all(request.as_bytes())?;
         tls_stream.flush()?;
         read_geodata_http_response(&mut tls_stream)?
@@ -194,8 +193,7 @@ fn fetch_geodata_url_to_file_once(
     stream.set_write_timeout(Some(Duration::from_secs(30)))?;
 
     if tls {
-        let context = build_boring_tls_context(BoringTlsVerification::SystemRoots)?;
-        let mut tls_stream = connect_boring_tls_sync(&context, host, stream)?;
+        let mut tls_stream = connect_https_sync(host, stream)?;
         tls_stream.write_all(request.as_bytes())?;
         tls_stream.flush()?;
         read_geodata_http_response_to_file(url, &mut tls_stream, output_path)
