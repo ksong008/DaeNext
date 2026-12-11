@@ -1,0 +1,401 @@
+use std::io::{Cursor, Read, Write};
+use std::sync::Arc;
+use std::time::Duration;
+
+use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
+use rustls::client::ClientHelloProfile;
+use rustls::crypto::{CryptoProvider, aws_lc_rs};
+use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer, ServerName};
+use rustls::{ClientConfig, ClientConnection, HandshakeKind, NamedGroup, RootCertStore};
+use rustls::{ServerConfig, ServerConnection};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+fn provider(only_group: Option<NamedGroup>) -> Arc<CryptoProvider> {
+    let mut provider = aws_lc_rs::default_provider();
+    if let Some(group) = only_group {
+        provider
+            .kx_groups
+            .retain(|candidate| candidate.name() == group);
+    }
+    Arc::new(provider)
+}
+
+fn configs(
+    profile: Option<ClientHelloProfile>,
+    alpn: &[u8],
+    server_group: Option<NamedGroup>,
+    trusted: bool,
+    versions: &[&'static rustls::SupportedProtocolVersion],
+) -> (Arc<ClientConfig>, Arc<ServerConfig>) {
+    let identity = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+    let cert = CertificateDer::from(identity.cert);
+    let key = PrivatePkcs8KeyDer::from(identity.signing_key.serialize_der());
+    let mut roots = RootCertStore::empty();
+    if trusted {
+        roots.add(cert.clone()).unwrap();
+    }
+    let mut client = ClientConfig::builder_with_provider(provider(None))
+        .with_protocol_versions(versions)
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    client.alpn_protocols.push(alpn.to_vec());
+    if let Some(profile) = profile {
+        client = client.with_client_hello_profile(profile).unwrap();
+    }
+    let mut server = ServerConfig::builder_with_provider(provider(server_group))
+        .with_protocol_versions(versions)
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert], key.into())
+        .unwrap();
+    server.alpn_protocols.push(alpn.to_vec());
+    (Arc::new(client), Arc::new(server))
+}
+
+fn name() -> ServerName<'static> {
+    ServerName::try_from("localhost").unwrap()
+}
+
+fn take<'a>(bytes: &mut &'a [u8], len: usize) -> &'a [u8] {
+    let (head, rest) = bytes.split_at(len);
+    *bytes = rest;
+    head
+}
+
+fn byte(bytes: &mut &[u8]) -> u8 {
+    take(bytes, 1)[0]
+}
+
+fn u16_value(bytes: &mut &[u8]) -> u16 {
+    u16::from_be_bytes(take(bytes, 2).try_into().unwrap())
+}
+
+fn vector_u8<'a>(bytes: &mut &'a [u8]) -> &'a [u8] {
+    let len = usize::from(byte(bytes));
+    take(bytes, len)
+}
+
+fn vector_u16<'a>(bytes: &mut &'a [u8]) -> &'a [u8] {
+    let len = usize::from(u16_value(bytes));
+    take(bytes, len)
+}
+
+fn u16_list(bytes: &[u8]) -> Vec<u16> {
+    let (pairs, remainder) = bytes.as_chunks::<2>();
+    assert!(remainder.is_empty());
+    pairs.iter().copied().map(u16::from_be_bytes).collect()
+}
+
+struct WireHello<'a> {
+    ciphers: Vec<u16>,
+    extensions: Vec<(u16, &'a [u8])>,
+}
+
+impl<'a> WireHello<'a> {
+    fn parse_tcp(wire: &'a [u8]) -> Self {
+        assert_eq!(wire[0], 22);
+        Self::parse(&wire[5..])
+    }
+
+    fn parse(mut wire: &'a [u8]) -> Self {
+        assert_eq!(byte(&mut wire), 1);
+        let length = take(&mut wire, 3);
+        let length = u32::from_be_bytes([0, length[0], length[1], length[2]]);
+        let mut hello = take(&mut wire, length as usize);
+        take(&mut hello, 34);
+        vector_u8(&mut hello);
+        let ciphers = u16_list(vector_u16(&mut hello));
+        vector_u8(&mut hello);
+        let mut wire_extensions = vector_u16(&mut hello);
+        let mut extensions = Vec::new();
+        while !wire_extensions.is_empty() {
+            let id = u16_value(&mut wire_extensions);
+            let body = vector_u16(&mut wire_extensions);
+            assert!(!extensions.iter().any(|(existing, _)| *existing == id));
+            extensions.push((id, body));
+        }
+        Self {
+            ciphers,
+            extensions,
+        }
+    }
+
+    fn extension(&self, id: u16) -> Option<&'a [u8]> {
+        self.extensions
+            .iter()
+            .find(|(key, _)| *key == id)
+            .map(|(_, body)| *body)
+    }
+
+    fn key_shares(&self) -> Vec<(u16, usize)> {
+        let mut body = self.extension(51).unwrap();
+        let mut entries = vector_u16(&mut body);
+        let mut shares = Vec::new();
+        while !entries.is_empty() {
+            shares.push((u16_value(&mut entries), vector_u16(&mut entries).len()));
+        }
+        shares
+    }
+}
+
+fn is_grease(value: u16) -> bool {
+    let [a, b] = value.to_be_bytes();
+    a == b && a & 0xf == 0xa
+}
+
+fn handshake(
+    client: Arc<ClientConfig>,
+    server: Arc<ServerConfig>,
+) -> (ClientConnection, Vec<Vec<u8>>) {
+    let mut client = ClientConnection::new(client, name()).unwrap();
+    let mut server = ServerConnection::new(server).unwrap();
+    let mut hellos = Vec::new();
+    for _ in 0..16 {
+        let mut wire = Vec::new();
+        if client.wants_write() {
+            client.write_tls(&mut wire).unwrap();
+            let mut remaining = wire.as_slice();
+            while !remaining.is_empty() {
+                let record_len = usize::from(u16::from_be_bytes([remaining[3], remaining[4]]));
+                let record = take(&mut remaining, 5 + record_len);
+                if record[0] == 22 && record.get(5) == Some(&1) {
+                    hellos.push(record.to_vec());
+                }
+            }
+            let mut input = Cursor::new(&wire);
+            while input.position() < wire.len() as u64 {
+                server.read_tls(&mut input).unwrap();
+                server.process_new_packets().unwrap();
+            }
+        }
+        wire.clear();
+        if server.wants_write() {
+            server.write_tls(&mut wire).unwrap();
+            let mut input = Cursor::new(&wire);
+            while input.position() < wire.len() as u64 {
+                client.read_tls(&mut input).unwrap();
+                client.process_new_packets().unwrap();
+            }
+        }
+        if !client.is_handshaking() && !server.is_handshaking() && !server.wants_write() {
+            assert_eq!(client.alpn_protocol(), server.alpn_protocol());
+            client.writer().write_all(b"craftls").unwrap();
+            wire.clear();
+            client.write_tls(&mut wire).unwrap();
+            server.read_tls(&mut Cursor::new(wire)).unwrap();
+            server.process_new_packets().unwrap();
+            let mut echo = [0; 7];
+            server.reader().read_exact(&mut echo).unwrap();
+            assert_eq!(&echo, b"craftls");
+            return (client, hellos);
+        }
+    }
+    panic!("handshake did not complete");
+}
+
+#[test]
+fn chrome133_shapes_wire_and_resumes_with_psk_last() {
+    let (client, server) = configs(
+        Some(ClientHelloProfile::Chrome133),
+        b"http/1.1",
+        None,
+        true,
+        &[&rustls::version::TLS13, &rustls::version::TLS12],
+    );
+    let (full, hellos) = handshake(client.clone(), server.clone());
+    let hello = WireHello::parse_tcp(&hellos[0]);
+    assert_eq!(full.handshake_kind(), Some(HandshakeKind::Full));
+    assert!(is_grease(hello.ciphers[0]));
+    assert_eq!(&hello.ciphers[1..4], &[0x1301, 0x1302, 0x1303]);
+    let mut raw_versions = hello.extension(43).unwrap();
+    let versions = u16_list(vector_u8(&mut raw_versions));
+    assert!(is_grease(versions[0]));
+    assert_eq!(&versions[1..], &[0x0304, 0x0303]);
+    let mut raw_groups = hello.extension(10).unwrap();
+    let groups = u16_list(vector_u16(&mut raw_groups));
+    assert!(is_grease(groups[0]));
+    assert_eq!(&groups[1..5], &[0x11ec, 0x001d, 0x0017, 0x0018]);
+    let shares = hello.key_shares();
+    assert_eq!(shares[..3], [(groups[0], 1), (0x11ec, 1216), (0x001d, 32)]);
+    assert!(is_grease(hello.extensions.first().unwrap().0));
+    assert!(is_grease(hello.extensions.last().unwrap().0));
+    assert_ne!(
+        hello.extensions.first().unwrap().0,
+        hello.extensions.last().unwrap().0
+    );
+    assert_eq!(hello.extension(16), Some(&b"\x00\x09\x08http/1.1"[..]));
+    assert!(hello.extension(27).is_some());
+
+    let (resumed, hellos) = handshake(client, server);
+    assert_eq!(resumed.handshake_kind(), Some(HandshakeKind::Resumed));
+    let resumed_hello = WireHello::parse_tcp(&hellos[0]);
+    assert_eq!(resumed_hello.extensions.last().unwrap().0, 41);
+    assert!(is_grease(
+        resumed_hello.extensions[resumed_hello.extensions.len() - 2].0
+    ));
+}
+
+#[test]
+fn chrome133_preserves_retry_and_tls12() {
+    let (client, server) = configs(
+        Some(ClientHelloProfile::Chrome133),
+        b"http/1.1",
+        Some(NamedGroup::secp256r1),
+        true,
+        &[&rustls::version::TLS13],
+    );
+    let (retried, hellos) = handshake(client, server);
+    assert_eq!(
+        retried.handshake_kind(),
+        Some(HandshakeKind::FullWithHelloRetryRequest)
+    );
+    assert_eq!(hellos.len(), 2);
+    let initial = WireHello::parse_tcp(&hellos[0]);
+    let retry = WireHello::parse_tcp(&hellos[1]);
+    assert_eq!(initial.ciphers, retry.ciphers);
+    assert_eq!(
+        initial.extensions.first().unwrap().0,
+        retry.extensions.first().unwrap().0
+    );
+    assert_eq!(retry.key_shares(), [(0x0017, 65)]);
+
+    let (client, server) = configs(
+        Some(ClientHelloProfile::Chrome133),
+        b"http/1.1",
+        None,
+        true,
+        &[&rustls::version::TLS12],
+    );
+    let (connected, _) = handshake(client, server);
+    assert_eq!(
+        connected.protocol_version(),
+        Some(rustls::ProtocolVersion::TLSv1_2)
+    );
+}
+
+#[test]
+fn default_client_keeps_upstream_wire_defaults() {
+    let (client, server) = configs(None, b"http/1.1", None, true, &[&rustls::version::TLS13]);
+    let (_, hellos) = handshake(client, server);
+    let hello = WireHello::parse_tcp(&hellos[0]);
+    assert!(!hello.ciphers.iter().copied().any(is_grease));
+    assert!(!hello.extensions.iter().any(|(id, _)| is_grease(*id)));
+}
+
+#[tokio::test]
+async fn tokio_tcp_echo_and_certificate_validation() {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        for trusted in [true, false] {
+            let (client, server) = configs(
+                Some(ClientHelloProfile::Chrome133),
+                b"http/1.1",
+                None,
+                trusted,
+                &[&rustls::version::TLS13],
+            );
+            let acceptor = tokio_rustls::TlsAcceptor::from(server);
+            let connector = tokio_rustls::TlsConnector::from(client);
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = async {
+                let (stream, _) = listener.accept().await.unwrap();
+                if let Ok(mut tls) = acceptor.accept(stream).await {
+                    let mut bytes = [0; 4];
+                    tls.read_exact(&mut bytes).await.unwrap();
+                    tls.write_all(&bytes).await.unwrap();
+                }
+            };
+            let client = async {
+                let stream = tokio::net::TcpStream::connect(address).await.unwrap();
+                match connector.connect(name(), stream).await {
+                    Ok(mut tls) => {
+                        assert!(trusted);
+                        tls.write_all(b"ping").await.unwrap();
+                        let mut bytes = [0; 4];
+                        tls.read_exact(&mut bytes).await.unwrap();
+                        assert_eq!(&bytes, b"ping");
+                    }
+                    Err(err) => {
+                        assert!(!trusted);
+                        assert!(matches!(
+                            err.get_ref()
+                                .and_then(|err| err.downcast_ref::<rustls::Error>()),
+                            Some(rustls::Error::InvalidCertificate(
+                                rustls::CertificateError::UnknownIssuer
+                            ))
+                        ));
+                    }
+                }
+            };
+            tokio::join!(server, client);
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn quinn_udp_echo_and_quic_clienthello() {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let (client, server) = configs(
+            Some(ClientHelloProfile::Chrome115Quic),
+            b"h3",
+            None,
+            true,
+            &[&rustls::version::TLS13],
+        );
+        let mut quic = rustls::quic::ClientConnection::new(
+            client.clone(),
+            rustls::quic::Version::V1,
+            name(),
+            vec![0x0f, 0x00],
+        )
+        .unwrap();
+        let mut wire = Vec::new();
+        quic.write_hs(&mut wire);
+        let hello = WireHello::parse(&wire);
+        assert_eq!(hello.ciphers, [0x1301, 0x1302, 0x1303]);
+        assert_eq!(hello.key_shares(), [(0x001d, 32)]);
+        assert_eq!(hello.extension(57), Some(&[0x0f, 0x00][..]));
+        assert_eq!(hello.extension(16), Some(&b"\x00\x03\x02h3"[..]));
+        assert!(ClientConnection::new(client.clone(), name()).is_err());
+
+        let server =
+            quinn::ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(server).unwrap()));
+        let server = quinn::Endpoint::server(server, "127.0.0.1:0".parse().unwrap()).unwrap();
+        let mut endpoint = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
+        endpoint.set_default_client_config(quinn::ClientConfig::new(Arc::new(
+            QuicClientConfig::try_from(client).unwrap(),
+        )));
+        let address = server.local_addr().unwrap();
+        let server_echo = async {
+            let conn = server.accept().await.unwrap().await.unwrap();
+            let (mut tx, mut rx) = conn.accept_bi().await.unwrap();
+            let ping = rx.read_to_end(64).await.unwrap();
+            tx.write_all(&ping).await.unwrap();
+            tx.finish().unwrap();
+            assert_eq!(tx.stopped().await.unwrap(), None);
+        };
+        let client_echo = async {
+            let conn = endpoint
+                .connect(address, "localhost")
+                .unwrap()
+                .await
+                .unwrap();
+            let handshake = conn.handshake_data().unwrap();
+            let handshake = handshake
+                .downcast::<quinn::crypto::rustls::HandshakeData>()
+                .unwrap();
+            assert_eq!(handshake.protocol.as_deref(), Some(&b"h3"[..]));
+            let (mut tx, mut rx) = conn.open_bi().await.unwrap();
+            tx.write_all(b"quic").await.unwrap();
+            tx.finish().unwrap();
+            assert_eq!(rx.read_to_end(64).await.unwrap(), b"quic");
+            conn
+        };
+        let (_, _client) = tokio::join!(server_echo, client_echo);
+    })
+    .await
+    .unwrap();
+}
