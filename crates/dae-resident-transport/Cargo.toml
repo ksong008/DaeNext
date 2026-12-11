@@ -43,7 +43,6 @@ boring-sys.workspace = true
 blake2.workspace = true
 brotli.workspace = true
 bytes.workspace = true
-flate2.workspace = true
 foreign-types.workspace = true
 futures-util.workspace = true
 fastrand.workspace = true

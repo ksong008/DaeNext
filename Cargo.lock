@@ -1245,7 +1245,6 @@ dependencies = [
  "dae-runtime-control",
  "dae-tls",
  "fastrand",
- "flate2",
  "foreign-types",
  "futures-util",
  "getrandom 0.3.4",
