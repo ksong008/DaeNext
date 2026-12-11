@@ -29,7 +29,6 @@ pub struct TlsClientError {
 }
 
 impl TlsClientError {
-    #[cfg(feature = "experiment-rustls-tcp")]
     pub(crate) fn from_rustls(error: io::Error) -> io::Error {
         use rustls::{CertificateError as Cert, Error as Tls};
         let kind = match error

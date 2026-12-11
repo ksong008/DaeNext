@@ -8,7 +8,7 @@ repository.workspace = true
 [features]
 default = []
 experiment-rustls-tcp = []
-experiment-rustls-h3 = ["quinn/rustls-aws-lc-rs"]
+experiment-rustls-h3 = []
 test-support = []
 test-scalar-udp-send = ["dae-datapath/test-scalar-udp-send"]
 dns-runtime-tests = ["dae-resident-core/test-support", "dae-resident-plan/test-support"]
@@ -24,7 +24,7 @@ dae-resident-plan.workspace = true
 dae-resident-transport.workspace = true
 dae-routing.workspace = true
 dae-runtime-control.workspace = true
-dae-tls = { workspace = true, features = ["experiment-rustls-tcp"] }
+dae-tls.workspace = true
 bytes.workspace = true
 fastrand.workspace = true
 futures-util.workspace = true
@@ -32,7 +32,7 @@ h2.workspace = true
 h3.workspace = true
 h3-quinn.workspace = true
 http.workspace = true
-quinn.workspace = true
+quinn = { workspace = true, features = ["rustls-aws-lc-rs"] }
 rustls.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

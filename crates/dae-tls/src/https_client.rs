@@ -1,24 +1,5 @@
 use std::io;
 
-#[cfg(not(feature = "experiment-rustls-tcp"))]
-pub fn connect_https_sync<S: io::Read + io::Write>(
-    name: &str,
-    stream: S,
-) -> io::Result<boring::ssl::SslStream<S>> {
-    let config = crate::build_boring_tls_context(crate::BoringTlsVerification::SystemRoots)?;
-    crate::connect_boring_tls_sync(&config, name, stream)
-}
-
-#[cfg(not(feature = "experiment-rustls-tcp"))]
-pub async fn connect_https_async<S>(name: &str, stream: S) -> io::Result<tokio_boring::SslStream<S>>
-where
-    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
-{
-    let config = crate::build_boring_tls_context(crate::BoringTlsVerification::SystemRoots)?;
-    crate::connect_boring_tls_async(&config, name, stream).await
-}
-
-#[cfg(feature = "experiment-rustls-tcp")]
 fn client_config(
     name: &str,
 ) -> io::Result<(
@@ -41,7 +22,6 @@ fn client_config(
     Ok((Arc::new(config), name))
 }
 
-#[cfg(feature = "experiment-rustls-tcp")]
 pub fn connect_https_sync<S: io::Read + io::Write>(
     name: &str,
     mut stream: S,
@@ -53,7 +33,6 @@ pub fn connect_https_sync<S: io::Read + io::Write>(
     Ok(rustls::StreamOwned::new(tls, stream))
 }
 
-#[cfg(feature = "experiment-rustls-tcp")]
 pub async fn connect_https_async<S>(
     name: &str,
     stream: S,

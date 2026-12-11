@@ -14,7 +14,7 @@ use boring::x509::store::{X509Store, X509StoreBuilder};
 use foreign_types::ForeignType;
 
 mod chrome_trust_anchors;
-#[cfg(feature = "experiment-rustls-tcp")]
+
 mod mtc;
 mod trust_metadata;
 
@@ -43,9 +43,9 @@ pub struct SystemCaIdentity {
 pub struct SystemCaSnapshot {
     identity: SystemCaIdentity,
     boring_store: X509Store,
-    #[cfg(feature = "experiment-rustls-tcp")]
+
     rustls_roots: rustls::RootCertStore,
-    #[cfg(feature = "experiment-rustls-tcp")]
+
     rustls_mtc: mtc::MtcTrust,
     trust_metadata: trust_metadata::TrustMetadata,
 }
@@ -59,7 +59,6 @@ impl SystemCaSnapshot {
         self.boring_store.clone()
     }
 
-    #[cfg(feature = "experiment-rustls-tcp")]
     pub fn rustls_roots(&self) -> &rustls::RootCertStore {
         &self.rustls_roots
     }
@@ -74,7 +73,6 @@ impl SystemCaSnapshot {
         &self.trust_metadata.requested_x509_ids
     }
 
-    #[cfg(feature = "experiment-rustls-tcp")]
     pub fn chrome_152_requested_trust_anchor_ids(
         &self,
         now: rustls::pki_types::UnixTime,
@@ -84,7 +82,6 @@ impl SystemCaSnapshot {
         ids
     }
 
-    #[cfg(feature = "experiment-rustls-tcp")]
     pub fn chrome_152_rustls_verifier(
         &self,
         provider: Arc<rustls::crypto::CryptoProvider>,
@@ -246,7 +243,7 @@ impl SystemCaSnapshot {
                 .unwrap_or_else(|| path.clone()),
             message,
         })?;
-        #[cfg(feature = "experiment-rustls-tcp")]
+
         let rustls_mtc = mtc::MtcTrust::from_wire(&trust_metadata.mtc).ok_or_else(|| {
             SystemCaError::TrustMetadata {
                 path: metadata
@@ -256,9 +253,8 @@ impl SystemCaSnapshot {
             }
         })?;
         Ok(Self {
-            #[cfg(feature = "experiment-rustls-tcp")]
             rustls_mtc,
-            #[cfg(feature = "experiment-rustls-tcp")]
+
             rustls_roots: {
                 let mut roots = rustls::RootCertStore::empty();
                 roots.add_parsable_certificates(unique_der.into_iter().map(Into::into));

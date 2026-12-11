@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 pub mod proxied;
 
-#[cfg(all(test, feature = "experiment-rustls-h3"))]
+#[cfg(test)]
 mod rustls_tests;
 
 use self::proxied::forward_dns_h3_to_proxy_async;
