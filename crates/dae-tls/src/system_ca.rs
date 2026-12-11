@@ -251,7 +251,6 @@ pub enum SystemCaError {
     NoUsableCertificates {
         path: PathBuf,
     },
-    #[cfg(any(test, feature = "test-support"))]
     TrustMetadata {
         path: PathBuf,
         message: String,
@@ -294,7 +293,6 @@ impl fmt::Display for SystemCaError {
                 "system CA bundle contains no usable certificates: {}",
                 path.display()
             ),
-            #[cfg(any(test, feature = "test-support"))]
             Self::TrustMetadata { path, message } => {
                 write!(
                     formatter,
