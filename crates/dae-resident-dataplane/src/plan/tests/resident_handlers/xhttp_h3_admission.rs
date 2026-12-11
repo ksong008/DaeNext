@@ -100,13 +100,12 @@ fn xhttp_h3_execution_uses_quic_tls_without_opening_a_network_owner() {
         );
         assert_eq!(lifecycle["clientConfigScope"], "physical-transport-owner");
         assert_eq!(lifecycle["crossFlowConnectionReuse"], true);
-        assert_eq!(
+        assert!(
             graph["runtimeComponents"]["generationCache"]["sharedProviderCaches"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|provider| provider == "quic-session-cache"),
-            true
+                .any(|provider| provider == "quic-session-cache")
         );
         assert_eq!(
             graph["runtimeComponents"]["generationCache"]["perFlowProviders"],
@@ -141,13 +140,12 @@ fn xhttp_h3_xmux_evidence_matches_provider_session_cache_ownership() {
         graph["runtimeComponents"]["underlayFactory"]["sessionPolicy"]["cacheScope"],
         "reload-generation"
     );
-    assert_eq!(
+    assert!(
         graph["runtimeComponents"]["generationCache"]["sharedProviderCaches"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|provider| provider == "quic-session-cache"),
-        true
+            .any(|provider| provider == "quic-session-cache")
     );
     assert_eq!(
         graph["runtimeComponents"]["generationCache"]["perFlowProviders"],

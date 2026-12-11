@@ -61,8 +61,8 @@ async fn tcp_tls_trust_from_link_authenticates_chain_name_and_current_leaf_pin()
     let wrong_chain =
         signed_tls_certificate_chain("localhost", TestCertificateValidity::Current).unwrap();
     let acceptor = tls13_server_config(&chain.leaf_identity, &[]).unwrap();
-    let ca = URL_SAFE_NO_PAD.encode(chain.root_certificate.der().to_vec());
-    let wrong_ca = URL_SAFE_NO_PAD.encode(wrong_chain.root_certificate.der().to_vec());
+    let ca = URL_SAFE_NO_PAD.encode(chain.root_certificate.der());
+    let wrong_ca = URL_SAFE_NO_PAD.encode(wrong_chain.root_certificate.der());
     let leaf_pin = format!(
         "{:x}",
         Sha256::digest(chain.leaf_identity.certificate_der())
