@@ -17,7 +17,9 @@ fn case_trojan_tls_tcp_dataplane_echoes_payload() {
     let server_payload = payload.clone();
     let handle = thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
-        let mut tls = server_acceptor.accept(stream).unwrap();
+        let mut tls =
+            crate::shared_transport::test_support::accept_tls_stream(server_acceptor, stream)
+                .unwrap();
         let request = trojan::read_tcp_request_from_stream(&mut tls, server_payload.len()).unwrap();
         assert_eq!(
             request.password_sha224_hex,

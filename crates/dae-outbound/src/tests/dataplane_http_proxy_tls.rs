@@ -18,7 +18,9 @@ fn case_https_proxy_tls_connect_dataplane_echoes_payload() {
     let server_payload = payload.clone();
     let handle = thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
-        let mut tls = server_acceptor.accept(stream).unwrap();
+        let mut tls =
+            crate::shared_transport::test_support::accept_tls_stream(server_acceptor, stream)
+                .unwrap();
         handle_https_connect_proxy(&mut tls, authority, &expected_auth, &server_payload).unwrap();
         shared_transport::test_support::selected_tls_alpn(tls.conn.alpn_protocol())
     });

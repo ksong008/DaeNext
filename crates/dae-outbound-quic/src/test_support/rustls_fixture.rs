@@ -8,7 +8,9 @@ use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, Server
 use rustls::crypto::{WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, UnixTime};
 use rustls::pki_types::{PrivatePkcs8KeyDer, ServerName};
-use rustls::{ClientConfig, ClientConnection, RootCertStore, ServerConfig, StreamOwned};
+use rustls::{
+    ClientConfig, ClientConnection, RootCertStore, ServerConfig, ServerConnection, StreamOwned,
+};
 use rustls::{DigitallySignedStruct, Error, SignatureScheme};
 
 #[derive(Clone)]
@@ -136,6 +138,19 @@ pub fn connect_tls_stream<S: Read + Write>(
 ) -> Result<StreamOwned<ClientConnection, S>, OutboundError> {
     let name = ServerName::try_from(server_name.to_owned()).map_err(fixture_error)?;
     let conn = ClientConnection::new(config, name).map_err(fixture_error)?;
+    let mut stream = StreamOwned::new(conn, stream);
+    stream
+        .conn
+        .complete_io(&mut stream.sock)
+        .map_err(fixture_error)?;
+    Ok(stream)
+}
+
+pub fn accept_tls_stream<S: Read + Write>(
+    config: Arc<ServerConfig>,
+    stream: S,
+) -> Result<StreamOwned<ServerConnection, S>, OutboundError> {
+    let conn = ServerConnection::new(config).map_err(fixture_error)?;
     let mut stream = StreamOwned::new(conn, stream);
     stream
         .conn

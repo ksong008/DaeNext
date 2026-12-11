@@ -19,7 +19,9 @@ fn case_trojan_httpupgrade_tcp_dataplane_echoes_payload() {
     let server_payload = payload.clone();
     let handle = thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
-        let mut tls = server_acceptor.accept(stream).unwrap();
+        let mut tls =
+            crate::shared_transport::test_support::accept_tls_stream(server_acceptor, stream)
+                .unwrap();
         let request_head = shared_transport::read_http_head(&mut tls).unwrap();
         let request_head = String::from_utf8(request_head).unwrap();
         assert!(request_head.starts_with(&format!("GET {httpupgrade_path} HTTP/1.1\r\n")));

@@ -28,7 +28,9 @@ fn case_sip003_v2ray_plugin_wraps_tls_ws_mux_shadowsocks_aead_tcp() {
 
     let handle = thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
-        let mut tls = server_acceptor.accept(stream).unwrap();
+        let mut tls =
+            crate::shared_transport::test_support::accept_tls_stream(server_acceptor, stream)
+                .unwrap();
         let request_head = shared_transport::read_http_head(&mut tls).unwrap();
         let request_text = String::from_utf8(request_head).unwrap();
         assert!(request_text.starts_with("GET / HTTP/1.1\r\n"));

@@ -15,7 +15,9 @@ fn case_vless_wss_tls_lifecycle_roundtrips_tcp_payload() {
     let server_payload = payload.clone();
     let handle = thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
-        let mut tls = server_acceptor.accept(stream).unwrap();
+        let mut tls =
+            crate::shared_transport::test_support::accept_tls_stream(server_acceptor, stream)
+                .unwrap();
         validate_case_ws_upgrade(&mut tls, ws_host, ws_path);
         let request =
             vless::read_tcp_request_from_websocket_stream(&mut tls, server_payload.len()).unwrap();
@@ -78,7 +80,9 @@ fn case_vless_https_httpupgrade_tls_lifecycle_roundtrips_tcp_payload() {
     let server_payload = payload.clone();
     let handle = thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
-        let mut tls = server_acceptor.accept(stream).unwrap();
+        let mut tls =
+            crate::shared_transport::test_support::accept_tls_stream(server_acceptor, stream)
+                .unwrap();
         validate_case_httpupgrade(&mut tls, host, path);
         let request = vless::read_tcp_request_from_stream(&mut tls, server_payload.len()).unwrap();
         assert_eq!(request.key, key);
@@ -133,7 +137,9 @@ fn case_vmess_wss_tls_lifecycle_roundtrips_aead_tcp_payload() {
     let server_uuid = uuid.to_owned();
     let handle = thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
-        let mut tls = server_acceptor.accept(stream).unwrap();
+        let mut tls =
+            crate::shared_transport::test_support::accept_tls_stream(server_acceptor, stream)
+                .unwrap();
         validate_case_ws_upgrade(&mut tls, ws_host, ws_path);
         let request =
             vmess::read_aead_tcp_request_from_websocket_stream(&mut tls, &server_uuid).unwrap();
@@ -192,7 +198,9 @@ fn case_vmess_https_httpupgrade_tls_lifecycle_roundtrips_aead_tcp_payload() {
     let server_uuid = uuid.to_owned();
     let handle = thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
-        let mut tls = server_acceptor.accept(stream).unwrap();
+        let mut tls =
+            crate::shared_transport::test_support::accept_tls_stream(server_acceptor, stream)
+                .unwrap();
         validate_case_httpupgrade(&mut tls, host, path);
         let request = vmess::read_aead_tcp_request_from_stream(&mut tls, &server_uuid).unwrap();
         assert_eq!(request.command, vmess::VMessNetwork::Tcp.byte());

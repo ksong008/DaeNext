@@ -1,12 +1,12 @@
 use std::io::{Read, Write};
 use std::sync::Arc;
 
-use rustls::{ClientConfig, ClientConnection, ServerConfig, ServerConnection, StreamOwned};
+use rustls::{ClientConfig, ClientConnection, ServerConfig, StreamOwned};
 
 use crate::error::OutboundError;
 use crate::shared_transport::test_support::{
-    connect_tls_stream, selected_tls_alpn, self_signed_tls_identity, tls13_client_config,
-    tls13_server_config,
+    accept_tls_stream, connect_tls_stream, selected_tls_alpn, self_signed_tls_identity,
+    tls13_client_config, tls13_server_config,
 };
 
 pub const DEFAULT_TLS_SERVER_NAME: &str = "shared-tls.fixture.invalid";
@@ -154,9 +154,7 @@ pub fn tls_server_echo<S>(
 where
     S: Read + Write,
 {
-    let connection = ServerConnection::new(server_acceptor)
-        .map_err(|err| OutboundError::BadSharedTransport(format!("server tls accept: {err}")))?;
-    let mut tls = StreamOwned::new(connection, stream);
+    let mut tls = accept_tls_stream(server_acceptor, stream)?;
     let mut payload = vec![0_u8; expected_payload_len];
     tls.read_exact(&mut payload)
         .map_err(|err| OutboundError::BadSharedTransport(format!("tls server read: {err}")))?;
