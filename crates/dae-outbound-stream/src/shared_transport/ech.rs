@@ -1,7 +1,6 @@
 use std::fmt;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use boring::ssl::{Ssl, SslContextBuilder, SslMethod};
 use sha2::{Digest, Sha256};
 
 pub const ECH_CONFIG_LIST_MAX_BYTES: usize = u16::MAX as usize + 2;
@@ -42,7 +41,11 @@ impl EchConfigList {
                 maximum: ECH_CONFIG_LIST_MAX_BYTES,
             });
         }
-        validate_boringssl_ech_config_list(&bytes)?;
+        if validate_ech_config_list(&bytes).is_none() {
+            return Err(EchConfigListError::InvalidConfigList(
+                "malformed ECHConfigList wire format".to_owned(),
+            ));
+        }
         let sha256 = Sha256::digest(&bytes).into();
         let canonical_base64 = STANDARD.encode(&bytes);
         Ok(Self {
@@ -75,14 +78,76 @@ impl EchConfigList {
     }
 }
 
-fn validate_boringssl_ech_config_list(bytes: &[u8]) -> Result<(), EchConfigListError> {
-    let context = SslContextBuilder::new(SslMethod::tls())
-        .map_err(|err| EchConfigListError::InvalidConfigList(err.to_string()))?
-        .build();
-    let mut ssl =
-        Ssl::new(&context).map_err(|err| EchConfigListError::InvalidConfigList(err.to_string()))?;
-    ssl.set_ech_config_list(bytes)
-        .map_err(|err| EchConfigListError::InvalidConfigList(err.to_string()))
+fn validate_ech_config_list(mut bytes: &[u8]) -> Option<()> {
+    const ECH_CONFIG_VERSION: u16 = 0xfe0d;
+    let mut list = take_prefixed_u16(&mut bytes)?;
+    if !bytes.is_empty() || list.is_empty() {
+        return None;
+    }
+    while !list.is_empty() {
+        let version = u16::from_be_bytes(take(&mut list, 2)?.try_into().ok()?);
+        let mut config = take_prefixed_u16(&mut list)?;
+        if version != ECH_CONFIG_VERSION {
+            continue;
+        }
+        take(&mut config, 3)?; // config ID and KEM ID
+        let public_key = take_prefixed_u16(&mut config)?;
+        let suites = take_prefixed_u16(&mut config)?;
+        take(&mut config, 1)?; // maximum name length
+        let name_len = usize::from(take(&mut config, 1)?[0]);
+        let name = take(&mut config, name_len)?;
+        let mut extensions = take_prefixed_u16(&mut config)?;
+        if public_key.is_empty()
+            || suites.is_empty()
+            || suites.len() % 4 != 0
+            || name_len == 0
+            || !config.is_empty()
+        {
+            return None;
+        }
+        // An unusable public name makes this entry ineligible for selection.
+        if !valid_public_name(name) {
+            continue;
+        }
+        while !extensions.is_empty() {
+            take(&mut extensions, 2)?; // extension type
+            take_prefixed_u16(&mut extensions)?;
+        }
+    }
+    Some(())
+}
+
+fn valid_public_name(name: &[u8]) -> bool {
+    let mut last = &[][..];
+    for label in name.split(|&byte| byte == b'.') {
+        if label.is_empty()
+            || label.len() > 63
+            || label.starts_with(b"-")
+            || label.ends_with(b"-")
+            || !label
+                .iter()
+                .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+        {
+            return false;
+        }
+        last = label;
+    }
+    let hexadecimal = last
+        .strip_prefix(b"0x")
+        .or_else(|| last.strip_prefix(b"0X"))
+        .is_some_and(|suffix| suffix.iter().all(u8::is_ascii_hexdigit));
+    !hexadecimal && !last.iter().all(u8::is_ascii_digit)
+}
+
+fn take_prefixed_u16<'a>(bytes: &mut &'a [u8]) -> Option<&'a [u8]> {
+    let len = u16::from_be_bytes(take(bytes, 2)?.try_into().ok()?);
+    take(bytes, usize::from(len))
+}
+
+fn take<'a>(bytes: &mut &'a [u8], len: usize) -> Option<&'a [u8]> {
+    let (field, rest) = bytes.split_at_checked(len)?;
+    *bytes = rest;
+    Some(field)
 }
 
 impl fmt::Debug for EchConfigList {
@@ -148,6 +213,49 @@ mod tests {
 
     const BORINGSSL_ECH_CONFIG_LIST_BASE64: &str =
         "AD7+DQA6AAAgACC7Lynj4wV+BBnVL8X0QRh3b422HOpP33YHm5NgbFpiSAAIAAEAAQABAAMAB2VjaC5jb20AAA==";
+
+    #[test]
+    fn config_list_framing_matches_boringssl() {
+        use boring::ssl::{Ssl, SslContextBuilder, SslMethod};
+
+        let fixture = STANDARD.decode(BORINGSSL_ECH_CONFIG_LIST_BASE64).unwrap();
+        let context = SslContextBuilder::new(SslMethod::tls()).unwrap().build();
+        let check = |bytes: &[u8]| {
+            let mut ssl = Ssl::new(&context).unwrap();
+            assert_eq!(
+                validate_ech_config_list(bytes).is_some(),
+                ssl.set_ech_config_list(bytes).is_ok(),
+                "ECHConfigList {bytes:?}",
+            );
+        };
+        for end in 0..=fixture.len() {
+            check(&fixture[..end]);
+        }
+        for offset in 0..fixture.len() {
+            let mut mutated = fixture.clone();
+            for byte in 0..=u8::MAX {
+                mutated[offset] = byte;
+                check(&mutated);
+            }
+        }
+        let mut trailing = fixture.clone();
+        trailing.push(0);
+        check(&trailing);
+        check(&[0, 4, 0xaa, 0xaa, 0, 0]);
+
+        let mut malformed_extensions = fixture.clone();
+        malformed_extensions[1] += 1;
+        malformed_extensions[5] += 1;
+        *malformed_extensions.last_mut().unwrap() = 1;
+        malformed_extensions.push(0);
+        check(&malformed_extensions);
+        let start = malformed_extensions
+            .windows(7)
+            .position(|part| part == b"ech.com")
+            .unwrap();
+        malformed_extensions[start] = b'-';
+        check(&malformed_extensions);
+    }
 
     #[test]
     fn parses_and_canonicalizes_official_ech_config_list_bytes() {
