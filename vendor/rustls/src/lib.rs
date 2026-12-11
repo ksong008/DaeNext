@@ -583,6 +583,7 @@ pub mod client {
     mod common;
     mod ech;
     pub(super) mod handy;
+    mod hello_authentication;
     mod hello_profile;
     mod hs;
     #[cfg(test)]
@@ -600,9 +601,10 @@ pub mod client {
     pub use client_conn::{ClientConnection, WriteEarlyData};
     pub use ech::{EchConfig, EchGreaseConfig, EchMode, EchStatus};
     pub use handy::AlwaysResolvesClientRawPublicKeys;
-    pub use hello_profile::ClientHelloProfile;
     #[cfg(any(feature = "std", feature = "hashbrown"))]
     pub use handy::ClientSessionMemoryCache;
+    pub use hello_authentication::ClientHelloAuthentication;
+    pub use hello_profile::ClientHelloProfile;
 
     /// Dangerous configuration that should be audited and used with extreme care.
     pub mod danger {

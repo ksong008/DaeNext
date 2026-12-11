@@ -166,6 +166,7 @@ impl ConfigBuilder<ClientConfig, WantsClientCert> {
         let require_ems = self.provider.fips();
 
         ClientConfig {
+            hello_authentication: None,
             provider: self.provider,
             alpn_protocols: Vec::new(),
             check_selected_alpn: true,

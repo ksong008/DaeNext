@@ -457,6 +457,12 @@ pub trait SupportedKxGroup: Send + Sync + Debug {
 
 /// An in-progress key exchange originating from a [`SupportedKxGroup`].
 pub trait ActiveKeyExchange: Send + Sync {
+    /// Derive a REALITY authentication secret using the X25519 component of
+    /// this exchange. The default implementation provides no such component.
+    /// The TLS key exchange remains active and its private key is never exported.
+    fn reality_shared_secret(&self, _peer: &[u8; 32]) -> Result<Option<SharedSecret>, Error> {
+        Ok(None)
+    }
     /// Completes the key exchange, given the peer's public key.
     ///
     /// This method must return an error if `peer_pub_key` is invalid: either

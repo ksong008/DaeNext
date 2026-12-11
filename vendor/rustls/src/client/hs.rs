@@ -27,6 +27,7 @@ use crate::error::{Error, PeerIncompatible, PeerMisbehaved};
 use crate::hash_hs::HandshakeHashBuffer;
 use crate::log::{debug, trace};
 use crate::msgs::base::Payload;
+use crate::msgs::codec::Codec;
 use crate::msgs::enums::{Compression, ExtensionType};
 use crate::msgs::handshake::{
     CertificateStatusRequest, ClientExtensions, ClientExtensionsInput, ClientHelloPayload,
@@ -128,8 +129,14 @@ impl ClientHelloInput {
             crate::rand::random_u16(config.provider.secure_random)?,
         );
         let mut profile_grease_seed = [0; 5];
-        if config.hello_profile.is_some_and(super::ClientHelloProfile::uses_grease) {
-            config.provider.secure_random.fill(&mut profile_grease_seed)?;
+        if config
+            .hello_profile
+            .is_some_and(super::ClientHelloProfile::uses_grease)
+        {
+            config
+                .provider
+                .secure_random
+                .fill(&mut profile_grease_seed)?;
         }
 
         Ok(Self {
@@ -459,6 +466,41 @@ fn emit_client_hello_for_retry(
         _ => {}
     }
 
+    if let Some(authentication) = &config.hello_authentication {
+        if retryreq.is_some()
+            || config.ech_mode.is_some()
+            || input.resuming.is_some()
+            || !supported_versions.tls13
+            || supported_versions.tls12
+            || cx.common.is_quic()
+        {
+            return Err(Error::General(
+                "unsupported authenticated ClientHello mode".into(),
+            ));
+        }
+        let exchange = key_share.as_deref().ok_or_else(|| {
+            Error::General("authenticated ClientHello requires a key share".into())
+        })?;
+        if !chp_payload
+            .key_shares
+            .as_ref()
+            .is_some_and(|shares| {
+                shares.iter().any(|share| {
+                    share.group == exchange.group() && share.payload.0 == exchange.pub_key()
+                })
+            })
+        {
+            return Err(Error::General(
+                "authentication key share missing from ClientHello".into(),
+            ));
+        }
+        chp_payload.session_id = SessionId::from_bytes([0; 32]);
+        let hello = HandshakeMessagePayload(HandshakePayload::ClientHello(chp_payload.clone()))
+            .get_encoding();
+        input.session_id = SessionId::from_bytes(authentication.authenticate(exchange, &hello)?);
+        chp_payload.session_id = input.session_id;
+    }
+
     // Note what extensions we sent.
     input.hello.sent_extensions = chp_payload.collect_used();
     input.hello.offered_cipher_suites = chp_payload.cipher_suites.clone();
@@ -711,6 +753,11 @@ impl State<ClientConnectionData> for ExpectServerHello {
 
         use crate::ProtocolVersion::{TLSv1_2, TLSv1_3};
         let config = &self.input.config;
+        if let Some(authentication) = &config.hello_authentication {
+            if let MessagePayload::Handshake { encoded, .. } = &m.payload {
+                authentication.server_hello(encoded.bytes())?;
+            }
+        }
         let tls13_supported = config.supports_version(TLSv1_3, cx.common.protocol);
 
         let server_version = if server_hello.legacy_version == TLSv1_2 {

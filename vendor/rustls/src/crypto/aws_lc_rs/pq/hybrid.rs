@@ -103,6 +103,10 @@ struct ActiveHybrid {
 }
 
 impl ActiveKeyExchange for ActiveHybrid {
+    fn reality_shared_secret(&self, peer: &[u8; 32]) -> Result<Option<SharedSecret>, Error> {
+        self.classical
+            .reality_shared_secret(peer)
+    }
     fn complete(self: Box<Self>, peer_pub_key: &[u8]) -> Result<SharedSecret, Error> {
         let (post_quantum_share, classical_share) = self
             .layout

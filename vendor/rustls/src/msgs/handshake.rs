@@ -167,6 +167,9 @@ impl Codec<'_> for SessionId {
 }
 
 impl SessionId {
+    pub(crate) fn from_bytes(data: [u8; 32]) -> Self {
+        Self { data, len: 32 }
+    }
     pub(crate) fn random(secure_random: &dyn SecureRandom) -> Result<Self, rand::GetRandomFailed> {
         let mut data = [0u8; 32];
         secure_random.fill(&mut data)?;
@@ -1055,7 +1058,10 @@ impl ClientExtensions<'_> {
         let mut exts = self.order_insensitive_extensions_in_random_order();
         exts.extend(&self.contiguous_extensions);
 
-        if self.encrypted_client_hello_outer.is_some() {
+        if self
+            .encrypted_client_hello_outer
+            .is_some()
+        {
             exts.push(ExtensionType::EncryptedClientHelloOuterExtensions);
         }
         if self.encrypted_client_hello.is_some() {
@@ -1126,11 +1132,13 @@ impl<'a> Codec<'a> for ClientExtensions<'a> {
         }
 
         let body = LengthPrefixedBuffer::new(ListLength::U16, bytes);
-        let mut grease_tail = self.profile_grease.map(|[first, last, _]| {
-            ExtensionType::from(first).encode(body.buf);
-            0_u16.encode(body.buf);
-            last
-        });
+        let mut grease_tail = self
+            .profile_grease
+            .map(|[first, last, _]| {
+                ExtensionType::from(first).encode(body.buf);
+                0_u16.encode(body.buf);
+                last
+            });
         for item in order {
             if item == ExtensionType::PreSharedKey {
                 if let Some(last) = grease_tail.take() {
