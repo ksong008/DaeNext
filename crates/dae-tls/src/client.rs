@@ -62,16 +62,10 @@ pub fn build_boring_tls_context(
 pub(crate) fn cached_boring_https_context(
     snapshot: &SystemCaSnapshot,
 ) -> io::Result<Arc<SslContext>> {
-    let mut context = snapshot
+    snapshot
         .https_context
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    if let Some(context) = context.as_ref() {
-        return Ok(Arc::clone(context));
-    }
-    let built = build_boring_tls_context_with_system_ca(snapshot, &[])?;
-    *context = Some(Arc::clone(&built));
-    Ok(built)
+        .get_or_try_init(|| build_boring_tls_context_with_system_ca(snapshot, &[]))
+        .cloned()
 }
 
 pub fn build_boring_tls_context_with_alpn(

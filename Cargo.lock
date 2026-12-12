@@ -1309,9 +1309,11 @@ dependencies = [
 name = "dae-tls"
 version = "3.1.0"
 dependencies = [
+ "arc-swap",
  "boring 5.6.0",
  "boring-sys 5.6.0",
  "foreign-types",
+ "once_cell",
  "serde",
  "serde_json",
  "sha2",

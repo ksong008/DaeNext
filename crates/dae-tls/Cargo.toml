@@ -6,9 +6,11 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+arc-swap.workspace = true
 boring.workspace = true
 boring-sys.workspace = true
 foreign-types.workspace = true
+once_cell = "1"
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
