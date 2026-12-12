@@ -77,7 +77,7 @@ struct Session {
     receive_next: u32,
     received: HashMap<u32, Vec<u8>>,
     write_offset: usize,
-    peer_closed: bool,
+    peer_terminated: bool,
 }
 
 impl Session {
@@ -91,7 +91,7 @@ impl Session {
             receive_next: 0,
             received: HashMap::new(),
             write_offset: 0,
-            peer_closed: false,
+            peer_terminated: false,
         }
     }
 
@@ -142,7 +142,6 @@ impl Session {
         let mut accepted = false;
         while input.len() >= 4 && input[..2] == self.conversation.to_be_bytes() {
             let command = input[2];
-            let flags = input[3];
             let len = match command {
                 DATA if input.len() >= 18 => {
                     18 + u16::from_be_bytes([input[16], input[17]]) as usize
@@ -157,7 +156,9 @@ impl Session {
             let (frame, rest) = input.split_at(len);
             input = rest;
             accepted = true;
-            self.peer_closed |= flags & 1 != 0 || command == TERMINATE;
+            // Xray sets the close option while it still has data to send.
+            // Only TERMINATE ends the stream after the queued data drains.
+            self.peer_terminated |= command == TERMINATE;
             match command {
                 DATA => {
                     let number = read_u32(&frame[8..12]);
@@ -235,7 +236,7 @@ async fn drive(socket: UdpSocket, conversation: u16, io: DuplexStream) -> io::Re
             .received
             .get(&session.receive_next)
             .map(|chunk| &chunk[session.write_offset..]);
-        if session.peer_closed && next_chunk.is_none() {
+        if session.peer_terminated && next_chunk.is_none() {
             session.control(&socket, TERMINATE).await?;
             return writer.shutdown().await;
         }
@@ -302,3 +303,6 @@ async fn drive(socket: UdpSocket, conversation: u16, io: DuplexStream) -> io::Re
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
