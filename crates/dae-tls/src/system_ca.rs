@@ -41,6 +41,7 @@ pub struct SystemCaIdentity {
 pub struct SystemCaSnapshot {
     identity: SystemCaIdentity,
     boring_store: X509Store,
+    pub(crate) https_context: Mutex<Option<Arc<SslContext>>>,
     trust_metadata: trust_metadata::TrustMetadata,
 }
 
@@ -212,6 +213,7 @@ impl SystemCaSnapshot {
                 trust_metadata_sha256: metadata.map(|source| source.sha256.clone()),
             },
             boring_store: boring_builder.build(),
+            https_context: Mutex::new(None),
             trust_metadata,
         })
     }
@@ -480,6 +482,7 @@ mod tests {
     struct CertificateChain {
         root_pem: Vec<u8>,
         leaf: X509,
+        leaf_key: PKey<boring::pkey::Private>,
     }
 
     fn random_serial(builder: &mut X509Builder) {
@@ -576,6 +579,7 @@ mod tests {
         CertificateChain {
             root_pem: root.to_pem().unwrap(),
             leaf: leaf.build(),
+            leaf_key,
         }
     }
 
@@ -824,6 +828,85 @@ mod tests {
         ));
         assert!(cache.lock().unwrap().is_none());
         assert!(changed.has_mtc_trust());
+    }
+
+    #[test]
+    fn verified_https_context_tracks_the_ca_snapshot() {
+        let directory = TestDirectory::new("https-context");
+        let path = directory.path("roots.pem");
+        fs::write(&path, ca_pem()).unwrap();
+        let cache = Mutex::new(None);
+        let refresh = || refresh_system_ca_snapshot_from(&cache, || Ok(path.clone()), None);
+        let first = refresh().unwrap();
+        let context = crate::client::cached_boring_https_context(&first).unwrap();
+        let reused = crate::client::cached_boring_https_context(&refresh().unwrap()).unwrap();
+        assert!(Arc::ptr_eq(&context, &reused));
+        assert_eq!(context.cert_store().as_ptr(), first.boring_store.as_ptr());
+        let h2 = crate::build_boring_tls_context_with_system_ca(&first, &[b"h2"]).unwrap();
+        assert!(!Arc::ptr_eq(&context, &h2));
+
+        fs::write(&path, ca_pem()).unwrap();
+        let changed = refresh().unwrap();
+        let new_context = crate::client::cached_boring_https_context(&changed).unwrap();
+        assert!(!Arc::ptr_eq(&context, &new_context));
+        assert_eq!(
+            new_context.cert_store().as_ptr(),
+            changed.boring_store.as_ptr()
+        );
+        assert_eq!(context.cert_store().as_ptr(), first.boring_store.as_ptr());
+    }
+
+    #[tokio::test]
+    async fn shared_https_context_verifies_each_hostname_and_delivers_eof() {
+        use boring::ssl::{SslAcceptor, SslMethod};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        const HOST: &str = "trusted.system-ca.test";
+        let directory = TestDirectory::new("https-handshake");
+        let path = directory.path("roots.pem");
+        let chain = signed_certificate_chain(HOST, false);
+        fs::write(&path, chain.root_pem).unwrap();
+        let snapshot = SystemCaSnapshot::load_from_path(path).unwrap();
+        let context = crate::client::cached_boring_https_context(&snapshot).unwrap();
+        let mut server = SslAcceptor::mozilla_intermediate_v5(SslMethod::tls()).unwrap();
+        server.set_certificate(&chain.leaf).unwrap();
+        server.set_private_key(&chain.leaf_key).unwrap();
+        let server = server.build();
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            for (host, notify) in [(HOST, false), ("wrong.system-ca.test", true), (HOST, true)] {
+                let (client_io, server_io) = tokio::io::duplex(4096);
+                let peer = async {
+                    if let Ok(mut stream) = tokio_boring::accept(&server, server_io).await {
+                        stream.write_all(b"body").await.unwrap();
+                        if notify {
+                            stream.shutdown().await.unwrap();
+                        }
+                    }
+                };
+                let client = async {
+                    let stream = crate::connect_boring_tls_async(&context, host, client_io).await;
+                    if host == HOST {
+                        let mut bytes = Vec::new();
+                        stream.unwrap().read_to_end(&mut bytes).await.unwrap();
+                        assert_eq!(bytes, b"body");
+                    } else {
+                        let error = stream.unwrap_err();
+                        let cause = error.get_ref().unwrap();
+                        assert_eq!(
+                            cause
+                                .downcast_ref::<crate::TlsClientError>()
+                                .unwrap()
+                                .kind(),
+                            crate::TlsClientErrorKind::HostnameMismatch
+                        );
+                    }
+                };
+                tokio::join!(peer, client);
+            }
+        })
+        .await
+        .unwrap();
     }
 
     #[test]

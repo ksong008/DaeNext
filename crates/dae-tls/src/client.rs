@@ -51,7 +51,27 @@ pub enum BoringTlsVerification {
 pub fn build_boring_tls_context(
     verification: BoringTlsVerification,
 ) -> io::Result<Arc<SslContext>> {
-    build_boring_tls_context_with_alpn(verification, &[])
+    let BoringTlsVerification::SystemRoots = verification else {
+        return build_boring_tls_context_with_alpn(verification, &[]);
+    };
+    let snapshot = crate::system_ca_snapshot()
+        .map_err(|error| io::Error::other(format!("load system CA bundle: {error}")))?;
+    cached_boring_https_context(&snapshot)
+}
+
+pub(crate) fn cached_boring_https_context(
+    snapshot: &SystemCaSnapshot,
+) -> io::Result<Arc<SslContext>> {
+    let mut context = snapshot
+        .https_context
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some(context) = context.as_ref() {
+        return Ok(Arc::clone(context));
+    }
+    let built = build_boring_tls_context_with_system_ca(snapshot, &[])?;
+    *context = Some(Arc::clone(&built));
+    Ok(built)
 }
 
 pub fn build_boring_tls_context_with_alpn(

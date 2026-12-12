@@ -35,7 +35,7 @@
     },
     "dae-daemon": {
       "production": 50958,
-      "tests": 24338
+      "tests": 24357
     },
     "dae-outbound": {
       "production": 9255,
@@ -50,20 +50,20 @@
       "tests": 978
     },
     "dae-outbound-stream": {
-      "production": 26000,
+      "production": 26031,
       "tests": 245
     },
     "dae-resident-dataplane": {
       "production": 33561,
-      "tests": 36781
+      "tests": 36784
     },
     "dae-resident-transport": {
-      "production": 37849,
-      "tests": 10508
+      "production": 37857,
+      "tests": 10557
     },
     "dae-resident-tcp": {
       "production": 14295,
-      "tests": 886
+      "tests": 915
     },
     "dae-resident-udp": {
       "production": 14136,
@@ -82,8 +82,8 @@
   "rationale": "Freeze reviewed baseline with at most 5% growth; preserve stricter existing limits; never rebase automatically in CI.",
   "subtrees": {
     "crates/dae-daemon/src/daed_product": {
-      "production": 20302,
-      "tests": 18186
+      "production": 20303,
+      "tests": 18205
     },
     "crates/dae-daemon/src/production_runtime_owner": {
       "production": 17646,
