@@ -58,7 +58,6 @@ pub(super) async fn open_proxy(
     retry_dial: Option<(u32, bool)>,
 ) -> Result<AsyncVlessTlsClient, String> {
     let snapshot = snapshot_for_policy(policy)?;
-    let key = ResidentTlsClientConfigKey::from_proxy(proxy, snapshot.as_deref());
     let vision = proxy.execution_plan().protocol == ResidentProtocolShape::VlessVision;
     let wrap = |tcp| {
         if vision && proxy.vless_encryption().ok().flatten().is_none() {
@@ -70,7 +69,7 @@ pub(super) async fn open_proxy(
     connect(
         policy,
         snapshot.as_deref(),
-        key,
+        || ResidentTlsClientConfigKey::from_proxy(proxy, snapshot.as_deref()),
         hello_profile(proxy.utls_fingerprint.as_ref()),
         vision && proxy.utls_fingerprint.is_none(),
         tcp,
@@ -101,11 +100,10 @@ pub(super) async fn open_xhttp_endpoint(
     retry_dial: (u32, bool),
 ) -> Result<AsyncVlessTlsClient, String> {
     let snapshot = snapshot_for_policy(policy)?;
-    let key = ResidentTlsClientConfigKey::from_xhttp_endpoint(endpoint, snapshot.as_deref());
     connect(
         policy,
         snapshot.as_deref(),
-        key,
+        || ResidentTlsClientConfigKey::from_xhttp_endpoint(endpoint, snapshot.as_deref()),
         hello_profile(endpoint.utls_fingerprint.as_ref()),
         false,
         tcp,
@@ -261,7 +259,7 @@ where
 pub(super) async fn connect(
     policy: &ResidentTlsPolicy,
     snapshot: Option<&SystemCaSnapshot>,
-    key: ResidentTlsClientConfigKey,
+    make_key: impl FnOnce() -> ResidentTlsClientConfigKey,
     profile: Option<ClientHelloProfile>,
     tls13_only: bool,
     tcp: TokioTcpStream,
@@ -273,9 +271,10 @@ pub(super) async fn connect(
     let server_name = ServerName::try_from(policy.server_name.clone())
         .map_err(|err| format!("invalid TLS server name: {err}"))?;
     let cache = CONNECTORS.get_or_init(|| Mutex::new(ResidentTlsConfigCache::default()));
-    let existing = cache_config
-        .then(|| lock_tls_config_cache(cache).get(&key))
-        .flatten();
+    let key = cache_config.then(make_key);
+    let existing = key
+        .as_ref()
+        .and_then(|key| lock_tls_config_cache(cache).get(key));
     let config = if let Some(config) = existing {
         config
     } else {
@@ -312,7 +311,7 @@ pub(super) async fn connect(
                 .with_requested_trust_anchor_ids(ids)
                 .map_err(|err| err.to_string())?;
         }
-        if cache_config {
+        if let Some(key) = key {
             lock_tls_config_cache(cache).insert_or_get(key, Arc::new(config))
         } else {
             config.resumption = rustls::client::Resumption::disabled();

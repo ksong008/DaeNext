@@ -6,6 +6,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
+use arc_swap::ArcSwapOption;
 use rustls::pki_types::{CertificateDer, pem::PemObject};
 use sha2::{Digest, Sha256};
 
@@ -24,9 +25,13 @@ pub const SYSTEM_CA_BUNDLE_PATHS: &[&str] = &[
     "/etc/ssl/cert.pem",
 ];
 
-type CachedSystemCaSnapshot = Option<Arc<SystemCaSnapshot>>;
+#[derive(Default)]
+struct SystemCaCache {
+    snapshot: ArcSwapOption<SystemCaSnapshot>,
+    writer: Mutex<()>,
+}
 
-static SYSTEM_CA_SNAPSHOT: OnceLock<Mutex<CachedSystemCaSnapshot>> = OnceLock::new();
+static SYSTEM_CA_SNAPSHOT: OnceLock<SystemCaCache> = OnceLock::new();
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct SystemCaIdentity {
@@ -310,29 +315,34 @@ impl fmt::Display for SystemCaError {
 impl std::error::Error for SystemCaError {}
 
 pub fn system_ca_snapshot() -> Result<Arc<SystemCaSnapshot>, SystemCaError> {
-    let cache = SYSTEM_CA_SNAPSHOT.get_or_init(|| Mutex::new(None));
+    let cache = SYSTEM_CA_SNAPSHOT.get_or_init(SystemCaCache::default);
     cached_system_ca_snapshot(cache, SystemCaSnapshot::load_from_environment)
 }
 
 fn cached_system_ca_snapshot(
-    cache: &Mutex<CachedSystemCaSnapshot>,
+    cache: &SystemCaCache,
     load: impl FnOnce() -> Result<SystemCaSnapshot, SystemCaError>,
 ) -> Result<Arc<SystemCaSnapshot>, SystemCaError> {
-    let mut cache = lock_system_ca_cache(cache);
-    if let Some(snapshot) = cache.as_ref() {
-        return Ok(Arc::clone(snapshot));
+    if !cache.writer.is_poisoned()
+        && let Some(snapshot) = cache.snapshot.load_full()
+    {
+        return Ok(snapshot);
+    }
+    let _writer = lock_system_ca_writer(cache);
+    if let Some(snapshot) = cache.snapshot.load_full() {
+        return Ok(snapshot);
     }
     // Missing mounts and bundles can recover without a process restart. Cache
     // only validated successes; an error must not disable every future attempt.
     let snapshot = Arc::new(load()?);
-    *cache = Some(Arc::clone(&snapshot));
+    cache.snapshot.store(Some(Arc::clone(&snapshot)));
     Ok(snapshot)
 }
 
 /// Reload trust for a new configuration generation. Existing snapshot owners
 /// retain their trust; a failed reload leaves no stale success for new callers.
 pub fn refresh_system_ca_snapshot() -> Result<Arc<SystemCaSnapshot>, SystemCaError> {
-    let cache = SYSTEM_CA_SNAPSHOT.get_or_init(|| Mutex::new(None));
+    let cache = SYSTEM_CA_SNAPSHOT.get_or_init(SystemCaCache::default);
     refresh_system_ca_snapshot_from(
         cache,
         SystemCaSnapshot::environment_bundle_path,
@@ -341,12 +351,21 @@ pub fn refresh_system_ca_snapshot() -> Result<Arc<SystemCaSnapshot>, SystemCaErr
 }
 
 fn refresh_system_ca_snapshot_from(
-    cache: &Mutex<CachedSystemCaSnapshot>,
+    cache: &SystemCaCache,
     bundle_path: impl FnOnce() -> Result<PathBuf, SystemCaError>,
     metadata_path: Option<PathBuf>,
 ) -> Result<Arc<SystemCaSnapshot>, SystemCaError> {
-    let mut cache = lock_system_ca_cache(cache);
-    let previous = cache.take();
+    let _writer = lock_system_ca_writer(cache);
+    let refreshed = load_refreshed_snapshot(cache.snapshot.load_full(), bundle_path, metadata_path);
+    cache.snapshot.store(refreshed.as_ref().ok().cloned());
+    refreshed
+}
+
+fn load_refreshed_snapshot(
+    previous: Option<Arc<SystemCaSnapshot>>,
+    bundle_path: impl FnOnce() -> Result<PathBuf, SystemCaError>,
+    metadata_path: Option<PathBuf>,
+) -> Result<Arc<SystemCaSnapshot>, SystemCaError> {
     let path = bundle_path()?;
     let bytes = fs::read(&path).map_err(|error| SystemCaError::Read {
         path: path.clone(),
@@ -370,32 +389,27 @@ fn refresh_system_ca_snapshot_from(
             metadata.as_ref(),
         )?),
     };
-    *cache = Some(Arc::clone(&snapshot));
     Ok(snapshot)
 }
 
 pub fn invalidate_system_ca_snapshot() -> Result<bool, SystemCaError> {
-    let cache = SYSTEM_CA_SNAPSHOT.get_or_init(|| Mutex::new(None));
+    let cache = SYSTEM_CA_SNAPSHOT.get_or_init(SystemCaCache::default);
     invalidate_cached_system_ca_snapshot(cache)
 }
 
-fn invalidate_cached_system_ca_snapshot(
-    cache: &Mutex<CachedSystemCaSnapshot>,
-) -> Result<bool, SystemCaError> {
-    let mut cache = lock_system_ca_cache(cache);
-    Ok(cache.take().is_some())
+fn invalidate_cached_system_ca_snapshot(cache: &SystemCaCache) -> Result<bool, SystemCaError> {
+    let _writer = lock_system_ca_writer(cache);
+    Ok(cache.snapshot.swap(None).is_some())
 }
 
-fn lock_system_ca_cache(
-    cache: &Mutex<CachedSystemCaSnapshot>,
-) -> MutexGuard<'_, CachedSystemCaSnapshot> {
-    cache.lock().unwrap_or_else(|poisoned| {
-        let mut snapshot = poisoned.into_inner();
+fn lock_system_ca_writer(cache: &SystemCaCache) -> MutexGuard<'_, ()> {
+    cache.writer.lock().unwrap_or_else(|poisoned| {
+        let writer = poisoned.into_inner();
         // Reload through the same bundle selection and certificate validation.
         // Existing Arc snapshots remain valid; no trust policy is relaxed.
-        *snapshot = None;
-        cache.clear_poison();
-        snapshot
+        cache.snapshot.store(None);
+        cache.writer.clear_poison();
+        writer
     })
 }
 
@@ -608,7 +622,7 @@ mod tests {
         let directory = TestDirectory::new("cache-reload");
         let path = directory.path("roots.pem");
         fs::write(&path, ca_pem()).unwrap();
-        let cache = Mutex::new(None);
+        let cache = SystemCaCache::default();
         let first =
             cached_system_ca_snapshot(&cache, || SystemCaSnapshot::load_from_path(path.clone()))
                 .unwrap();
@@ -631,7 +645,7 @@ mod tests {
     fn cache_retries_missing_and_invalid_bundles_without_invalidation() {
         let directory = TestDirectory::new("cache-retry");
         let path = directory.path("roots.pem");
-        let cache = Mutex::new(None);
+        let cache = SystemCaCache::default();
         assert!(
             cached_system_ca_snapshot(&cache, || SystemCaSnapshot::load_from_path(path.clone()))
                 .is_err()
@@ -653,7 +667,7 @@ mod tests {
         let directory = TestDirectory::new("cache-refresh");
         let path = directory.path("roots.pem");
         fs::write(&path, ca_pem()).unwrap();
-        let cache = Mutex::new(None);
+        let cache = SystemCaCache::default();
         let old =
             cached_system_ca_snapshot(&cache, || SystemCaSnapshot::load_from_path(path.clone()))
                 .unwrap();
@@ -688,13 +702,58 @@ mod tests {
     }
 
     #[test]
+    fn published_snapshot_remains_readable_during_refresh() {
+        let directory = TestDirectory::new("concurrent-refresh");
+        let path = directory.path("roots.pem");
+        fs::write(&path, ca_pem()).unwrap();
+        let cache = SystemCaCache::default();
+        let previous =
+            cached_system_ca_snapshot(&cache, || SystemCaSnapshot::load_from_path(path.clone()))
+                .unwrap();
+        fs::write(&path, ca_pem()).unwrap();
+
+        let new = std::thread::scope(|scope| {
+            let (started, wait_started) = std::sync::mpsc::channel();
+            let (finish, wait_finish) = std::sync::mpsc::channel();
+            let refresh = scope.spawn(|| {
+                refresh_system_ca_snapshot_from(
+                    &cache,
+                    move || {
+                        started.send(()).unwrap();
+                        wait_finish.recv().unwrap();
+                        Ok(path)
+                    },
+                    None,
+                )
+                .unwrap()
+            });
+            wait_started.recv().unwrap();
+            let (observed, wait_observed) = std::sync::mpsc::channel();
+            let cache = &cache;
+            scope.spawn(move || {
+                let snapshot = cached_system_ca_snapshot(cache, || panic!("cache miss")).unwrap();
+                observed.send(snapshot).unwrap();
+            });
+            let snapshot = wait_observed.recv_timeout(std::time::Duration::from_secs(2));
+            finish.send(()).unwrap();
+            assert!(Arc::ptr_eq(&previous, &snapshot.unwrap()));
+            refresh.join().unwrap()
+        });
+        assert_ne!(previous.identity(), new.identity());
+        assert!(Arc::ptr_eq(
+            &new,
+            &cached_system_ca_snapshot(&cache, || panic!("cache miss")).unwrap()
+        ));
+    }
+
+    #[test]
     fn refresh_tracks_trust_metadata_and_reuses_identical_snapshot() {
         let directory = TestDirectory::new("metadata-refresh");
         let path = directory.path("roots.pem");
         let metadata = directory.path("trust.json");
         fs::write(&path, ca_pem()).unwrap();
         fs::write(&metadata, b"{}").unwrap();
-        let cache = Mutex::new(None);
+        let cache = SystemCaCache::default();
         let refresh =
             || refresh_system_ca_snapshot_from(&cache, || Ok(path.clone()), Some(metadata.clone()));
         let first = refresh().unwrap();
@@ -720,7 +779,7 @@ mod tests {
             refresh(),
             Err(SystemCaError::TrustMetadata { .. })
         ));
-        assert!(cache.lock().unwrap().is_none());
+        assert!(cache.snapshot.load().is_none());
         assert!(changed.has_mtc_trust());
     }
 
@@ -729,12 +788,12 @@ mod tests {
         let directory = TestDirectory::new("poison-reload");
         let path = directory.path("roots.pem");
         fs::write(&path, ca_pem()).unwrap();
-        let cache = Mutex::new(None);
+        let cache = SystemCaCache::default();
         let old =
             cached_system_ca_snapshot(&cache, || SystemCaSnapshot::load_from_path(path.clone()))
                 .unwrap();
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _guard = cache.lock().unwrap();
+            let _guard = cache.writer.lock().unwrap();
             panic!("injected CA cache poison");
         }));
         fs::write(&path, b"invalid certificate bundle").unwrap();
@@ -742,7 +801,7 @@ mod tests {
             cached_system_ca_snapshot(&cache, || SystemCaSnapshot::load_from_path(path.clone())),
             Err(SystemCaError::Parse { .. } | SystemCaError::NoUsableCertificates { .. })
         ));
-        assert!(!cache.is_poisoned());
+        assert!(!cache.writer.is_poisoned());
         assert_eq!(old.identity().certificate_count, 1);
         fs::write(&path, ca_pem()).unwrap();
         let new =

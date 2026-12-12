@@ -1312,6 +1312,7 @@ dependencies = [
 name = "dae-tls"
 version = "3.1.0"
 dependencies = [
+ "arc-swap",
  "rcgen",
  "rustls",
  "serde",
