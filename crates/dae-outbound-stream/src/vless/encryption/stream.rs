@@ -123,11 +123,17 @@ enum AeadAlgorithm {
 
 impl AeadAlgorithm {
     fn preferred() -> Self {
-        // Keep the existing wire AEAD preference. Either algorithm is
-        // supported by the record and handshake codecs.
+        // Prefer AES-GCM where the CPU accelerates both AES and GHASH.
+        // Both algorithms use the existing VLESS Encryption wire format.
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         if std::arch::is_x86_feature_detected!("aes")
             && std::arch::is_x86_feature_detected!("pclmulqdq")
+        {
+            return Self::Aes;
+        }
+        #[cfg(target_arch = "aarch64")]
+        if std::arch::is_aarch64_feature_detected!("aes")
+            && std::arch::is_aarch64_feature_detected!("pmull")
         {
             return Self::Aes;
         }
@@ -513,10 +519,16 @@ where
         let mut read_ctr: Option<AesCtr> = None;
         let mut united_key = SecretVec::new();
         if spec.rtt == VlessEncryptionRtt::ZeroRtt {
-            let ticket = client
-                .ticket_guard()
-                .clone()
-                .filter(|ticket| ticket.expires_at > Instant::now());
+            let ticket = {
+                let mut cached = client.ticket_guard();
+                if cached
+                    .as_ref()
+                    .is_some_and(|ticket| ticket.expires_at <= Instant::now())
+                {
+                    *cached = None;
+                }
+                cached.clone()
+            };
             if let Some(ticket) = ticket {
                 let ticket_identity = cached_ticket_identity(&ticket);
                 united_key.extend_from_slice(&ticket.pfs_key);
@@ -1387,6 +1399,30 @@ mod tests {
             let _guard = client.ticket.lock().unwrap();
             panic!("injected ticket poison");
         }));
+        assert_full_handshake_without_cached_ticket(client).await;
+        assert!(shared.ticket_guard().is_none());
+        assert!(!shared.ticket.is_poisoned());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn expired_ticket_is_removed_and_full_handshake_starts() {
+        let public_key = URL_SAFE_NO_PAD.encode([0x42_u8; 32]);
+        let client = VlessEncryptionClient::parse(&format!(
+            "mlkem768x25519plus.native.0rtt.{public_key}.100-35-35"
+        ))
+        .unwrap()
+        .unwrap();
+        *client.ticket_guard() = Some(VlessEncryptionTicket {
+            expires_at: Instant::now(),
+            pfs_key: [0x33; 64],
+            ticket: [0x55; 16],
+        });
+        let shared = client.clone();
+        assert_full_handshake_without_cached_ticket(client).await;
+        assert!(shared.ticket_guard().is_none());
+    }
+
+    async fn assert_full_handshake_without_cached_ticket(client: VlessEncryptionClient) {
         let (io, mut peer) = tokio::io::duplex(4096);
         let handshake = tokio::spawn(VlessEncryptedStream::handshake(io, client));
         // The full PFS hello is > 1,216 bytes. The cached 0-RTT branch would
@@ -1396,8 +1432,6 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert!(shared.ticket_guard().is_none());
-        assert!(!shared.ticket.is_poisoned());
         drop(peer);
         assert_eq!(
             handshake.await.unwrap().err().unwrap().kind(),
