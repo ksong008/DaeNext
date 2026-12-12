@@ -21,8 +21,8 @@ async fn emits_available_bytes_then_grows_only_after_a_full_batch() {
 
 #[tokio::test]
 async fn low_memory_limit_keeps_the_initial_buffer() {
-    let mut buffer = TlsDownloadBuffer::new(TLS_DOWNLOAD_INITIAL_BYTES);
-    let mut reader = &vec![7; 2 * TLS_DOWNLOAD_INITIAL_BYTES][..];
+    let mut buffer = TlsDownloadBuffer::new(TLS_RELAY_INITIAL_BYTES);
+    let mut reader = &vec![7; 2 * TLS_RELAY_INITIAL_BYTES][..];
     assert_eq!(buffer.read(&mut reader).await.unwrap().len(), 16 * 1024);
     buffer.grow_after_write(16 * 1024);
     assert_eq!(buffer.read(&mut reader).await.unwrap().len(), 16 * 1024);

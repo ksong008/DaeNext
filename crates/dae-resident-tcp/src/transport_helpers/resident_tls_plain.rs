@@ -1,5 +1,5 @@
 use super::*;
-use crate::tls_download::{TLS_DOWNLOAD_INITIAL_BYTES, TlsDownloadBuffer};
+use crate::tls_download::{TLS_RELAY_INITIAL_BYTES, TlsDownloadBuffer, tls_relay_buffer_limit};
 
 pub const TLS_PLAIN_RELAY_FLUSH_BYTES: usize = 128 * 1024;
 pub const TLS_PLAIN_RELAY_FLUSH_DELAY: Duration = Duration::from_millis(1);
@@ -17,7 +17,7 @@ pub async fn relay_tcp_over_resident_tls_plain_async(
         stop,
         metrics,
         leftover,
-        TLS_DOWNLOAD_INITIAL_BYTES,
+        TLS_RELAY_INITIAL_BYTES,
     )
     .await
 }
@@ -34,10 +34,11 @@ pub(crate) async fn relay_tcp_over_resident_tls_plain_with_limit(
     let (inbound_read, inbound_write) = tokio::io::split(&mut *inbound);
     let (client_read, client_write) = tokio::io::split(&mut *client);
     let upload_progress = progress.clone();
+    let upload_limit = tls_relay_buffer_limit();
     let upload = async move {
         let mut inbound_read = inbound_read;
         let mut client_write = client_write;
-        let mut buffer = dae_resident_transport::RelayReadBuffer::new(16 * 1024);
+        let mut buffer = dae_resident_transport::RelayReadBuffer::new(TLS_RELAY_INITIAL_BYTES);
         let mut pending_flush_bytes = 0_usize;
         let mut pending_flush_deadline = None;
         loop {
@@ -69,6 +70,7 @@ pub(crate) async fn relay_tcp_over_resident_tls_plain_with_limit(
                         .write_all(buffer.bytes(read))
                         .await
                         .map_err(|err| format!("write client payload to proxy TLS: {err}"))?;
+                    buffer.grow_after_write(read, upload_limit);
                     note_pending_tls_plain_flush(
                         &mut pending_flush_bytes,
                         &mut pending_flush_deadline,
