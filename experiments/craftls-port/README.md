@@ -1,6 +1,6 @@
 # Craftls 移植实验
 
-本地 Craftls fork 当前为 `cc3c58e`，以官方 rustls `v/0.23.48` 为基线，按提交维护 ClientHello 集成和指纹模板。DaeNext 实验使用独立 Cargo 工作区。脚本校验官方 crate 的 SHA256，再应用从 fork 导出的补丁。 [本地 fork 维护说明](/root/project/Craftls/CRAFTLS.md) · [SockRocket 模板源码](https://github.com/sockrockets/sockrocket/blob/a2761b2631976caab2fcad23cb545424072ec9c3/crates/craftls/src/craft/fingerprints.rs)
+生产构建使用 `vendor/rustls` 和 `vendor/craftls-aws-lc-record`。Craftls 源码补丁随 DaeNext 的 `craftls` 分支维护，以 crates.io 的 `rustls 0.23.48` 为基线。更新 vendored Rustls 源码或 Cargo 清单时同步更新补丁。`run.sh` 校验官方 crate 的 SHA256，应用补丁，核对重建源码和 Cargo 清单与 vendor 一致，然后在独立 Cargo 工作区执行互操作测试。 [Craftls 补丁](../../vendor/craftls/rustls-0.23.48.patch) · [SockRocket 模板源码](https://github.com/sockrockets/sockrocket/blob/a2761b2631976caab2fcad23cb545424072ec9c3/crates/craftls/src/craft/fingerprints.rs)
 
 TLS 和 QUIC 回环使用 Rustls、Quinn 与测试专用 rcgen。要重跑跨引擎 ECH、Trust Anchor、旧 TLS 套件或 ClientHello 对照，在独立工作树检出本地 `craftls-boringssl-reference` 或提交 `a4ced6dca`。原 rb100 产品性能对照使用 `work/boringssl`。
 
@@ -28,6 +28,6 @@ python3 experiments/craftls-port/fingerprint_coverage.py ../187-baseline > ../18
 
 ## 覆盖边界
 
-Chrome 样本复用 rustls 的扩展随机排序，Firefox 和 Safari 使用固定顺序。比较覆盖双方共有的算法，完整模板还涉及旧套件、密钥份额、ALPS、SCT、ECH、delegated credentials、record size limit 和 padding。Chrome QUIC 的现有参考还包含 RSA/SHA-1 签名值，候选使用当前认证算法。Chrome 152 的 Craftls 模板包含 ALPS、ECH GREASE、服务器填充和信任锚协商。 [导出的补丁](rustls-clienthello.patch)
+Chrome 样本复用 rustls 的扩展随机排序，Firefox 和 Safari 使用固定顺序。比较覆盖双方共有的算法，完整模板还涉及旧套件、密钥份额、ALPS、SCT、ECH、delegated credentials、record size limit 和 padding。Chrome QUIC 的现有参考还包含 RSA/SHA-1 签名值，候选使用当前认证算法。Chrome 152 的 Craftls 模板包含 ALPS、ECH GREASE、服务器填充和信任锚协商。
 
 REALITY 的逐连接认证已绑定实际 ClientHello 和同一次 X25519 密钥交换，支持经典与 X25519MLKEM768、Ed25519 认证证书和 ML-DSA65 PQV。实验产品入口包括普通代理和 xHTTP endpoint，当前 Craftls 产品入口包括无指纹、默认 Chrome、Chrome 132、Firefox 105 家族和 Safari 16.0 家族。默认 Chrome 的 REALITY 使用混合组。Chrome 132 TCP 支持 ALPS 和 ECH GREASE。Chrome 152 普通 TCP、真实 ECH、REALITY 和 XHTTP/H3 均接入 Craftls。daemon 正常构建默认使用 Craftls，BoringSSL 仅通过参考夹具的开发依赖引入。验证路径仅在本地信任快照存在匹配 ID 且首次握手返回未知签发者时重拨同一对端。MTC 配置逐次验证有效期、吊销和证明。TLS Vision 已接入逐记录读取和交接门禁。完整移植仍需精确模板、指纹 ECH、其余 QUIC 指纹、信任策略及最终发布验收。 [SockRocket REALITY](https://github.com/sockrockets/sockrocket/blob/a2761b2631976caab2fcad23cb545424072ec9c3/crates/craftls/src/reality.rs#L235) · [SockRocket Vision](https://github.com/sockrockets/sockrocket/blob/a2761b2631976caab2fcad23cb545424072ec9c3/crates/sockrocket-core/src/proxy/vision.rs#L223)

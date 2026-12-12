@@ -18,7 +18,9 @@ printf '%s  %s\n' "$digest" "$crate" | sha256sum --strict -c -
 temp=$(mktemp -d .work/rustls.XXXXXX)
 trap 'find "$temp" -xdev -depth -delete 2>/dev/null || true' EXIT
 tar -xzf "$crate" --strip-components=1 -C "$temp"
-patch --batch --forward -d "$temp" -p1 < rustls-clienthello.patch
+patch --batch --forward -d "$temp" -p1 < "../../vendor/craftls/rustls-$version.patch"
+diff -qr --exclude=testdata "$temp/src" ../../vendor/rustls/src
+cmp "$temp/Cargo.toml" ../../vendor/rustls/Cargo.toml
 if [[ -d .work/rustls ]]; then
     find .work/rustls -xdev -depth -delete
 fi
