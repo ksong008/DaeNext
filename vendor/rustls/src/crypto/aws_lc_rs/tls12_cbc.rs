@@ -224,17 +224,30 @@ mod tests {
     #[cfg(feature = "std")]
     #[test]
     fn tls12_ecdhe_cbc_handshake_and_records_in_both_directions() {
+        for &suite in super::CIPHER_SUITES {
+            let (signature_algorithm, _) = ecdhe_cbc_test_parameters(suite.suite());
+            check_ecdhe_cbc_exchange(suite, signature_algorithm);
+        }
+    }
+
+    #[cfg(feature = "std")]
+    fn ecdhe_cbc_test_parameters(
+        suite: super::CipherSuite,
+    ) -> (&'static rcgen::SignatureAlgorithm, &'static str) {
         use rcgen::PKCS_ECDSA_P256_SHA256;
 
-        use super::*;
+        use super::CipherSuite::*;
 
-        for (suite, signature_algorithm) in CIPHER_SUITES.iter().copied().zip([
-            &PKCS_ECDSA_P256_SHA256,
-            &PKCS_ECDSA_P256_SHA256,
-            &PKCS_RSA_SHA256,
-            &PKCS_RSA_SHA256,
-        ]) {
-            check_ecdhe_cbc_exchange(suite, signature_algorithm);
+        match suite {
+            TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA => {
+                (&PKCS_ECDSA_P256_SHA256, "ECDHE-ECDSA-AES128-SHA")
+            }
+            TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA => {
+                (&PKCS_ECDSA_P256_SHA256, "ECDHE-ECDSA-AES256-SHA")
+            }
+            TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA => (&PKCS_RSA_SHA256, "ECDHE-RSA-AES128-SHA"),
+            TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA => (&PKCS_RSA_SHA256, "ECDHE-RSA-AES256-SHA"),
+            _ => panic!("missing test parameters for {suite:?}"),
         }
     }
 
@@ -334,7 +347,46 @@ mod tests {
 
     #[cfg(all(feature = "std", target_os = "linux"))]
     #[test]
+    fn tls12_ecdhe_cbc_interoperates_with_openssl() {
+        for &suite in super::CIPHER_SUITES {
+            let (signature_algorithm, cipher) = ecdhe_cbc_test_parameters(suite.suite());
+            check_cbc_exchange_with_openssl(
+                suite,
+                cipher,
+                signature_algorithm,
+                KeyUsagePurpose::DigitalSignature,
+            );
+        }
+    }
+
+    #[cfg(all(feature = "std", target_os = "linux"))]
+    #[test]
     fn tls12_static_rsa_cbc_interoperates_with_openssl() {
+        use super::CipherSuite::*;
+
+        for &suite in super::RSA_CIPHER_SUITES {
+            let cipher = match suite.suite() {
+                TLS_RSA_WITH_AES_128_CBC_SHA => "AES128-SHA",
+                TLS_RSA_WITH_AES_256_CBC_SHA => "AES256-SHA",
+                TLS_RSA_WITH_AES_128_GCM_SHA256 | TLS_RSA_WITH_AES_256_GCM_SHA384 => continue,
+                id => panic!("missing test parameters for {id:?}"),
+            };
+            check_cbc_exchange_with_openssl(
+                suite,
+                cipher,
+                &PKCS_RSA_SHA256,
+                KeyUsagePurpose::KeyEncipherment,
+            );
+        }
+    }
+
+    #[cfg(all(feature = "std", target_os = "linux"))]
+    fn check_cbc_exchange_with_openssl(
+        suite: super::SupportedCipherSuite,
+        cipher: &str,
+        signature_algorithm: &'static rcgen::SignatureAlgorithm,
+        key_usage: KeyUsagePurpose,
+    ) {
         use std::io::{Read, Write};
         use std::net::{TcpListener, TcpStream};
         use std::sync::Arc;
@@ -344,12 +396,11 @@ mod tests {
         use openssl::ssl::{Ssl, SslContextBuilder, SslMethod, SslVersion};
         use openssl::x509::X509;
 
-        use super::*;
         use crate::{ClientConfig, ClientConnection, ProtocolVersion, RootCertStore, StreamOwned};
 
-        let key = KeyPair::generate_for(&PKCS_RSA_SHA256).unwrap();
+        let key = KeyPair::generate_for(signature_algorithm).unwrap();
         let mut params = CertificateParams::new(vec!["localhost".into()]).unwrap();
-        params.key_usages = vec![KeyUsagePurpose::KeyEncipherment];
+        params.key_usages = vec![key_usage];
         let cert = params.self_signed(&key).unwrap();
         let server_cert = X509::from_der(cert.der().as_ref()).unwrap();
         let server_key = PKey::private_key_from_der(&key.serialize_der()).unwrap();
@@ -357,64 +408,60 @@ mod tests {
         let request = vec![0x51; 32_769];
         let response = vec![0x72; 32_769];
 
-        for (suite, cipher) in [
-            (RSA_CIPHER_SUITES[2], "AES128-SHA"),
-            (RSA_CIPHER_SUITES[3], "AES256-SHA"),
-        ] {
-            let mut context = SslContextBuilder::new(SslMethod::tls_server()).unwrap();
-            context
-                .set_min_proto_version(Some(SslVersion::TLS1_2))
-                .unwrap();
-            context
-                .set_max_proto_version(Some(SslVersion::TLS1_2))
-                .unwrap();
-            context.set_cipher_list(cipher).unwrap();
-            context.set_certificate(&server_cert).unwrap();
-            context.set_private_key(&server_key).unwrap();
-            context.check_private_key().unwrap();
-            let server = Ssl::new(&context.build()).unwrap();
+        let mut context = SslContextBuilder::new(SslMethod::tls_server()).unwrap();
+        context
+            .set_min_proto_version(Some(SslVersion::TLS1_2))
+            .unwrap();
+        context
+            .set_max_proto_version(Some(SslVersion::TLS1_2))
+            .unwrap();
+        context.set_cipher_list(cipher).unwrap();
+        context.set_certificate(&server_cert).unwrap();
+        context.set_private_key(&server_key).unwrap();
+        context.check_private_key().unwrap();
+        let server = Ssl::new(&context.build()).unwrap();
 
-            let mut provider = super::super::default_provider();
-            provider.cipher_suites = vec![suite];
-            let mut roots = RootCertStore::empty();
-            roots.add(cert.der().clone()).unwrap();
-            let config = ClientConfig::builder_with_provider(Arc::new(provider))
-                .with_protocol_versions(&[&crate::version::TLS12])
-                .unwrap()
-                .with_root_certificates(roots)
-                .with_no_client_auth();
-            let client =
-                ClientConnection::new(Arc::new(config), "localhost".try_into().unwrap()).unwrap();
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-            let (peer, _) = listener.accept().unwrap();
-            for stream in [&socket, &peer] {
-                stream.set_read_timeout(timeout).unwrap();
-                stream.set_write_timeout(timeout).unwrap();
-            }
-
-            std::thread::scope(|scope| {
-                scope.spawn(|| {
-                    let mut tls = server.accept(peer).unwrap();
-                    assert_eq!(tls.ssl().version2(), Some(SslVersion::TLS1_2));
-                    assert_eq!(tls.ssl().current_cipher().unwrap().name(), cipher);
-                    let mut received = vec![0; request.len()];
-                    tls.read_exact(&mut received).unwrap();
-                    assert_eq!(received, request);
-                    tls.write_all(&response).unwrap();
-                });
-                let mut tls = StreamOwned::new(client, socket);
-                tls.write_all(&request).unwrap();
-                assert_eq!(tls.conn.protocol_version(), Some(ProtocolVersion::TLSv1_2));
-                assert_eq!(
-                    tls.conn.negotiated_cipher_suite().unwrap().suite(),
-                    suite.suite()
-                );
-                let mut received = vec![0; response.len()];
-                tls.read_exact(&mut received).unwrap();
-                assert_eq!(received, response);
-            });
+        let mut provider = super::super::default_provider();
+        provider.cipher_suites = vec![suite];
+        let mut roots = RootCertStore::empty();
+        roots.add(cert.der().clone()).unwrap();
+        let config = ClientConfig::builder_with_provider(Arc::new(provider))
+            .with_protocol_versions(&[&crate::version::TLS12])
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let client =
+            ClientConnection::new(Arc::new(config), "localhost".try_into().unwrap()).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (peer, _) = listener.accept().unwrap();
+        for stream in [&socket, &peer] {
+            stream.set_read_timeout(timeout).unwrap();
+            stream.set_write_timeout(timeout).unwrap();
         }
+
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut tls = server.accept(peer).unwrap();
+                assert_eq!(tls.ssl().version2(), Some(SslVersion::TLS1_2));
+                assert_eq!(tls.ssl().current_cipher().unwrap().name(), cipher);
+                let mut received = vec![0; request.len()];
+                tls.read_exact(&mut received).unwrap();
+                assert_eq!(received, request);
+                tls.write_all(&response).unwrap();
+            });
+            let mut tls = StreamOwned::new(client, socket);
+            tls.write_all(&request)
+                .unwrap_or_else(|error| panic!("{cipher}: {error}"));
+            assert_eq!(tls.conn.protocol_version(), Some(ProtocolVersion::TLSv1_2));
+            assert_eq!(
+                tls.conn.negotiated_cipher_suite().unwrap().suite(),
+                suite.suite()
+            );
+            let mut received = vec![0; response.len()];
+            tls.read_exact(&mut received).unwrap();
+            assert_eq!(received, response);
+        });
     }
 
     #[test]
