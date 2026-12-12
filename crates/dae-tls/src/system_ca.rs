@@ -314,6 +314,8 @@ impl fmt::Display for SystemCaError {
 
 impl std::error::Error for SystemCaError {}
 
+/// Read the published CA snapshot without taking the writer lock. When the
+/// cache is empty, callers wait for the serialized bundle load.
 pub fn system_ca_snapshot() -> Result<Arc<SystemCaSnapshot>, SystemCaError> {
     let cache = SYSTEM_CA_SNAPSHOT.get_or_init(SystemCaCache::default);
     cached_system_ca_snapshot(cache, SystemCaSnapshot::load_from_environment)
@@ -339,8 +341,9 @@ fn cached_system_ca_snapshot(
     Ok(snapshot)
 }
 
-/// Reload trust for a new configuration generation. Existing snapshot owners
-/// retain their trust; a failed reload leaves no stale success for new callers.
+/// Reload trust for a new configuration generation. The writer lock serializes
+/// loading, publication, and invalidation. Readers can use the published
+/// snapshot during loading. A failed refresh clears it for subsequent readers.
 pub fn refresh_system_ca_snapshot() -> Result<Arc<SystemCaSnapshot>, SystemCaError> {
     let cache = SYSTEM_CA_SNAPSHOT.get_or_init(SystemCaCache::default);
     refresh_system_ca_snapshot_from(
