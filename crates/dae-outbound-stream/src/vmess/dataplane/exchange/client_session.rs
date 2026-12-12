@@ -182,6 +182,10 @@ impl VMessAeadTcpResponseReader {
         )?;
         Ok(payload.map(|payload| &input[payload]))
     }
+
+    pub fn has_pending_chunk(&self) -> bool {
+        self.pending_chunk.is_some()
+    }
 }
 
 pub fn aead_tcp_response_reader_from_stream<S>(

@@ -23,6 +23,21 @@ impl VmessAeadResponseBuffer {
         self.reader.is_some()
     }
 
+    pub(super) fn finish(&self, label: &str) -> Result<(), String> {
+        if !self.response_header_received() {
+            return Err(format!("{label} closed before the response header"));
+        }
+        if self.offset != self.bytes.len()
+            || self
+                .reader
+                .as_ref()
+                .is_some_and(|reader| reader.has_pending_chunk())
+        {
+            return Err(format!("{label} closed with an incomplete response chunk"));
+        }
+        Ok(())
+    }
+
     pub fn extend_from_slice(&mut self, input: &[u8]) -> Result<(), String> {
         self.compact_if_worthwhile();
         let buffered = self
@@ -125,5 +140,25 @@ mod tests {
             assert_eq!(decoder.next_chunk().unwrap().unwrap(), expected);
         }
         assert!(decoder.next_chunk().unwrap().is_none());
+        assert!(decoder.finish("VMess").is_ok());
+
+        let complete_prefix = dae_outbound::vmess::aead_tcp_response_packet_chunks(
+            &decoder.request,
+            &payloads[..2].iter().map(Vec::as_slice).collect::<Vec<_>>(),
+        )
+        .unwrap();
+        for end in [complete_prefix.len() + 2, response.len() - 1] {
+            let mut truncated = VmessAeadResponseBuffer::new(decoder.request.clone());
+            truncated.extend_from_slice(&response[..end]).unwrap();
+            assert_eq!(truncated.next_chunk().unwrap().unwrap(), &payloads[0]);
+            assert_eq!(truncated.next_chunk().unwrap().unwrap(), &payloads[1]);
+            assert!(truncated.next_chunk().unwrap().is_none());
+            assert!(
+                truncated
+                    .finish("VMess")
+                    .unwrap_err()
+                    .contains("incomplete")
+            );
+        }
     }
 }

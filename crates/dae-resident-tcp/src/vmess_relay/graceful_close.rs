@@ -9,16 +9,6 @@ pub fn is_graceful_shadowsocks_response_message(message: &str) -> bool {
         || message.contains("close_notify")
 }
 
-pub fn is_graceful_vmess_response_message(message: &str) -> bool {
-    message.contains("early eof")
-        || message.contains("failed to fill whole buffer")
-        || message.contains("Connection reset")
-        || message.contains("connection reset")
-        || message.contains("timed out")
-        || message.contains("unexpected EOF")
-        || message.contains("peer closed connection")
-}
-
 pub fn is_graceful_stream_close_error(err: &std::io::Error) -> bool {
     matches!(
         err.kind(),

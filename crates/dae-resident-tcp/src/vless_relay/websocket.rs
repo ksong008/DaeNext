@@ -82,32 +82,25 @@ pub async fn relay_tcp_over_vless_websocket_tls_async(
                 }
             }
             queue_websocket_control_responses(&mut decoder, &control_tx, "VLESS websocket").await?;
-            if decoder.is_closed() {
-                let _ = inbound_write.shutdown().await;
-                return Ok(());
+            if !decoder.is_closed() {
+                let read = match buffer.read(&mut client_read).await {
+                    Ok(read) => read,
+                    Err(err) if stripper.done && is_graceful_tls_plain_close_error(&err) => 0,
+                    Err(err) => return Err(format!("read websocket TLS plaintext: {err}")),
+                };
+                if read != 0 {
+                    decoder.extend(buffer.bytes(read))?;
+                    continue;
+                }
+                if decoder.has_pending_message() {
+                    return Err("VLESS WebSocket closed with an incomplete message".to_owned());
+                }
             }
-            let read = match buffer.read(&mut client_read).await {
-                Ok(0) => {
-                    let _ = inbound_write.shutdown().await;
-                    return Ok(());
-                }
-                Ok(read) => read,
-                Err(err) => {
-                    let snapshot = download_progress.snapshot();
-                    let current = RelayStats {
-                        client_to_proxy: snapshot.client_to_direct,
-                        proxy_to_client: snapshot.direct_to_client,
-                        response_header_stripped: download_header_state.load(Ordering::Acquire),
-                        ..RelayStats::default()
-                    };
-                    if is_graceful_vless_response_tls_plain_close_error(&err, &current) {
-                        let _ = inbound_write.shutdown().await;
-                        return Ok(());
-                    }
-                    return Err(format!("read websocket TLS plaintext: {err}"));
-                }
-            };
-            decoder.extend(buffer.bytes(read))?;
+            if !stripper.done && !stripper.header.is_empty() {
+                return Err("VLESS WebSocket closed with an incomplete response header".to_owned());
+            }
+            let _ = inbound_write.shutdown().await;
+            return Ok(());
         }
     };
     let result = run_resident_duplex_relay(
@@ -195,17 +188,6 @@ pub async fn relay_tcp_over_trojan_websocket_tls_async(
         }
         let mut buffer = RelayReadBuffer::new(RESIDENT_WEBSOCKET_RELAY_BUFFER_SIZE);
         loop {
-            let read = buffer
-                .read(&mut client_read)
-                .await
-                .map_err(|err| format!("read Trojan websocket TLS plaintext: {err}"))?;
-            if read == 0 {
-                let _ = inbound_write.shutdown().await;
-                return Ok(());
-            }
-            decoder
-                .extend(buffer.bytes(read))
-                .map_err(|err| format!("decode Trojan websocket frame: {err}"))?;
             while let Some(payload) = decoder
                 .next_message()
                 .map_err(|err| format!("decode Trojan websocket frame: {err}"))?
@@ -228,6 +210,21 @@ pub async fn relay_tcp_over_trojan_websocket_tls_async(
                 let _ = inbound_write.shutdown().await;
                 return Ok(());
             }
+            let read = match buffer.read(&mut client_read).await {
+                Ok(read) => read,
+                Err(err) if is_graceful_tls_plain_close_error(&err) => 0,
+                Err(err) => return Err(format!("read Trojan websocket TLS plaintext: {err}")),
+            };
+            if read == 0 {
+                if decoder.has_pending_message() {
+                    return Err("Trojan WebSocket closed with an incomplete message".to_owned());
+                }
+                let _ = inbound_write.shutdown().await;
+                return Ok(());
+            }
+            decoder
+                .extend(buffer.bytes(read))
+                .map_err(|err| format!("decode Trojan websocket frame: {err}"))?;
         }
     };
     run_resident_duplex_relay(
