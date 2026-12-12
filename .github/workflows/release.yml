@@ -40,11 +40,9 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  prepare-tag:
-    name: prepare tag
+  resolve-source:
+    name: resolve source
     runs-on: ubuntu-22.04
-    permissions:
-      contents: write
     outputs:
       source_sha: ${{ steps.prepare.outputs.source_sha }}
       source_short_sha: ${{ steps.prepare.outputs.source_short_sha }}
@@ -54,11 +52,11 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ inputs.ref }}
+          persist-credentials: false
 
-      - name: Ensure release tag points at source ref
+      - name: Resolve source and check the release tag
         id: prepare
         env:
-          SOURCE_REF: ${{ inputs.ref }}
           TAG: ${{ inputs.tag }}
           UPDATE_TAG: ${{ inputs.update_tag }}
         run: |
@@ -68,32 +66,21 @@ jobs:
           echo "source_sha=${source_sha}" >>"${GITHUB_OUTPUT}"
           echo "source_short_sha=${source_short_sha}" >>"${GITHUB_OUTPUT}"
 
-          git fetch --tags --force origin
-          if git rev-parse -q --verify "refs/tags/${TAG}^{}" >/dev/null; then
-            tag_sha="$(git rev-parse "refs/tags/${TAG}^{}")"
-            if [ "${tag_sha}" = "${source_sha}" ]; then
-              echo "Tag ${TAG} already points to ${source_sha}"
-              exit 0
-            fi
-            if [ "${UPDATE_TAG}" != "true" ]; then
-              echo "Tag ${TAG} points to ${tag_sha}, but ${SOURCE_REF} resolves to ${source_sha}" >&2
+          if [[ ! "$TAG" =~ ^[a-zA-Z0-9][a-zA-Z0-9._+-]*$ ]]; then
+            echo "Invalid release tag: $TAG" >&2
+            exit 1
+          fi
+          git check-ref-format "refs/tags/$TAG"
+          if tag_sha=$(git rev-parse -q --verify "refs/tags/${TAG}^{}"); then
+            if [[ "$tag_sha" != "$source_sha" && "$UPDATE_TAG" != true ]]; then
+              echo "Tag $TAG points to $tag_sha, expected $source_sha" >&2
               exit 1
             fi
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git tag -fa "${TAG}" -m "${TAG}" "${source_sha}"
-            git push origin "refs/tags/${TAG}" --force
-            exit 0
           fi
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "${TAG}" -m "${TAG}" "${source_sha}"
-          git push origin "refs/tags/${TAG}"
 
   release-gate:
     name: release gate
-    needs: [prepare-tag]
+    needs: [resolve-source]
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
@@ -102,7 +89,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-          ref: ${{ needs.prepare-tag.outputs.source_sha }}
+          ref: ${{ needs.resolve-source.outputs.source_sha }}
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -139,6 +126,7 @@ jobs:
             clang \
             cmake \
             libelf-dev \
+            libssl-dev \
             llvm \
             perl \
             pkg-config
@@ -150,12 +138,13 @@ jobs:
         env:
           DAENEXT_RELEASE_GATE_AUDIT: "1"
         run: |
+          bash scripts/test_craftls_vendor.sh
           scripts/release_gate.sh
           git diff --exit-code -- Cargo.lock
 
   shared-artifacts:
     name: shared release artifacts
-    needs: [prepare-tag, release-gate]
+    needs: [resolve-source, release-gate]
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
@@ -164,7 +153,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-          ref: ${{ needs.prepare-tag.outputs.source_sha }}
+          ref: ${{ needs.resolve-source.outputs.source_sha }}
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -204,7 +193,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          commit="${{ needs.prepare-tag.outputs.source_short_sha }}"
+          commit="${{ needs.resolve-source.outputs.source_short_sha }}"
           echo "dae_version=dae rust-native ${{ inputs.tag }} core=${commit}" >>"${GITHUB_OUTPUT}"
 
       - name: Build outline producer
@@ -235,7 +224,7 @@ jobs:
 
   build:
     name: build ${{ matrix.release_name }}
-    needs: [prepare-tag, release-gate, shared-artifacts]
+    needs: [resolve-source, release-gate, shared-artifacts]
     runs-on: ubuntu-22.04
     timeout-minutes: 75
     strategy:
@@ -338,30 +327,6 @@ jobs:
             cxx: mips64el-linux-gnuabi64-g++
             ar: mips64el-linux-gnuabi64-ar
             rustflags: ""
-          - target_key: linux-mipsle
-            release_name: linux-mips32le
-            rust_target: mipsel-unknown-linux-gnu
-            install_rust_target: "false"
-            build_std: "true"
-            cargo_target_env: MIPSEL_UNKNOWN_LINUX_GNU
-            cross_packages: gcc-mipsel-linux-gnu g++-mipsel-linux-gnu
-            linker: mipsel-linux-gnu-gcc
-            cc: mipsel-linux-gnu-gcc
-            cxx: mipsel-linux-gnu-g++
-            ar: mipsel-linux-gnu-ar
-            rustflags: ""
-          - target_key: linux-mips
-            release_name: linux-mips32
-            rust_target: mips-unknown-linux-gnu
-            install_rust_target: "false"
-            build_std: "true"
-            cargo_target_env: MIPS_UNKNOWN_LINUX_GNU
-            cross_packages: gcc-mips-linux-gnu g++-mips-linux-gnu
-            linker: mips-linux-gnu-gcc
-            cc: mips-linux-gnu-gcc
-            cxx: mips-linux-gnu-g++
-            ar: mips-linux-gnu-ar
-            rustflags: ""
     env:
       RUSTFLAGS: ${{ matrix.rustflags }}
     steps:
@@ -370,7 +335,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-          ref: ${{ needs.prepare-tag.outputs.source_sha }}
+          ref: ${{ needs.resolve-source.outputs.source_sha }}
 
       - name: Download shared artifacts
         uses: actions/download-artifact@v4
@@ -456,7 +421,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          commit="${{ needs.prepare-tag.outputs.source_short_sha }}"
+          commit="${{ needs.resolve-source.outputs.source_short_sha }}"
           echo "commit=${commit}" >>"${GITHUB_OUTPUT}"
           echo "dae_version=dae rust-native ${{ inputs.tag }} core=${commit}" >>"${GITHUB_OUTPUT}"
 
@@ -566,11 +531,6 @@ jobs:
               rpm_arch="mips64el"
               pacman_arch=""
               ;;
-            linux-mips32le)
-              deb_arch="mipsel"
-              rpm_arch="mipsel"
-              pacman_arch=""
-              ;;
             linux-mips*)
               deb_arch="${release_name#linux-}"
               rpm_arch="${release_name#linux-}"
@@ -635,12 +595,18 @@ jobs:
 
   publish:
     name: publish release
-    needs: [prepare-tag, shared-artifacts, build]
+    needs: [resolve-source, shared-artifacts, build]
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     permissions:
       contents: write
     steps:
+      - name: Checkout validated source for tagging
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve-source.outputs.source_sha }}
+          fetch-depth: 0
+
       - name: Download release artifacts
         uses: actions/download-artifact@v4
         with:
@@ -669,8 +635,6 @@ jobs:
             linux-x86_64_v3_avx2
             linux-mips64
             linux-mips64le
-            linux-mips32le
-            linux-mips32
           )
           for release_name in "${expected_release_names[@]}"; do
             test -f "upload/DaeNext-${{ inputs.tag }}-${release_name}.tar.gz" || {
@@ -709,11 +673,35 @@ jobs:
               >"DaeNext-${{ inputs.tag }}-checksums.txt"
           )
 
+      - name: Publish the validated tag
+        env:
+          TAG: ${{ inputs.tag }}
+          UPDATE_TAG: ${{ inputs.update_tag }}
+        run: |
+          set -euo pipefail
+          git fetch --force --prune --prune-tags origin
+          source_sha=$(git rev-parse HEAD)
+          ref="refs/tags/$TAG"
+          previous=$(git rev-parse -q --verify "$ref" || true)
+          if [[ -n "$previous" ]]; then
+            if [[ $(git rev-parse "${ref}^{}") == "$source_sha" ]]; then
+              exit 0
+            fi
+            if [[ "$UPDATE_TAG" != true ]]; then
+              echo "Tag $TAG changed while this release was building" >&2
+              exit 1
+            fi
+          fi
+          git -c user.name=github-actions[bot] \
+              -c user.email=41898282+github-actions[bot]@users.noreply.github.com \
+              tag -fa "$TAG" -m "$TAG" "$source_sha"
+          git push --force-with-lease="$ref:$previous" origin "$ref:$ref"
+
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag }}
-          target_commitish: ${{ needs.prepare-tag.outputs.source_sha }}
+          target_commitish: ${{ needs.resolve-source.outputs.source_sha }}
           name: DaeNext ${{ inputs.tag }}
           make_latest: ${{ inputs.make_latest }}
           generate_release_notes: true

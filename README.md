@@ -292,9 +292,11 @@ Inspect the effective feature graph when changing a build configuration:
 cargo tree -p dae-daemon -e features
 ```
 
-Run the same gate used by CI and release:
+GitHub CI and release workflows run only on manual dispatch. The same test gates
+are available locally.
 
 ```bash
+bash scripts/test_craftls_vendor.sh
 scripts/release_gate.sh
 ```
 

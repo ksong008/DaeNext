@@ -1,19 +1,13 @@
 name: Rust CI
 
 on:
-  push:
-    branches:
-      - craftls
-  pull_request:
-    branches:
-      - craftls
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: rust-ci-${{ github.event.pull_request.number || github.ref }}
+  group: rust-ci-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -57,16 +51,13 @@ jobs:
       - name: Install native dependencies
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang cmake libssl-dev pkg-config
 
-      - name: Test vendored Rustls
-        run: cargo test --locked --manifest-path vendor/rustls/Cargo.toml --lib --features aws_lc_rs,std,craftls-tls12-compat
-
-      - name: Test AWS-LC record adapter
-        run: cargo test --locked --manifest-path vendor/craftls-aws-lc-record/Cargo.toml --lib
+      - name: Test vendored Craftls and its record adapter
+        run: bash scripts/test_craftls_vendor.sh
 
   release-gate:
     name: release gate
     needs: [workflow-lint, craftls-vendor-tests]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
