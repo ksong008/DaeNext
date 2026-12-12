@@ -224,6 +224,9 @@ version = "1"
 [dev-dependencies.x509-parser]
 version = "0.17"
 
+[target.'cfg(target_os = "linux")'.dev-dependencies.openssl]
+version = "0.10"
+
 [build-dependencies.rustversion]
 version = "1.0.6"
 optional = true

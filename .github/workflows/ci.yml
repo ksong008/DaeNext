@@ -55,7 +55,7 @@ jobs:
           toolchain: "1.100.0"
 
       - name: Install native dependencies
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang cmake
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang cmake libssl-dev pkg-config
 
       - name: Test vendored Rustls
         run: cargo test --locked --manifest-path vendor/rustls/Cargo.toml --lib --features aws_lc_rs,std,craftls-tls12-compat
@@ -65,11 +65,17 @@ jobs:
 
   release-gate:
     name: release gate
-    needs: [workflow-lint]
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
+    needs: [workflow-lint, craftls-vendor-tests]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
+      - name: Require workflow lint and vendor tests
+        if: ${{ needs.workflow-lint.result != 'success' || needs.craftls-vendor-tests.result != 'success' }}
+        run: |
+          echo "::error::Workflow lint and Craftls vendor tests must pass"
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@v4
         with:
@@ -127,7 +133,7 @@ jobs:
 
   release-build-smoke:
     name: release build smoke
-    needs: [release-gate, craftls-vendor-tests]
+    needs: [release-gate]
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
