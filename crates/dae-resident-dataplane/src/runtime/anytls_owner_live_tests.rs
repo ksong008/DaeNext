@@ -763,7 +763,6 @@ fn anytls_owner_reuses_one_auth_across_caller_runtimes_and_drops_late_sid_frames
             assert_echo(&mut first, b"first").await;
             let first_sid = first.sid();
             first.shutdown().await.unwrap();
-            drop(first);
             let idle = wait_until(|| registry.metrics_snapshot()["idlePhysicalSessions"] == 1);
             if cfg!(feature = "test-anytls-legacy-frame-reader") {
                 idle.await;
@@ -773,6 +772,14 @@ fn anytls_owner_reuses_one_auth_across_caller_runtimes_and_drops_late_sid_frames
                     .await
                     .expect("a peer FIN must not be needed to make the session reusable");
             }
+            assert_eq!(
+                time::timeout(Duration::from_secs(1), first.read(&mut [0]))
+                    .await
+                    .expect("the retired logical stream must reach EOF before session reuse")
+                    .unwrap(),
+                0
+            );
+            drop(first);
 
             let mut second = acquire_from_fresh_runtime(registry.clone(), proxy.clone()).await;
             assert_eq!(second.physical_instance_id(), physical_instance);

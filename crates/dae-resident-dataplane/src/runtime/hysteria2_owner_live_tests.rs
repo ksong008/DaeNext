@@ -903,7 +903,7 @@ async fn ten_no_response_nodes_release_all_endpoint_resources() {
     )
     .unwrap();
     let node_count = 10;
-    let owner_limit = registry.metrics_snapshot()["budget"]["owners"]
+    let owner_limit = registry.metrics_snapshot()["budget"]["bindings"]
         .as_u64()
         .unwrap() as usize;
     let admitted_node_count = node_count.min(owner_limit);

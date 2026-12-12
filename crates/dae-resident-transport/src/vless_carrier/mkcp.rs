@@ -17,6 +17,8 @@ use crate::quic_transport::resolve_proxy_udp_addr_candidates_async;
 const WINDOW: u32 = 64;
 const PAYLOAD_LIMIT: usize = 1182;
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+// Xray allows up to 15 seconds to drain sends, then retries TERMINATE for 8 seconds.
+const PEER_CLOSE_TIMEOUT: Duration = Duration::from_secs(25);
 const SEND_TIMEOUT: Duration = Duration::from_secs(15);
 const RETRANSMIT: Duration = Duration::from_millis(200);
 
@@ -24,6 +26,7 @@ const ACK: u8 = 0;
 const DATA: u8 = 1;
 const TERMINATE: u8 = 2;
 const PING: u8 = 3;
+const CLOSE_OPTION: u8 = 1;
 
 pub(super) async fn open(binding: &ResidentProxyBinding) -> Result<SpawnedLogicalStream, String> {
     if binding.chain_parent.is_some() {
@@ -78,6 +81,7 @@ struct Session {
     received: HashMap<u32, Vec<u8>>,
     write_offset: usize,
     peer_terminated: bool,
+    peer_close_started: Option<Instant>,
 }
 
 impl Session {
@@ -92,6 +96,7 @@ impl Session {
             received: HashMap::new(),
             write_offset: 0,
             peer_terminated: false,
+            peer_close_started: None,
         }
     }
 
@@ -159,6 +164,9 @@ impl Session {
             // Xray sets the close option while it still has data to send.
             // Only TERMINATE ends the stream after the queued data drains.
             self.peer_terminated |= command == TERMINATE;
+            if frame[3] & CLOSE_OPTION != 0 {
+                self.peer_close_started.get_or_insert_with(Instant::now);
+            }
             match command {
                 DATA => {
                     let number = read_u32(&frame[8..12]);
@@ -274,6 +282,9 @@ async fn drive(socket: UdpSocket, conversation: u16, io: DuplexStream) -> io::Re
             }
             _ = timer.tick() => {
                 let now = Instant::now();
+                if !session.peer_terminated && session.peer_close_started.is_some_and(|started| now - started >= PEER_CLOSE_TIMEOUT) {
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, "mKCP peer did not terminate after close option"));
+                }
                 if now - last_reply >= IDLE_TIMEOUT {
                     return Err(io::ErrorKind::TimedOut.into());
                 }

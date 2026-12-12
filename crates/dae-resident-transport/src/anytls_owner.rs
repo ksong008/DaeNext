@@ -1549,6 +1549,8 @@ async fn run_anytls_physical(
         {
             break;
         }
+        // Propagate EOF even when the peer does not reply to our FIN.
+        let _ = owner_stream.shutdown().await;
         allocator.retire(current_sid, resources);
         padding.frame = Vec::new();
         padding.scratch = Vec::new();

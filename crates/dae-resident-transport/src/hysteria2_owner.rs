@@ -56,6 +56,7 @@ const HYSTERIA2_OWNER_IDENTITY_NAMESPACE: &str = "hysteria2-transport";
 struct Hysteria2OwnerKey {
     generation: OwnerGeneration,
     digest: [u8; 32],
+    datagram_only: bool,
 }
 
 impl std::fmt::Debug for Hysteria2OwnerKey {
@@ -92,6 +93,7 @@ impl Hysteria2OwnerKey {
             return Self {
                 generation,
                 digest: digest.finalize().into(),
+                datagram_only: false,
             };
         };
         update_identity_part(&mut digest, auth.as_bytes());
@@ -114,11 +116,20 @@ impl Hysteria2OwnerKey {
         Self {
             generation,
             digest: digest.finalize().into(),
+            datagram_only: false,
         }
     }
 
     fn redacted_identity(self) -> RedactedOwnerIdentity {
-        RedactedOwnerIdentity::new(HYSTERIA2_OWNER_IDENTITY_NAMESPACE, self.digest)
+        let digest = if self.datagram_only {
+            let mut digest = Sha256::new();
+            digest.update(b"dae/hysteria2-datagram-owner/v1");
+            digest.update(self.digest);
+            digest.finalize().into()
+        } else {
+            self.digest
+        };
+        RedactedOwnerIdentity::new(HYSTERIA2_OWNER_IDENTITY_NAMESPACE, digest)
             .expect("static Hysteria2 owner identity namespace is valid")
     }
 
@@ -130,6 +141,7 @@ impl Hysteria2OwnerKey {
         Self {
             generation: OwnerGeneration::new(generation),
             digest: digest.finalize().into(),
+            datagram_only: false,
         }
     }
 }
@@ -157,6 +169,28 @@ impl Hysteria2OwnerIndex {
             cells: HashMap::new(),
             draining: false,
         }
+    }
+
+    fn binding_count(&self) -> usize {
+        self.cells
+            .keys()
+            .filter(|key| {
+                !key.datagram_only
+                    || !self.cells.contains_key(&Hysteria2OwnerKey {
+                        datagram_only: false,
+                        ..**key
+                    })
+            })
+            .count()
+    }
+
+    fn admits_new_cell(&self, key: Hysteria2OwnerKey, binding_limit: usize) -> bool {
+        self.cells.len() < binding_limit
+            || self.cells.contains_key(&Hysteria2OwnerKey {
+                datagram_only: !key.datagram_only,
+                ..key
+            })
+            || self.binding_count() < binding_limit
     }
 }
 
@@ -1117,13 +1151,8 @@ impl Hysteria2OwnerRegistryHandle {
         let mut key = Hysteria2OwnerKey::for_binding(&binding);
         // A saturated stream connection can overflow the peer's QUIC
         // packet queue. All proxied UDP sessions for this binding share a
-        // separate, lazily acquired connection under the same owner budget.
-        if caller == QuicEndpointCallerClass::UdpData {
-            let mut digest = Sha256::new();
-            digest.update(b"dae/hysteria2-datagram-owner/v1");
-            digest.update(key.digest);
-            key.digest = digest.finalize().into();
-        }
+        // separate connection under the same binding budget.
+        key.datagram_only = caller == QuicEndpointCallerClass::UdpData;
         if key.generation != self.generation {
             return Err(format!(
                 "Hysteria2 owner generation mismatch: requested={} active={}",
@@ -1142,12 +1171,12 @@ impl Hysteria2OwnerRegistryHandle {
             let cell = if let Some(cell) = index.cells.get(&key) {
                 Arc::clone(cell)
             } else {
-                if index.cells.len() >= self.resources.owner_limit() {
+                if !index.admits_new_cell(key, self.resources.owner_limit()) {
                     self.metrics
                         .owner_limit_rejections
                         .fetch_add(1, Ordering::Relaxed);
                     return Err(format!(
-                        "Hysteria2 owner budget is full ({})",
+                        "Hysteria2 owner budget is full ({} bindings)",
                         self.resources.owner_limit()
                     ));
                 }
@@ -1247,6 +1276,7 @@ impl Hysteria2OwnerRegistryHandle {
             "generation": self.generation.get(),
             "draining": index.draining,
             "registeredKeys": index.cells.len(),
+            "registeredBindings": index.binding_count(),
             "registeredKeyStates": {
                 "connecting": cell_states[0],
                 "ready": cell_states[1],
@@ -1355,7 +1385,8 @@ impl Hysteria2OwnerRegistryHandle {
                 },
             },
             "budget": {
-                "owners": self.resources.owner_limit(),
+                "owners": self.resources.owner_limit() * 2,
+                "bindings": self.resources.owner_limit(),
                 "commandQueueDepth": self.resources.command_queue_depth(),
                 "logicalLeaseAdmission": {
                     "mode": if self.resources.logical_lease_limit().is_some() { "fixed" } else { "automatic" },
@@ -2124,6 +2155,34 @@ mod tests {
             .prepare_retry()
             .expect("failed cell must become quiescent after cooldown");
         (cell, snapshot.revision)
+    }
+
+    #[test]
+    fn owner_budget_counts_paired_stream_and_datagram_cells_once() {
+        let mut index = Hysteria2OwnerIndex::new();
+        let stream = Hysteria2OwnerKey::fixture(1, b"first");
+        let datagram = Hysteria2OwnerKey {
+            datagram_only: true,
+            ..stream
+        };
+        let other = Hysteria2OwnerKey::fixture(1, b"second");
+
+        for (first, second) in [(stream, datagram), (datagram, stream)] {
+            index
+                .cells
+                .insert(first, Arc::new(Hysteria2OwnerCell::new()));
+            assert!(index.admits_new_cell(second, 1));
+            index
+                .cells
+                .insert(second, Arc::new(Hysteria2OwnerCell::new()));
+            assert_eq!(index.binding_count(), 1);
+            assert!(!index.admits_new_cell(other, 1));
+
+            index.cells.remove(&first);
+            assert!(!index.admits_new_cell(other, 1));
+            index.cells.remove(&second);
+            assert!(index.admits_new_cell(other, 1));
+        }
     }
 
     #[test]
