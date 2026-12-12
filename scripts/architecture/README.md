@@ -61,5 +61,4 @@ therefore runs a default daemon check before its workspace checks.
 
 Test support belongs in dev dependencies or explicitly enabled test features.
 Product-control/runtime benchmark fixtures require `benchmark-support`, which
-the existing daemon benchmark feature forwards and `dae-bench` enables. The
-legacy Boring selector names remain compatible without enabling QUIC fixtures.
+the daemon benchmark feature forwards and `dae-bench` enables.

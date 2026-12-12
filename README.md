@@ -36,7 +36,7 @@ contracts into a Rust workspace.
 - [x] Support for DNS routing, domain routing map updates, geodata matching, and
   runtime connectivity state.
 - [x] Support for common proxy protocols through the Rust outbound stack,
-  including TLS, uTLS/BoringSSL paths, HTTP/2, HTTP/3, QUIC, xHTTP, VLESS,
+  including Craftls TLS fingerprints, HTTP/2, HTTP/3, QUIC, xHTTP, VLESS,
   VMess, Shadowsocks, Trojan, SOCKS, and related transports where implemented.
 - [x] Build, release, benchmark, and golden-test tooling rooted at the repository
   top level.
@@ -115,7 +115,7 @@ minimum. A production `daed` build with the default features additionally requir
 - the `rust-src` component for Rust 1.100.0, used to build the embedded eBPF
   objects with the same stable compiler as user space;
 - `bpf-linker`, `clang`, LLVM, and libelf development headers;
-- CMake, Perl, `pkg-config`, and a C/C++ compiler for BoringSSL and native
+- CMake, Perl, `pkg-config`, and a C/C++ compiler for AWS-LC and other native
   dependencies.
 
 The BPF target does not ship a precompiled `core`. Its build needs the unstable
@@ -163,10 +163,9 @@ Build the Rust-native `daed` product binary:
 cargo build --locked --release -p dae-daemon --bin daed
 ```
 
-The default `dae-daemon` feature set is the production set. It includes the
-product API, resident runtime, native Aya/eBPF loader, jemalloc, and the
-BoringSSL TCP-TLS and QUIC providers. Rustls and AWS-LC are not part of the
-production dependency graph.
+The default `dae-daemon` feature set enables the product API, resident runtime,
+native Aya/eBPF loader, jemalloc, and Craftls. TCP TLS and QUIC use the patched
+Rustls implementation with AWS-LC cryptography.
 
 ### Build Parameters
 
@@ -214,7 +213,7 @@ package-manager labels, not Rust CPU tuning values.
 
 | Feature | Purpose |
 | --- | --- |
-| `default` | Production daemon graph: product API, resident runtime, native eBPF, jemalloc, and BoringSSL providers. Keep this for normal builds. |
+| `default` | Production daemon features include the product API, resident runtime, native eBPF, jemalloc, and Craftls. |
 | `product-api` | Enables the `daed` product API and its persistence/authentication dependencies. The `daed` binary requires it. |
 | `resident-runtime` | Enables the production resident dataplane runtime. |
 | `native-ebpf` | Builds and embeds the Aya eBPF objects and enables the native loader. |
@@ -283,9 +282,9 @@ process-wide. Set `ALLOCATOR_SYSTEM_TRIM=0` to opt out for comparison runs; the
 legacy `DAED_ALLOCATOR_SYSTEM_TRIM` variable remains a fallback. Other system
 allocator targets report trim as unsupported.
 
-Craftls is the TLS provider for TCP and QUIC. The production dependency gate
-rejects BoringSSL packages and test support features. Cross-provider reference
-fixtures use a separate development dependency graph.
+The production dependency gate rejects BoringSSL packages and test support
+features. The BoringSSL reference fixtures are available in the separate
+reference checkout described in [the Craftls experiments](experiments/craftls-port/README.md).
 
 Inspect the effective feature graph when changing a build configuration:
 

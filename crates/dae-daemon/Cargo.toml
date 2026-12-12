@@ -46,9 +46,7 @@ test-scalar-udp-send = [
     "dae-datapath/test-scalar-udp-send",
     "dae-resident-dataplane/test-scalar-udp-send",
 ]
-# Build-only provider gate for the staged BoringSSL TCP TLS A/B. This is not a
-# product schema or runtime fallback: a binary has exactly one admitted
-# provider for each TLS shape.
+# Diagnostic-only switch for comparing the legacy AnyTLS frame reader.
 test-anytls-legacy-frame-reader = ["dae-resident-dataplane/test-anytls-legacy-frame-reader"]
 
 [[bin]]

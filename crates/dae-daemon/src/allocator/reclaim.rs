@@ -122,10 +122,8 @@ fn allocator_reclaim_backend() -> (&'static str, Value) {
     target_env = "gnu"
 ))]
 fn trim_system_allocator_sidecar() -> Value {
-    // Rust allocations use jemalloc in this build, while linked C libraries such as
-    // BoringSSL can still retain freed pages in glibc arenas. Lifecycle reclaim must
-    // cover both allocators or a successful runtime replacement cannot return to the
-    // cold-start RSS baseline.
+    // Rust allocations use jemalloc. Native dependencies can retain freed
+    // pages in the system heap, which requires a separate glibc trim.
     let result = unsafe { libc::malloc_trim(0) };
     json!({
         "operation": "malloc_trim",
