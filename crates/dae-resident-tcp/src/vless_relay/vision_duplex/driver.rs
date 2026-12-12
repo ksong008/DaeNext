@@ -452,6 +452,9 @@ impl VisionDuplexDriver {
             return match result {
                 Poll::Ready(Ok(0)) => Err(io::Error::from(io::ErrorKind::WriteZero).to_string()),
                 Poll::Ready(Ok(written)) => {
+                    if write.mode == VisionUplinkWriteMode::DirectPass {
+                        self.stats.vision_raw_uplink_bytes += written;
+                    }
                     self.uplink_write_offset += written;
                     if self.uplink_write_offset == write.payload.len() {
                         self.uplink_flush_pending = true;
@@ -576,7 +579,10 @@ impl VisionDuplexDriver {
                                 client.request_vision_outer_record_handoff();
                             }
                         }
-                        VisionDownlinkState::DirectPass => self.direct_downlink_len = read,
+                        VisionDownlinkState::DirectPass => {
+                            self.direct_downlink_len = read;
+                            self.stats.vision_raw_downlink_bytes += read;
+                        }
                     }
                     self.downlink_write_offset = 0;
                     return Ok(Poll::Ready(read));
@@ -632,13 +638,12 @@ impl VisionDuplexDriver {
     }
 
     fn consume_unpadded_overlay_payload(&mut self, payload: Vec<u8>) -> Result<bool, String> {
-        if payload.is_empty() {
-            self.pending_downlink.clear();
-            return Ok(false);
-        }
         self.inner_tls.observe_server_payload(&payload)?;
         self.stats.vision_unpadding_blocks = self.unpadder.completed_blocks;
         self.stats.vision_direct_command_seen = self.unpadder.direct_command_seen;
+        self.stats.vision_end_command_seen = self.unpadder.completed_blocks > 0
+            && matches!(self.unpadder.state, VisionUnpadState::Raw)
+            && !self.unpadder.direct_command_seen;
         let request_handoff = self.unpadder.direct_command_seen
             && self.downlink_state == VisionDownlinkState::Overlay;
         if request_handoff {

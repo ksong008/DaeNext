@@ -999,3 +999,22 @@ pub(crate) fn resident_product_log_fields_hide_internal_graph_ids() {
         json!(normalized_source_display)
     );
 }
+#[test]
+fn vision_flow_logs_preserve_command_and_actual_raw_io_evidence() {
+    let mut event = json!({
+        "event": "tcp_connection_finished",
+        "vision_unpadding_blocks": 3,
+        "vision_direct_command_seen": true,
+        "vision_end_command_seen": false,
+        "vision_raw_uplink_bytes": 42,
+        "vision_raw_downlink_bytes": 64
+    });
+    let fields = resident_event_product_log_fields("tcp_connection_finished", &event);
+    assert_eq!(fields["vision_direct_command_seen"], "true");
+    assert_eq!(fields["vision_end_command_seen"], "false");
+    assert_eq!(fields["vision_raw_uplink_bytes"], "42");
+    assert_eq!(fields["vision_raw_downlink_bytes"], "64");
+    event["vision_unpadding_blocks"] = json!(0);
+    let fields = resident_event_product_log_fields("tcp_connection_finished", &event);
+    assert!(!fields.keys().any(|key| key.starts_with("vision_")));
+}

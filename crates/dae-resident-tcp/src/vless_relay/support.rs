@@ -6,8 +6,11 @@ pub struct RelayStats {
     pub response_header_stripped: bool,
     pub vision_unpadding_blocks: usize,
     pub vision_direct_command_seen: bool,
+    pub vision_end_command_seen: bool,
     pub vision_raw_direct_recovered: bool,
     pub vision_downlink_direct_active: bool,
+    pub vision_raw_uplink_bytes: usize,
+    pub vision_raw_downlink_bytes: usize,
 }
 
 #[derive(Debug)]
@@ -29,21 +32,8 @@ pub fn is_graceful_vless_response_tls_plain_close_error(
     err: &std::io::Error,
     stats: &RelayStats,
 ) -> bool {
-    if !vless_response_started(stats) {
-        return false;
-    }
-    if is_graceful_tls_plain_close_error(err) {
-        return true;
-    }
-    is_boringssl_tls_plain_close_after_response_message(&err.to_string())
-}
-
-fn vless_response_started(stats: &RelayStats) -> bool {
-    stats.response_header_stripped || stats.proxy_to_client > 0
-}
-
-fn is_boringssl_tls_plain_close_after_response_message(message: &str) -> bool {
-    message.contains("[BAD_DECRYPT]") && message.contains("[DECRYPTION_FAILED_OR_BAD_RECORD_MAC]")
+    (stats.response_header_stripped || stats.proxy_to_client > 0)
+        && is_graceful_tls_plain_close_error(err)
 }
 
 #[derive(Default)]

@@ -141,10 +141,9 @@ fn resident_upload_relay_treats_peer_close_as_graceful_end() {
 
 #[test]
 fn vless_websocket_tls_close_error_is_graceful_only_after_response_progress() {
-    let boringssl_close =
-        || std::io::Error::other("[BAD_DECRYPT] [DECRYPTION_FAILED_OR_BAD_RECORD_MAC]");
+    let peer_reset = || std::io::Error::from(ErrorKind::ConnectionReset);
     assert!(!is_graceful_vless_response_tls_plain_close_error(
-        &boringssl_close(),
+        &peer_reset(),
         &RelayStats::default(),
     ));
 
@@ -153,7 +152,7 @@ fn vless_websocket_tls_close_error_is_graceful_only_after_response_progress() {
         ..RelayStats::default()
     };
     assert!(is_graceful_vless_response_tls_plain_close_error(
-        &boringssl_close(),
+        &peer_reset(),
         &stripped,
     ));
 
@@ -162,11 +161,11 @@ fn vless_websocket_tls_close_error_is_graceful_only_after_response_progress() {
         ..RelayStats::default()
     };
     assert!(is_graceful_vless_response_tls_plain_close_error(
-        &boringssl_close(),
+        &peer_reset(),
         &downloaded,
     ));
     assert!(!is_graceful_vless_response_tls_plain_close_error(
-        &std::io::Error::other("certificate verify failed"),
+        &std::io::Error::other("[BAD_DECRYPT] [DECRYPTION_FAILED_OR_BAD_RECORD_MAC]"),
         &downloaded,
     ));
 }
@@ -885,6 +884,7 @@ fn resident_websocket_decoder_reassembles_fragmented_binary_messages() {
             .unwrap()
             .is_empty()
     );
+    assert!(decoder.has_pending_message());
     assert!(
         decoder
             .push(&[0x00, 0x03, b't', b'w', b'o'])
@@ -897,6 +897,9 @@ fn resident_websocket_decoder_reassembles_fragmented_binary_messages() {
             .unwrap(),
         vec![b"onetwothree".to_vec()]
     );
+    assert!(!decoder.has_pending_message());
+    assert!(decoder.push(&[0x82, 0x03, b'x']).unwrap().is_empty());
+    assert!(decoder.has_pending_message());
 }
 
 #[test]
@@ -1119,9 +1122,7 @@ fn proxy_failure_event_carries_relay_diagnostics() {
         proxy_to_client: 64,
         response_header_stripped: true,
         vision_unpadding_blocks: 2,
-        vision_direct_command_seen: false,
-        vision_raw_direct_recovered: false,
-        vision_downlink_direct_active: false,
+        ..RelayStats::default()
     };
     let err = RelayError::new("read proxy plaintext: sample failure", &stats);
 

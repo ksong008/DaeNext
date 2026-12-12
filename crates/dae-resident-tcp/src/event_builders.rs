@@ -294,6 +294,18 @@ pub fn append_proxy_relay_stats(event: &mut Value, stats: &RelayStats) {
             "vision_downlink_direct_active".to_owned(),
             Value::Bool(stats.vision_downlink_direct_active),
         );
+        map.insert(
+            "vision_end_command_seen".to_owned(),
+            Value::Bool(stats.vision_end_command_seen),
+        );
+        map.insert(
+            "vision_raw_uplink_bytes".to_owned(),
+            Value::from(stats.vision_raw_uplink_bytes),
+        );
+        map.insert(
+            "vision_raw_downlink_bytes".to_owned(),
+            Value::from(stats.vision_raw_downlink_bytes),
+        );
     }
 }
 
