@@ -125,9 +125,85 @@ async fn craftls_browser_aliases_send_the_same_client_hello_as_their_named_profi
 async fn capture_craftls_client_hello(
     name: &str,
 ) -> dae_outbound_stream::shared_transport::UtlsClientHelloProfile {
+    let proxy = test_fixtures::test_tls_proxy(&resolve_utls_client_hello_id(name).unwrap());
+    capture_client_hello(
+        proxy,
+        "rustls handshake:",
+        name.starts_with("chrome"),
+        matches!(name, "chrome_132" | "chrome_152"),
+    )
+    .await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn chrome_tcp_ech_and_reality_advertise_the_expected_cipher_suites() {
+    use dae_resident_model::ResidentEchPlan;
+
+    const ECH_CONFIG_LIST: &str =
+        "AD7+DQA6AAAgACC7Lynj4wV+BBnVL8X0QRh3b422HOpP33YHm5NgbFpiSAAIAAEAAQABAAMAB2VjaC5jb20AAA==";
+    const TLS_SUITES: &[&str] = &[
+        "0a0a", "1301", "1302", "1303", "c02b", "c02f", "c02c", "c030", "cca9", "cca8", "c013",
+        "c014", "009c", "009d", "002f", "0035",
+    ];
+    const TLS13_PATH_SUITES: &[&str] = &[
+        "0a0a", "1301", "1302", "1303", "c02b", "c02f", "c02c", "c030", "cca9", "cca8",
+    ];
+    for name in ["chrome_132", "chrome_152"] {
+        let tls = capture_craftls_client_hello(name).await;
+        assert_eq!(tls.cipher_suites, TLS_SUITES, "{name} TLS");
+        assert_eq!(
+            tls.supported_versions.unwrap(),
+            ["0a0a", "0304", "0303"],
+            "{name} TLS"
+        );
+
+        let mut proxy = test_fixtures::test_tls_proxy(&resolve_utls_client_hello_id(name).unwrap());
+        proxy.ech = Some(ResidentEchPlan::new(
+            EchConfigList::parse_base64(ECH_CONFIG_LIST).unwrap(),
+        ));
+        let ech = capture_client_hello(proxy.clone(), "Craftls ECH handshake:", true, false).await;
+        assert_eq!(ech.cipher_suites, TLS13_PATH_SUITES, "{name} ECH outer");
+        assert_eq!(
+            ech.supported_versions.unwrap(),
+            ["0a0a", "0304"],
+            "{name} ECH outer"
+        );
+        assert_eq!(ech.sni.as_deref(), Some("ech.com"));
+        assert!(ech.extension_types.iter().any(|code| code == "fe0d"));
+
+        let private =
+            aws_lc_rs::agreement::PrivateKey::generate(&aws_lc_rs::agreement::X25519).unwrap();
+        proxy.ech = None;
+        proxy.tls = "reality".into();
+        proxy.reality = Some(ResidentRealityUnderlayPlan {
+            public_key: private
+                .compute_public_key()
+                .unwrap()
+                .as_ref()
+                .try_into()
+                .unwrap(),
+            short_id: vec![1, 2, 3, 4],
+            spider_x: "/".into(),
+            mldsa65_verify: None,
+        });
+        let reality = capture_client_hello(proxy, "Craftls REALITY handshake", true, false).await;
+        assert_eq!(reality.cipher_suites, TLS13_PATH_SUITES, "{name} REALITY");
+        assert_eq!(
+            reality.supported_versions.unwrap(),
+            ["0a0a", "0304"],
+            "{name} REALITY"
+        );
+    }
+}
+
+async fn capture_client_hello(
+    mut proxy: ResidentProxyPlan,
+    expected_error: &str,
+    sort_extensions: bool,
+    check_ech_grease: bool,
+) -> dae_outbound_stream::shared_transport::UtlsClientHelloProfile {
     use dae_outbound_stream::shared_transport::parse_utls_client_hello_record;
 
-    let mut proxy = test_fixtures::test_tls_proxy(&resolve_utls_client_hello_id(name).unwrap());
     proxy.allow_insecure = true;
     proxy.materialize_execution();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -151,11 +227,9 @@ async fn capture_craftls_client_hello(
     })
     .await
     .unwrap();
-    assert!(
-        result.err().unwrap().starts_with("rustls handshake:"),
-        "{name}"
-    );
-    if matches!(name, "chrome_132" | "chrome_152") {
+    let error = result.err().expect("capture peer closes after ClientHello");
+    assert!(error.starts_with(expected_error), "{error}");
+    if check_ech_grease {
         let grease = test_fixtures::extension_body(&record, 0xfe0d);
         assert_eq!(grease[0], 0);
         assert_eq!(u16::from_be_bytes([grease[6], grease[7]]), 32);
@@ -182,7 +256,7 @@ async fn capture_craftls_client_hello(
             }
         }
     }
-    if name.starts_with("chrome") {
+    if sort_extensions {
         captured.extension_types.sort_unstable();
     }
     captured
