@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
-use crate::tls_download::{TlsDownloadBuffer, tls_download_buffer_limit};
+use crate::tls_download::{TLS_RELAY_INITIAL_BYTES, TlsDownloadBuffer, tls_relay_buffer_limit};
 
 pub async fn relay_tcp_over_vless_tls_plain_duplex(
     inbound: &mut (impl AsyncRead + AsyncWrite + Unpin + Send),
@@ -29,10 +29,11 @@ pub async fn relay_tcp_over_vless_tls_plain_duplex(
     let (inbound_read, inbound_write) = tokio::io::split(&mut *inbound);
     let (client_read, client_write) = tokio::io::split(&mut *client);
     let upload_progress = progress.clone();
+    let buffer_limit = tls_relay_buffer_limit();
     let upload = async move {
         let mut inbound_read = inbound_read;
         let mut client_write = client_write;
-        let mut buffer = dae_resident_transport::RelayReadBuffer::new(16 * 1024);
+        let mut buffer = dae_resident_transport::RelayReadBuffer::new(TLS_RELAY_INITIAL_BYTES);
         let mut pending_flush_bytes = 0_usize;
         let mut pending_flush_deadline = None;
         loop {
@@ -64,6 +65,7 @@ pub async fn relay_tcp_over_vless_tls_plain_duplex(
                         .write_all(buffer.bytes(read))
                         .await
                         .map_err(|err| format!("write client payload to proxy TLS: {err}"))?;
+                    buffer.grow_after_write(read, buffer_limit);
                     note_pending_tls_plain_flush(
                         &mut pending_flush_bytes,
                         &mut pending_flush_deadline,
@@ -95,7 +97,7 @@ pub async fn relay_tcp_over_vless_tls_plain_duplex(
         let mut inbound_write = inbound_write;
         let mut client_read = client_read;
         let mut stripper = VlessResponseStripper::default();
-        let mut buffer = TlsDownloadBuffer::new(tls_download_buffer_limit());
+        let mut buffer = TlsDownloadBuffer::new(buffer_limit);
         if !response_prefix.is_empty() {
             let payload = stripper.consume(&response_prefix)?;
             download_header_state.store(stripper.done, Ordering::Release);

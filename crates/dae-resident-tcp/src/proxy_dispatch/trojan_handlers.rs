@@ -389,7 +389,7 @@ pub async fn handle_trojan_tls_tcp_connection_async(
         stop,
         metrics,
         Vec::new(),
-        crate::tls_download::tls_download_buffer_limit(),
+        crate::tls_download::tls_relay_buffer_limit(),
     )
     .await
     {
