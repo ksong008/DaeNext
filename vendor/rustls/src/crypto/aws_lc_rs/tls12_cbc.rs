@@ -195,7 +195,7 @@ impl MessageDecrypter for CbcDecrypter {
         mut msg: InboundOpaqueMessage<'a>,
         seq: u64,
     ) -> Result<InboundPlainMessage<'a>, Error> {
-        if msg.payload.len() < BLOCK_LEN * 3 {
+        if msg.payload.len() < BLOCK_LEN * 3 || msg.payload.len() % BLOCK_LEN != 0 {
             return Err(Error::DecryptError);
         }
         let aad = make_tls12_aad(seq, msg.typ, msg.version, 0);
@@ -221,6 +221,92 @@ mod tests {
 
     use rcgen::{CertificateParams, KeyPair, KeyUsagePurpose, PKCS_RSA_SHA256};
 
+    #[cfg(feature = "std")]
+    #[test]
+    fn tls12_cbc_handshake_and_records_in_both_directions() {
+        use std::io::{Read, Write};
+        use std::sync::Arc;
+
+        use super::*;
+        use crate::pki_types::PrivatePkcs8KeyDer;
+        use crate::{
+            ClientConfig, ClientConnection, Connection, RootCertStore, ServerConfig,
+            ServerConnection,
+        };
+
+        let key = KeyPair::generate_for(&PKCS_RSA_SHA256).unwrap();
+        let cert = CertificateParams::new(vec!["localhost".into()])
+            .unwrap()
+            .self_signed(&key)
+            .unwrap();
+        let mut provider = super::super::default_provider();
+        let suite = CIPHER_SUITES[2];
+        provider.cipher_suites = vec![suite];
+        let provider = Arc::new(provider);
+        let mut roots = RootCertStore::empty();
+        roots.add(cert.der().clone()).unwrap();
+        let client_config = ClientConfig::builder_with_provider(provider.clone())
+            .with_protocol_versions(&[&crate::version::TLS12])
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let server_config = ServerConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[&crate::version::TLS12])
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![cert.der().clone()],
+                PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
+            )
+            .unwrap();
+        let mut client = Connection::Client(
+            ClientConnection::new(Arc::new(client_config), "localhost".try_into().unwrap())
+                .unwrap(),
+        );
+        let mut server =
+            Connection::Server(ServerConnection::new(Arc::new(server_config)).unwrap());
+
+        fn transfer(sender: &mut Connection, receiver: &mut Connection) {
+            let mut wire = vec![];
+            while sender.wants_write() {
+                assert_ne!(sender.write_tls(&mut wire).unwrap(), 0);
+            }
+            let mut input = wire.as_slice();
+            while !input.is_empty() {
+                assert_ne!(receiver.read_tls(&mut input).unwrap(), 0);
+                receiver.process_new_packets().unwrap();
+            }
+        }
+
+        for _ in 0..8 {
+            transfer(&mut client, &mut server);
+            transfer(&mut server, &mut client);
+            if !client.is_handshaking() && !server.is_handshaking() {
+                break;
+            }
+        }
+        assert!(!client.is_handshaking() && !server.is_handshaking());
+        let exchange = |sender: &mut Connection, receiver: &mut Connection, byte| {
+            assert_eq!(
+                sender.negotiated_cipher_suite().unwrap().suite(),
+                suite.suite()
+            );
+            let body = vec![byte; 32_769];
+            let mut received = vec![0; body.len()];
+            for (source, target) in body
+                .chunks(MAX_FRAGMENT_LEN)
+                .zip(received.chunks_mut(MAX_FRAGMENT_LEN))
+            {
+                sender.writer().write_all(source).unwrap();
+                transfer(sender, receiver);
+                receiver.reader().read_exact(target).unwrap();
+            }
+            assert_eq!(received, body);
+        };
+        exchange(&mut client, &mut server, 0x51);
+        exchange(&mut server, &mut client, 0x72);
+    }
+
     #[test]
     fn static_rsa_requires_a_certificate_key_that_can_encipher() {
         let key = KeyPair::generate_for(&PKCS_RSA_SHA256).unwrap();
@@ -231,9 +317,7 @@ mod tests {
         assert!(
             craftls_aws_lc_record::encrypt_rsa_premaster(signing.der().as_ref(), &secret).is_err()
         );
-        params
-            .key_usages
-            .push(KeyUsagePurpose::KeyEncipherment);
+        params.key_usages.push(KeyUsagePurpose::KeyEncipherment);
         let encipherment = params.self_signed(&key).unwrap();
         let encrypted =
             craftls_aws_lc_record::encrypt_rsa_premaster(encipherment.der().as_ref(), &secret)

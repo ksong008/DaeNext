@@ -842,7 +842,7 @@ fn sample_server_hello_payload() -> ServerHelloPayload {
             transport_parameters_draft: None,
             client_certificate_type: Some(CertificateType::RawPublicKey),
             server_certificate_type: Some(CertificateType::RawPublicKey),
-            unknown_extensions: Default::default(),
+            ..Default::default()
         }),
     }
 }
@@ -963,6 +963,7 @@ fn sample_certificate_payload_tls13() -> CertificatePayloadTls13<'static> {
                     ocsp_response: PayloadU24::from(Payload::new(vec![1, 2, 3])),
                 }),
                 signed_certificate_timestamps: Some(PayloadU16::new(vec![0, 1, 1])),
+                ..Default::default()
             },
         }],
     }
