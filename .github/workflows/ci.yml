@@ -49,9 +49,9 @@ jobs:
           toolchain: "1.100.0"
 
       - name: Install native dependencies
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang cmake libssl-dev pkg-config
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang cmake curl libssl-dev patch pkg-config
 
-      - name: Test vendored Craftls and its record adapter
+      - name: Check the Craftls patch and test vendor crates
         run: bash scripts/test_craftls_vendor.sh
 
   release-gate:

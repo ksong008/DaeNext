@@ -8,6 +8,8 @@ TLS 和 QUIC 回环使用 Rustls、Quinn 与测试专用 rcgen。要重跑跨引
 RUSTUP_TOOLCHAIN=1.100.0 bash experiments/craftls-port/run.sh
 ```
 
+`bash experiments/craftls-port/run.sh --check-patch` 只重建并核对补丁。手动 CI 和发布工作流通过 `scripts/test_craftls_vendor.sh` 在编译 vendor 测试前执行这项检查。
+
 将 187 的服务契约、矩阵日志和 ClientHello 摘要放在同一证据目录后，可以重新生成指纹覆盖表。
 
 ```sh

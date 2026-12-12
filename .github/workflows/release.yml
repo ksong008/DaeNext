@@ -125,9 +125,11 @@ jobs:
             build-essential \
             clang \
             cmake \
+            curl \
             libelf-dev \
             libssl-dev \
             llvm \
+            patch \
             perl \
             pkg-config
 
