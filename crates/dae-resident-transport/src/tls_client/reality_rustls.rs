@@ -124,9 +124,7 @@ async fn connect(
     .await
     .map_err(|_| "Craftls REALITY handshake timed out".to_owned())?
     .map_err(|error| format!("Craftls REALITY handshake: {error}"))?;
-    Ok(AsyncVlessTlsClient {
-        engine: AsyncVlessTlsEngine::Rustls { tls: Box::new(tls) },
-    })
+    Ok(AsyncVlessTlsClient { tls: Box::new(tls) })
 }
 
 struct Authentication {

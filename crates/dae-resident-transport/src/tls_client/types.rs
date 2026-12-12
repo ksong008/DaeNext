@@ -2,16 +2,10 @@ use super::*;
 use serde_json::{Value, json};
 
 pub struct AsyncVlessTlsClient {
-    pub(super) engine: AsyncVlessTlsEngine,
+    pub(super) tls: Box<tokio_rustls::client::TlsStream<AsyncResidentTcpStream>>,
 }
 
 pub type AsyncResidentTlsClient = AsyncVlessTlsClient;
-
-pub(crate) enum AsyncVlessTlsEngine {
-    Rustls {
-        tls: Box<tokio_rustls::client::TlsStream<AsyncResidentTcpStream>>,
-    },
-}
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) struct ResidentTlsClientConfigKey {

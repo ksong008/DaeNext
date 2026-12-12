@@ -10,7 +10,7 @@ use tokio::net::TcpListener;
 mod insecure_tests;
 
 #[tokio::test(flavor = "current_thread")]
-async fn registered_fingerprints_preserve_alpn_and_select_the_expected_tls_engine() {
+async fn registered_fingerprints_complete_tls_and_preserve_alpn() {
     use dae_outbound::shared_transport::{
         SUPPORTED_UTLS_FINGERPRINTS, test_support::self_signed_tls_identity,
     };
@@ -56,8 +56,6 @@ async fn registered_fingerprints_preserve_alpn_and_select_the_expected_tls_engin
                 )
                 .await
                 .unwrap();
-                let rustls = matches!(tls.engine, AsyncVlessTlsEngine::Rustls { .. });
-                assert!(rustls, "{}", fingerprint.name);
                 let mut body = [0; 11];
                 tls.read_exact(&mut body).await.unwrap();
                 assert_eq!(&body, b"fingerprint");
@@ -347,7 +345,6 @@ fn run_vision_handoff(ca_path: std::path::PathBuf) {
                         )
                         .await
                         .unwrap();
-                        assert!(matches!(client.engine, AsyncVlessTlsEngine::Rustls { .. }));
                         client.write_all(b"ready").await.unwrap();
                         client.flush().await.unwrap();
                         client.enable_vision_record_handoff();
@@ -512,7 +509,7 @@ fn run_hybrid_tcp_exchange(ca_path: std::path::PathBuf) {
                         }
                         .unwrap();
                         assert_eq!(client.negotiated_alpn(), Some(b"h2".as_slice()));
-                        let AsyncVlessTlsEngine::Rustls { tls } = &client.engine;
+                        let tls = &client.tls;
                         assert_eq!(
                             tls.get_ref()
                                 .1
@@ -597,7 +594,7 @@ fn unprofiled_vision_preserves_the_tls13_requirement() {
                         if allowed {
                             assert!(peer.is_ok());
                             let client = client.unwrap();
-                            let AsyncVlessTlsEngine::Rustls { tls } = client.engine;
+                            let tls = client.tls;
                             assert_eq!(
                                 tls.get_ref().1.protocol_version(),
                                 Some(rustls::ProtocolVersion::TLSv1_2)
@@ -686,7 +683,7 @@ fn craftls_tcp_resumption_uses_the_current_trust_snapshot() {
                                     assert!(error.contains("UnknownIssuer"), "{error}")
                                 }
                                 (Some(kind), Ok(mut client)) => {
-                                    let AsyncVlessTlsEngine::Rustls { tls } = &client.engine;
+                                    let tls = &client.tls;
                                     assert_eq!(tls.get_ref().1.handshake_kind(), Some(kind));
                                     let mut received = [0; 4];
                                     client.read_exact(&mut received).await.unwrap();

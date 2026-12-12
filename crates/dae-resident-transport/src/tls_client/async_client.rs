@@ -1,22 +1,8 @@
 use super::*;
 
 impl AsyncVlessTlsClient {
-    fn tls(&self) -> &tokio_rustls::client::TlsStream<AsyncResidentTcpStream> {
-        match &self.engine {
-            AsyncVlessTlsEngine::Rustls { tls } => tls.as_ref(),
-        }
-    }
-
-    fn tls_mut(&mut self) -> &mut tokio_rustls::client::TlsStream<AsyncResidentTcpStream> {
-        match &mut self.engine {
-            AsyncVlessTlsEngine::Rustls { tls } => tls.as_mut(),
-        }
-    }
-
     fn tcp_mut(&mut self) -> &mut AsyncResidentTcpStream {
-        match &mut self.engine {
-            AsyncVlessTlsEngine::Rustls { tls } => tls.get_mut().0,
-        }
+        self.tls.get_mut().0
     }
 
     pub fn enable_vision_record_handoff(&mut self) {
@@ -24,9 +10,7 @@ impl AsyncVlessTlsClient {
     }
 
     pub(crate) fn enable_read_buffer_reuse(&mut self) {
-        match &mut self.engine {
-            AsyncVlessTlsEngine::Rustls { tls } => tls.get_mut().1.enable_read_buffer_reuse(),
-        }
+        self.tls.get_mut().1.enable_read_buffer_reuse();
     }
 
     pub fn poll_plain_read(
@@ -34,7 +18,7 @@ impl AsyncVlessTlsClient {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
-        Pin::new(self.tls_mut()).poll_read(cx, buf)
+        Pin::new(self.tls.as_mut()).poll_read(cx, buf)
     }
 
     pub fn poll_plain_write(
@@ -42,7 +26,7 @@ impl AsyncVlessTlsClient {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
-        Pin::new(self.tls_mut()).poll_write(cx, buf)
+        Pin::new(self.tls.as_mut()).poll_write(cx, buf)
     }
 
     pub fn poll_plain_write_vectored(
@@ -50,19 +34,19 @@ impl AsyncVlessTlsClient {
         cx: &mut Context<'_>,
         buffers: &[std::io::IoSlice<'_>],
     ) -> Poll<std::io::Result<usize>> {
-        Pin::new(self.tls_mut()).poll_write_vectored(cx, buffers)
+        Pin::new(self.tls.as_mut()).poll_write_vectored(cx, buffers)
     }
 
     pub fn plain_is_write_vectored(&self) -> bool {
-        self.tls().is_write_vectored()
+        self.tls.is_write_vectored()
     }
 
     pub fn poll_plain_flush(&mut self, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(self.tls_mut()).poll_flush(cx)
+        Pin::new(self.tls.as_mut()).poll_flush(cx)
     }
 
     pub fn poll_plain_shutdown(&mut self, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(self.tls_mut()).poll_shutdown(cx)
+        Pin::new(self.tls.as_mut()).poll_shutdown(cx)
     }
 
     pub fn poll_raw_read(
@@ -98,9 +82,7 @@ impl AsyncVlessTlsClient {
     }
 
     pub fn negotiated_alpn(&self) -> Option<&[u8]> {
-        match &self.engine {
-            AsyncVlessTlsEngine::Rustls { tls } => tls.get_ref().1.alpn_protocol(),
-        }
+        self.tls.get_ref().1.alpn_protocol()
     }
 
     pub async fn write_plain_all(&mut self, payload: &[u8], label: &str) -> Result<(), String> {
@@ -113,21 +95,21 @@ impl AsyncVlessTlsClient {
         payload: &[u8],
         label: &str,
     ) -> Result<(), String> {
-        self.tls_mut()
+        self.tls
             .write_all(payload)
             .await
             .map_err(|err| format!("{label}: {err}"))
     }
 
     pub async fn flush_plain(&mut self, label: &str) -> Result<(), String> {
-        self.tls_mut()
+        self.tls
             .flush()
             .await
             .map_err(|err| format!("flush {label}: {err}"))
     }
 
     pub async fn shutdown(&mut self) {
-        let _ = self.tls_mut().shutdown().await;
+        let _ = self.tls.shutdown().await;
     }
 }
 

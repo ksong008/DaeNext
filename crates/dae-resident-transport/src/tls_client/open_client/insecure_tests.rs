@@ -74,10 +74,6 @@ fn run_insecure_exchange(ca_path: std::path::PathBuf) {
                             .await;
                             if allow_insecure {
                                 let mut client = result.expect("explicit insecure handshake");
-                                assert!(matches!(
-                                    client.engine,
-                                    AsyncVlessTlsEngine::Rustls { .. }
-                                ));
                                 client.write_all(b"ping").await.unwrap();
                                 client.flush().await.unwrap();
                                 let mut response = [0; 4];

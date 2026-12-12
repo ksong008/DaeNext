@@ -209,9 +209,7 @@ pub(super) async fn connect_ech(
             "Craftls handshake completed without accepting required ECH".into(),
         ));
     }
-    Ok(AsyncVlessTlsClient {
-        engine: AsyncVlessTlsEngine::Rustls { tls: Box::new(tls) },
-    })
+    Ok(AsyncVlessTlsClient { tls: Box::new(tls) })
 }
 
 fn snapshot_for_policy(
@@ -358,9 +356,7 @@ pub(super) async fn connect(
     })
     .await
     .map_err(|_| "rustls handshake timed out".to_owned())??;
-    Ok(AsyncVlessTlsClient {
-        engine: AsyncVlessTlsEngine::Rustls { tls: Box::new(tls) },
-    })
+    Ok(AsyncVlessTlsClient { tls: Box::new(tls) })
 }
 
 pub(super) fn configure_alpn(
