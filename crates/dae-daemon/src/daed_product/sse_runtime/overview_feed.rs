@@ -6,6 +6,7 @@ const RUNTIME_OVERVIEW_FULL_CACHE_MAX_BYTES: usize = 512 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct ProductRuntimeOverviewFullCacheKey {
+    telemetry: bool,
     window_sec: u64,
     max_points: usize,
     sequence: u64,
@@ -36,6 +37,7 @@ impl ProductRuntimeOverviewFullCache {
             .unwrap_or(120)
             .clamp(1, 1_000);
         let key = ProductRuntimeOverviewFullCacheKey {
+            telemetry: overview_is_telemetry(request),
             window_sec,
             max_points,
             sequence: app

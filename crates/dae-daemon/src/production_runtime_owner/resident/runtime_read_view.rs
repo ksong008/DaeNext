@@ -45,7 +45,7 @@ impl ResidentProductionRuntimeReadHandle {
         self.running.store(false, Ordering::Release);
     }
 
-    pub(crate) fn product_state_summary(&self) -> Value {
+    pub(crate) fn product_telemetry_summary(&self) -> Value {
         let running = self.running.load(Ordering::Acquire);
         let attach_backend = self
             .start_report
@@ -73,6 +73,20 @@ impl ResidentProductionRuntimeReadHandle {
                     .unwrap_or("production-runtime-owner")
                     .to_owned()
             });
+        json!({
+            "running": running,
+            "state": if running { "running" } else { "stopped" },
+            "runtimeGeneration": self.runtime_generation,
+            "attachBackend": attach_backend,
+            "netnsLinkMode": netns_link_mode,
+            "fakeRuntime": false,
+            "residentRuntimeStarted": self.start_report["resident_runtime_started"].as_bool().unwrap_or(false),
+            "startupEvidence": {"cgroupPname": self.start_report.pointer("/startupEvidence/cgroupPname")},
+        })
+    }
+
+    pub(crate) fn product_state_summary(&self) -> Value {
+        let mut summary = self.product_telemetry_summary();
         let mut resident_dataplane = self.start_report["resident_dataplane"].clone();
         if let Some(metrics) = self
             .dataplane
@@ -87,14 +101,7 @@ impl ResidentProductionRuntimeReadHandle {
             .as_ref()
             .map(ResidentInterfaceMonitorReadHandle::snapshot)
             .unwrap_or_else(|| self.start_report["resident_interface_monitor"].clone());
-        json!({
-            "running": running,
-            "state": if running { "running" } else { "stopped" },
-            "runtimeGeneration": self.runtime_generation,
-            "attachBackend": attach_backend,
-            "netnsLinkMode": netns_link_mode,
-            "fakeRuntime": false,
-            "residentRuntimeStarted": self.start_report["resident_runtime_started"].as_bool().unwrap_or(false),
+        let details = json!({
             "residentDataplane": resident_dataplane,
             "residentEbpf": self.native_runtime.runtime_metrics(),
             "residentDatapathBindings": self.binding_registry.as_ref(),
@@ -104,6 +111,10 @@ impl ResidentProductionRuntimeReadHandle {
             "artifactDir": self.start_report["artifact_dir"].clone(),
             "startFile": self.start_report["start_file"].clone(),
             "cleanupFile": self.start_report["cleanup_file"].clone(),
-        })
+        });
+        if let (Some(summary), Value::Object(details)) = (summary.as_object_mut(), details) {
+            summary.extend(details);
+        }
+        summary
     }
 }

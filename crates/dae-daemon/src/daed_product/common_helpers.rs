@@ -4,7 +4,24 @@ pub(super) fn authenticate_request(
     app: &AppState,
     request: &HttpRequest,
 ) -> io::Result<Option<UserRecord>> {
-    let token = request
+    let Some(token) = request_token(request) else {
+        return Ok(None);
+    };
+    verify_token(&app.state, token)
+}
+
+pub(super) fn authenticate_user_id(
+    app: &AppState,
+    request: &HttpRequest,
+) -> io::Result<Option<i64>> {
+    let Some(token) = request_token(request) else {
+        return Ok(None);
+    };
+    dae_product_control::auth_crypto::verify_token_user_id(&app.state, token)
+}
+
+fn request_token(request: &HttpRequest) -> Option<&str> {
+    request
         .headers
         .get("authorization")
         .and_then(|value| value.strip_prefix("Bearer "))
@@ -22,9 +39,5 @@ pub(super) fn authenticate_request(
             } else {
                 None
             }
-        });
-    let Some(token) = token else {
-        return Ok(None);
-    };
-    verify_token(&app.state, token)
+        })
 }

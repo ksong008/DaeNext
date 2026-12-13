@@ -138,6 +138,33 @@ fn runtime_shutdown_closes_active_streams_and_releases_metrics() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+#[test]
+fn overview_cache_keeps_telemetry_and_diagnostics_distinct() {
+    let dir = std::env::temp_dir().join(format!("daed-sse-overview-{}", fastrand::u64(..)));
+    let app = test_app(&dir);
+    let cache = ProductRuntimeOverviewFullCache::default();
+    let full = runtime_request();
+    let mut telemetry = full.clone();
+    telemetry
+        .query
+        .insert("view".to_owned(), vec!["telemetry".to_owned()]);
+    let compact = cache.serialized(&app, &telemetry).unwrap();
+    let detailed = cache.serialized(&app, &full).unwrap();
+    assert!(detailed.len() > compact.len());
+    assert!(
+        serde_json::from_slice::<Value>(&detailed)
+            .unwrap()
+            .get("runtimeRevision")
+            .is_some()
+    );
+    assert!(Arc::ptr_eq(
+        &compact,
+        &cache.serialized(&app, &telemetry).unwrap()
+    ));
+    drop(app);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 fn test_app(dir: &Path) -> AppState {
     let state = dir.join("daed.db");
     ensure_state_schema(&state).unwrap();

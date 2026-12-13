@@ -44,6 +44,16 @@ pub(super) fn handle_api_request(
         ProductApiRoute::AuthStatus => return api_auth_status(app),
         ProductApiRoute::CreateUser => return api_create_user(app, request, context),
         ProductApiRoute::IssueToken => return api_issue_token(app, request, context),
+        ProductApiRoute::TouchUiSession | ProductApiRoute::CloseUiSession => {
+            return match authenticate_user_id(app, request) {
+                Ok(Some(id)) if route == ProductApiRoute::TouchUiSession => {
+                    api_ui_session_touch(app, request, id)
+                }
+                Ok(Some(id)) => api_ui_session_close(app, request, id),
+                Ok(None) => HttpResponse::json(401, json!({"error": "authentication required"})),
+                Err(err) => HttpResponse::json(500, json!({"error": err.to_string()})),
+            };
+        }
         _ => {}
     }
     let user = match authenticate_request(app, request) {
@@ -79,8 +89,6 @@ pub(super) fn handle_api_request(
         ProductApiRoute::UpdateGeosite => api_update_geodata(app, GeodataKind::Geosite),
         ProductApiRoute::UpdateGeoip => api_update_geodata(app, GeodataKind::Geoip),
         ProductApiRoute::RuntimeOverview => api_runtime_overview(app, request),
-        ProductApiRoute::TouchUiSession => api_ui_session_touch(app, request, user.id()),
-        ProductApiRoute::CloseUiSession => api_ui_session_close(app, request, user.id()),
         ProductApiRoute::RuntimeReload => api_runtime_reload(app, request),
         ProductApiRoute::RuntimeStop => api_runtime_stop(app),
         ProductApiRoute::GetRuntimeLogLevel => api_get_runtime_log_level(app),
@@ -106,7 +114,9 @@ pub(super) fn handle_api_request(
         ProductApiRoute::Health
         | ProductApiRoute::AuthStatus
         | ProductApiRoute::CreateUser
-        | ProductApiRoute::IssueToken => unreachable!("public routes returned before auth"),
+        | ProductApiRoute::IssueToken
+        | ProductApiRoute::TouchUiSession
+        | ProductApiRoute::CloseUiSession => unreachable!("route already handled"),
     }
 }
 

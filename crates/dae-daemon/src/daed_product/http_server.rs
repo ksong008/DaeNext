@@ -307,8 +307,8 @@ pub(super) fn handle_stream(
     if request.method == "GET"
         && (request.path == "/api/events/logs" || request.path == "/api/events/runtime")
     {
-        let user = match authenticate_request(&app, &request) {
-            Ok(Some(user)) => user,
+        let user_id = match authenticate_user_id(&app, &request) {
+            Ok(Some(id)) => id,
             Ok(None) => {
                 let response = HttpResponse::json(401, json!({"error": "authentication required"}));
                 write_http_response_for_request(&mut stream, &request, &response, head_only)?;
@@ -329,7 +329,7 @@ pub(super) fn handle_stream(
             stream,
             metrics,
             request,
-            user.id(),
+            user_id,
             sse_runtime,
             &app.ui_runtime,
         );
@@ -337,8 +337,8 @@ pub(super) fn handle_stream(
     if let Some(kind) = geodata_update_kind_for_request(&request)
         && let Some(runtime) = app.geodata_update_runtime.as_ref()
     {
-        match authenticate_request(&app, &request) {
-            Ok(Some(_user)) => {}
+        match authenticate_user_id(&app, &request) {
+            Ok(Some(_)) => {}
             Ok(None) => {
                 let response = HttpResponse::json(401, json!({"error": "authentication required"}));
                 write_http_response_for_request(&mut stream, &request, &response, false)?;
@@ -353,8 +353,8 @@ pub(super) fn handle_stream(
         return detach_geodata_update_stream(stream, request, kind, runtime, metrics);
     }
     if is_runtime_reload_request(&request) {
-        match authenticate_request(&app, &request) {
-            Ok(Some(_user)) => {}
+        match authenticate_user_id(&app, &request) {
+            Ok(Some(_)) => {}
             Ok(None) => {
                 let response = HttpResponse::json(401, json!({"error": "authentication required"}));
                 write_http_response_for_request(&mut stream, &request, &response, false)?;
