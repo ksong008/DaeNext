@@ -2,6 +2,19 @@ use super::*;
 use smallvec::SmallVec;
 
 impl UdpSessionExecutor {
+    pub(in crate::udp) fn use_actor_packet_up(&mut self) {
+        if let Self::VlessXhttpH3(session) = self {
+            session.use_actor_packet_up();
+        }
+    }
+
+    pub(in crate::udp) fn packet_up_post_limit(&self) -> Option<usize> {
+        match self {
+            Self::VlessXhttpH3(session) => session.packet_up_post_limit(),
+            _ => None,
+        }
+    }
+
     fn batch_relay(&mut self) -> Option<&mut DatagramRelay> {
         match self {
             Self::ShadowsocksAead(session) => Some(&mut session.relay),

@@ -21,7 +21,9 @@ pub(super) async fn wait_and_record_udp_session_response(
         }
     };
     record_response(key, context, proxy, exchange, packet_session, last_activity).await;
-    drain_udp_session_responses(key, context, executor, proxy, packet_session, last_activity).await
+    drain_udp_session_responses(key, context, executor, proxy, packet_session, last_activity)
+        .await
+        .map(|_| ())
 }
 
 pub(super) async fn drain_udp_session_responses(
@@ -31,11 +33,11 @@ pub(super) async fn drain_udp_session_responses(
     proxy: &ResidentProxyBinding,
     packet_session: &Value,
     last_activity: &mut time::Instant,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     for _ in 0..16 {
         let exchange = match executor.poll_response().await {
             Ok(Some(exchange)) => exchange,
-            Ok(None) => return Ok(()),
+            Ok(None) => return Ok(false),
             Err(err) => {
                 record_response_error(key, context, proxy, &err, packet_session, last_activity)
                     .await;
@@ -44,7 +46,7 @@ pub(super) async fn drain_udp_session_responses(
         };
         record_response(key, context, proxy, exchange, packet_session, last_activity).await;
     }
-    Ok(())
+    Ok(true)
 }
 
 async fn record_response(

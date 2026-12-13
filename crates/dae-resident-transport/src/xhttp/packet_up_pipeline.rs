@@ -6,6 +6,7 @@ use futures_util::{FutureExt, StreamExt, stream::FuturesUnordered};
 
 pub struct XhttpPacketUpPipeline {
     completions: FuturesUnordered<XhttpPacketUpCompletion>,
+    completion_error: Option<String>,
     max_in_flight: usize,
     max_post_bytes: usize,
     min_post_interval_ms: (i32, i32),
@@ -30,6 +31,7 @@ impl XhttpPacketUpPipeline {
         .clamp(1, ResidentXhttpSettingsPlan::client_max_post_bytes());
         Self {
             completions: FuturesUnordered::new(),
+            completion_error: None,
             max_in_flight,
             max_post_bytes,
             min_post_interval_ms: settings.normalized_sc_min_posts_interval_ms(),
@@ -44,6 +46,27 @@ impl XhttpPacketUpPipeline {
         seq: &mut u64,
         mut payload: Bytes,
     ) -> Result<(), String> {
+        loop {
+            let chunk = self.take_post_chunk(&mut payload);
+            self.send_one(upload, session_id, seq, chunk).await?;
+            self.poll_ready()?;
+            if payload.is_empty() {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Submit every POST body. Its HTTP completion is observed separately.
+    pub async fn submit(
+        &mut self,
+        upload: &mut XhttpUploadClient,
+        session_id: &str,
+        seq: &mut u64,
+        mut payload: Bytes,
+    ) -> Result<(), String> {
+        if let Some(error) = self.completion_error() {
+            return Err(error.to_owned());
+        }
         if payload.is_empty() {
             return self.send_one(upload, session_id, seq, Bytes::new()).await;
         }
@@ -92,7 +115,7 @@ impl XhttpPacketUpPipeline {
         *seq = seq.saturating_add(1);
         self.last_post_started = Some(time::Instant::now());
         self.completions.push(completion);
-        self.poll_ready()
+        Ok(())
     }
 
     /// Keep reading during capacity/interval waits, bounded by one POST. Reads
@@ -115,6 +138,7 @@ impl XhttpPacketUpPipeline {
         let payload = coalesce_until_ready(self.prepare(upload), reader, payload, maximum).await?;
         let len = payload.len();
         self.send_prepared(upload, session_id, seq, payload).await?;
+        self.poll_ready()?;
         Ok(len)
     }
 
@@ -147,14 +171,14 @@ impl XhttpPacketUpPipeline {
             let Some(result) = completion else {
                 return Ok(());
             };
-            result?;
+            self.check_completion(result)?;
         }
     }
 
     pub async fn wait_one(&mut self) -> Result<bool, String> {
         match self.completions.next().await {
             Some(result) => {
-                result?;
+                self.check_completion(result)?;
                 Ok(true)
             }
             None => Ok(false),
@@ -170,6 +194,17 @@ impl XhttpPacketUpPipeline {
         !self.completions.is_empty()
     }
 
+    fn check_completion(&mut self, result: Result<(), String>) -> Result<(), String> {
+        if let Err(error) = &result {
+            self.completion_error.get_or_insert_with(|| error.clone());
+        }
+        result
+    }
+
+    pub fn completion_error(&self) -> Option<&str> {
+        self.completion_error.as_deref()
+    }
+
     pub fn max_post_bytes(&self) -> usize {
         self.max_post_bytes
     }
@@ -178,6 +213,7 @@ impl XhttpPacketUpPipeline {
     pub fn for_test(max_in_flight: usize) -> Self {
         Self {
             completions: FuturesUnordered::new(),
+            completion_error: None,
             max_in_flight,
             max_post_bytes: usize::MAX,
             min_post_interval_ms: (0, 0),

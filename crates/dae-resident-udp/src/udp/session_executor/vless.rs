@@ -477,6 +477,7 @@ pub(in crate::udp) struct VlessXhttpH2UdpSession {
     packet_upload: Option<XhttpUploadClient>,
     packet_pipeline: Option<XhttpPacketUpPipeline>,
     packet_up_batch: Option<(BytesMut, usize)>,
+    packet_up_actor: bool,
     stream_upload: Option<XhttpStreamUploadClient>,
     download: Option<XhttpDownloadClient>,
     encrypted: Option<UdpSharedIo<VlessEncryptedStream<SpawnedLogicalStream>>>,
@@ -541,17 +542,12 @@ impl VlessXhttpH2UdpSession {
         let proxy = binding.plan();
         self.fixed_target
             .bind(original_dst, "VLESS xHTTP UDP session")?;
-        if self.packet_up_batch.is_some() {
+        if let Some((batch, count)) = self.packet_up_batch.as_mut() {
             let header = vless_udp_frame_length(payload)?;
-            let response = self.poll_response().await?;
-            let (batch, count) = self
-                .packet_up_batch
-                .as_mut()
-                .expect("active packet-up batch");
             batch.extend_from_slice(&header);
             batch.extend_from_slice(payload);
             *count += 1;
-            return Ok(response.unwrap_or_else(|| self.pending_response_result()));
+            return Ok(self.pending_response_result());
         }
 
         let key = proxy.vless_key()?;
@@ -573,6 +569,10 @@ impl VlessXhttpH2UdpSession {
             self.send_packet(request).await?;
         } else {
             self.open_with_initial_packet(binding, request).await?;
+        }
+        // The H3 actor drains PacketUp replies independently of its uploads.
+        if self.packet_up_actor && self.has_h3_packet_up() {
+            return Ok(self.pending_response_result());
         }
         if let Some(response) = self.poll_response().await? {
             Ok(response)
@@ -701,9 +701,24 @@ impl VlessXhttpH2UdpSession {
             let pipeline = self.packet_pipeline.as_mut().ok_or_else(|| {
                 "VLESS xHTTP UDP packet-up pipeline is not initialized".to_owned()
             })?;
-            pipeline
-                .send(upload, session_id, &mut self.seq, payload)
-                .await?;
+            if self.packet_up_actor
+                && self.upload_http_version == Some(ResidentXhttpHttpVersion::H3)
+            {
+                let result = pipeline
+                    .submit(upload, session_id, &mut self.seq, payload)
+                    .await;
+                if result.is_err() && pipeline.completion_error().is_some() {
+                    return Err(
+                        "VLESS xHTTP H3 UDP upload interrupted by an earlier POST failure"
+                            .to_owned(),
+                    );
+                }
+                result?;
+            } else {
+                pipeline
+                    .send(upload, session_id, &mut self.seq, payload)
+                    .await?;
+            }
             return Ok(());
         } else if let Some(upload) = self.stream_upload.as_mut() {
             send_xhttp_stream_data(upload, payload, false).await?;
@@ -726,11 +741,15 @@ impl VlessXhttpH2UdpSession {
         &mut self,
         mode: UdpStreamReadMode,
     ) -> Result<Option<UdpExchangeResult>, String> {
-        if let Some(pipeline) = self.packet_pipeline.as_mut() {
+        let h3_packet_up = self.packet_up_actor && self.has_h3_packet_up();
+        if !h3_packet_up && let Some(pipeline) = self.packet_pipeline.as_mut() {
             pipeline.poll_ready()?;
         }
         if let Some(payload) = self.try_pop_response_payload()? {
             return Ok(Some(self.response_result(payload)));
+        }
+        if h3_packet_up {
+            return self.read_h3_packet_up_response(mode).await;
         }
         if self.encrypted.is_some() {
             self.response_read_buffer.resize(8192, 0);
@@ -827,6 +846,57 @@ impl VlessXhttpH2UdpSession {
                 Err("VLESS xHTTP UDP download stream closed".to_owned())
             }
             None => Ok(None),
+        }
+    }
+
+    fn has_h3_packet_up(&self) -> bool {
+        self.upload_http_version == Some(ResidentXhttpHttpVersion::H3)
+            && self.packet_pipeline.is_some()
+    }
+
+    async fn read_h3_packet_up_response(
+        &mut self,
+        mode: UdpStreamReadMode,
+    ) -> Result<Option<UdpExchangeResult>, String> {
+        // A rejected POST can arrive while earlier replies are still readable.
+        // Deliver those replies before reporting the session-level upload error.
+        loop {
+            let pipeline = self
+                .packet_pipeline
+                .as_mut()
+                .expect("H3 packet-up pipeline");
+            let _ = pipeline.poll_ready();
+            let data = if let Some(download) = self.download.as_mut() {
+                if pipeline.completion_error().is_some() || !mode.waits_for_readiness() {
+                    poll_xhttp_download_data(download).await
+                } else {
+                    tokio::select! {
+                        completion = pipeline.wait_one(), if pipeline.has_in_flight() => {
+                            let _ = completion;
+                            continue;
+                        }
+                        data = read_xhttp_download_data(download) => data.and_then(|data| {
+                            data.map(Some).ok_or_else(|| "VLESS xHTTP UDP download stream closed".to_owned())
+                        }),
+                    }
+                }
+            } else {
+                Ok(None)
+            };
+            match data {
+                Ok(Some(data)) => {
+                    self.response_plaintext.extend_from_slice(&data);
+                    if let Some(payload) = self.try_pop_response_payload()? {
+                        return Ok(Some(self.response_result(payload)));
+                    }
+                }
+                outcome => {
+                    if let Some(error) = pipeline.completion_error() {
+                        return Err(format!("xHTTP H3 UDP POST failed: {error}"));
+                    }
+                    return outcome.map(|_| None);
+                }
+            }
         }
     }
 
@@ -980,10 +1050,21 @@ pub(in crate::udp) struct VlessXhttpH3UdpSession {
 }
 
 impl VlessXhttpH3UdpSession {
+    pub(super) fn use_actor_packet_up(&mut self) {
+        self.inner.packet_up_actor = true;
+    }
+
+    pub(super) fn packet_up_post_limit(&self) -> Option<usize> {
+        self.inner
+            .packet_pipeline
+            .as_ref()
+            .map(XhttpPacketUpPipeline::max_post_bytes)
+    }
+
     pub(super) fn begin_packet_up_batch(&mut self, limit: usize) -> bool {
         // Batch only an established plain PacketUp stream. Preserve the
         // existing VLESS datagram framing and POST pacing.
-        if limit <= 1 || self.inner.packet_pipeline.is_none() {
+        if limit <= 1 || self.packet_up_post_limit().is_none() {
             return false;
         }
         self.inner.packet_up_batch = Some((BytesMut::new(), 0));
@@ -996,6 +1077,13 @@ impl VlessXhttpH3UdpSession {
         };
         if count == 0 {
             return SmallVec::new();
+        }
+        let limit = self
+            .packet_up_post_limit()
+            .expect("active packet-up pipeline");
+        if batch.len() > limit {
+            let error = Err("VLESS xHTTP H3 UDP batch exceeds one POST".to_owned());
+            return std::iter::repeat_n(error, count).collect();
         }
         let result = self.inner.send_packet(batch.freeze()).await;
         std::iter::repeat_n(result, count).collect()

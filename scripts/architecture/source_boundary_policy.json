@@ -58,16 +58,16 @@
       "tests": 36789
     },
     "dae-resident-transport": {
-      "production": 37929,
-      "tests": 10589
+      "production": 37965,
+      "tests": 10594
     },
     "dae-resident-tcp": {
       "production": 14295,
       "tests": 915
     },
     "dae-resident-udp": {
-      "production": 14177,
-      "tests": 2592
+      "production": 14375,
+      "tests": 2730
     },
     "dae-resident-dns": {
       "production": 20904,
