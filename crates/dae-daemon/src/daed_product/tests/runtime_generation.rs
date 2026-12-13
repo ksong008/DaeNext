@@ -278,6 +278,7 @@ fn runtime_generation_rollback_persists_the_restored_probe_identity() {
             fixture.product.state(),
             fixture.product.root(),
             &fixture.runtime,
+            false,
         )
         .unwrap();
         assert_eq!(
@@ -577,7 +578,8 @@ fn unchanged_desired_state_repairs_an_inconsistent_activation_identity() {
         assert!(initial.applied);
         set_metadata(product.state(), RUNTIME_PROBE_GENERATION_METADATA_KEY, "41").unwrap();
 
-        let inconsistent = general_state_report(product.state(), product.root(), &runtime).unwrap();
+        let inconsistent =
+            general_state_report(product.state(), product.root(), &runtime, false).unwrap();
         assert_eq!(
             inconsistent["runtimeRevision"]["activationIdentityConsistent"],
             json!(false)
@@ -596,7 +598,8 @@ fn unchanged_desired_state_repairs_an_inconsistent_activation_identity() {
         assert!(!repaired.coalesced);
         assert_eq!(runtime.summary()["reloadCount"], json!(2));
 
-        let consistent = general_state_report(product.state(), product.root(), &runtime).unwrap();
+        let consistent =
+            general_state_report(product.state(), product.root(), &runtime, false).unwrap();
         assert_eq!(
             consistent["runtimeRevision"]["activationIdentityConsistent"],
             json!(true)
@@ -689,7 +692,8 @@ fn general_state_exposes_desired_active_and_generation_consistency() {
         )
         .unwrap();
 
-        let current = general_state_report(product.state(), product.root(), &runtime).unwrap();
+        let current =
+            general_state_report(product.state(), product.root(), &runtime, true).unwrap();
         let revision = &current["runtimeRevision"];
         assert_eq!(revision["desired"]["externalInputVersion"], json!(0));
         assert_eq!(revision["active"]["externalInputVersion"], json!(0));
@@ -700,7 +704,8 @@ fn general_state_exposes_desired_active_and_generation_consistency() {
         assert_eq!(revision["activationIdentityConsistent"], json!(true));
 
         bump_runtime_external_input_version(product.state()).unwrap();
-        let broad_only = general_state_report(product.state(), product.root(), &runtime).unwrap();
+        let broad_only =
+            general_state_report(product.state(), product.root(), &runtime, true).unwrap();
         let revision = &broad_only["runtimeRevision"];
         assert_eq!(revision["desired"]["externalInputVersion"], json!(1));
         assert_eq!(revision["active"]["externalInputVersion"], json!(0));
@@ -711,7 +716,8 @@ fn general_state_exposes_desired_active_and_generation_consistency() {
         let conn = product.connection();
         bump_runtime_geodata_input_version_with_connection(&conn).unwrap();
         drop(conn);
-        let pending = general_state_report(product.state(), product.root(), &runtime).unwrap();
+        let pending =
+            general_state_report(product.state(), product.root(), &runtime, true).unwrap();
         let revision = &pending["runtimeRevision"];
         assert_eq!(revision["desiredMatchesActive"], json!(false));
         assert_eq!(revision["pending"], json!(true));

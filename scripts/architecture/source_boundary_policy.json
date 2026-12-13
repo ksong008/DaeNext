@@ -34,8 +34,8 @@
       "tests": 35
     },
     "dae-daemon": {
-      "production": 51025,
-      "tests": 24434
+      "production": 51051,
+      "tests": 24440
     },
     "dae-outbound": {
       "production": 9255,
@@ -82,8 +82,8 @@
   "rationale": "Freeze reviewed baseline with at most 5% growth; preserve stricter existing limits; never rebase automatically in CI.",
   "subtrees": {
     "crates/dae-daemon/src/daed_product": {
-      "production": 20361,
-      "tests": 18282
+      "production": 20387,
+      "tests": 18288
     },
     "crates/dae-daemon/src/production_runtime_owner": {
       "production": 17646,
@@ -109,5 +109,6 @@
   "interface_recovery_rationale": "2026-12-08: account for measured interface recovery regression coverage.",
   "dns_validation_rationale": "2026-12-08: account for the shared DNS compiler entry and measured DNS regression coverage.",
   "webui_memory_regression_rationale": "Measured 20-line test-budget overage for default-resource change reporting and latency seed loading on unchanged reload.",
-  "webui_telemetry_rationale": "Measured source growth for the telemetry view, user ID authentication, and regressions for response compatibility, SSE cache isolation, and heartbeat token rotation."
+  "webui_telemetry_rationale": "Measured source growth for the telemetry view, user ID authentication, and regressions for response compatibility, SSE cache isolation, and heartbeat token rotation.",
+  "general_state_read_snapshot_rationale": "Measured source growth for live SQLite read transactions and validated compact general state reports."
 }

@@ -3,8 +3,13 @@ use super::*;
 const LARGE_CONTROL_OVERVIEW_MAX_POINTS: usize = 256;
 const LARGE_CONTROL_OVERVIEW_WINDOW_SECONDS: u64 = 300;
 
-pub(super) fn api_general_state(app: &AppState) -> HttpResponse {
-    match general_state_report(&app.state, &app.config_dir, &app.runtime) {
+pub(super) fn api_general_state(app: &AppState, request: &HttpRequest) -> HttpResponse {
+    match general_state_report(
+        &app.state,
+        &app.config_dir,
+        &app.runtime,
+        overview_is_telemetry(request),
+    ) {
         Ok(report) => HttpResponse::json(200, report),
         Err(err) => HttpResponse::json(500, json!({"error": err.to_string()})),
     }

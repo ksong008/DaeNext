@@ -4,20 +4,39 @@ pub(in crate::daed_product) fn general_state_report(
     state: &Path,
     config_dir: &Path,
     runtime: &ProductRuntimeManager,
+    telemetry: bool,
 ) -> io::Result<Value> {
-    ensure_state_schema(state)?;
-    let conn = open_state_connection(state)?;
-    let runtime_state = runtime.summary();
+    // SQLite holds a consistent WAL snapshot while live writers continue.
+    let conn = Connection::open_with_flags(state, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(sqlite_io_error)?;
+    conn.busy_timeout(STATE_DB_BUSY_TIMEOUT)
+        .map_err(sqlite_io_error)?;
+    let snapshot = conn.unchecked_transaction().map_err(sqlite_io_error)?;
+    let version = state_schema_version(&snapshot)?;
+    if version != STATE_SCHEMA_VERSION {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "state schema version {version} does not match supported version {STATE_SCHEMA_VERSION}"
+            ),
+        ));
+    }
+    let runtime_state = if telemetry {
+        runtime.telemetry_summary()
+    } else {
+        runtime.summary()
+    };
     let running = runtime_state["running"].as_bool().unwrap_or(false);
-    let selected_config_id = selected_id(&conn, SectionKind::Config)?;
-    let selected_dns_id = selected_id(&conn, SectionKind::Dns)?;
-    let selected_routing_id = selected_id(&conn, SectionKind::Routing)?;
-    let runtime_revision = runtime_revision_report_from_connection(&conn, runtime, &runtime_state)?;
+    let selected_config_id = selected_id(&snapshot, SectionKind::Config)?;
+    let selected_dns_id = selected_id(&snapshot, SectionKind::Dns)?;
+    let selected_routing_id = selected_id(&snapshot, SectionKind::Routing)?;
+    let runtime_revision =
+        runtime_revision_report_from_connection(&snapshot, runtime, &runtime_state)?;
     let modified = running
         && !runtime_revision["desiredMatchesActive"]
             .as_bool()
             .unwrap_or(false);
-    Ok(json!({
+    let mut report = json!({
         "running": running,
         "modified": modified,
         "version": crate::version::version_from_env(),
@@ -33,15 +52,17 @@ pub(in crate::daed_product) fn general_state_report(
             "routingId": selected_routing_id,
         },
         "counts": {
-            "configs": count_table(&conn, "configs")?,
-            "dns": count_table(&conn, "dns")?,
-            "routings": count_table(&conn, "routings")?,
-            "groups": count_table(&conn, "groups")?,
-            "nodes": count_table(&conn, "nodes")?,
-            "subscriptions": count_table(&conn, "subscriptions")?,
-            "logs": count_log_file_entries(config_dir)?,
+            "configs": count_table(&snapshot, "configs")?,
+            "dns": count_table(&snapshot, "dns")?,
+            "routings": count_table(&snapshot, "routings")?,
+            "groups": count_table(&snapshot, "groups")?,
+            "nodes": count_table(&snapshot, "nodes")?,
+            "subscriptions": count_table(&snapshot, "subscriptions")?,
         }
-    }))
+    });
+    snapshot.commit().map_err(sqlite_io_error)?;
+    report["counts"]["logs"] = json!(count_log_file_entries(config_dir)?);
+    Ok(report)
 }
 
 pub(in crate::daed_product) fn runtime_revision_report(
@@ -50,7 +71,10 @@ pub(in crate::daed_product) fn runtime_revision_report(
     runtime_state: &Value,
 ) -> io::Result<Value> {
     let conn = open_state_connection(state)?;
-    runtime_revision_report_from_connection(&conn, runtime, runtime_state)
+    let snapshot = conn.unchecked_transaction().map_err(sqlite_io_error)?;
+    let report = runtime_revision_report_from_connection(&snapshot, runtime, runtime_state)?;
+    snapshot.commit().map_err(sqlite_io_error)?;
+    Ok(report)
 }
 
 fn runtime_revision_report_from_connection(
@@ -58,8 +82,6 @@ fn runtime_revision_report_from_connection(
     runtime: &ProductRuntimeManager,
     runtime_state: &Value,
 ) -> io::Result<Value> {
-    let snapshot = conn.unchecked_transaction().map_err(sqlite_io_error)?;
-    let conn = &snapshot;
     let desired_external_revision = current_runtime_external_input_version(conn)?;
     let active_fingerprint =
         metadata_value_from_connection(conn, RUNTIME_ACTIVE_FINGERPRINT_METADATA_KEY)?;
@@ -105,7 +127,6 @@ fn runtime_revision_report_from_connection(
     let activation_identity_consistent =
         !running || (identity.product_generation_matches && identity.probe_generation_matches);
 
-    snapshot.commit().map_err(sqlite_io_error)?;
     Ok(json!({
         "desired": desired,
         "active": active,
