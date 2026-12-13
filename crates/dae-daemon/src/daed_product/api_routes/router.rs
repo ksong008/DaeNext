@@ -77,7 +77,7 @@ pub(super) fn handle_api_request(
         ProductApiRoute::GetDaeConfigFile => api_get_dae_config_file(app),
         ProductApiRoute::PutDaeConfigFile => api_put_dae_config_file(app, request, &user),
         ProductApiRoute::PreviewDaeConfigFile => api_preview_dae_config_file(app, request, &user),
-        ProductApiRoute::GeneralState => api_general_state(app),
+        ProductApiRoute::GeneralState => api_general_state(app, request),
         ProductApiRoute::GeneralCacheStats => api_general_cache_stats(app),
         ProductApiRoute::GeneralInterfaces => api_general_interfaces(request),
         ProductApiRoute::GeodataStatus => api_geodata_status(app),
