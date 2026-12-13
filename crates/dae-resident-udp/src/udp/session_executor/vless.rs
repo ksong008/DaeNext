@@ -1,5 +1,7 @@
 use super::*;
+use bytes::BytesMut;
 use dae_outbound_stream::vless::VlessEncryptedStream;
+use smallvec::SmallVec;
 use tokio::io::AsyncWriteExt;
 
 type VlessXudpEncryptedIo = VlessEncryptedStream<Box<dyn VlessCarrierIo>>;
@@ -474,6 +476,7 @@ pub(in crate::udp) struct VlessXhttpH2UdpSession {
     dns_upload: Option<Arc<tokio::sync::Mutex<DnsXhttpUpload>>>,
     packet_upload: Option<XhttpUploadClient>,
     packet_pipeline: Option<XhttpPacketUpPipeline>,
+    packet_up_batch: Option<(BytesMut, usize)>,
     stream_upload: Option<XhttpStreamUploadClient>,
     download: Option<XhttpDownloadClient>,
     encrypted: Option<UdpSharedIo<VlessEncryptedStream<SpawnedLogicalStream>>>,
@@ -538,6 +541,19 @@ impl VlessXhttpH2UdpSession {
         let proxy = binding.plan();
         self.fixed_target
             .bind(original_dst, "VLESS xHTTP UDP session")?;
+        if self.packet_up_batch.is_some() {
+            let header = vless_udp_frame_length(payload)?;
+            let response = self.poll_response().await?;
+            let (batch, count) = self
+                .packet_up_batch
+                .as_mut()
+                .expect("active packet-up batch");
+            batch.extend_from_slice(&header);
+            batch.extend_from_slice(payload);
+            *count += 1;
+            return Ok(response.unwrap_or_else(|| self.pending_response_result()));
+        }
+
         let key = proxy.vless_key()?;
         let request = if self.seq == 0 {
             packet::first_write_bytes(
@@ -964,6 +980,27 @@ pub(in crate::udp) struct VlessXhttpH3UdpSession {
 }
 
 impl VlessXhttpH3UdpSession {
+    pub(super) fn begin_packet_up_batch(&mut self, limit: usize) -> bool {
+        // Batch only an established plain PacketUp stream. Preserve the
+        // existing VLESS datagram framing and POST pacing.
+        if limit <= 1 || self.inner.packet_pipeline.is_none() {
+            return false;
+        }
+        self.inner.packet_up_batch = Some((BytesMut::new(), 0));
+        true
+    }
+
+    pub(super) async fn flush_packet_up_batch(&mut self) -> SmallVec<[Result<(), String>; 1]> {
+        let Some((batch, count)) = self.inner.packet_up_batch.take() else {
+            return SmallVec::new();
+        };
+        if count == 0 {
+            return SmallVec::new();
+        }
+        let result = self.inner.send_packet(batch.freeze()).await;
+        std::iter::repeat_n(result, count).collect()
+    }
+
     pub(super) fn begin_dns_send(
         &mut self,
         payload: &[u8],
@@ -1009,16 +1046,17 @@ fn vless_mux_datagram_frame(payload: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 pub fn vless_udp_length_frame(payload: &[u8]) -> Result<Vec<u8>, String> {
-    if payload.len() > u16::MAX as usize {
-        return Err(format!(
-            "VLESS UDP payload too large: {} bytes",
-            payload.len()
-        ));
-    }
+    let header = vless_udp_frame_length(payload)?;
     let mut out = Vec::with_capacity(2 + payload.len());
-    out.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+    out.extend_from_slice(&header);
     out.extend_from_slice(payload);
     Ok(out)
+}
+
+fn vless_udp_frame_length(payload: &[u8]) -> Result<[u8; 2], String> {
+    let length = u16::try_from(payload.len())
+        .map_err(|_| format!("VLESS UDP payload too large: {} bytes", payload.len()))?;
+    Ok(length.to_be_bytes())
 }
 
 #[cfg(test)]

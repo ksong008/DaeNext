@@ -11,6 +11,9 @@ impl UdpSessionExecutor {
         }
     }
     pub(in crate::udp) fn begin_datagram_batch(&mut self, limit: usize) -> bool {
+        if let Self::VlessXhttpH3(session) = self {
+            return session.begin_packet_up_batch(limit);
+        }
         self.batch_relay()
             .is_some_and(|relay| relay.begin_batch(limit))
     }
@@ -18,6 +21,9 @@ impl UdpSessionExecutor {
         &mut self,
         mark: u32,
     ) -> SmallVec<[Result<(), String>; 1]> {
+        if let Self::VlessXhttpH3(session) = self {
+            return session.flush_packet_up_batch().await;
+        }
         match self.batch_relay() {
             Some(relay) => relay.flush_batch(mark).await,
             None => SmallVec::new(),
