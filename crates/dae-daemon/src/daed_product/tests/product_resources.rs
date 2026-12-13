@@ -568,6 +568,18 @@ pub(crate) fn password_update_rotates_secret_and_invalidates_old_token() {
         verify_token(&state, new_token).unwrap().unwrap().username(),
         "admin"
     );
+    for (token, expected) in [(&old_token[..], 401), (new_token, 204)] {
+        let mut heartbeat = request.clone();
+        heartbeat.path = "/api/ui/session".to_owned();
+        heartbeat.body.clear();
+        heartbeat
+            .headers
+            .insert("authorization".to_owned(), format!("Bearer {token}"));
+        heartbeat
+            .headers
+            .insert("x-daed-page-id".to_owned(), "rotation-test-page".to_owned());
+        assert_eq!(route_request(&app, &heartbeat).status, expected);
+    }
     fs::remove_dir_all(dir).unwrap();
 }
 

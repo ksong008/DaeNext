@@ -39,6 +39,17 @@ pub fn load_user_by_username_without_schema_check(
     )
 }
 
+pub fn load_user_token_identity(state: &Path, username: &str) -> io::Result<Option<(i64, String)>> {
+    open_state_connection(state)?
+        .query_row(
+            "SELECT id, jwt_secret FROM users WHERE username = ?1",
+            params![username],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(sqlite_io_error)
+}
+
 #[cfg(any(test, feature = "test-support"))]
 pub fn load_user_by_id(state: &Path, id: i64) -> io::Result<Option<ProductUserRecord>> {
     ensure_state_schema(state)?;

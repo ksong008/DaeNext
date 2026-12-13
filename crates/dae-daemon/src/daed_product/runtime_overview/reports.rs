@@ -1,8 +1,6 @@
 use super::*;
 pub(crate) fn runtime_overview_report(app: &AppState, request: &HttpRequest) -> Value {
-    let runtime = app.runtime.summary();
-    let runtime_revision = runtime_revision_report(&app.state, &app.runtime, &runtime)
-        .unwrap_or_else(|err| json!({"error": err.to_string()}));
+    let telemetry = overview_is_telemetry(request);
     let window_sec = query_u64(request, "windowSec")
         .unwrap_or(60)
         .clamp(1, 3_600);
@@ -19,7 +17,7 @@ pub(crate) fn runtime_overview_report(app: &AppState, request: &HttpRequest) -> 
     let traffic_age_ms = sampled
         .last_runtime_counter_at
         .map(|at| unix_now().saturating_sub(at).saturating_mul(1_000));
-    json!({
+    let mut report = json!({
         "updatedAt": iso8601_utc(sampled.sampled_at),
         "uploadRate": traffic.upload_rate.to_string(),
         "downloadRate": traffic.download_rate.to_string(),
@@ -50,6 +48,19 @@ pub(crate) fn runtime_overview_report(app: &AppState, request: &HttpRequest) -> 
         "heapCompatBytesSource": "compat-alias-rss-anon-not-live-heap",
         "allocatorProfile": allocator_profile(),
         "allocatorStats": allocator_stats_json_from(allocator_stats.as_ref()),
+        "goroutines": process.thread_count,
+        "runtimeSampleCount": sampled.sample_count,
+        "sequence": sampled.sample_count,
+        "samples": traffic.samples,
+    });
+    if telemetry {
+        report["runtime"] = app.runtime.telemetry_summary();
+        return report;
+    }
+    let runtime = app.runtime.summary();
+    let runtime_revision = runtime_revision_report(&app.state, &app.runtime, &runtime)
+        .unwrap_or_else(|err| json!({"error": err.to_string()}));
+    let diagnostics = json!({
         "allocatorDerived": allocator_derived_stats_json_from(
             allocator_stats.as_ref(),
             process.anonymous_rss_bytes
@@ -64,21 +75,28 @@ pub(crate) fn runtime_overview_report(app: &AppState, request: &HttpRequest) -> 
             &cgroup_memory,
         ),
         "resourcePools": resource_pool_policy_json(),
-        "goroutines": process.thread_count,
         "productHttp": app.http_metrics.snapshot(),
         "productUi": app.ui_runtime.snapshot(),
         "productLogWriter": product_log_runtime_snapshot(&app.config_dir),
         "productAuth": app.auth_runtime.snapshot(),
         "productControl": app.control_runtime.snapshot(),
-        "productUi": app.ui_runtime.snapshot(),
         "productGeodataUpdate": app.geodata_update_runtime.as_ref().map(|runtime| runtime.snapshot()).unwrap_or(Value::Null),
         "runtimeSampler": app.runtime_sampler.as_ref().map(|sampler| sampler.snapshot()).unwrap_or(Value::Null),
-        "runtimeSampleCount": sampled.sample_count,
-        "sequence": sampled.sample_count,
         "runtime": runtime,
         "runtimeRevision": runtime_revision,
-        "samples": traffic.samples,
-    })
+    });
+    if let (Some(report), Value::Object(diagnostics)) = (report.as_object_mut(), diagnostics) {
+        report.extend(diagnostics);
+    }
+    report
+}
+
+pub(in crate::daed_product) fn overview_is_telemetry(request: &HttpRequest) -> bool {
+    request
+        .query
+        .get("view")
+        .and_then(|values| values.first())
+        .is_some_and(|view| view == "telemetry")
 }
 
 pub(crate) fn runtime_overview_delta_report(app: &AppState) -> Value {

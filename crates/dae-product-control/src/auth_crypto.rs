@@ -10,7 +10,9 @@ use dae_product_identity::{
     validate_password_strength as identity_validate_password_strength,
     verify_password_hash as identity_verify_password_hash,
 };
-use dae_product_persistence::{ProductUserRecord, load_user_by_username_without_schema_check};
+use dae_product_persistence::{
+    ProductUserRecord, load_user_by_username_without_schema_check, load_user_token_identity,
+};
 
 const TOKEN_TTL_SECONDS: u64 = 30 * 24 * 60 * 60;
 
@@ -26,13 +28,34 @@ pub fn signed_token(user: &ProductUserRecord) -> io::Result<String> {
 }
 
 pub fn verify_token(state: &Path, token: &str) -> io::Result<Option<ProductUserRecord>> {
+    verify_token_with(
+        state,
+        token,
+        load_user_by_username_without_schema_check,
+        ProductUserRecord::jwt_secret,
+    )
+}
+
+pub fn verify_token_user_id(state: &Path, token: &str) -> io::Result<Option<i64>> {
+    verify_token_with(state, token, load_user_token_identity, |identity| {
+        &identity.1
+    })
+    .map(|identity| identity.map(|(id, _)| id))
+}
+
+fn verify_token_with<T>(
+    state: &Path,
+    token: &str,
+    load_user: impl FnOnce(&Path, &str) -> io::Result<Option<T>>,
+    secret: impl FnOnce(&T) -> &str,
+) -> io::Result<Option<T>> {
     let Some(parsed) = dae_product_identity::parse_hs256_token(token)? else {
         return Ok(None);
     };
-    let Some(user) = load_user_by_username_without_schema_check(state, parsed.subject())? else {
+    let Some(user) = load_user(state, parsed.subject())? else {
         return Ok(None);
     };
-    if !parsed.verify_signature(user.jwt_secret().as_bytes()) || parsed.expiration() <= unix_now() {
+    if !parsed.verify_signature(secret(&user).as_bytes()) || parsed.expiration() <= unix_now() {
         return Ok(None);
     }
     Ok(Some(user))

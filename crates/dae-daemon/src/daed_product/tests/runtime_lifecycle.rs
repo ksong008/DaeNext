@@ -788,6 +788,21 @@ pub(crate) fn runtime_overview_reports_process_metrics_and_stream_retry_delta() 
     assert!(overview["goroutines"].as_u64().unwrap() > 0);
     assert!(overview["cpuUsagePercent"].as_f64().unwrap() >= 0.0);
 
+    let mut telemetry_request = request.clone();
+    telemetry_request
+        .query
+        .insert("view".to_owned(), vec!["telemetry".to_owned()]);
+    let telemetry = runtime_overview_report(&app, &telemetry_request);
+    assert_eq!(
+        telemetry["runtime"]["running"],
+        overview["runtime"]["running"]
+    );
+    assert!(telemetry["samples"].is_array());
+    for field in ["runtimeRevision", "totalResourceLedger", "productUi"] {
+        assert!(overview.get(field).is_some());
+        assert!(telemetry.get(field).is_none());
+    }
+
     let delta = runtime_overview_delta_report(&app);
     assert!(delta["uploadRate"].as_str().is_some());
     assert!(delta["rssBytes"].as_str().is_some());

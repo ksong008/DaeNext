@@ -85,10 +85,21 @@ impl ProductRuntimeReadSnapshot {
     }
 
     pub fn render(self) -> Value {
+        self.render_with_diagnostics(true)
+    }
+
+    pub fn render_telemetry(self) -> Value {
+        self.render_with_diagnostics(false)
+    }
+
+    fn render_with_diagnostics(self, diagnostics: bool) -> Value {
+        let last_report = diagnostics.then_some(self.last_report.as_deref()).flatten();
         match self.runtime {
             ProductRuntimeInstanceReadView::Resident(summary_fn) => {
                 let mut summary = summary_fn();
-                self.traffic_carry.apply_to_runtime_summary(&mut summary);
+                if diagnostics {
+                    self.traffic_carry.apply_to_runtime_summary(&mut summary);
+                }
                 if let Value::Object(map) = &mut summary {
                     map.insert(
                         "lastTransitionAt".to_owned(),
@@ -102,7 +113,9 @@ impl ProductRuntimeReadSnapshot {
                         json!(self.allocator_publication_id),
                     );
                     map.insert("stopCount".to_owned(), json!(self.stop_count));
-                    map.insert("lastReport".to_owned(), json!(self.last_report.as_deref()));
+                    if diagnostics {
+                        map.insert("lastReport".to_owned(), json!(last_report));
+                    }
                     map.insert("cleanup".to_owned(), self.cleanup.summary());
                     map.insert("apply".to_owned(), self.apply.summary());
                     map.insert("applyCoordinator".to_owned(), self.coordinator);
@@ -130,7 +143,7 @@ impl ProductRuntimeReadSnapshot {
                 "reloadCount": self.reload_count,
                 "allocatorPublicationId": self.allocator_publication_id,
                 "stopCount": self.stop_count,
-                "lastReport": self.last_report.as_deref(),
+                "lastReport": last_report,
                 "cleanup": self.cleanup.summary(),
                 "apply": self.apply.summary(),
                 "applyCoordinator": self.coordinator,
@@ -157,7 +170,7 @@ impl ProductRuntimeReadSnapshot {
                 "reloadCount": self.reload_count,
                 "allocatorPublicationId": self.allocator_publication_id,
                 "stopCount": self.stop_count,
-                "lastReport": self.last_report.as_deref(),
+                "lastReport": last_report,
                 "cleanup": self.cleanup.summary(),
                 "apply": self.apply.summary(),
                 "applyCoordinator": self.coordinator,

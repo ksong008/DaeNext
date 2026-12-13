@@ -940,6 +940,14 @@ impl ProductRuntimeManager {
     }
 
     pub(super) fn summary(&self) -> Value {
+        self.render_summary(false)
+    }
+
+    pub(super) fn telemetry_summary(&self) -> Value {
+        self.render_summary(true)
+    }
+
+    fn render_summary(&self, telemetry: bool) -> Value {
         let coordinator = self.reconciler().summary();
         let fake_runtime_enabled = product_runtime_fake_start_enabled();
         #[cfg(test)]
@@ -961,7 +969,11 @@ impl ProductRuntimeManager {
             Some(ProductRuntimeInstance::Resident(runtime)) => {
                 let handle = runtime.read_handle();
                 dae_product_control::runtime::RuntimeReadBackend::Resident(Box::new(move || {
-                    handle.product_state_summary()
+                    if telemetry {
+                        handle.product_telemetry_summary()
+                    } else {
+                        handle.product_state_summary()
+                    }
                 }))
             }
             Some(ProductRuntimeInstance::Fake(fake)) => {
@@ -984,6 +996,9 @@ impl ProductRuntimeManager {
         if let Some(barrier) = render_barrier {
             barrier.wait();
             barrier.wait();
+        }
+        if telemetry {
+            return snapshot.render_telemetry();
         }
         let mut rendered = snapshot.render();
         if let Value::Object(object) = &mut rendered {
