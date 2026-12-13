@@ -270,17 +270,13 @@ fn try_load_pname_core_object(
     input: &NativeEbpfLoadInput,
     pin_root: &Path,
 ) -> Result<(dae_ebpf_support::AyaUserspaceLoadedObject, Value), String> {
-    let target_btf = dae_ebpf_support::discover_aya_target_btf(true);
-    let btf_report = target_btf_report_json(&target_btf.report);
-    if target_btf.btf.is_none() {
-        return Err(format!(
+    let (target_btf, offsets) = dae_ebpf_support::aya_loader::discover_aya_pname_offsets();
+    let offsets = offsets.map_err(|_| {
+        format!(
             "pname core target BTF unavailable: {}",
-            target_btf_unavailable_reason(&target_btf.report)
-        ));
-    }
-    let offsets = target_btf
-        .pname_offsets()
-        .map_err(|err| format!("pname core target BTF offset resolution failed: {err}"))?;
+            target_btf_unavailable_reason(&target_btf)
+        )
+    })?;
     let mut param = input.param;
     param.has_bpf_get_current_task = 1;
     param.task_struct_mm_offset = offsets.task_struct_mm_offset;
@@ -290,10 +286,11 @@ fn try_load_pname_core_object(
         dae_ebpf_loader::embedded_native_aya_object_pname_core(),
         param,
         pin_root,
-        true,
+        Some(target_btf),
         input.map_profile.profile,
     )
     .map_err(|err| format!("pname core enhanced object load failed: {err}"))?;
+    let btf_report = target_btf_report_json(&loaded.report.target_btf);
     preload_pname_core_cgroup_programs(&mut loaded)
         .map_err(|err| format!("pname core cgroup admission failed: {err}"))?;
     Ok((
@@ -338,7 +335,7 @@ fn load_default_native_object(
         dae_ebpf_loader::embedded_native_aya_object(),
         default_pname_param(input.param),
         default_pin_root,
-        false,
+        None,
         input.map_profile.profile,
     )
 }
@@ -349,12 +346,12 @@ fn load_embedded_native_object(
     object_data: &'static [u8],
     param: BpfDaeParam,
     pin_root: &Path,
-    target_btf_required: bool,
+    pname_btf: Option<dae_ebpf_support::AyaTargetBtfReport>,
     map_profile: RuntimeMapProfile,
 ) -> Result<dae_ebpf_support::AyaUserspaceLoadedObject, String> {
     std::fs::create_dir_all(pin_root)
         .map_err(|err| format!("native eBPF pin root create failed: {err}"))?;
-    dae_ebpf_support::load_aya_userspace_object_bytes(
+    dae_ebpf_support::aya_loader::load_aya_userspace_object_bytes_with_pname_btf(
         dae_ebpf_support::AyaUserspaceBytesLoaderOptions {
             object_label,
             object_data,
@@ -364,8 +361,9 @@ fn load_embedded_native_object(
             allowed_unsupported_map_names: dae_ebpf_support::DEFAULT_ALLOWED_UNSUPPORTED_MAP_NAMES,
             max_entries_overrides: map_profile.max_entries_overrides(),
             prepin_lpm_array_map: false,
-            target_btf_required,
+            target_btf_required: pname_btf.is_some(),
         },
+        pname_btf,
     )
 }
 

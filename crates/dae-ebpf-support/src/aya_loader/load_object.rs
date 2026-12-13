@@ -13,11 +13,19 @@ pub fn load_aya_userspace_object(
             prepin_lpm_array_map: options.prepin_lpm_array_map,
             target_btf_required: options.target_btf_required,
         },
+        None,
     )
 }
 
 pub fn load_aya_userspace_object_bytes(
     options: AyaUserspaceBytesLoaderOptions<'_>,
+) -> Result<AyaUserspaceLoadedObject, String> {
+    load_aya_userspace_object_bytes_with_pname_btf(options, None)
+}
+
+pub fn load_aya_userspace_object_bytes_with_pname_btf(
+    options: AyaUserspaceBytesLoaderOptions<'_>,
+    pname_btf: Option<AyaTargetBtfReport>,
 ) -> Result<AyaUserspaceLoadedObject, String> {
     load_aya_userspace_object_from_source(
         AyaUserspaceLoadSource::Bytes {
@@ -33,6 +41,7 @@ pub fn load_aya_userspace_object_bytes(
             prepin_lpm_array_map: options.prepin_lpm_array_map,
             target_btf_required: options.target_btf_required,
         },
+        pname_btf,
     )
 }
 
@@ -64,6 +73,7 @@ struct LoadCommonOptions<'a> {
 fn load_aya_userspace_object_from_source(
     source: AyaUserspaceLoadSource<'_>,
     options: LoadCommonOptions<'_>,
+    pname_btf: Option<AyaTargetBtfReport>,
 ) -> Result<AyaUserspaceLoadedObject, String> {
     let mut pin_transaction = LoadPinTransaction::new(options.map_pin_path);
     let map_in_map_pins = if options.prepin_lpm_array_map {
@@ -78,29 +88,44 @@ fn load_aya_userspace_object_from_source(
         Vec::new()
     };
 
-    let target_btf = discover_aya_target_btf(options.target_btf_required);
-    if options.target_btf_required && target_btf.btf.is_none() {
-        let detail = match (
-            target_btf.report.path.as_ref(),
-            target_btf.report.parse_error.as_ref(),
-        ) {
-            (Some(path), Some(err)) => {
-                format!(
-                    "target_btf_mismatch_or_parse_failed path={} error={err}",
-                    path.display()
-                )
-            }
-            _ => "missing_target_btf".to_owned(),
-        };
-        return Err(format!(
-            "aya userspace object target BTF required: {detail}"
-        ));
-    }
-
     let mut loader = aya::EbpfLoader::new();
-    if let Some(btf) = target_btf.btf.as_ref() {
-        loader.btf(btf);
-    }
+    let target_btf;
+    let target_btf_report = if let Some(report) = pname_btf {
+        let path = report
+            .path
+            .clone()
+            .filter(|_| report.parse_ok)
+            .ok_or_else(|| "aya userspace object requires resolved pname target BTF".to_owned())?;
+        // Aya only invokes this source for CO-RE relocations or typed kernel symbols.
+        loader.btf_source(move |parse| {
+            let data = fs::read(&path).map_err(aya::EbpfError::BtfSourceError)?;
+            Ok(parse(&data)?)
+        });
+        report
+    } else {
+        target_btf = discover_aya_target_btf(options.target_btf_required);
+        if options.target_btf_required && target_btf.btf.is_none() {
+            let detail = match (
+                target_btf.report.path.as_ref(),
+                target_btf.report.parse_error.as_ref(),
+            ) {
+                (Some(path), Some(err)) => {
+                    format!(
+                        "target_btf_mismatch_or_parse_failed path={} error={err}",
+                        path.display()
+                    )
+                }
+                _ => "missing_target_btf".to_owned(),
+            };
+            return Err(format!(
+                "aya userspace object target BTF required: {detail}"
+            ));
+        }
+        if let Some(btf) = &target_btf.btf {
+            loader.btf(btf);
+        }
+        target_btf.report
+    };
     if options.allow_unsupported_maps {
         loader.allow_unsupported_maps();
     }
@@ -143,7 +168,7 @@ fn load_aya_userspace_object_from_source(
         loaded_program_names,
         options.max_entries_overrides,
         map_in_map_pins,
-        target_btf.report,
+        target_btf_report,
     );
     if !report.unexpected_unsupported_map_names.is_empty() {
         return Err(format!(

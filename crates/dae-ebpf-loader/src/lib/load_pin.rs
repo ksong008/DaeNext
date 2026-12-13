@@ -45,50 +45,40 @@ impl EmbeddedPnameObject {
 
 #[cfg(feature = "native-ebpf")]
 pub(super) fn run_load_pin(options: BpfLoaderLoadPinOptions) -> LoaderOutput {
+    use dae_ebpf_support::aya_loader::{
+        discover_aya_pname_offsets, load_aya_userspace_object_bytes_with_pname_btf,
+    };
     use dae_ebpf_support::{
         AyaUserspaceBytesLoaderOptions, DaeParamInput, build_dae_param,
-        load_aya_userspace_object_bytes, pin_aya_loaded_object_for_native_runtime,
+        pin_aya_loaded_object_for_native_runtime,
     };
 
     let object = EmbeddedPnameObject::for_request(options.has_bpf_get_current_task);
-    let (task_struct_mm_offset, mm_struct_arg_start_offset, target_btf_report) =
-        if object.target_btf_required() {
-            let target_btf = dae_ebpf_support::discover_aya_target_btf(true);
-            if target_btf.btf.is_none() {
+    let (task_struct_mm_offset, mm_struct_arg_start_offset, target_btf_report) = if object
+        .target_btf_required()
+    {
+        let (target_btf, offsets) = discover_aya_pname_offsets();
+        let offsets = match offsets {
+            Ok(offsets) => offsets,
+            Err(err) => {
                 return LoaderOutput::error(format!(
-                    "pname-core load-pin requires target BTF: path={} parse_error={} candidates={}",
+                    "pname-core load-pin target BTF offset resolution failed: path={} error={err}",
                     target_btf
-                        .report
                         .path
                         .as_deref()
                         .map(|path| path.display().to_string())
-                        .unwrap_or_else(|| "none".to_owned()),
-                    target_btf.report.parse_error.as_deref().unwrap_or("none"),
-                    target_btf
-                        .report
-                        .candidate_paths
-                        .iter()
-                        .map(|path| path.display().to_string())
-                        .collect::<Vec<_>>()
-                        .join(",")
+                        .unwrap_or_else(|| "none".to_owned())
                 ));
             }
-            let offsets = match target_btf.pname_offsets() {
-                Ok(offsets) => offsets,
-                Err(err) => {
-                    return LoaderOutput::error(format!(
-                        "pname-core load-pin target BTF offset resolution failed: {err}"
-                    ));
-                }
-            };
-            (
-                offsets.task_struct_mm_offset,
-                offsets.mm_struct_arg_start_offset,
-                Some(target_btf.report),
-            )
-        } else {
-            (0, 0, None)
         };
+        (
+            offsets.task_struct_mm_offset,
+            offsets.mm_struct_arg_start_offset,
+            Some(target_btf),
+        )
+    } else {
+        (0, 0, None)
+    };
 
     let param = build_dae_param(DaeParamInput {
         tproxy_port: options.tproxy_port,
@@ -103,17 +93,20 @@ pub(super) fn run_load_pin(options: BpfLoaderLoadPinOptions) -> LoaderOutput {
     let map_pin_root = options.pin_root.join("maps");
     let redirect_generation =
         dae_ebpf_support::redirect_runtime_generation(param.control_plane_pid, param.dae0_ifindex);
-    let mut loaded = match load_aya_userspace_object_bytes(AyaUserspaceBytesLoaderOptions {
-        object_label: object.label(),
-        object_data: object.data(),
-        param: Some(param),
-        map_pin_path: Some(&map_pin_root),
-        allow_unsupported_maps: true,
-        allowed_unsupported_map_names: dae_ebpf_support::DEFAULT_ALLOWED_UNSUPPORTED_MAP_NAMES,
-        max_entries_overrides: &[],
-        prepin_lpm_array_map: false,
-        target_btf_required: object.target_btf_required(),
-    }) {
+    let mut loaded = match load_aya_userspace_object_bytes_with_pname_btf(
+        AyaUserspaceBytesLoaderOptions {
+            object_label: object.label(),
+            object_data: object.data(),
+            param: Some(param),
+            map_pin_path: Some(&map_pin_root),
+            allow_unsupported_maps: true,
+            allowed_unsupported_map_names: dae_ebpf_support::DEFAULT_ALLOWED_UNSUPPORTED_MAP_NAMES,
+            max_entries_overrides: &[],
+            prepin_lpm_array_map: false,
+            target_btf_required: object.target_btf_required(),
+        },
+        target_btf_report,
+    ) {
         Ok(loaded) => loaded,
         Err(err) => return LoaderOutput::error(err),
     };
@@ -131,7 +124,9 @@ pub(super) fn run_load_pin(options: BpfLoaderLoadPinOptions) -> LoaderOutput {
             "object_source": RUST_AYA_LOADER_OBJECT_SOURCE,
             "default_object_source": RUST_AYA_LOADER_OBJECT_SOURCE,
             "pname_source": object.source(),
-            "target_btf": target_btf_report.as_ref().map(|report| json!({
+            "target_btf": object.target_btf_required().then(|| {
+                let report = &loaded.report.target_btf;
+                json!({
                 "required": report.required,
                 "source": report.source.as_str(),
                 "path": report.path,
@@ -139,7 +134,8 @@ pub(super) fn run_load_pin(options: BpfLoaderLoadPinOptions) -> LoaderOutput {
                 "parse_ok": report.parse_ok,
                 "parse_error": report.parse_error,
                 "candidate_paths": report.candidate_paths,
-            })),
+                })
+            }),
             "kernel_ebpf_program_rewrite": true,
             "rust_aya_loader_runtime_source": true,
             "pin_root": pin_report.native_pin_root,

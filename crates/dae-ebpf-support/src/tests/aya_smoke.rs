@@ -84,6 +84,10 @@ pub(super) fn target_btf_pname_offsets_resolve_when_host_btf_exists() {
     let offsets = resolve_pname_btf_offsets_from_path(&path).unwrap();
     assert!(offsets.task_struct_mm_offset > 0);
     assert!(offsets.mm_struct_arg_start_offset > 0);
+    let (report, resolved) = crate::aya_loader::discover_aya_pname_offsets();
+    assert_eq!(report.path.as_deref(), Some(path.as_path()));
+    assert!(report.parse_ok);
+    assert_eq!(resolved.unwrap(), offsets);
 }
 
 #[cfg(feature = "aya-loader")]
