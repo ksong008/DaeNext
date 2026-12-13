@@ -425,13 +425,14 @@ fn ordinary_unchanged_reload_coalesces_without_waiting() {
         assert!(initial.applied);
         let active_config = runtime.current_config().unwrap();
 
-        let unchanged = coordinate_runtime_reload(
+        let unchanged = crate::daed_product::runtime_reload::coordinate_runtime_reload_until(
             &runtime,
             product.state(),
             Some(&config_dir),
             RuntimeApplyIntent::LocalControlReload,
-            &[],
+            || panic!("unchanged reload must not load latency seeds"),
             AllocatorReclaimReason::ReloadCompleted,
+            || false,
         )
         .unwrap();
         assert!(!unchanged.applied);

@@ -37,7 +37,8 @@ pub fn ensure_default_resources_for_user(
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(sqlite_io_error)?;
-    let response = ensure_default_resources_with_connection(&tx, body)?;
+    let changes_before = tx.total_changes();
+    let mut response = ensure_default_resources_with_connection(&tx, body)?;
     let paths = vec![
         "defaultConfigID".to_owned(),
         "defaultRoutingID".to_owned(),
@@ -75,7 +76,9 @@ pub fn ensure_default_resources_for_user(
             ));
         }
     }
+    let changed = tx.total_changes() != changes_before;
     tx.commit().map_err(sqlite_io_error)?;
+    response["changed"] = json!(changed);
     Ok(response)
 }
 

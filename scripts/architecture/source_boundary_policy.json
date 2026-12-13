@@ -35,7 +35,7 @@
     },
     "dae-daemon": {
       "production": 50981,
-      "tests": 24487
+      "tests": 24507
     },
     "dae-outbound": {
       "production": 9255,
@@ -83,7 +83,7 @@
   "subtrees": {
     "crates/dae-daemon/src/daed_product": {
       "production": 20326,
-      "tests": 18335
+      "tests": 18355
     },
     "crates/dae-daemon/src/production_runtime_owner": {
       "production": 17646,
@@ -111,5 +111,6 @@
   "craftls_https_rationale": "2026-12-11: measured product HTTPS backend integration and isolated CA refresh, HTTP framing, truncation and issuer classification regressions.",
   "craftls_vision_rationale": "2026-12-11: measured Craftls Vision record-boundary integration, real raw handoff regression, explicit test-only QUIC constructors and GOAWAY response-stage rejection coverage.",
   "craftls_chrome_trust_rationale": "Measured Chrome 152 TCP and QUIC trust selection, CA and leaf pin, ECH, HTTP/3 and mKCP TLS integration.",
-  "craftls_ech_policy_rationale": "Measured TLS regressions for explicit insecure ECH, authenticated retry, and retained fingerprint profiles."
+  "craftls_ech_policy_rationale": "Measured TLS regressions for explicit insecure ECH, authenticated retry, and retained fingerprint profiles.",
+  "webui_memory_regression_rationale": "Measured 20-line test-budget overage for default-resource change reporting and latency seed loading on unchanged reload."
 }

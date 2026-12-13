@@ -15,6 +15,28 @@ fn fixture_user(fixture: &FreshProductState) -> UserRecord {
 }
 
 #[test]
+fn default_resources_report_changes_only_when_state_changes() {
+    let fixture = FreshProductState::new("default-resource-changes");
+    let user = fixture_user(&fixture);
+    let body = json!({
+        "routing": "routing { fallback: direct }",
+        "mode": "rule",
+    });
+
+    let created = ensure_default_resources_for_user(fixture.state(), &body, &user).unwrap();
+    assert_eq!(created["changed"], true);
+
+    let user = load_user_by_id(fixture.state(), user.id())
+        .unwrap()
+        .unwrap();
+    let unchanged = ensure_default_resources_for_user(fixture.state(), &body, &user).unwrap();
+    assert_eq!(unchanged["changed"], false);
+    assert_eq!(unchanged["defaultConfigID"], created["defaultConfigID"]);
+    assert_eq!(unchanged["defaultDNSID"], created["defaultDNSID"]);
+    assert_eq!(unchanged["defaultRoutingID"], created["defaultRoutingID"]);
+}
+
+#[test]
 fn default_resources_and_user_storage_roll_back_together() {
     let fixture = FreshProductState::new("default-resource-storage-transaction");
     let user = fixture_user(&fixture);
