@@ -65,6 +65,45 @@ pub struct AyaPnameBtfOffsets {
 }
 
 pub fn discover_aya_target_btf(required: bool) -> AyaTargetBtfSelection {
+    let (mut report, data) = read_aya_target_btf(required);
+    let (btf, pname_offsets) = match data {
+        Some(data) => match aya::Btf::parse(&data, aya::Endianness::default()) {
+            Ok(btf) => {
+                report.parse_ok = true;
+                (Some(btf), Some(resolve_pname_btf_offsets_from_bytes(&data)))
+            }
+            Err(err) => {
+                report.parse_error = Some(format!("{err:?}"));
+                (None, None)
+            }
+        },
+        None => (None, None),
+    };
+    AyaTargetBtfSelection {
+        btf,
+        report,
+        pname_offsets,
+    }
+}
+
+pub fn discover_aya_pname_offsets() -> (AyaTargetBtfReport, Result<AyaPnameBtfOffsets, String>) {
+    let (mut report, data) = read_aya_target_btf(true);
+    let offsets = data
+        .ok_or_else(|| {
+            report
+                .parse_error
+                .clone()
+                .unwrap_or_else(|| "target BTF path is not selected".to_owned())
+        })
+        .and_then(|data| resolve_pname_btf_offsets_from_bytes(&data));
+    report.parse_ok = offsets.is_ok();
+    if report.path.is_some() {
+        report.parse_error = offsets.as_ref().err().cloned();
+    }
+    (report, offsets)
+}
+
+fn read_aya_target_btf(required: bool) -> (AyaTargetBtfReport, Option<Vec<u8>>) {
     let candidates = if required {
         kernel_target_btf_candidates()
     } else {
@@ -74,57 +113,21 @@ pub fn discover_aya_target_btf(required: bool) -> AyaTargetBtfSelection {
         .iter()
         .map(|(_, path)| path.clone())
         .collect::<Vec<_>>();
+    let mut report = AyaTargetBtfReport::none(required, candidate_paths);
     if !required {
-        return AyaTargetBtfSelection {
-            btf: None,
-            pname_offsets: None,
-            report: AyaTargetBtfReport::none(required, candidate_paths),
-        };
+        return (report, None);
     }
     let Some((source, path)) = candidates.into_iter().find(|(_, path)| path.is_file()) else {
-        return AyaTargetBtfSelection {
-            btf: None,
-            pname_offsets: None,
-            report: AyaTargetBtfReport::none(required, candidate_paths),
-        };
+        return (report, None);
     };
 
-    let canonical_path = fs::canonicalize(&path).ok();
-    let parsed = fs::read(&path)
-        .map_err(|err| format!("{err:?}"))
-        .and_then(|data| {
-            aya::Btf::parse(&data, aya::Endianness::default())
-                .map(|btf| (btf, resolve_pname_btf_offsets_from_bytes(&data)))
-                .map_err(|err| format!("{err:?}"))
-        });
-    match parsed {
-        Ok((btf, offsets)) => AyaTargetBtfSelection {
-            btf: Some(btf),
-            pname_offsets: Some(offsets),
-            report: AyaTargetBtfReport {
-                required,
-                source,
-                path: Some(path),
-                canonical_path,
-                parse_ok: true,
-                parse_error: None,
-                candidate_paths,
-            },
-        },
-        Err(err) => AyaTargetBtfSelection {
-            btf: None,
-            pname_offsets: None,
-            report: AyaTargetBtfReport {
-                required,
-                source,
-                path: Some(path),
-                canonical_path,
-                parse_ok: false,
-                parse_error: Some(err),
-                candidate_paths,
-            },
-        },
-    }
+    report.source = source;
+    report.canonical_path = fs::canonicalize(&path).ok();
+    let data = fs::read(&path)
+        .inspect_err(|err| report.parse_error = Some(format!("{err:?}")))
+        .ok();
+    report.path = Some(path);
+    (report, data)
 }
 
 pub fn resolve_pname_btf_offsets(
