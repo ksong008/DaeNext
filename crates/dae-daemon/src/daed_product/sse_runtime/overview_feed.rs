@@ -25,6 +25,12 @@ pub(super) struct ProductRuntimeOverviewFullCache {
 }
 
 impl ProductRuntimeOverviewFullCache {
+    pub(super) fn clear(&self) {
+        if let Ok(mut entries) = self.entries.lock() {
+            entries.clear();
+        }
+    }
+
     pub(super) fn serialized(
         &self,
         app: &AppState,

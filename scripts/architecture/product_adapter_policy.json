@@ -111,7 +111,7 @@
     "latency": 1750,
     "latency.rs": 60,
     "local_control.rs": 501,
-    "logs": 3773,
+    "logs": 3896,
     "logs.rs": 30,
     "nodes_subscriptions_groups": 1700,
     "nodes_subscriptions_groups.rs": 55,
@@ -132,7 +132,8 @@
     "service_metadata.rs": 400,
     "sse_runtime": 1400
   },
-  "total_production_line_limit": 20326,
+  "total_production_line_limit": 20550,
   "baseline_correction_rationale": "2026-11-01: unchanged 17027e43 log adapters contain 3753 lines after the prior Rust 1.98 formatting/lint migration; correct the stale 3750 quota by the exact 3-line overage. This listener change adds no log adapter source or growth allowance.",
-  "craftls_log_evidence_rationale": "Account for the measured Vision raw handoff log fields and their enclosing adapter total."
+  "craftls_log_evidence_rationale": "Account for the measured Vision raw handoff log fields and their enclosing adapter total.",
+  "webui_idle_memory_rationale": "Account for the measured product adapter size with the bounded parsed-log cache and the WebUI idle memory changes."
 }

@@ -170,6 +170,10 @@ impl ProductUiReclaimHooks for ProductUiAllocatorHooks {
     fn request_control_plane_reclaim(&self) -> Value {
         crate::allocator::allocator_request_control_plane_reclaim()
     }
+
+    fn release_idle_caches(&self) {
+        logs::release_parsed_log_caches();
+    }
 }
 
 fn product_ui_runtime() -> Arc<ProductUiRuntime> {

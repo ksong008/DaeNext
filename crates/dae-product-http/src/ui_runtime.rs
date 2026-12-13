@@ -25,6 +25,9 @@ pub trait ProductUiReclaimHooks: std::fmt::Debug + Send + Sync {
     fn bind_control_plane_thread(&self) -> Result<Option<u32>, String>;
     fn flush_current_thread_cache(&self) -> io::Result<()>;
     fn request_control_plane_reclaim(&self) -> Value;
+
+    /// Drop caches owned by the UI control plane while no UI owner is active.
+    fn release_idle_caches(&self) {}
 }
 
 #[derive(Debug, Default)]
@@ -319,6 +322,7 @@ mod tests {
     #[derive(Debug, Default)]
     struct TestReclaimHooks {
         requested: AtomicUsize,
+        released_caches: AtomicUsize,
         remaining_flush_errors: AtomicUsize,
     }
 
@@ -344,6 +348,10 @@ mod tests {
         fn request_control_plane_reclaim(&self) -> Value {
             self.requested.fetch_add(1, Ordering::Relaxed);
             json!({"status": "requested"})
+        }
+
+        fn release_idle_caches(&self) {
+            self.released_caches.fetch_add(1, Ordering::Relaxed);
         }
     }
 
@@ -436,6 +444,7 @@ mod tests {
         assert_eq!(reclaim["acknowledgedWorkers"], json!(2));
         assert_eq!(reclaim.pointer("/last/status"), Some(&json!("requested")));
         assert_eq!(hooks.requested.load(Ordering::Relaxed), 1);
+        assert_eq!(hooks.released_caches.load(Ordering::Relaxed), 1);
     }
 
     #[test]

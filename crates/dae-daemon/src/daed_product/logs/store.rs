@@ -68,6 +68,24 @@ impl ProductLogStore {
 static STORES: OnceLock<Mutex<HashMap<PathBuf, std::sync::Weak<ProductLogStore>>>> =
     OnceLock::new();
 
+pub(crate) fn release_parsed_log_caches() {
+    visit_parsed_log_caches(super::parsed_cache::ParsedLogCache::clear);
+}
+
+pub(crate) fn expire_parsed_log_caches(now: Instant) {
+    visit_parsed_log_caches(|cache| cache.expire(now));
+}
+
+fn visit_parsed_log_caches(mut visit: impl FnMut(&mut super::parsed_cache::ParsedLogCache)) {
+    let Some(registry) = STORES.get() else {
+        return;
+    };
+    let stores = registry.lock().unwrap_or_else(PoisonError::into_inner);
+    for store in stores.values().filter_map(std::sync::Weak::upgrade) {
+        visit(&mut log_cache_lock(&store.parsed_cache));
+    }
+}
+
 pub(super) fn product_log_store(config_dir: &Path) -> io::Result<Arc<ProductLogStore>> {
     let path = product_log_dir(config_dir);
     // Canonicalize existing directories so symlink aliases share one writer lock.

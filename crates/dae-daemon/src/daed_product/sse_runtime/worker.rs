@@ -105,6 +105,9 @@ async fn run_product_sse_runtime(
             }
             completed = tasks.join_next(), if !tasks.is_empty() => {
                 drop(completed);
+                if overview.receiver_count() == 0 {
+                    overview_full_cache.clear();
+                }
             }
             _ = maintenance.tick() => {
                 allocator_worker.poll();

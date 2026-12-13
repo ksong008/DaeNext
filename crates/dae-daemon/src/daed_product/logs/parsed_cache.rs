@@ -1,14 +1,118 @@
 use super::*;
 
-#[derive(Default)]
+const PARSED_LOG_CACHE_MAX_ENTRIES: usize = 8;
+const PARSED_LOG_CACHE_IDLE: Duration = Duration::from_secs(30);
+const PARSED_LOG_ENTRY_MAX_BYTES: usize = 512 * 1024;
+const PARSED_LOG_ENTRY_MAX_ENTRIES: usize = 512;
+const PARSED_LOG_LOW_MEMORY_BYTES: usize = 2 * 1024 * 1024;
+const PARSED_LOG_STANDARD_BYTES: usize = 4 * 1024 * 1024;
+
+struct CachedParsedLog {
+    version: ProductLogContentVersion,
+    entries: Arc<[ProductLogEntry]>,
+    retained_bytes: usize,
+    last_used: Instant,
+}
+
 pub(super) struct ParsedLogCache {
-    entries: VecDeque<(ProductLogContentVersion, Arc<[ProductLogEntry]>)>,
+    entries: VecDeque<CachedParsedLog>,
+    retained_bytes: usize,
+    max_bytes: usize,
+}
+
+impl Default for ParsedLogCache {
+    fn default() -> Self {
+        let max_bytes = match ProductHttpProfile::from_env().0 {
+            ProductHttpProfile::LowMemory => PARSED_LOG_LOW_MEMORY_BYTES,
+            ProductHttpProfile::Standard => PARSED_LOG_STANDARD_BYTES,
+        };
+        Self {
+            entries: VecDeque::new(),
+            retained_bytes: 0,
+            max_bytes,
+        }
+    }
+}
+
+impl ParsedLogCache {
+    fn evict_front(&mut self) {
+        if let Some(entry) = self.entries.pop_front() {
+            self.retained_bytes -= entry.retained_bytes;
+        }
+    }
+
+    pub(super) fn expire(&mut self, now: Instant) {
+        while self.entries.front().is_some_and(|entry| {
+            now.saturating_duration_since(entry.last_used) >= PARSED_LOG_CACHE_IDLE
+        }) {
+            self.evict_front();
+        }
+    }
+
+    fn get(
+        &mut self,
+        version: ProductLogContentVersion,
+        now: Instant,
+    ) -> Option<Arc<[ProductLogEntry]>> {
+        self.expire(now);
+        let index = self
+            .entries
+            .iter()
+            .position(|entry| entry.version == version)?;
+        let mut entry = self.entries.remove(index).expect("cache index");
+        entry.last_used = now;
+        let result = Arc::clone(&entry.entries);
+        self.entries.push_back(entry);
+        Some(result)
+    }
+
+    fn insert(
+        &mut self,
+        version: ProductLogContentVersion,
+        entries: Arc<[ProductLogEntry]>,
+        retained_bytes: usize,
+        scan_started: Instant,
+        now: Instant,
+    ) {
+        if retained_bytes > PARSED_LOG_ENTRY_MAX_BYTES
+            || entries.len() > PARSED_LOG_ENTRY_MAX_ENTRIES
+        {
+            return;
+        }
+        self.expire(now);
+        while self.entries.len() >= PARSED_LOG_CACHE_MAX_ENTRIES
+            || self.retained_bytes + retained_bytes > self.max_bytes
+        {
+            // A deep scan should retain the segments it already used on this pass.
+            if self
+                .entries
+                .front()
+                .is_some_and(|entry| entry.last_used >= scan_started)
+            {
+                return;
+            }
+            self.evict_front();
+        }
+        self.retained_bytes += retained_bytes;
+        self.entries.push_back(CachedParsedLog {
+            version,
+            entries,
+            retained_bytes,
+            last_used: now,
+        });
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.entries.clear();
+        self.retained_bytes = 0;
+    }
 }
 
 pub(super) fn sealed_entries(
     store: &ProductLogStore,
     input: &mut Option<std::io::Take<fs::File>>,
     version: Option<ProductLogContentVersion>,
+    scan_started: Instant,
 ) -> io::Result<Option<Arc<[ProductLogEntry]>>> {
     let Some(version) = version else {
         return Ok(None);
@@ -17,14 +121,8 @@ pub(super) fn sealed_entries(
     if input.as_ref().expect("opened snapshot file").limit() > 256 * 1024 {
         return Ok(None);
     }
-    {
-        let mut cache = log_cache_lock(&store.parsed_cache);
-        if let Some(index) = cache.entries.iter().position(|(key, _)| *key == version) {
-            let entry = cache.entries.remove(index).expect("cache index");
-            let result = Arc::clone(&entry.1);
-            cache.entries.push_back(entry);
-            return Ok(Some(result));
-        }
+    if let Some(entries) = log_cache_lock(&store.parsed_cache).get(version, Instant::now()) {
+        return Ok(Some(entries));
     }
     let mut reader = super::reverse_reader::ReverseFileLineReader::new(
         input.take().expect("opened file"),
@@ -54,13 +152,16 @@ pub(super) fn sealed_entries(
         return Err(super::store::snapshot_changed());
     }
     let entries: Arc<[ProductLogEntry]> = entries.into();
-    if retained > 512 * 1024 || entries.len() > 512 {
-        return Ok(Some(entries));
-    }
-    let mut cache = log_cache_lock(&store.parsed_cache);
-    if cache.entries.len() == 8 {
-        cache.entries.pop_front();
-    }
-    cache.entries.push_back((version, Arc::clone(&entries)));
+    log_cache_lock(&store.parsed_cache).insert(
+        version,
+        Arc::clone(&entries),
+        retained,
+        scan_started,
+        Instant::now(),
+    );
     Ok(Some(entries))
 }
+
+#[cfg(test)]
+#[path = "parsed_cache_tests.rs"]
+mod tests;

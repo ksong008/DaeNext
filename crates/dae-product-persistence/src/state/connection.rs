@@ -11,6 +11,19 @@ pub fn open_state_connection(path: &Path) -> io::Result<Connection> {
     Ok(conn)
 }
 
+/// Read the live database through SQLite, including committed WAL frames.
+pub fn open_live_state_reader(path: &Path, cache_kib: Option<u16>) -> io::Result<Connection> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(sqlite_io_error)?;
+    conn.busy_timeout(STATE_DB_BUSY_TIMEOUT)
+        .map_err(sqlite_io_error)?;
+    if let Some(kib) = cache_kib {
+        conn.pragma_update(None, "cache_size", -i32::from(kib))
+            .map_err(sqlite_io_error)?;
+    }
+    Ok(conn)
+}
+
 /// A private DB/WAL copy prevents read marks, sidecar creation and checkpoints
 /// from changing the source during explicit read-only validation.
 pub struct ReadOnlyStateConnection {
