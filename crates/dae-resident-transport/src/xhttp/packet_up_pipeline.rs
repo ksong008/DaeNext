@@ -63,18 +63,33 @@ impl XhttpPacketUpPipeline {
         session_id: &str,
         seq: &mut u64,
         mut payload: Bytes,
+        submitted: &mut usize,
     ) -> Result<(), String> {
-        if let Some(error) = self.completion_error() {
-            return Err(error.to_owned());
-        }
-        if payload.is_empty() {
-            return self.send_one(upload, session_id, seq, Bytes::new()).await;
-        }
-        while !payload.is_empty() {
+        let total = payload.len();
+        *submitted = 0;
+        loop {
             let chunk = self.take_post_chunk(&mut payload);
-            self.send_one(upload, session_id, seq, chunk).await?;
+            let size = chunk.len();
+            let result = if let Some(error) = self.completion_error() {
+                Err(error.to_owned())
+            } else {
+                self.send_one(upload, session_id, seq, chunk).await
+            };
+            if let Err(error) = result {
+                let cause = if self.completion_error().is_some() {
+                    "interrupted by an earlier POST failure"
+                } else {
+                    &error
+                };
+                return Err(format!(
+                    "xHTTP PacketUp submitted {submitted}/{total} bytes before upload failed: {cause}"
+                ));
+            }
+            *submitted += size;
+            if payload.is_empty() {
+                return Ok(());
+            }
         }
-        Ok(())
     }
 
     fn take_post_chunk(&self, payload: &mut Bytes) -> Bytes {
@@ -101,7 +116,7 @@ impl XhttpPacketUpPipeline {
         }
         self.wait_for_capacity().await?;
         self.wait_post_interval().await;
-        Ok(())
+        self.poll_ready()
     }
 
     async fn send_prepared(

@@ -2,6 +2,15 @@ use super::*;
 use smallvec::SmallVec;
 
 impl UdpSessionExecutor {
+    pub(in crate::udp) fn packet_up_submission(&self) -> String {
+        if let Self::VlessXhttpH3(session) = self
+            && let Some((submitted, total)) = session.packet_up_submission()
+        {
+            return format!("; xHTTP PacketUp submitted {submitted}/{total} bytes");
+        }
+        String::new()
+    }
+
     pub(in crate::udp) fn use_actor_packet_up(&mut self) {
         if let Self::VlessXhttpH3(session) = self {
             session.use_actor_packet_up();
