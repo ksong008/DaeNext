@@ -1,6 +1,77 @@
 use super::*;
 use tokio::sync::oneshot;
 
+#[test]
+fn h3_packet_up_scalar_limit_keeps_batch_inactive() {
+    let mut session = VlessXhttpH3UdpSession {
+        inner: VlessXhttpH2UdpSession {
+            packet_pipeline: Some(XhttpPacketUpPipeline::for_test(2)),
+            ..Default::default()
+        },
+    };
+    assert!(!session.begin_packet_up_batch(1));
+    assert!(session.inner.packet_up_batch.is_none());
+}
+
+#[tokio::test]
+async fn h3_packet_up_late_failure_leaves_buffered_reply_readable() {
+    let pipeline = XhttpPacketUpPipeline::for_test(2);
+    pipeline.push_test_completion(Box::pin(async { Err("rejected earlier POST".into()) }));
+    let mut session = VlessXhttpH3UdpSession {
+        inner: VlessXhttpH2UdpSession {
+            packet_pipeline: Some(pipeline),
+            upload_http_version: Some(ResidentXhttpHttpVersion::H3),
+            packet_up_actor: true,
+            response_header_seen: true,
+            response_plaintext: b"\0\x04pong".to_vec(),
+            ..Default::default()
+        },
+    };
+    assert!(
+        session
+            .poll_response()
+            .await
+            .unwrap()
+            .unwrap()
+            .reply_forwarded
+    );
+    assert_eq!(
+        session.poll_response().await.unwrap_err(),
+        "xHTTP H3 UDP POST failed: rejected earlier POST"
+    );
+}
+
+#[tokio::test]
+async fn h3_packet_up_failed_flush_preserves_previous_reply() {
+    let pipeline = XhttpPacketUpPipeline::for_test(2);
+    let mut session = VlessXhttpH3UdpSession {
+        inner: VlessXhttpH2UdpSession {
+            packet_pipeline: Some(pipeline),
+            upload_http_version: Some(ResidentXhttpHttpVersion::H3),
+            packet_up_actor: true,
+            response_header_seen: true,
+            response_plaintext: b"\0\x04pong".to_vec(),
+            packet_up_batch: Some((BytesMut::from(&b"\0\x01a\0\x01b"[..]), 2)),
+            ..Default::default()
+        },
+    };
+    let outcome = session.flush_packet_up_batch().await;
+    assert_eq!(outcome.len(), 2);
+    assert!(outcome.iter().all(Result::is_err));
+    assert!(session.inner.packet_up_batch.is_none());
+    let target = "192.0.2.1:5300".parse().unwrap();
+    session.inner.fixed_target.bind(target, "test").unwrap();
+    let mut reply = session.poll_response().await.unwrap().unwrap();
+    let expected = reply.fixed_target_expectation(target);
+    assert_eq!(
+        reply
+            .take_fixed_target_payload(expected)
+            .into_payload()
+            .unwrap(),
+        b"pong"
+    );
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn xhttp_udp_download_progresses_while_packet_up_completion_is_pending() {
     let (client_io, server_io) = tokio::io::duplex(16 * 1024);

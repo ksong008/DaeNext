@@ -512,7 +512,7 @@ async fn delayed_h3_responses_do_not_serialize_packet_up_requests() {
     let server_address = server_endpoint.local_addr().unwrap();
     let accepting_endpoint = server_endpoint.clone();
     let (accepted_tx, accepted_rx) = oneshot::channel();
-    let (release_tx, mut release_rx) = mpsc::channel::<u64>(3);
+    let (release_tx, mut release_rx) = mpsc::channel::<(u64, http::StatusCode)>(3);
     let server_task = tokio::spawn(async move {
         let connection = accepting_endpoint.accept().await.unwrap().await.unwrap();
         let h3_connection = h3_quinn::Connection::new(connection);
@@ -543,9 +543,10 @@ async fn delayed_h3_responses_do_not_serialize_packet_up_requests() {
             responses.insert(seq, stream);
         }
         accepted_tx.send(accepted).unwrap();
-        while let Some(seq) = release_rx.recv().await {
+        while let Some((seq, status)) = release_rx.recv().await {
             let mut stream = responses.remove(&seq).unwrap();
-            stream.send_response(http::Response::new(())).await.unwrap();
+            let response = http::Response::builder().status(status).body(()).unwrap();
+            stream.send_response(response).await.unwrap();
             stream.finish().await.unwrap();
         }
     });
@@ -599,17 +600,21 @@ async fn delayed_h3_responses_do_not_serialize_packet_up_requests() {
         ]
     );
 
-    release_tx.send(3).await.unwrap();
+    release_tx.send((3, http::StatusCode::OK)).await.unwrap();
     time::timeout(Duration::from_secs(1), completions.pop().unwrap())
         .await
         .unwrap()
         .unwrap();
-    release_tx.send(2).await.unwrap();
-    time::timeout(Duration::from_secs(1), completions.pop().unwrap())
+    release_tx
+        .send((2, http::StatusCode::SERVICE_UNAVAILABLE))
+        .await
+        .unwrap();
+    let rejected = time::timeout(Duration::from_secs(1), completions.pop().unwrap())
         .await
         .unwrap()
-        .unwrap();
-    release_tx.send(1).await.unwrap();
+        .unwrap_err();
+    assert!(rejected.contains("503"));
+    release_tx.send((1, http::StatusCode::OK)).await.unwrap();
     time::timeout(Duration::from_secs(1), completions.pop().unwrap())
         .await
         .unwrap()
