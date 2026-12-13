@@ -159,6 +159,9 @@ impl ProductUiReclaim {
         let acknowledged = self.acknowledged_workers.load(Ordering::Acquire);
         let flush_failures = self.flush_failures.load(Ordering::Relaxed);
         let owner_drained = runtime.owner_drained(metrics);
+        if owner_drained {
+            self.hooks.release_idle_caches();
+        }
         let (status, detail) = if owner_drained && flush_failures == 0 {
             let request = self.hooks.request_control_plane_reclaim();
             let status = if request.get("status").and_then(Value::as_str) == Some("requested") {

@@ -1,4 +1,7 @@
-use crate::{ProductUserRecord, ensure_state_schema, open_state_connection, sqlite_io_error};
+use crate::{
+    ProductUserRecord, ensure_state_schema, open_live_state_reader, open_state_connection,
+    sqlite_io_error,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value, json};
 use std::io;
@@ -40,7 +43,7 @@ pub fn load_user_by_username_without_schema_check(
 }
 
 pub fn load_user_token_identity(state: &Path, username: &str) -> io::Result<Option<(i64, String)>> {
-    open_state_connection(state)?
+    open_live_state_reader(state, None)?
         .query_row(
             "SELECT id, jwt_secret FROM users WHERE username = ?1",
             params![username],

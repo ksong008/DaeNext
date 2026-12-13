@@ -2,6 +2,7 @@ use super::*;
 mod snapshot_cleanup;
 mod store;
 use self::store::*;
+pub(super) use self::store::{expire_parsed_log_caches, release_parsed_log_caches};
 mod init;
 pub(super) use self::init::*;
 mod resident_events;

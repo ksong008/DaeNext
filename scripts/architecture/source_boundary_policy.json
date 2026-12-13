@@ -22,7 +22,7 @@
       "tests": 83
     },
     "dae-product-persistence": {
-      "production": 2364,
+      "production": 2376,
       "tests": 311
     },
     "dae-product-runtime": {
@@ -34,8 +34,8 @@
       "tests": 35
     },
     "dae-daemon": {
-      "production": 51051,
-      "tests": 24440
+      "production": 51195,
+      "tests": 24523
     },
     "dae-outbound": {
       "production": 9255,
@@ -82,8 +82,8 @@
   "rationale": "Freeze reviewed baseline with at most 5% growth; preserve stricter existing limits; never rebase automatically in CI.",
   "subtrees": {
     "crates/dae-daemon/src/daed_product": {
-      "production": 20387,
-      "tests": 18288
+      "production": 20527,
+      "tests": 18371
     },
     "crates/dae-daemon/src/production_runtime_owner": {
       "production": 17646,
@@ -110,5 +110,6 @@
   "dns_validation_rationale": "2026-12-08: account for the shared DNS compiler entry and measured DNS regression coverage.",
   "webui_memory_regression_rationale": "Measured 20-line test-budget overage for default-resource change reporting and latency seed loading on unchanged reload.",
   "webui_telemetry_rationale": "Measured source growth for the telemetry view, user ID authentication, and regressions for response compatibility, SSE cache isolation, and heartbeat token rotation.",
-  "general_state_read_snapshot_rationale": "Measured source growth for live SQLite read transactions and validated compact general state reports."
+  "general_state_read_snapshot_rationale": "Measured source growth for live SQLite read transactions and validated compact general state reports.",
+  "webui_idle_memory_rationale": "Measured source growth for bounded parsed-log caching, UI drain and expiry, releasing serialized overview snapshots, and using live read-only SQLite connections."
 }

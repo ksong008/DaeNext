@@ -1,5 +1,7 @@
 use super::*;
 
+const RUNTIME_STATE_READER_CACHE_KIB: u16 = 256;
+
 pub(in crate::daed_product) fn general_state_report(
     state: &Path,
     config_dir: &Path,
@@ -7,10 +9,7 @@ pub(in crate::daed_product) fn general_state_report(
     telemetry: bool,
 ) -> io::Result<Value> {
     // SQLite holds a consistent WAL snapshot while live writers continue.
-    let conn = Connection::open_with_flags(state, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(sqlite_io_error)?;
-    conn.busy_timeout(STATE_DB_BUSY_TIMEOUT)
-        .map_err(sqlite_io_error)?;
+    let conn = open_live_state_reader(state, Some(RUNTIME_STATE_READER_CACHE_KIB))?;
     let snapshot = conn.unchecked_transaction().map_err(sqlite_io_error)?;
     let version = state_schema_version(&snapshot)?;
     if version != STATE_SCHEMA_VERSION {
@@ -70,7 +69,7 @@ pub(in crate::daed_product) fn runtime_revision_report(
     runtime: &ProductRuntimeManager,
     runtime_state: &Value,
 ) -> io::Result<Value> {
-    let conn = open_state_connection(state)?;
+    let conn = open_live_state_reader(state, Some(RUNTIME_STATE_READER_CACHE_KIB))?;
     let snapshot = conn.unchecked_transaction().map_err(sqlite_io_error)?;
     let report = runtime_revision_report_from_connection(&snapshot, runtime, runtime_state)?;
     snapshot.commit().map_err(sqlite_io_error)?;

@@ -76,7 +76,10 @@ pub(in crate::daed_product) fn api_runtime_reload_with_context(
             "[Reload] Preview finished",
             fields,
         );
-        let mut response = preview.as_object().cloned().unwrap_or_default();
+        let mut response = match preview {
+            Value::Object(report) => report,
+            _ => Map::new(),
+        };
         response.insert("applied".to_owned(), json!(0));
         response.insert("dry".to_owned(), json!(true));
         response.insert("runtimeStarted".to_owned(), json!(false));
@@ -127,11 +130,10 @@ pub(in crate::daed_product) fn api_runtime_reload_with_context(
         "[Reload] Finished",
         fields,
     );
-    let mut response = applied
-        .materialized_report
-        .as_object()
-        .cloned()
-        .unwrap_or_default();
+    let mut response = match applied.materialized_report {
+        Value::Object(report) => report,
+        _ => Map::new(),
+    };
     response.insert(
         "applied".to_owned(),
         json!(if applied.applied { 1 } else { 0 }),

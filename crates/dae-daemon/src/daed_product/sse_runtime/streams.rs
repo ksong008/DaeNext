@@ -34,6 +34,7 @@ pub(super) async fn stream_runtime_events_async(
     let first = overview_full_cache.serialized(app, request)?;
     let mut last_reload_count = app.runtime.runtime_overview_delta_state().reload_count;
     write_sse_serialized_runtime_overview(stream, &first).await?;
+    drop(first);
     let mut group_selection_events = RuntimeGroupSelectionEventTracker::default();
     if let Some(event) = group_selection_events.observe_app(app) {
         write_sse_event(stream, RUNTIME_GROUP_SELECTION_EVENT, &event).await?;

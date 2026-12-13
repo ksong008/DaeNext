@@ -18,14 +18,18 @@ pub(crate) fn list_logs_value(
         .filter(|value| !value.is_empty())
         .map(str::to_ascii_lowercase);
     with_product_log_snapshot(config_dir, |snapshot| {
+        let scan_started = Instant::now();
         let mut items = VecDeque::new();
         let mut line = Vec::new();
         'files: for file in snapshot.files.rev() {
             let sealed = file.sealed_version();
             let mut input = Some(file.open()?);
-            if let Some(entries) =
-                super::parsed_cache::sealed_entries(&snapshot.store, &mut input, sealed)?
-            {
+            if let Some(entries) = super::parsed_cache::sealed_entries(
+                &snapshot.store,
+                &mut input,
+                sealed,
+                scan_started,
+            )? {
                 for entry in entries.iter() {
                     if entry.id >= snapshot.first_visible_id
                         && log_entry_matches_filter(entry, level.as_deref(), query.as_deref())

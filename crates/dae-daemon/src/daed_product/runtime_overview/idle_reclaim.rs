@@ -413,11 +413,16 @@ pub(crate) fn spawn_allocator_idle_reclaim_monitor(
             let mut next_periodic_evaluation = Instant::now();
             let mut next_deferred_evaluation = None;
             let mut next_control_plane_retry = Instant::now();
+            let mut next_log_cache_expiry = Instant::now();
             while !app.shutdown.is_requested() {
                 let wake_epoch = allocator_reclaim_request_wake_epoch();
                 let config = app.runtime.current_config();
                 let policy = AllocatorIdleReclaimPolicy::from_config(config.as_deref());
                 let now = Instant::now();
+                if now >= next_log_cache_expiry {
+                    logs::expire_parsed_log_caches(now);
+                    next_log_cache_expiry = now + ALLOCATOR_IDLE_RECLAIM_MONITOR_WAKE_INTERVAL;
+                }
                 if now >= next_control_plane_retry && allocator_pending_control_plane_reclaim() {
                     next_control_plane_retry =
                         match std::panic::catch_unwind(evaluate_control_plane_reclaim) {
