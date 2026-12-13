@@ -1,5 +1,6 @@
 use super::*;
 use dae_product_control::geodata::{lock_geodata_snapshot, read_runtime_input_versions};
+use std::borrow::Cow;
 
 const RELOAD_CANCELLED: &str = "runtime reload request cancelled before commit";
 
@@ -135,12 +136,12 @@ pub(in crate::daed_product) fn apply_prepared_runtime_reload(
     })
 }
 
-pub(in crate::daed_product) fn coordinate_runtime_reload_until(
+pub(in crate::daed_product) fn coordinate_runtime_reload_until<'a>(
     runtime: &ProductRuntimeManager,
     state: &Path,
     config_dir: Option<&Path>,
     intent: RuntimeApplyIntent,
-    latency_seed: &[Value],
+    load_latency_seed: impl FnOnce() -> Cow<'a, [Value]>,
     reclaim_reason: AllocatorReclaimReason,
     cancelled: impl Fn() -> bool,
 ) -> Result<AppliedRuntimeReload, CoordinatedRuntimeReloadError> {
@@ -196,9 +197,7 @@ pub(in crate::daed_product) fn coordinate_runtime_reload_until(
         };
         let commit = lead.begin_commit_until(&cancelled);
         if commit.is_err() {
-            let error = commit
-                .err()
-                .expect("runtime commit admission error was checked");
+            let error = commit.err().expect("runtime commit error was checked");
             return lead.finish(Err(error));
         }
         let permit = commit.expect("runtime commit admission success was checked");
@@ -330,9 +329,7 @@ pub(in crate::daed_product) fn coordinate_runtime_reload_until(
     );
     let commit = lead.begin_commit_until(&cancelled);
     if commit.is_err() {
-        let error = commit
-            .err()
-            .expect("runtime commit admission error was checked");
+        let error = commit.err().expect("runtime commit error was checked");
         return lead.finish(Err(error));
     }
     let permit = commit.expect("runtime commit admission success was checked");
@@ -376,6 +373,7 @@ pub(in crate::daed_product) fn coordinate_runtime_reload_until(
     }
     prepared.process_transition = runtime.process_transition_for_config(&prepared.config);
     let previous_pprof_port = runtime.pprof_port();
+    let latency_seed = load_latency_seed();
     if cancelled() {
         permit.finish("cancelled");
         return lead.finish(Err(RELOAD_CANCELLED.to_owned().into()));
@@ -393,7 +391,7 @@ pub(in crate::daed_product) fn coordinate_runtime_reload_until(
         config_dir,
         intent.source(),
         prepared,
-        latency_seed,
+        &latency_seed,
     )
     .map_err(CoordinatedRuntimeReloadError::Apply);
     match result {
@@ -437,7 +435,7 @@ pub(in crate::daed_product) fn coordinate_runtime_reload(
         state,
         config_dir,
         intent,
-        latency_seed,
+        || Cow::Borrowed(latency_seed),
         reclaim_reason,
         || false,
     )?;

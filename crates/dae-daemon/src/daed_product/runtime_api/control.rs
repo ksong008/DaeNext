@@ -82,14 +82,16 @@ pub(in crate::daed_product) fn api_runtime_reload_with_context(
         response.insert("runtimeStarted".to_owned(), json!(false));
         return HttpResponse::json(200, Value::Object(response));
     }
-    let latency_seed =
-        stored_successful_node_latency_seed_snapshots(&context.state).unwrap_or_default();
     let applied = match coordinate_runtime_reload_until(
         &context.runtime,
         &context.state,
         Some(&context.config_dir),
         RuntimeApplyIntent::ApiReload,
-        &latency_seed,
+        || {
+            std::borrow::Cow::Owned(
+                stored_successful_node_latency_seed_snapshots(&context.state).unwrap_or_default(),
+            )
+        },
         AllocatorReclaimReason::ReloadCompleted,
         cancelled,
     ) {
