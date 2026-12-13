@@ -478,6 +478,7 @@ pub(in crate::udp) struct VlessXhttpH2UdpSession {
     packet_pipeline: Option<XhttpPacketUpPipeline>,
     packet_up_batch: Option<(BytesMut, usize)>,
     packet_up_actor: bool,
+    packet_up_submission: Option<(usize, usize)>,
     stream_upload: Option<XhttpStreamUploadClient>,
     download: Option<XhttpDownloadClient>,
     encrypted: Option<UdpSharedIo<VlessEncryptedStream<SpawnedLogicalStream>>>,
@@ -704,16 +705,11 @@ impl VlessXhttpH2UdpSession {
             if self.packet_up_actor
                 && self.upload_http_version == Some(ResidentXhttpHttpVersion::H3)
             {
-                let result = pipeline
-                    .submit(upload, session_id, &mut self.seq, payload)
-                    .await;
-                if result.is_err() && pipeline.completion_error().is_some() {
-                    return Err(
-                        "VLESS xHTTP H3 UDP upload interrupted by an earlier POST failure"
-                            .to_owned(),
-                    );
-                }
-                result?;
+                let (submitted, _) = self.packet_up_submission.insert((0, payload.len()));
+                pipeline
+                    .submit(upload, session_id, &mut self.seq, payload, submitted)
+                    .await?;
+                self.packet_up_submission = None;
             } else {
                 pipeline
                     .send(upload, session_id, &mut self.seq, payload)
@@ -1050,6 +1046,10 @@ pub(in crate::udp) struct VlessXhttpH3UdpSession {
 }
 
 impl VlessXhttpH3UdpSession {
+    pub(super) fn packet_up_submission(&self) -> Option<(usize, usize)> {
+        self.inner.packet_up_submission
+    }
+
     pub(super) fn use_actor_packet_up(&mut self) {
         self.inner.packet_up_actor = true;
     }

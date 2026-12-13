@@ -36,6 +36,7 @@ smallvec = "1.15"
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 
 [dev-dependencies]
+h3-quinn.workspace = true
 dae-outbound = { workspace = true, features = ["test-support"] }
 dae-resident-core = { workspace = true, features = ["test-support"] }
 dae-resident-plan = { workspace = true, features = ["test-support"] }

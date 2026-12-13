@@ -22,6 +22,7 @@ pub struct ManagedUdpPacket {
 
 pub(super) struct UdpQueuedPacketGuard<'a> {
     metrics: &'a ResidentDataplaneMetrics,
+    session_dropped: Option<&'a AtomicUsize>,
     bytes: usize,
     completed: bool,
 }
@@ -30,9 +31,15 @@ impl<'a> UdpQueuedPacketGuard<'a> {
     pub(super) fn new(metrics: &'a ResidentDataplaneMetrics, bytes: usize) -> Self {
         Self {
             metrics,
+            session_dropped: None,
             bytes,
             completed: false,
         }
+    }
+
+    fn with_session_drops(mut self, dropped: &'a AtomicUsize) -> Self {
+        self.session_dropped = Some(dropped);
+        self
     }
 
     pub(super) fn complete(&mut self) {
@@ -44,6 +51,9 @@ impl Drop for UdpQueuedPacketGuard<'_> {
     fn drop(&mut self) {
         if !self.completed {
             self.metrics.udp_session_queued_dropped(self.bytes);
+            if let Some(dropped) = self.session_dropped {
+                dropped.fetch_add(1, Ordering::Relaxed);
+            }
         }
     }
 }
@@ -178,6 +188,7 @@ async fn run_udp_session_actor(
     );
 
     let mut packets = 0_u64;
+    let dequeued_dropped = AtomicUsize::new(0);
     let mut stop_reason = "queue-closed".to_owned();
     let mut executor: Option<Box<UdpSessionExecutor>> = None;
     let mut session_proxy: Option<ResidentProxyBinding> = None;
@@ -271,7 +282,7 @@ async fn run_udp_session_actor(
                 // their exchange result is recorded. Cancellation must also
                 // account for members no longer present in the receiver.
                 let batch = batch.into_iter().map(|managed| {
-                    let guard = UdpQueuedPacketGuard::new(&context.metrics, managed.packet.payload.len());
+                    let guard = UdpQueuedPacketGuard::new(&context.metrics, managed.packet.payload.len()).with_session_drops(&dequeued_dropped);
                     (managed, guard)
                 }).collect::<SmallVec<[_; 1]>>();
                 let mut completed = SmallVec::<[_; 1]>::with_capacity(batch.len());
@@ -298,9 +309,10 @@ async fn run_udp_session_actor(
                             Ok(exchange) => (exchange, false),
                             Err(_) => (
                                 Err(format!(
-                                    "UDP session executor timed out after {}ms (stage={})",
+                                    "UDP session executor timed out after {}ms (stage={}){}",
                                     RESIDENT_UDP_RESPONSE_TIMEOUT.as_millis(),
-                                    executor.execution_stage()
+                                    executor.execution_stage(),
+                                    executor.packet_up_submission(),
                                 )),
                                 true,
                             ),
@@ -327,8 +339,9 @@ async fn run_udp_session_actor(
                 let mut sent = match sent {
                     Ok(sent) => sent.into_iter(),
                     Err(_) => {
+                        let progress = executor.as_ref().map_or_else(String::new, |executor| executor.packet_up_submission());
                         for (_, _, exchange, timed_out, _) in &mut completed {
-                            if exchange.is_ok() { *exchange = Err("UDP outbound batch send timed out".to_owned()); }
+                            if exchange.is_ok() { *exchange = Err(format!("UDP outbound batch send timed out{progress}")); }
                             *timed_out = true;
                         }
                         SmallVec::new().into_iter()
@@ -452,7 +465,8 @@ async fn run_udp_session_actor(
             .udp_session_queued_dropped(packet.packet.payload.len());
         1
     });
-    let queued_dropped = deferred_dropped
+    let queued_dropped = dequeued_dropped.load(Ordering::Relaxed)
+        + deferred_dropped
         + finish_udp_actor_queue(
             &mut receiver,
             &context.metrics,
