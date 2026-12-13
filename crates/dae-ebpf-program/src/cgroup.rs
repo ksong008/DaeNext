@@ -12,9 +12,11 @@ const BPF_ANY: u64 = 0;
 const MAX_ARG_LEN: usize = 128;
 
 #[cfg(feature = "pname-core")]
+#[repr(C)]
 struct PnameArgScanCtx {
-    arg_buf: *mut u8,
-    offset: u8,
+    arg_buf: *const u8,
+    offset: u32,
+    end: u32,
 }
 
 pub fn allow() -> i32 {
@@ -110,13 +112,14 @@ unsafe fn fill_current_task_argv0_basename(val: &mut BpfPidPname) -> bool {
             arg_start as *const c_void,
         )
     };
-    if ret <= 0 {
+    if ret <= 1 {
         return false;
     }
 
     let mut ctx = PnameArgScanCtx {
-        arg_buf: arg_buf.as_mut_ptr(),
+        arg_buf: arg_buf.as_ptr(),
         offset: 0,
+        end: MAX_ARG_LEN as u32 - 1,
     };
     let ret = unsafe {
         helpers::bpf_loop(
@@ -126,23 +129,26 @@ unsafe fn fill_current_task_argv0_basename(val: &mut BpfPidPname) -> bool {
             0,
         )
     };
-    if ret < 0 {
+    if ret < 0 || ctx.offset >= ctx.end || ctx.end >= MAX_ARG_LEN as u32 {
         return false;
     }
 
-    let offset = ctx.offset as usize;
-    let mut out = 0usize;
-    while out < TASK_COMM_LEN {
-        let src = offset + out;
-        if src < MAX_ARG_LEN && arg_buf[src] != 0 {
-            val.pname[out] = arg_buf[src] as i8;
-        } else {
-            val.pname[out] = 0;
-            break;
-        }
-        out += 1;
+    // Keep the verifier's stack accesses fixed-width after the callback.
+    // The extra byte leaves room for the helper's terminator even for a full name.
+    let mut basename = [0i8; TASK_COMM_LEN + 1];
+    let size = (ctx.end - ctx.offset).min(TASK_COMM_LEN as u32) + 1;
+    let read = unsafe {
+        helpers::bpf_probe_read_user_str(
+            basename.as_mut_ptr().cast::<c_void>(),
+            size,
+            arg_start.wrapping_add(ctx.offset as u64) as *const c_void,
+        )
+    };
+    if read <= 1 {
+        return false;
     }
-    out != 0
+    val.pname.copy_from_slice(&basename[..TASK_COMM_LEN]);
+    true
 }
 
 #[cfg(feature = "pname-core")]
@@ -156,10 +162,10 @@ extern "C" fn pname_arg_scan_loop_cb(index: u32, data: *mut c_void) -> i64 {
         let arg_buf = (*ctx).arg_buf;
         let byte = arg_buf.add(index as usize).read();
         if byte == b'/' {
-            (*ctx).offset = (index + 1) as u8;
+            (*ctx).offset = index + 1;
         }
         if byte == b' ' || byte == 0 {
-            arg_buf.add(index as usize).write(0);
+            (*ctx).end = index;
             return 1;
         }
     }
