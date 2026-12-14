@@ -11,7 +11,10 @@ pub mod tls;
 pub use error::{SniffingError, is_sniffing_error};
 pub use http::{sniff_http, sniff_http_host};
 pub use normalize::{normalize_domain, normalize_domain_cow};
-pub use packet::{PACKET_SNIFFER_MAX_BUFFERED_BYTES, PACKET_SNIFFER_MAX_CHUNKS, PacketSniffer};
+pub use packet::{
+    PACKET_SNIFFER_MAX_BUFFERED_BYTES, PACKET_SNIFFER_MAX_CHUNKS, PacketSniffer, sniff_udp_datagram,
+};
+pub use quic::QuicInitialSniffer;
 pub use stream::TcpSniffBuffer;
 pub use tls::{sniff_tls, sniff_tls_sni};
 

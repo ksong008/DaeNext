@@ -51,9 +51,7 @@ use self::session_shards::{
     ResidentUdpSessionShardHandle, ResidentUdpSessionShardPool, SharedUdpSniffedDomain,
 };
 use self::shutdown_evidence::*;
-use self::sniff::{
-    UdpSniffDecision, UdpSniffKey, UdpSnifferTable, prune_udp_sniffers, udp_sniff_reroute_decision,
-};
+use self::sniff::{UdpSniffDecision, UdpSniffReady, UdpSnifferTable, udp_sniff_reroute_decision};
 
 const UDP_ROUTE_CHOSEN_EVENT: &str = "udp_route_chosen";
 const UDP_ROUTE_KIND_PROXY: &str = "proxy";
@@ -140,6 +138,7 @@ struct UdpGenerationPin {
     generation: u64,
     expires_at: Instant,
     route: Option<ResidentUdpPinnedRoute>,
+    requires_sni: bool,
 }
 
 #[cfg(test)]
@@ -218,7 +217,10 @@ impl ResidentUdpGenerationRuntime {
             drain_control: Arc::clone(&generation.drain_control),
             router: Some(Arc::clone(&plan.router)),
             runtime_config: config,
-            sniffers: UdpSnifferTable::default(),
+            sniffers: UdpSnifferTable::new(
+                generation.tcp_router.sniffing_timeout(),
+                Arc::clone(&generation.metrics),
+            ),
             reply_dispatcher,
             udp_reply,
             dns_runtime: Some(dns_runtime),
@@ -230,21 +232,74 @@ impl ResidentUdpGenerationRuntime {
     fn handle_packet(
         &mut self,
         packet: UdpOriginalDstPacket,
+        active_generation: u64,
+        pins: &mut UdpGenerationPins,
         event_file: &Path,
         event_lock: &Arc<Mutex<()>>,
-    ) -> Option<ResidentUdpPinnedRoute> {
-        let router = self.router.as_deref()?;
-        let dns_fast_path = &self.dns_runtime.as_ref()?.handle;
-        bind_manager_packet(
+    ) {
+        let (Some(router), Some(dns)) = (self.router.as_deref(), self.dns_runtime.as_ref()) else {
+            return;
+        };
+        let now = Instant::now();
+        let key = packet.original_dst.map(|original_dst| UdpGenerationPinKey {
+            peer: packet.peer,
+            original_dst,
+        });
+        let mut requires_sni = key.and_then(|key| pins.get(&key)).is_some_and(|pin| {
+            pin.generation == self.generation_id && pin.expires_at > now && pin.requires_sni
+        });
+        let mut expired = Vec::new();
+        let route = bind_manager_packet(
             packet,
             router,
             event_file,
             event_lock,
             &mut self.sniffers,
-            dns_fast_path,
+            &dns.handle,
             &self.session_shard_handle,
             self.runtime_config.runtime_shards,
-        )
+            now,
+            &mut expired,
+            &mut requires_sni,
+        );
+        self.dispatch_sniffer_batches(
+            expired,
+            now,
+            active_generation,
+            pins,
+            event_file,
+            event_lock,
+        );
+        if let Some(key) = key {
+            let idle_timeout =
+                route
+                    .as_ref()
+                    .map_or(self.runtime_config.session_idle_timeout, |route| {
+                        route.idle_timeout(
+                            self.runtime_config.session_idle_timeout,
+                            self.runtime_config.proxy_session_idle_timeout,
+                        )
+                    });
+            let requires_sni = route.is_none() && requires_sni;
+            if let Some(mut pin) = pins
+                .get_mut(&key)
+                .filter(|pin| pin.generation == self.generation_id && pin.expires_at > now)
+            {
+                pin.requires_sni = requires_sni;
+                pin.route = route;
+                refresh_udp_generation_pin_expiry(&mut pin, now, idle_timeout, active_generation);
+            } else {
+                pins.insert(
+                    key,
+                    UdpGenerationPin {
+                        generation: self.generation_id,
+                        expires_at: now + idle_timeout,
+                        route,
+                        requires_sni,
+                    },
+                );
+            }
+        }
     }
 
     fn handle_pinned_packet(
@@ -291,13 +346,72 @@ impl ResidentUdpGenerationRuntime {
         dns_runtime
     }
 
-    fn prune_pending_sniffers(&mut self) {
-        prune_udp_sniffers(&mut self.sniffers);
+    fn dispatch_expired_sniffers(
+        &mut self,
+        now: Instant,
+        active_generation: u64,
+        pins: &mut UdpGenerationPins,
+        event_file: &Path,
+        event_lock: &Arc<Mutex<()>>,
+    ) {
+        let expired = self.sniffers.take_expired(now);
+        self.dispatch_sniffer_batches(
+            expired,
+            now,
+            active_generation,
+            pins,
+            event_file,
+            event_lock,
+        );
+    }
+
+    fn dispatch_sniffer_batches(
+        &self,
+        expired: Vec<(UdpGenerationPinKey, UdpSniffReady)>,
+        now: Instant,
+        active_generation: u64,
+        pins: &mut UdpGenerationPins,
+        event_file: &Path,
+        event_lock: &Arc<Mutex<()>>,
+    ) {
+        if expired.is_empty() {
+            return;
+        }
+        let (Some(router), Some(dns)) = (self.router.as_deref(), self.dns_runtime.as_ref()) else {
+            return;
+        };
+        if self.drain_control.udp_stop_is_requested() {
+            return;
+        }
+        for (key, ready) in expired {
+            let Some(mut pin) = pins.get_mut(&key).filter(|pin| {
+                pin.generation == self.generation_id && pin.route.is_none() && pin.expires_at > now
+            }) else {
+                continue;
+            };
+            pin.requires_sni |= ready.requires_sni;
+            if let Some(route) = dispatch_sniffed_packets(
+                ready,
+                router,
+                event_file,
+                event_lock,
+                &dns.handle,
+                &self.session_shard_handle,
+                self.runtime_config.runtime_shards,
+            ) {
+                let idle_timeout = route.idle_timeout(
+                    self.runtime_config.session_idle_timeout,
+                    self.runtime_config.proxy_session_idle_timeout,
+                );
+                pin.route = Some(route);
+                pin.requires_sni = false;
+                refresh_udp_generation_pin_expiry(&mut pin, now, idle_timeout, active_generation);
+            }
+        }
     }
 
     fn has_pending_sniffer(&self, key: UdpGenerationPinKey) -> bool {
-        self.sniffers
-            .contains_key(&UdpSniffKey::new(key.peer, key.original_dst))
+        self.sniffers.contains_key(&key)
     }
 
     async fn shutdown(self) -> Value {
@@ -620,10 +734,9 @@ pub(super) async fn run_resident_udp_session_manager_async(
                                 {
                                     continue;
                                 }
-                                let mut pin = pins
-                                    .get_mut(&pin_key)
-                                    .expect("eligible UDP generation pin is installed");
-                                if let Some(route) = pin.route.as_ref() {
+                                if let Some(mut pin) = pins.get_mut(&pin_key)
+                                    && let Some(route) = pin.route.as_ref()
+                                {
                                     generation.handle_pinned_packet(
                                         packet,
                                         route,
@@ -634,23 +747,8 @@ pub(super) async fn run_resident_udp_session_manager_async(
                                     refresh_udp_generation_pin_expiry(&mut pin, now, idle_timeout, active.id.get());
                                     continue;
                                 }
-                                let route =
-                                    generation.handle_packet(packet, &event_file, &event_lock);
-                                let idle_timeout = route
-                                    .as_ref()
-                                    .map(|route| {
-                                        route.idle_timeout(
-                                            session_idle_timeout,
-                                            proxy_session_idle_timeout,
-                                        )
-                                    })
-                                    .unwrap_or(session_idle_timeout);
-                                pin.route = route;
-                                refresh_udp_generation_pin_expiry(
-                                    &mut pin,
-                                    now,
-                                    idle_timeout,
-                                    active.id.get(),
+                                generation.handle_packet(
+                                    packet, active.id.get(), &mut pins, &event_file, &event_lock,
                                 );
                                 continue;
                             }
@@ -677,39 +775,17 @@ pub(super) async fn run_resident_udp_session_manager_async(
                                 active.metrics.udp_generation_admission_rejected();
                                 continue;
                             }
-                            let runtime_config = &generation.runtime_config;
-                            let session_idle_timeout = runtime_config.session_idle_timeout;
-                            let proxy_session_idle_timeout =
-                                runtime_config.proxy_session_idle_timeout;
                             if admit_udp_payload(
                                 &mut packet.payload,
-                                &runtime_config.payload_admission,
+                                &generation.runtime_config.payload_admission,
                             )
                             .is_err()
                             {
                                 continue;
                             }
-                            let route = generation.handle_packet(packet, &event_file, &event_lock);
-                            if let Some(pin_key) = pin_key {
-                                let idle_timeout = route
-                                    .as_ref()
-                                    .map(|route| {
-                                        route.idle_timeout(
-                                            session_idle_timeout,
-                                            proxy_session_idle_timeout,
-                                        )
-                                    })
-                                    .unwrap_or(session_idle_timeout);
-                                let expires_at = now + idle_timeout;
-                                pins.insert(
-                                    pin_key,
-                                    UdpGenerationPin {
-                                        generation: generation_id,
-                                        expires_at,
-                                        route,
-                                    },
-                                );
-                            }
+                            generation.handle_packet(
+                                packet, active.id.get(), &mut pins, &event_file, &event_lock,
+                            );
                         }
                         if batch.budget_hit {
                             tokio::task::yield_now().await;
@@ -786,6 +862,8 @@ pub(super) async fn run_resident_udp_session_manager_async(
                 &mut generations,
                 &mut retired_shutdowns,
                 &mut retired_component_shutdowns,
+                &event_file,
+                &event_lock,
             );
         }
         let next_expiry = pins
@@ -972,11 +1050,13 @@ fn retire_idle_udp_generations(
     generations: &mut HashMap<u64, ResidentUdpGenerationRuntime>,
     shutdowns: &mut JoinSet<Value>,
     component_shutdowns: &mut JoinSet<Value>,
+    event_file: &Path,
+    event_lock: &Arc<Mutex<()>>,
 ) {
     let now = Instant::now();
     let active_id = active_generation.load().id.get();
     for runtime in generations.values_mut() {
-        runtime.prune_pending_sniffers();
+        runtime.dispatch_expired_sniffers(now, active_id, pins, event_file, event_lock);
     }
     pins.retain(|key, pin| {
         if pin.expires_at <= now || !udp_generation_pin_is_eligible(pin, active_id) {
@@ -1077,6 +1157,9 @@ fn bind_manager_packet(
     dns_fast_path: &ResidentDnsFastPathHandle,
     session_shards: &ResidentUdpSessionShardHandle,
     forced_dns_session_lanes: usize,
+    now: Instant,
+    expired: &mut Vec<(UdpGenerationPinKey, UdpSniffReady)>,
+    requires_sni: &mut bool,
 ) -> Option<ResidentUdpPinnedRoute> {
     let Some(original_dst) = packet.original_dst else {
         append_event_with_metadata(
@@ -1105,10 +1188,54 @@ fn bind_manager_packet(
             }
         }
     };
-    let ready = match udp_sniff_reroute_decision(packet, router, original_dst, initial, sniffers) {
+    let peer = packet.peer;
+    let ready = match udp_sniff_reroute_decision(
+        packet,
+        router,
+        original_dst,
+        initial,
+        sniffers,
+        now,
+        expired,
+        *requires_sni,
+    ) {
         UdpSniffDecision::Ready(ready) => ready,
         UdpSniffDecision::Pending => return None,
+        UdpSniffDecision::CapacityRejected => {
+            *requires_sni = true;
+            append_udp_route_selection_failed(
+                event_file,
+                event_lock,
+                peer,
+                original_dst,
+                Some(initial.dscp),
+                "resident UDP QUIC sniffing capacity exhausted before SNI could be resolved"
+                    .to_owned(),
+            );
+            return None;
+        }
     };
+    *requires_sni |= ready.requires_sni && ready.sniffed_domain.is_empty();
+    dispatch_sniffed_packets(
+        ready,
+        router,
+        event_file,
+        event_lock,
+        dns_fast_path,
+        session_shards,
+        forced_dns_session_lanes,
+    )
+}
+
+fn dispatch_sniffed_packets(
+    ready: UdpSniffReady,
+    router: &ResidentUdpRouter,
+    event_file: &Path,
+    event_lock: &Arc<Mutex<()>>,
+    dns_fast_path: &ResidentDnsFastPathHandle,
+    session_shards: &ResidentUdpSessionShardHandle,
+    forced_dns_session_lanes: usize,
+) -> Option<ResidentUdpPinnedRoute> {
     let sniffed_domain = if ready.sniffed_domain.is_empty() {
         None
     } else {
@@ -1116,6 +1243,18 @@ fn bind_manager_packet(
     };
     let first = ready.packets.first()?;
     let first_original_dst = first.original_dst?;
+    if ready.requires_sni && sniffed_domain.is_none() {
+        append_udp_route_selection_failed(
+            event_file,
+            event_lock,
+            first.peer,
+            first_original_dst,
+            Some(ready.initial.dscp),
+            "resident UDP QUIC ClientHello remained incomplete and its SNI can change the route"
+                .to_owned(),
+        );
+        return None;
+    }
     let selection = match router.select_from_routing_result_with_domain(
         first.peer,
         first_original_dst,

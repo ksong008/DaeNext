@@ -4,6 +4,10 @@ use crate::quic::sniff_quic_initial_sni;
 pub const PACKET_SNIFFER_MAX_BUFFERED_BYTES: usize = 64 * 1024;
 pub const PACKET_SNIFFER_MAX_CHUNKS: usize = 64;
 
+pub fn sniff_udp_datagram(data: &[u8]) -> Result<String, SniffingError> {
+    sniff_quic_initial_sni(&[data])
+}
+
 #[derive(Clone, Debug)]
 pub struct PacketSniffer {
     data: Vec<Vec<u8>>,

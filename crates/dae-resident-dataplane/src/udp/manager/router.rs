@@ -13,6 +13,7 @@ use dae_ebpf_support::{
     BpfIpBytes, BpfRoutingResult, BpfTuplesKey, RuntimeMapLookupHandle, open_map_fd,
 };
 use dae_outbound_core::NetworkType;
+use dae_routing::userspace::MatchOutcome;
 use dae_routing::{Query, RoutingMatcher};
 
 use super::super::super::plan::{
@@ -22,6 +23,22 @@ use super::super::super::plan::{
 use super::*;
 
 const BPF_L4_UDP: u8 = 17;
+
+fn udp_routing_query(
+    peer: SocketAddr,
+    original_dst: SocketAddr,
+    initial: BpfRoutingResult,
+    sniffed_domain: &str,
+) -> Query {
+    let mut query = Query::udp(original_dst.ip(), original_dst.port(), sniffed_domain);
+    query.source = Some(peer.ip());
+    query.source_port = Some(peer.port());
+    query.ip_version = Some(routing_ip_version(original_dst.ip()));
+    query.process_name = udp_process_name(&initial.pname);
+    query.dscp = Some(initial.dscp);
+    query.mac = Some(initial.mac);
+    query
+}
 
 pub(super) struct ResidentUdpRouter {
     proxy_groups: SharedResidentProxyGroupMap,
@@ -226,13 +243,7 @@ impl ResidentUdpRouter {
         initial: BpfRoutingResult,
         sniffed_domain: &str,
     ) -> Result<BpfRoutingResult, String> {
-        let mut query = Query::udp(original_dst.ip(), original_dst.port(), sniffed_domain);
-        query.source = Some(peer.ip());
-        query.source_port = Some(peer.port());
-        query.ip_version = Some(routing_ip_version(original_dst.ip()));
-        query.process_name = udp_process_name(&initial.pname);
-        query.dscp = Some(initial.dscp);
-        query.mac = Some(initial.mac);
+        let query = udp_routing_query(peer, original_dst, initial, sniffed_domain);
         let outcome = self
             .routing_matcher
             .match_query_detail(&query)
@@ -247,6 +258,23 @@ impl ResidentUdpRouter {
             dscp: initial.dscp,
             padding: initial.padding,
         })
+    }
+
+    pub(super) fn requires_sni_for_incomplete_initial(
+        &self,
+        peer: SocketAddr,
+        original_dst: SocketAddr,
+        initial: BpfRoutingResult,
+    ) -> bool {
+        initial.outbound == OUTBOUND_CONTROL_PLANE_ROUTING
+            || !self.routing_matcher.preserves_route_with_unknown_domain(
+                &udp_routing_query(peer, original_dst, initial, ""),
+                MatchOutcome {
+                    outbound: OutboundIndex(initial.outbound),
+                    mark: initial.mark,
+                    must: initial.must > 0,
+                },
+            )
     }
 
     fn select_proxy_from_group(

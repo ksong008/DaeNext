@@ -6,6 +6,8 @@ pub enum SniffingError {
     NeedMore,
     NotFound,
     DataTooLarge,
+    ConflictingQuicCrypto,
+    QuicDecryptionBudgetExhausted,
     Message(String),
 }
 
@@ -16,6 +18,12 @@ impl fmt::Display for SniffingError {
             Self::NeedMore => f.write_str("sniffing error: need more"),
             Self::NotFound => f.write_str("sniffing error: not found"),
             Self::DataTooLarge => f.write_str("sniffing error: packet sniffing data too large"),
+            Self::ConflictingQuicCrypto => {
+                f.write_str("sniffing error: conflicting QUIC CRYPTO data")
+            }
+            Self::QuicDecryptionBudgetExhausted => {
+                f.write_str("sniffing error: QUIC Initial decryption budget exhausted")
+            }
             Self::Message(message) => f.write_str(message),
         }
     }
