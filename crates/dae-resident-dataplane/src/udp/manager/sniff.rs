@@ -3,7 +3,9 @@ use std::collections::HashMap;
 use dae_datapath::OUTBOUND_CONTROL_PLANE_ROUTING;
 use dae_ebpf_support::BpfRoutingResult;
 use dae_resident_core::ResidentDataplaneMetrics;
-use dae_sniffing::{PACKET_SNIFFER_MAX_BUFFERED_BYTES, QuicInitialSniffer, SniffingError};
+use dae_sniffing::{
+    PACKET_SNIFFER_MAX_BUFFERED_BYTES, QuicInitialSni, QuicInitialSniffer, SniffingError,
+};
 
 use super::router::ResidentUdpRouter;
 use super::*;
@@ -97,6 +99,7 @@ impl UdpPendingSniffer {
             initial: self.initial,
             requires_sni: self.requires_sni,
             sniffed_domain,
+            recheck_quic: false,
         }
     }
 
@@ -110,6 +113,7 @@ pub(super) struct UdpSniffReady {
     pub(super) initial: BpfRoutingResult,
     pub(super) requires_sni: bool,
     pub(super) sniffed_domain: String,
+    pub(super) recheck_quic: bool,
 }
 
 pub(super) enum UdpSniffDecision {
@@ -143,6 +147,7 @@ pub(super) fn udp_sniff_reroute_decision(
             initial,
             requires_sni: false,
             sniffed_domain: String::new(),
+            recheck_quic: false,
         });
     }
 
@@ -155,26 +160,43 @@ pub(super) fn udp_sniff_reroute_decision(
                 return UdpSniffDecision::Ready(sniffers.finish_timed_out(entry));
             }
             entry.retained_bytes += UdpPendingSniffer::retained_packet_bytes(&packet);
-            let result = entry.sniffer.feed(&packet.payload);
+            let already_restarted = entry.sniffer.restarted();
+            let result = entry.sniffer.inspect(&packet.payload);
+            if !already_restarted && entry.sniffer.restarted() {
+                // Datagrams from before Retry belong to the old flight. Drop
+                // them when switching, while keeping the original deadline.
+                entry.packets.clear();
+                entry.retained_bytes = UdpPendingSniffer::retained_packet_bytes(&packet);
+            }
             entry.packets.push(packet);
             (entry, result)
         }
         None => {
             let mut sniffer = QuicInitialSniffer::default();
-            let result = sniffer.feed(&packet.payload);
-            let unresolved_initial = match &result {
-                Ok(_) | Err(SniffingError::NotFound) => false,
-                Err(SniffingError::DataTooLarge | SniffingError::QuicDecryptionBudgetExhausted) => {
-                    true
+            let error = match sniffer.inspect(&packet.payload) {
+                Ok(sni) => {
+                    let sniffed_domain = match sni {
+                        QuicInitialSni::Name(domain) => domain,
+                        QuicInitialSni::Absent => String::new(),
+                    };
+                    return UdpSniffDecision::Ready(UdpSniffReady {
+                        packets: vec![packet],
+                        initial,
+                        requires_sni: false,
+                        sniffed_domain,
+                        recheck_quic: false,
+                    });
                 }
-                Err(_) => sniffer.has_crypto(),
+                Err(error) => error,
             };
-            if !unresolved_initial {
+            let budget_exhausted = error == SniffingError::QuicDecryptionBudgetExhausted;
+            if !sniffer.has_initial() && !budget_exhausted {
                 return UdpSniffDecision::Ready(UdpSniffReady {
                     packets: vec![packet],
                     initial,
                     requires_sni: previous_requires_sni,
-                    sniffed_domain: result.unwrap_or_default(),
+                    sniffed_domain: String::new(),
+                    recheck_quic: true,
                 });
             }
             let requires_sni = previous_requires_sni
@@ -193,11 +215,16 @@ pub(super) fn udp_sniff_reroute_decision(
                 deadline: now + wait,
                 requires_sni,
             };
-            (entry, result)
+            (entry, Err(error))
         }
     };
     match result {
-        Ok(domain) => UdpSniffDecision::Ready(entry.into_ready(domain)),
+        Ok(QuicInitialSni::Name(domain)) => UdpSniffDecision::Ready(entry.into_ready(domain)),
+        Ok(QuicInitialSni::Absent) => {
+            let mut ready = entry.into_ready(String::new());
+            ready.requires_sni = false;
+            UdpSniffDecision::Ready(ready)
+        }
         Err(SniffingError::NeedMore) if entry.deadline <= now => {
             UdpSniffDecision::Ready(sniffers.finish_timed_out(entry))
         }

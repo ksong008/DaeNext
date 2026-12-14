@@ -102,6 +102,7 @@ mod tests {
                     key(id),
                     UdpGenerationPin {
                         requires_sni: false,
+                        recheck_quic: false,
                         generation: 1,
                         expires_at: now + Duration::from_millis(step % 2000),
                         route: None,
@@ -118,6 +119,7 @@ mod tests {
             key(1),
             UdpGenerationPin {
                 requires_sni: false,
+                recheck_quic: false,
                 generation: 1,
                 expires_at: now,
                 route: None,
@@ -134,6 +136,7 @@ mod tests {
             key(1),
             UdpGenerationPin {
                 requires_sni: false,
+                recheck_quic: false,
                 generation: 1,
                 expires_at: now + Duration::from_secs(60),
                 route: None,
@@ -147,6 +150,7 @@ mod tests {
             key(2),
             UdpGenerationPin {
                 requires_sni: false,
+                recheck_quic: false,
                 generation: 2,
                 expires_at: now,
                 route: None,

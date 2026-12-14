@@ -12,6 +12,7 @@ use dae_datapath::{OUTBOUND_BLOCK, OUTBOUND_CONTROL_PLANE_ROUTING, OUTBOUND_DIRE
 #[cfg(test)]
 use dae_ebpf_support::BpfRoutingResult;
 use dae_routing::RoutingMatcher;
+use dae_sniffing::QuicInitialSniffer;
 use serde_json::Value;
 use tokio::io::unix::AsyncFd;
 use tokio::task::JoinSet;
@@ -139,6 +140,15 @@ struct UdpGenerationPin {
     expires_at: Instant,
     route: Option<ResidentUdpPinnedRoute>,
     requires_sni: bool,
+    recheck_quic: bool,
+}
+
+impl UdpGenerationPin {
+    fn route_for_payload(&self, payload: &[u8]) -> Option<&ResidentUdpPinnedRoute> {
+        self.route
+            .as_ref()
+            .filter(|_| !self.recheck_quic || !QuicInitialSniffer::looks_like_initial(payload))
+    }
 }
 
 #[cfg(test)]
@@ -232,24 +242,44 @@ impl ResidentUdpGenerationRuntime {
     fn handle_packet(
         &mut self,
         packet: UdpOriginalDstPacket,
+        now: Instant,
         active_generation: u64,
         pins: &mut UdpGenerationPins,
         event_file: &Path,
         event_lock: &Arc<Mutex<()>>,
     ) {
-        let (Some(router), Some(dns)) = (self.router.as_deref(), self.dns_runtime.as_ref()) else {
-            return;
-        };
-        let now = Instant::now();
         let key = packet.original_dst.map(|original_dst| UdpGenerationPinKey {
             peer: packet.peer,
             original_dst,
         });
-        let mut requires_sni = key.and_then(|key| pins.get(&key)).is_some_and(|pin| {
-            pin.generation == self.generation_id && pin.expires_at > now && pin.requires_sni
-        });
+        let mut requires_sni = false;
+        if let Some(mut pin) = key
+            .and_then(|key| pins.get_mut(&key))
+            .filter(|pin| pin.generation == self.generation_id && pin.expires_at > now)
+        {
+            if let Some(route) = pin.route_for_payload(&packet.payload) {
+                route.dispatch(
+                    packet,
+                    event_file,
+                    event_lock,
+                    self.dns_runtime.as_ref().map(|runtime| &runtime.handle),
+                    &self.session_shard_handle,
+                    self.runtime_config.runtime_shards,
+                );
+                let idle_timeout = route.idle_timeout(
+                    self.runtime_config.session_idle_timeout,
+                    self.runtime_config.proxy_session_idle_timeout,
+                );
+                refresh_udp_generation_pin_expiry(&mut pin, now, idle_timeout, active_generation);
+                return;
+            }
+            requires_sni = pin.requires_sni;
+        }
+        let (Some(router), Some(dns)) = (self.router.as_deref(), self.dns_runtime.as_ref()) else {
+            return;
+        };
         let mut expired = Vec::new();
-        let route = bind_manager_packet(
+        let (route, recheck_quic) = bind_manager_packet(
             packet,
             router,
             event_file,
@@ -286,6 +316,7 @@ impl ResidentUdpGenerationRuntime {
                 .filter(|pin| pin.generation == self.generation_id && pin.expires_at > now)
             {
                 pin.requires_sni = requires_sni;
+                pin.recheck_quic = recheck_quic;
                 pin.route = route;
                 refresh_udp_generation_pin_expiry(&mut pin, now, idle_timeout, active_generation);
             } else {
@@ -296,28 +327,11 @@ impl ResidentUdpGenerationRuntime {
                         expires_at: now + idle_timeout,
                         route,
                         requires_sni,
+                        recheck_quic,
                     },
                 );
             }
         }
-    }
-
-    fn handle_pinned_packet(
-        &self,
-        packet: UdpOriginalDstPacket,
-        route: &ResidentUdpPinnedRoute,
-        event_file: &Path,
-        event_lock: &Arc<Mutex<()>>,
-    ) {
-        let dns_fast_path = self.dns_runtime.as_ref().map(|runtime| &runtime.handle);
-        route.dispatch(
-            packet,
-            event_file,
-            event_lock,
-            dns_fast_path,
-            &self.session_shard_handle,
-            self.runtime_config.runtime_shards,
-        );
     }
 
     fn detach_retired_resources(
@@ -390,6 +404,7 @@ impl ResidentUdpGenerationRuntime {
                 continue;
             };
             pin.requires_sni |= ready.requires_sni;
+            pin.recheck_quic = ready.recheck_quic;
             if let Some(route) = dispatch_sniffed_packets(
                 ready,
                 router,
@@ -697,9 +712,7 @@ pub(super) async fn run_resident_udp_session_manager_async(
                                     .filter(|pin| udp_generation_pin_is_eligible(pin, active.id.get()))
                                     .map(|pin| pin.generation)
                             });
-                            if let (Some(pin_key), Some(generation_id)) =
-                                (pin_key, pinned_generation)
-                            {
+                            if let Some(generation_id) = pinned_generation {
                                 if generation_id == active.id.get() {
                                     generations.entry(generation_id).or_insert_with(|| {
                                         ResidentUdpGenerationRuntime::start(
@@ -722,33 +735,16 @@ pub(super) async fn run_resident_udp_session_manager_async(
                                     active.metrics.udp_generation_admission_rejected();
                                     continue;
                                 }
-                                let runtime_config = &generation.runtime_config;
-                                let session_idle_timeout = runtime_config.session_idle_timeout;
-                                let proxy_session_idle_timeout =
-                                    runtime_config.proxy_session_idle_timeout;
                                 if admit_udp_payload(
                                     &mut packet.payload,
-                                    &runtime_config.payload_admission,
+                                    &generation.runtime_config.payload_admission,
                                 )
                                 .is_err()
                                 {
                                     continue;
                                 }
-                                if let Some(mut pin) = pins.get_mut(&pin_key)
-                                    && let Some(route) = pin.route.as_ref()
-                                {
-                                    generation.handle_pinned_packet(
-                                        packet,
-                                        route,
-                                        &event_file,
-                                        &event_lock,
-                                    );
-                                    let idle_timeout = route.idle_timeout(session_idle_timeout, proxy_session_idle_timeout);
-                                    refresh_udp_generation_pin_expiry(&mut pin, now, idle_timeout, active.id.get());
-                                    continue;
-                                }
                                 generation.handle_packet(
-                                    packet, active.id.get(), &mut pins, &event_file, &event_lock,
+                                    packet, now, active.id.get(), &mut pins, &event_file, &event_lock,
                                 );
                                 continue;
                             }
@@ -784,7 +780,7 @@ pub(super) async fn run_resident_udp_session_manager_async(
                                 continue;
                             }
                             generation.handle_packet(
-                                packet, active.id.get(), &mut pins, &event_file, &event_lock,
+                                packet, now, active.id.get(), &mut pins, &event_file, &event_lock,
                             );
                         }
                         if batch.budget_hit {
@@ -1160,7 +1156,7 @@ fn bind_manager_packet(
     now: Instant,
     expired: &mut Vec<(UdpGenerationPinKey, UdpSniffReady)>,
     requires_sni: &mut bool,
-) -> Option<ResidentUdpPinnedRoute> {
+) -> (Option<ResidentUdpPinnedRoute>, bool) {
     let Some(original_dst) = packet.original_dst else {
         append_event_with_metadata(
             event_file,
@@ -1168,7 +1164,7 @@ fn bind_manager_packet(
             ResidentEventMetadata::new(ResidentEventKind::UdpPacketSkipped),
             || json!({"event": "udp_packet_skipped", "reason": "missing original destination", "peer": resident_socket_addr_display(packet.peer)}),
         );
-        return None;
+        return (None, false);
     };
     let initial = match router.lookup_routing_result(packet.peer, original_dst) {
         Ok(initial) => initial,
@@ -1184,7 +1180,7 @@ fn bind_manager_packet(
                     None,
                     err,
                 );
-                return None;
+                return (None, false);
             }
         }
     };
@@ -1200,7 +1196,9 @@ fn bind_manager_packet(
         *requires_sni,
     ) {
         UdpSniffDecision::Ready(ready) => ready,
-        UdpSniffDecision::Pending => return None,
+        // A pending ClientHello owns the route decision until it resolves or
+        // expires. Clear any provisional route from an earlier non-QUIC packet.
+        UdpSniffDecision::Pending => return (None, false),
         UdpSniffDecision::CapacityRejected => {
             *requires_sni = true;
             append_udp_route_selection_failed(
@@ -1212,11 +1210,12 @@ fn bind_manager_packet(
                 "resident UDP QUIC sniffing capacity exhausted before SNI could be resolved"
                     .to_owned(),
             );
-            return None;
+            return (None, false);
         }
     };
     *requires_sni |= ready.requires_sni && ready.sniffed_domain.is_empty();
-    dispatch_sniffed_packets(
+    let recheck_quic = ready.recheck_quic;
+    let route = dispatch_sniffed_packets(
         ready,
         router,
         event_file,
@@ -1224,7 +1223,8 @@ fn bind_manager_packet(
         dns_fast_path,
         session_shards,
         forced_dns_session_lanes,
-    )
+    );
+    (route, recheck_quic)
 }
 
 fn dispatch_sniffed_packets(

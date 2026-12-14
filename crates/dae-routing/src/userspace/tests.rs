@@ -4,6 +4,52 @@ mod userspace_matcher_tests {
     use std::str::FromStr;
 
     #[test]
+    fn unknown_domain_route_proof_matches_every_domain_bitmap() {
+        use serde_json::json;
+
+        for (fallback_mark, force_must, alternate_outbound, port, preserves) in [
+            (7, true, "user:2", 443, true),
+            (7, false, "user:2", 443, false),
+            (8, true, "user:2", 443, false),
+            (7, true, "block", 443, false),
+            (7, false, "block", 81, false),
+            (7, false, "user:2", 80, true),
+        ] {
+            let matcher = RoutingMatcher::from_fixture_value(&json!({
+                "matches": [
+                    {"type": "domain_set", "outbound": "logical_or"},
+                    {"type": "port", "port_start": 80, "outbound": "logical_and", "not": true},
+                    {"type": "domain_set", "outbound": "must_rules"},
+                    {"type": "domain_set", "outbound": "logical_or"},
+                    {"type": "port", "port_start": 443, "outbound": "logical_and"},
+                    {"type": "domain_set", "outbound": alternate_outbound, "mark": 7, "must": force_must},
+                    {"type": "fallback", "outbound": "user:2", "mark": fallback_mark, "must": force_must}
+                ],
+                "domain_sets": [
+                    {"bit": 0, "key": "full", "patterns": ["a.example"]},
+                    {"bit": 2, "key": "full", "patterns": ["b.example"]},
+                    {"bit": 3, "key": "full", "patterns": ["c.example"]},
+                    {"bit": 5, "key": "full", "patterns": ["d.example"]}
+                ],
+                "lpm_sets": []
+            })).unwrap();
+            let query = Query::udp("192.0.2.10".parse().unwrap(), port, "");
+            let expected = matcher.match_query_detail(&query).unwrap();
+            let invariant = (0..64).filter(|bits| bits & 0b010010 == 0).all(|bitmap| {
+                matcher
+                    .match_query_detail_with_prepared_domain_bitmap(&query, &[bitmap])
+                    .unwrap()
+                    == expected
+            });
+            assert_eq!(invariant, preserves);
+            assert_eq!(
+                matcher.preserves_route_with_unknown_domain(&query, expected),
+                invariant
+            );
+        }
+    }
+
+    #[test]
     fn userspace_matcher_matches_golden_fixture() {
         let fixture = dae_golden::load_json("routing/userspace/basic_matcher.json").unwrap();
 

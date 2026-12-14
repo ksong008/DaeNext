@@ -82,7 +82,7 @@ fn extract_sni_from_tls(search: &[u8]) -> Result<&str, SniffingError> {
     let extensions_length =
         u16::from_be_bytes([search[boundary - 2], search[boundary - 1]]) as usize;
     boundary += extensions_length;
-    if search.len() < boundary {
+    if search.len() != boundary {
         return Err(SniffingError::NotApplicable);
     }
 
@@ -91,9 +91,9 @@ fn extract_sni_from_tls(search: &[u8]) -> Result<&str, SniffingError> {
 
 fn find_sni_extension(search: &[u8]) -> Result<&str, SniffingError> {
     let mut i = 0_usize;
-    loop {
-        if i + 4 >= search.len() {
-            return Err(SniffingError::NotFound);
+    while i < search.len() {
+        if i + 4 > search.len() {
+            return Err(SniffingError::NotApplicable);
         }
         let typ = u16::from_be_bytes([search[i], search[i + 1]]);
         let ext_length = u16::from_be_bytes([search[i + 2], search[i + 3]]) as usize;
@@ -102,20 +102,20 @@ fn find_sni_extension(search: &[u8]) -> Result<&str, SniffingError> {
             return Err(SniffingError::NotApplicable);
         }
         if typ == TLS_EXTENSION_SERVER_NAME {
-            if i + 6 > search.len() {
+            if ext_length < 2 {
                 return Err(SniffingError::NotApplicable);
             }
             let sni_len = u16::from_be_bytes([search[i + 4], search[i + 5]]) as usize;
-            if ext_length < sni_len + 2 {
+            if ext_length != sni_len + 2 || sni_len == 0 {
                 return Err(SniffingError::NotApplicable);
             }
             let mut j = i + 6;
             while j + 3 <= next {
                 let indicator_len = u16::from_be_bytes([search[j + 1], search[j + 2]]) as usize;
+                if j + 3 + indicator_len > next {
+                    return Err(SniffingError::NotApplicable);
+                }
                 if search[j] == TLS_EXTENSION_SERVER_NAME_TYPE_HOST_NAME {
-                    if j + 3 + indicator_len > next {
-                        return Err(SniffingError::NotApplicable);
-                    }
                     let sni = std::str::from_utf8(&search[j + 3..j + 3 + indicator_len])
                         .map_err(|_| SniffingError::NotApplicable)?;
                     return Ok(sni.trim_end_matches('.'));
@@ -127,9 +127,13 @@ fn find_sni_extension(search: &[u8]) -> Result<&str, SniffingError> {
                 // would stay true forever (CPU-spin DoS, client-controlled).
                 j += 3 + indicator_len;
             }
+            if j != next {
+                return Err(SniffingError::NotApplicable);
+            }
         }
         i = next;
     }
+    Err(SniffingError::NotFound)
 }
 
 #[cfg(test)]

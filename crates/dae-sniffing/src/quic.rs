@@ -53,19 +53,46 @@ pub struct QuicInitialSniffer {
     initial: Option<QuicInitialState>,
     crypto: CryptoReassembly,
     decrypt_attempts: usize,
+    restarted: bool,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum QuicInitialSni {
+    Name(String),
+    Absent,
 }
 
 impl QuicInitialSniffer {
+    /// Cheap header check for deciding whether to revisit an unclassified UDP route.
+    pub fn looks_like_initial(datagram: &[u8]) -> bool {
+        datagram.len() >= MIN_INITIAL_PACKET_BYTES
+            && datagram[0] & (QUIC_LONG_HEADER_FORM | QUIC_FIXED_BIT | QUIC_LONG_HEADER_TYPE_MASK)
+                == QUIC_LONG_HEADER_FORM | QUIC_FIXED_BIT | (QUIC_INITIAL_PACKET_TYPE << 4)
+            && datagram[1..5] == QUIC_V1.to_be_bytes()
+    }
+
     pub fn feed(&mut self, datagram: &[u8]) -> Result<String, SniffingError> {
+        match self.inspect(datagram)? {
+            QuicInitialSni::Name(name) => Ok(name),
+            QuicInitialSni::Absent => Err(SniffingError::NotFound),
+        }
+    }
+
+    pub fn inspect(&mut self, datagram: &[u8]) -> Result<QuicInitialSni, SniffingError> {
         let mut offset = 0;
         while offset < datagram.len() {
             match decrypt_quic_initial_packet(
                 &datagram[offset..],
                 &mut self.initial,
                 &mut self.decrypt_attempts,
+                offset == 0 && !self.restarted,
             ) {
                 Ok(packet) => {
                     offset += packet.consumed;
+                    if packet.restarted {
+                        self.restarted = true;
+                        self.crypto = CryptoReassembly::default();
+                    }
                     if let Some(plaintext) = packet.plaintext {
                         match extract_crypto_frames(&plaintext, &mut self.crypto) {
                             Ok(()) | Err(SniffingError::NeedMore | SniffingError::NotFound) => {}
@@ -83,45 +110,51 @@ impl QuicInitialSniffer {
         }
         if self.crypto.is_empty() {
             return Err(if self.initial.is_some() {
-                SniffingError::NotFound
+                SniffingError::NeedMore
             } else {
                 SniffingError::NotApplicable
             });
         }
         let hello = self.crypto.client_hello()?;
-        sniff_tls_client_hello_sni(&hello).map(normalize_domain)
+        match sniff_tls_client_hello_sni(&hello) {
+            Ok(name) => {
+                let name = normalize_domain(name);
+                if name.is_empty() {
+                    return Err(SniffingError::NotApplicable);
+                }
+                Ok(QuicInitialSni::Name(name))
+            }
+            Err(SniffingError::NotFound) => Ok(QuicInitialSni::Absent),
+            Err(error) => Err(error),
+        }
     }
 
-    /// Whether this flight has supplied an authenticated CRYPTO fragment.
-    pub fn has_crypto(&self) -> bool {
-        !self.crypto.is_empty()
+    pub fn has_initial(&self) -> bool {
+        self.initial.is_some()
+    }
+
+    /// Whether a token-bearing Initial with a new DCID replaced the first flight.
+    pub fn restarted(&self) -> bool {
+        self.restarted
     }
 }
 
 struct DecryptedInitialPacket {
     consumed: usize,
     plaintext: Option<Vec<u8>>, // Already processed or for a different DCID.
+    restarted: bool,
 }
 
 fn decrypt_quic_initial_packet(
     packet: &[u8],
     initial: &mut Option<QuicInitialState>,
     decrypt_attempts: &mut usize,
+    allow_restart: bool,
 ) -> Result<DecryptedInitialPacket, SniffingError> {
-    if packet.len() < MIN_INITIAL_PACKET_BYTES {
+    if !QuicInitialSniffer::looks_like_initial(packet) {
         return Err(SniffingError::NotApplicable);
     }
     let first = packet[0];
-    if first & QUIC_LONG_HEADER_FORM == 0 || first & QUIC_FIXED_BIT == 0 {
-        return Err(SniffingError::NotApplicable);
-    }
-    if ((first & QUIC_LONG_HEADER_TYPE_MASK) >> 4) != QUIC_INITIAL_PACKET_TYPE {
-        return Err(SniffingError::NotApplicable);
-    }
-    let version = u32::from_be_bytes([packet[1], packet[2], packet[3], packet[4]]);
-    if version != QUIC_V1 {
-        return Err(SniffingError::NotApplicable);
-    }
 
     let mut offset = 5_usize;
     let dcid_len = read_u8(packet, &mut offset)? as usize;
@@ -130,7 +163,10 @@ fn decrypt_quic_initial_packet(
     }
     let dcid = read_slice(packet, &mut offset, dcid_len)?;
     let scid_len = read_u8(packet, &mut offset)? as usize;
-    let _scid = read_slice(packet, &mut offset, scid_len)?;
+    if scid_len > MAX_CONNECTION_ID_LEN {
+        return Err(SniffingError::NotApplicable);
+    }
+    let scid = read_slice(packet, &mut offset, scid_len)?;
     let token_len = read_length(packet, &mut offset)?;
     let _token = read_slice(packet, &mut offset, token_len)?;
     let packet_len = read_length(packet, &mut offset)?;
@@ -149,10 +185,20 @@ fn decrypt_quic_initial_packet(
     }
 
     let existing = initial.as_ref().filter(|state| state.dcid == dcid);
-    if initial.is_some() && existing.is_none() {
+    let changed_dcid = initial.is_some() && existing.is_none();
+    // Retry keeps the client's SCID and packet number space, and supplies a token.
+    // This is a heuristic using client Initials. Their keys are derived from the
+    // public DCID, and the server's Retry and token are unavailable for validation.
+    // Allow one candidate and start a separate CRYPTO stream after decryption.
+    if changed_dcid
+        && !(allow_restart
+            && token_len != 0
+            && initial.as_ref().is_some_and(|state| state.scid == scid))
+    {
         return Ok(DecryptedInitialPacket {
             consumed: packet_end,
             plaintext: None,
+            restarted: false,
         });
     }
     let first_keys = if existing.is_none() {
@@ -182,7 +228,7 @@ fn decrypt_quic_initial_packet(
         truncated_packet_number = (truncated_packet_number << 8) | u64::from(byte);
     }
     let packet_number = reconstruct_packet_number(
-        existing.map(|state| state.largest_packet_number),
+        initial.as_ref().map(|state| state.largest_packet_number),
         truncated_packet_number,
         pn_len,
     );
@@ -190,6 +236,7 @@ fn decrypt_quic_initial_packet(
         return Ok(DecryptedInitialPacket {
             consumed: packet_end,
             plaintext: None,
+            restarted: false,
         });
     }
     if *decrypt_attempts >= MAX_INITIAL_DECRYPT_ATTEMPTS {
@@ -206,12 +253,13 @@ fn decrypt_quic_initial_packet(
     cipher
         .decrypt_in_place(GenericArray::from_slice(&nonce), &header, &mut ciphertext)
         .map_err(|_| SniffingError::NotApplicable)?;
-    if let Some(state) = initial {
+    if let Some(state) = initial.as_mut().filter(|_| !changed_dcid) {
         state.largest_packet_number = state.largest_packet_number.max(packet_number);
         state.authenticated_packets.push(packet_number);
     } else {
         *initial = Some(QuicInitialState {
             dcid: dcid.to_vec(),
+            scid: scid.to_vec(),
             keys: first_keys.expect("new Initial keys"),
             largest_packet_number: packet_number,
             authenticated_packets: vec![packet_number],
@@ -220,6 +268,7 @@ fn decrypt_quic_initial_packet(
     Ok(DecryptedInitialPacket {
         consumed: packet_end,
         plaintext: Some(ciphertext),
+        restarted: changed_dcid,
     })
 }
 
@@ -231,6 +280,7 @@ struct InitialKeys {
 
 struct QuicInitialState {
     dcid: Vec<u8>,
+    scid: Vec<u8>,
     keys: InitialKeys,
     largest_packet_number: u64,
     authenticated_packets: Vec<u64>,
@@ -487,13 +537,39 @@ mod tests {
     fn incremental_initial_does_not_mix_connection_ids() {
         let handshake = test_tls_client_hello("www.example.com");
         let first = test_quic_initial_packet_with_crypto(0, &handshake[..20], 0);
-        let other = test_quic_initial_packet_for_dcid([3; 8], 20, &handshake[20..], 1);
+        let other = test_quic_initial_packet_for_dcid([3; 8], &[], 20, &handshake[20..], 1);
         let last = test_quic_initial_packet_with_crypto(20, &handshake[20..], 1);
         let mut sniffer = QuicInitialSniffer::default();
         assert_eq!(sniffer.feed(&first), Err(SniffingError::NeedMore));
         assert_eq!(sniffer.feed(&other), Err(SniffingError::NeedMore));
         assert_eq!(sniffer.decrypt_attempts, 1);
         assert_eq!(sniffer.feed(&last).unwrap(), "www.example.com");
+    }
+
+    #[test]
+    fn incremental_initial_reassembles_split_retry_flight_and_ignores_second_switch() {
+        let hello = test_tls_client_hello("www.example.com");
+        let first = test_quic_initial_packet_with_crypto(0, &hello[..20], 254);
+        let retry_token = b"test retry token";
+        let retry_tail =
+            test_quic_initial_packet_for_dcid([3; 8], retry_token, 20, &hello[20..], 256);
+        let retry_prefix =
+            test_quic_initial_packet_for_dcid([3; 8], retry_token, 0, &hello[..20], 255);
+        let second_switch =
+            test_quic_initial_packet_for_dcid([4; 8], b"other token", 0, &hello, 257);
+
+        let mut sniffer = QuicInitialSniffer::default();
+        assert_eq!(sniffer.feed(&first), Err(SniffingError::NeedMore));
+        assert_eq!(sniffer.feed(&retry_tail), Err(SniffingError::NeedMore));
+        assert!(sniffer.restarted());
+
+        // Old CRYPTO bytes and another candidate cannot finish this flight.
+        for packet in [&first, &second_switch, &retry_tail] {
+            assert_eq!(sniffer.feed(packet), Err(SniffingError::NeedMore));
+        }
+        assert_eq!(sniffer.decrypt_attempts, 2);
+        assert_eq!(sniffer.feed(&retry_prefix).unwrap(), "www.example.com");
+        assert_eq!(sniffer.decrypt_attempts, 3);
     }
 
     #[test]
@@ -571,6 +647,7 @@ mod tests {
     ) -> Vec<u8> {
         test_quic_initial_packet_for_dcid(
             [0x83, 0x94, 0xc8, 0xf0, 0x3e, 0x51, 0x57, 0x08],
+            &[],
             crypto_offset,
             crypto,
             packet_number,
@@ -579,6 +656,7 @@ mod tests {
 
     fn test_quic_initial_packet_for_dcid(
         dcid: [u8; 8],
+        token: &[u8],
         crypto_offset: u64,
         crypto: &[u8],
         packet_number: u64,
@@ -605,7 +683,8 @@ mod tests {
         header.extend_from_slice(&dcid);
         header.push(scid.len() as u8);
         header.extend_from_slice(&scid);
-        write_varint(0, &mut header);
+        write_varint(token.len() as u64, &mut header);
+        header.extend_from_slice(token);
         write_varint(packet_len as u64, &mut header);
         let pn_offset = header.len();
         header.extend_from_slice(&truncated_pn);

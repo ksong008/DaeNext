@@ -14,7 +14,7 @@ pub use normalize::{normalize_domain, normalize_domain_cow};
 pub use packet::{
     PACKET_SNIFFER_MAX_BUFFERED_BYTES, PACKET_SNIFFER_MAX_CHUNKS, PacketSniffer, sniff_udp_datagram,
 };
-pub use quic::QuicInitialSniffer;
+pub use quic::{QuicInitialSni, QuicInitialSniffer};
 pub use stream::TcpSniffBuffer;
 pub use tls::{sniff_tls, sniff_tls_sni};
 

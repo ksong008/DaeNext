@@ -45,6 +45,8 @@ pub(super) struct ResidentUdpRouter {
     default_outbound: u8,
     routing_tuple_map_id: u32,
     routing_tuple_map_fd: Option<RuntimeMapLookupHandle>,
+    #[cfg(test)]
+    pub(super) test_routing_result: Option<BpfRoutingResult>,
     routing_matcher: RoutingMatcher,
     dial_mode: TcpDialMode,
     so_mark_from_dae: u32,
@@ -126,6 +128,8 @@ impl ResidentUdpRouter {
             default_outbound,
             routing_tuple_map_id,
             routing_tuple_map_fd: routing_tuple_map_fd.map(RuntimeMapLookupHandle::new),
+            #[cfg(test)]
+            test_routing_result: None,
             routing_matcher,
             dial_mode,
             so_mark_from_dae: effective_so_mark_from_dae(so_mark_from_dae),
@@ -329,6 +333,10 @@ impl ResidentUdpRouter {
         peer: SocketAddr,
         original_dst: SocketAddr,
     ) -> Result<BpfRoutingResult, String> {
+        #[cfg(test)]
+        if let Some(initial) = self.test_routing_result {
+            return Ok(initial);
+        }
         let Some(fd) = self.routing_tuple_map_fd.as_ref() else {
             return Err("resident UDP router has no routing_tuples_map fd".to_owned());
         };
