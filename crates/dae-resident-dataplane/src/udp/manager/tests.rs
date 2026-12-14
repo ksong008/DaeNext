@@ -167,6 +167,7 @@ fn udp_generation_pin_is_fixed_by_peer_and_original_destination_until_expiry() {
         key,
         UdpGenerationPin {
             requires_sni: false,
+            recheck_quic: false,
             generation: 7,
             expires_at: now + RESIDENT_UDP_SESSION_IDLE_TIMEOUT_MAX,
             route: None,
@@ -200,6 +201,7 @@ fn active_udp_generation_pin_keeps_sliding_with_traffic() {
     let now = Instant::now();
     let mut pin = UdpGenerationPin {
         requires_sni: false,
+        recheck_quic: false,
         generation: 7,
         expires_at: now + Duration::from_secs(30),
         route: None,
@@ -226,6 +228,7 @@ fn retired_udp_generation_pin_does_not_slide_with_continuous_traffic() {
     let original_deadline = now + Duration::from_secs(30);
     let mut pin = UdpGenerationPin {
         requires_sni: false,
+        recheck_quic: false,
         generation: 7,
         expires_at: original_deadline,
         route: None,
@@ -258,6 +261,7 @@ fn udp_generation_pins_are_capped_and_evict_the_earliest_expiry() {
             key,
             UdpGenerationPin {
                 requires_sni: false,
+                recheck_quic: false,
                 generation: 7,
                 // Earlier entries expire first: entry 0 is the most idle.
                 expires_at: now + Duration::from_secs((index + 1) as u64),
@@ -275,6 +279,7 @@ fn udp_generation_pins_are_capped_and_evict_the_earliest_expiry() {
     };
     let newest = UdpGenerationPin {
         requires_sni: false,
+        recheck_quic: false,
         generation: 7,
         expires_at: now + Duration::from_secs(10_000),
         route: None,
@@ -314,6 +319,7 @@ fn resident_dns_pin_follows_the_active_generation_after_reload() {
         key,
         UdpGenerationPin {
             requires_sni: false,
+            recheck_quic: false,
             generation: 7,
             expires_at: now + RESIDENT_UDP_SESSION_IDLE_TIMEOUT_MAX,
             route: Some(ResidentUdpPinnedRoute::ResidentDns),
@@ -347,6 +353,7 @@ fn ordinary_udp_pin_remains_fail_closed_when_its_generation_is_unavailable() {
         key,
         UdpGenerationPin {
             requires_sni: false,
+            recheck_quic: false,
             generation: 7,
             expires_at: now + RESIDENT_UDP_SESSION_IDLE_TIMEOUT_MAX,
             route: Some(ResidentUdpPinnedRoute::Direct {
@@ -400,6 +407,7 @@ fn retired_udp_generation_keeps_only_resources_required_by_its_bound_pins() {
         key,
         UdpGenerationPin {
             requires_sni: false,
+            recheck_quic: false,
             generation: 7,
             expires_at: now + RESIDENT_UDP_SESSION_IDLE_TIMEOUT_MAX,
             route: None,
@@ -499,6 +507,51 @@ const SNI_INITIAL_SECOND: &[u8] = &[
     0xe3, 0xf1, 0xf4, 0x5e, 0x06, 0xca, 0xc9, 0x2b, 0x2c, 0x67, 0x5a, 0x2e, 0xab,
 ];
 
+const SNI_INITIAL_FIRST_RETRANSMIT: &[u8] = &[
+    0xce, 0x00, 0x00, 0x00, 0x01, 0x08, 0x83, 0x94, 0xc8, 0xf0, 0x3e, 0x51, 0x57, 0x08, 0x04, 0x12,
+    0x34, 0x56, 0x78, 0x00, 0x40, 0x41, 0xfa, 0xd1, 0xb1, 0x9d, 0x7d, 0xd6, 0x68, 0xdc, 0x56, 0xec,
+    0x03, 0x28, 0xab, 0x5a, 0x64, 0x3c, 0xa3, 0xf0, 0x12, 0xf0, 0x6d, 0x9d, 0xfa, 0xc4, 0xc2, 0xf1,
+    0x67, 0xb3, 0xc8, 0xb2, 0x26, 0x7f, 0x05, 0x23, 0x33, 0x7e, 0xd8, 0x93, 0x5a, 0x2b, 0xf0, 0xbb,
+    0xd5, 0x1c, 0x26, 0x0a, 0xd7, 0xc7, 0x1e, 0x1c, 0x8f, 0x35, 0x1a, 0xc7, 0x5b, 0x11, 0x05, 0x1f,
+    0xc4, 0xbc, 0xf8, 0x8a, 0x1a, 0x02, 0xb9,
+];
+
+const INITIAL_WITHOUT_CRYPTO: &[u8] = &[
+    0xc3, 0x00, 0x00, 0x00, 0x01, 0x08, 0x83, 0x94, 0xc8, 0xf0, 0x3e, 0x51, 0x57, 0x08, 0x04, 0x12,
+    0x34, 0x56, 0x78, 0x00, 0x40, 0x41, 0x52, 0x41, 0xb4, 0x11, 0xda, 0x9a, 0x7c, 0xa3, 0x27, 0xc3,
+    0xa6, 0x4f, 0x95, 0xc6, 0x88, 0x77, 0xc3, 0x22, 0x10, 0x10, 0xfe, 0xab, 0x50, 0x17, 0x1b, 0xb1,
+    0x76, 0xbf, 0x6e, 0x9a, 0x26, 0x00, 0xb4, 0x0c, 0x75, 0xe4, 0x6e, 0x44, 0x0b, 0x77, 0x59, 0x7c,
+    0x17, 0x27, 0xfb, 0x11, 0xf6, 0xe4, 0x75, 0xd3, 0x17, 0xc7, 0x0d, 0xda, 0x08, 0x7c, 0x26, 0x59,
+    0x65, 0x22, 0x6e, 0xb7, 0x02, 0x51, 0x2c,
+];
+
+const NO_SNI_INITIAL_FULL: &[u8] = &[
+    0xc5, 0x00, 0x00, 0x00, 0x01, 0x08, 0x83, 0x94, 0xc8, 0xf0, 0x3e, 0x51, 0x57, 0x08, 0x04, 0x12,
+    0x34, 0x56, 0x78, 0x00, 0x40, 0x47, 0xe7, 0x46, 0xb4, 0x22, 0xdb, 0x9a, 0x7c, 0x8c, 0x24, 0xc0,
+    0xb7, 0x5e, 0x84, 0xd7, 0x99, 0x66, 0xd2, 0x33, 0x01, 0x01, 0xef, 0xba, 0x41, 0x06, 0x0a, 0xa0,
+    0x67, 0xae, 0x7f, 0x8b, 0x37, 0x11, 0xa5, 0x1d, 0x64, 0xf5, 0x7f, 0x55, 0x1a, 0x66, 0x48, 0x6d,
+    0x17, 0x27, 0xf9, 0x02, 0xf7, 0xe5, 0x75, 0xe9, 0x06, 0x68, 0xc2, 0x31, 0xe3, 0x39, 0xbc, 0x5c,
+    0x28, 0x29, 0xdb, 0x9e, 0x04, 0x50, 0xff, 0xb2, 0x6f, 0x75, 0x4f, 0x2e, 0x55,
+];
+
+const NO_SNI_INITIAL_FIRST: &[u8] = &[
+    0xc5, 0x00, 0x00, 0x00, 0x01, 0x08, 0x83, 0x94, 0xc8, 0xf0, 0x3e, 0x51, 0x57, 0x08, 0x04, 0x12,
+    0x34, 0x56, 0x78, 0x00, 0x40, 0x41, 0xe7, 0x46, 0xb4, 0x05, 0xdb, 0x9a, 0x7c, 0x8c, 0x24, 0xc0,
+    0xb7, 0x5e, 0x84, 0xd7, 0x99, 0x66, 0xd2, 0x33, 0x01, 0x01, 0xef, 0xba, 0x41, 0x06, 0x1b, 0xb1,
+    0x76, 0xbf, 0x6e, 0x9a, 0x26, 0x00, 0xb4, 0x0c, 0x75, 0xe4, 0x6e, 0x44, 0x0b, 0x77, 0x59, 0x7c,
+    0x17, 0x27, 0xfb, 0x11, 0xf6, 0xe4, 0x75, 0x34, 0x14, 0x18, 0xaf, 0x83, 0xc6, 0x58, 0xcc, 0x26,
+    0xec, 0xdd, 0x46, 0xec, 0x14, 0x4d, 0xa3,
+];
+
+const NO_SNI_INITIAL_SECOND: &[u8] = &[
+    0xce, 0x00, 0x00, 0x00, 0x01, 0x08, 0x83, 0x94, 0xc8, 0xf0, 0x3e, 0x51, 0x57, 0x08, 0x04, 0x12,
+    0x34, 0x56, 0x78, 0x00, 0x40, 0x41, 0x07, 0x6c, 0x2e, 0xb4, 0xad, 0x16, 0x96, 0xd3, 0xdf, 0xf0,
+    0xcc, 0x8d, 0xb5, 0x23, 0x6d, 0xf7, 0x34, 0x72, 0x76, 0x9b, 0x9a, 0xb2, 0xf7, 0x60, 0x0a, 0x97,
+    0xe1, 0x25, 0x55, 0xe5, 0x5a, 0x04, 0xe7, 0x39, 0xdb, 0xc4, 0xfb, 0x4f, 0x54, 0xb7, 0x87, 0x81,
+    0x3d, 0x24, 0x34, 0x51, 0x8f, 0xf8, 0x47, 0xc7, 0xed, 0xe2, 0xb8, 0x50, 0x8e, 0x2c, 0x87, 0x98,
+    0xef, 0x70, 0x8e, 0x21, 0x0f, 0x00, 0x0c,
+];
+
 fn sniff_test_packet(payload: &[u8]) -> UdpOriginalDstPacket {
     let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
     UdpSocket::bind("127.0.0.1:0")
@@ -510,6 +563,528 @@ fn sniff_test_packet(payload: &[u8]) -> UdpOriginalDstPacket {
     packet.peer = "192.0.2.10:53100".parse().unwrap();
     packet.original_dst = Some("203.0.113.10:443".parse().unwrap());
     packet
+}
+
+#[tokio::test]
+async fn udp_sniff_manager_applies_domain_block_after_short_or_crypto_less_first_packet() {
+    let mut fixture = crate::generation_tests::Fixture::new();
+    let generation = fixture.next();
+    let generation_id = generation.id.get();
+    let event_file = fixture.owner.event_file();
+    let event_lock = fixture.owner.event_lock();
+    let mut runtime = ResidentUdpGenerationRuntime::start(
+        &generation,
+        &event_file,
+        &event_lock,
+        &Arc::new(AtomicUsize::new(0)),
+        &Arc::new(ResidentUdpSessionAdmission::new(None)),
+        &Arc::new(tokio::sync::Notify::new()),
+    );
+    let mut router = test_udp_router_with_matcher(
+        domain_matcher("www.example.com", "block", 0),
+        TcpDialMode::DomainPlusPlus,
+    );
+    router.test_routing_result = Some(route_result(2, 0));
+    runtime.router = Some(Arc::new(router));
+    runtime.sniffers =
+        UdpSnifferTable::new(Duration::from_secs(1), Arc::clone(&generation.metrics));
+    let now = Instant::now();
+
+    for (port, first) in [(53100, &[0x40; 3][..]), (53101, INITIAL_WITHOUT_CRYPTO)] {
+        let mut pins = UdpGenerationPins::default();
+        let mut packet = sniff_test_packet(first);
+        packet.peer.set_port(port);
+        let key = UdpGenerationPinKey {
+            peer: packet.peer,
+            original_dst: packet.original_dst.unwrap(),
+        };
+        runtime.handle_packet(
+            packet,
+            now,
+            generation_id,
+            &mut pins,
+            &event_file,
+            &event_lock,
+        );
+        let pin = pins.get(&key).unwrap();
+        if first == INITIAL_WITHOUT_CRYPTO {
+            assert!(pin.route.is_none());
+            assert!(runtime.has_pending_sniffer(key));
+        } else {
+            assert!(matches!(
+                pin.route,
+                Some(ResidentUdpPinnedRoute::Proxy { .. })
+            ));
+            assert!(pin.recheck_quic);
+            let retained = retained_udp_resources_for_generation(pins.as_map(), generation_id);
+            assert!(retained.router && retained.dns_runtime);
+        }
+
+        // The CRYPTO-less Initial uses packet number zero too. Send the nonzero
+        // fragment first, then use a distinct packet number for the prefix.
+        let hello_packets = if first == INITIAL_WITHOUT_CRYPTO {
+            [SNI_INITIAL_SECOND, SNI_INITIAL_FIRST_RETRANSMIT]
+        } else {
+            [SNI_INITIAL_FIRST, SNI_INITIAL_SECOND]
+        };
+        for payload in hello_packets {
+            let mut packet = sniff_test_packet(payload);
+            packet.peer.set_port(port);
+            runtime.handle_packet(
+                packet,
+                now,
+                generation_id,
+                &mut pins,
+                &event_file,
+                &event_lock,
+            );
+        }
+        let pin = pins.get(&key).unwrap();
+        let Some(ResidentUdpPinnedRoute::Block { sniffed_domain, .. }) = pin.route.as_ref() else {
+            panic!("a resolved ClientHello must apply the configured domain block");
+        };
+        assert_eq!(sniffed_domain.as_deref(), Some("www.example.com"));
+        assert!(!pin.recheck_quic);
+    }
+    assert_eq!(runtime.shutdown().await["status"], "pass");
+    assert_eq!(fixture.owner.shutdown()["status"], "pass");
+}
+
+#[test]
+fn udp_sniff_complete_client_hello_without_sni_has_the_same_route_when_split() {
+    let router = test_udp_router_with_matcher(
+        domain_matcher("www.example.com", "block", 0),
+        TcpDialMode::DomainPlusPlus,
+    );
+    for payloads in [
+        &[NO_SNI_INITIAL_FULL][..],
+        &[NO_SNI_INITIAL_FIRST, NO_SNI_INITIAL_SECOND],
+    ] {
+        let mut sniffers = UdpSnifferTable::new(Duration::from_secs(1), Arc::default());
+        for (index, payload) in payloads.iter().enumerate() {
+            let packet = sniff_test_packet(payload);
+            let peer = packet.peer;
+            let dst = packet.original_dst.unwrap();
+            let decision = udp_sniff_reroute_decision(
+                packet,
+                &router,
+                dst,
+                route_result(2, 0),
+                &mut sniffers,
+                Instant::now(),
+                &mut Vec::new(),
+                false,
+            );
+            if index + 1 < payloads.len() {
+                assert!(matches!(decision, UdpSniffDecision::Pending));
+                continue;
+            }
+            let UdpSniffDecision::Ready(ready) = decision else {
+                panic!("the full ClientHello must finish sniffing");
+            };
+            assert_eq!(ready.packets.len(), payloads.len());
+            assert!(ready.sniffed_domain.is_empty());
+            assert!(!ready.requires_sni && !ready.recheck_quic);
+            assert!(matches!(
+                router.select_from_routing_result_with_domain(peer, dst, ready.initial, ""),
+                Ok(ResidentUdpSelection::Proxy(_))
+            ));
+        }
+    }
+}
+
+#[tokio::test]
+async fn udp_sniff_timeout_after_provisional_route_only_dispatches_optional_flows() {
+    let mut fixture = crate::generation_tests::Fixture::new();
+    let generation = fixture.next();
+    let generation_id = generation.id.get();
+    let event_file = fixture.owner.event_file();
+    let event_lock = fixture.owner.event_lock();
+    let mut runtime = ResidentUdpGenerationRuntime::start(
+        &generation,
+        &event_file,
+        &event_lock,
+        &Arc::new(AtomicUsize::new(0)),
+        &Arc::new(ResidentUdpSessionAdmission::new(None)),
+        &Arc::new(tokio::sync::Notify::new()),
+    );
+    let timeout = Duration::from_millis(100);
+    runtime.sniffers = UdpSnifferTable::new(timeout, Arc::clone(&generation.metrics));
+    let mut pins = UdpGenerationPins::default();
+
+    for (port, matcher, requires_sni) in [
+        (53100, fallback_matcher("user:2", 0), false),
+        (53101, domain_matcher("www.example.com", "block", 0), true),
+    ] {
+        let mut router = test_udp_router_with_matcher(matcher, TcpDialMode::DomainPlusPlus);
+        router.test_routing_result = Some(route_result(2, 0));
+        runtime.router = Some(Arc::new(router));
+        let now = Instant::now();
+        let mut short = sniff_test_packet(&[0x40; 3]);
+        short.peer.set_port(port);
+        let key = UdpGenerationPinKey {
+            peer: short.peer,
+            original_dst: short.original_dst.unwrap(),
+        };
+        runtime.handle_packet(
+            short,
+            now,
+            generation_id,
+            &mut pins,
+            &event_file,
+            &event_lock,
+        );
+        let pin = pins.get(&key).unwrap();
+        assert!(matches!(
+            pin.route,
+            Some(ResidentUdpPinnedRoute::Proxy { .. })
+        ));
+        assert!(pin.recheck_quic);
+        let queued = generation.metrics.snapshot()["udpSessionDispatchQueued"]
+            .as_u64()
+            .unwrap();
+
+        for payload in [SNI_INITIAL_FIRST, &[0x40; 9]] {
+            let mut packet = sniff_test_packet(payload);
+            packet.peer = key.peer;
+            runtime.handle_packet(
+                packet,
+                now,
+                generation_id,
+                &mut pins,
+                &event_file,
+                &event_lock,
+            );
+            let pin = pins.get(&key).unwrap();
+            assert!(pin.route.is_none());
+            assert!(!pin.recheck_quic);
+            assert!(runtime.has_pending_sniffer(key));
+        }
+        assert_eq!(
+            generation.metrics.snapshot()["udpSessionDispatchQueued"],
+            queued
+        );
+        assert_eq!(runtime.sniffers.next_expiry(), Some(now + timeout));
+        runtime.dispatch_expired_sniffers(
+            now + timeout,
+            generation_id,
+            &mut pins,
+            &event_file,
+            &event_lock,
+        );
+
+        let pin = pins.get(&key).unwrap();
+        assert!(!runtime.has_pending_sniffer(key));
+        assert_eq!(pin.requires_sni, requires_sni);
+        assert!(!pin.recheck_quic);
+        if requires_sni {
+            assert!(pin.route.is_none());
+        } else {
+            let Some(ResidentUdpPinnedRoute::Proxy {
+                route,
+                sniffed_domain,
+                ..
+            }) = &pin.route
+            else {
+                panic!("optional sniffing must restore the fallback route on expiry");
+            };
+            assert_eq!(route.final_outbound, 2);
+            assert!(sniffed_domain.is_none());
+        }
+        assert_eq!(
+            generation.metrics.snapshot()["udpSessionDispatchQueued"],
+            queued + if requires_sni { 0 } else { 2 }
+        );
+    }
+
+    let metrics = generation.metrics.snapshot();
+    assert_eq!(metrics["udpSniffTimeoutFallback"], 1);
+    assert_eq!(metrics["udpSniffTimeoutRejected"], 1);
+    assert_eq!(runtime.shutdown().await["status"], "pass");
+    assert_eq!(fixture.owner.shutdown()["status"], "pass");
+}
+
+#[tokio::test]
+async fn udp_sniff_recognizes_real_quinn_retry_initial_on_the_same_tuple() {
+    use dae_outbound::shared_transport::test_support::{
+        boring_quic_client_endpoint, boring_quic_server_config, boring_quic_server_endpoint,
+        self_signed_tls_identity,
+    };
+    use dae_outbound_quic::boring_quic::{BoringQuicClientPolicy, build_boring_quic_client_config};
+    use dae_sniffing::QuicInitialSni;
+
+    let loopback = "127.0.0.1:0".parse().unwrap();
+    let identity = self_signed_tls_identity(&["localhost"]).unwrap();
+    let server_config =
+        boring_quic_server_config(&identity, &[b"h3".to_vec()], Arc::default()).unwrap();
+    let server = boring_quic_server_endpoint(server_config, loopback).unwrap();
+    let server_addr = server.local_addr().unwrap();
+    let mut client = boring_quic_client_endpoint(loopback).unwrap();
+    let client_addr = client.local_addr().unwrap();
+    let policy = BoringQuicClientPolicy::new([b"h3"])
+        .unwrap()
+        .allow_insecure(true);
+    client.set_default_client_config(
+        build_boring_quic_client_config(&policy, Arc::default()).unwrap(),
+    );
+    let relay = tokio::net::UdpSocket::bind(loopback).await.unwrap();
+    let connecting = client
+        .connect(relay.local_addr().unwrap(), "localhost")
+        .unwrap();
+
+    time::timeout(Duration::from_secs(5), async {
+        let mut buffer = [0; 8192];
+        let (len, source) = relay.recv_from(&mut buffer).await.unwrap();
+        assert_eq!(source, client_addr);
+        let mut sniffer = QuicInitialSniffer::default();
+        assert!(matches!(
+            sniffer.inspect(&buffer[..len]),
+            Ok(_) | Err(dae_sniffing::SniffingError::NeedMore)
+        ));
+        assert!(sniffer.has_initial());
+        relay.send_to(&buffer[..len], server_addr).await.unwrap();
+
+        let incoming = server.accept().await.unwrap();
+        assert!(incoming.may_retry());
+        incoming.retry().unwrap();
+        let retry_len = loop {
+            let (len, source) = relay.recv_from(&mut buffer).await.unwrap();
+            if source == server_addr {
+                break len;
+            }
+            assert_eq!(source, client_addr);
+        };
+
+        relay
+            .send_to(&buffer[..retry_len], client_addr)
+            .await
+            .unwrap();
+
+        loop {
+            let (len, source) = relay.recv_from(&mut buffer).await.unwrap();
+            assert_eq!(source, client_addr);
+            let result = sniffer.inspect(&buffer[..len]);
+            relay.send_to(&buffer[..len], server_addr).await.unwrap();
+            if sniffer.restarted() && result == Ok(QuicInitialSni::Name("localhost".into())) {
+                break;
+            }
+        }
+        let incoming = server.accept().await.unwrap();
+        assert!(incoming.remote_address_validated());
+        incoming.refuse();
+        drop(connecting);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn udp_sniff_same_tuple_new_quinn_connection_has_no_old_domain() {
+    use dae_outbound::shared_transport::test_support::boring_quic_client_endpoint;
+    use dae_outbound_quic::boring_quic::{BoringQuicClientPolicy, build_boring_quic_client_config};
+    use dae_sniffing::{QuicInitialSni, SniffingError};
+
+    async fn receive_initial(socket: &tokio::net::UdpSocket, expected_peer: SocketAddr) -> Vec<u8> {
+        let mut buffer = [0; 4096];
+        loop {
+            let (len, peer) = socket.recv_from(&mut buffer).await.unwrap();
+            assert_eq!(peer, expected_peer);
+            if QuicInitialSniffer::looks_like_initial(&buffer[..len]) {
+                return buffer[..len].to_vec();
+            }
+        }
+    }
+
+    fn connection_ids(packet: &[u8]) -> (&[u8], &[u8]) {
+        let dcid_end = 6 + usize::from(packet[5]);
+        let scid_end = dcid_end + 1 + usize::from(packet[dcid_end]);
+        (&packet[6..dcid_end], &packet[dcid_end + 1..scid_end])
+    }
+
+    let loopback = "127.0.0.1:0".parse().unwrap();
+    let relay = tokio::net::UdpSocket::bind(loopback).await.unwrap();
+    let destination = relay.local_addr().unwrap();
+    let client = boring_quic_client_endpoint(loopback).unwrap();
+    let peer = client.local_addr().unwrap();
+    // Force the old ClientHello to span several Initials, independent of the
+    // crypto provider's default key share. Drop the remainder of its flight.
+    let large_alpn = vec![vec![b'x'; 200]; 10];
+    let client_config = |alpn: &[Vec<u8>]| {
+        let mut transport = quinn::TransportConfig::default();
+        transport
+            .initial_mtu(1200)
+            .mtu_discovery_config(None)
+            .initial_rtt(Duration::from_secs(2));
+        let policy = BoringQuicClientPolicy::new(alpn)
+            .unwrap()
+            .allow_insecure(true);
+        build_boring_quic_client_config(&policy, Arc::new(transport)).unwrap()
+    };
+
+    let (old_first, new_flight) = time::timeout(Duration::from_secs(5), async {
+        let old = client
+            .connect_with(client_config(&large_alpn), destination, "old.example")
+            .unwrap();
+        let old_first = receive_initial(&relay, peer).await;
+        let mut old_sniffer = QuicInitialSniffer::default();
+        assert_eq!(
+            old_sniffer.inspect(&old_first),
+            Err(SniffingError::NeedMore)
+        );
+        assert!(old_sniffer.has_initial());
+        drop(old);
+
+        let new = client
+            .connect_with(client_config(&[b"h3".to_vec()]), destination, "new.example")
+            .unwrap();
+        let old_ids = connection_ids(&old_first);
+        let mut new_sniffer = QuicInitialSniffer::default();
+        let mut new_flight = Vec::new();
+        loop {
+            let packet = receive_initial(&relay, peer).await;
+            let new_ids = connection_ids(&packet);
+            if new_ids == old_ids {
+                continue;
+            }
+            assert_ne!(new_ids.0, old_ids.0);
+            assert_ne!(new_ids.1, old_ids.1);
+            let result = new_sniffer.inspect(&packet);
+            new_flight.push(packet);
+            match result {
+                Ok(QuicInitialSni::Name(name)) => {
+                    assert_eq!(name, "new.example");
+                    break;
+                }
+                Err(SniffingError::NeedMore) => {}
+                other => panic!("unexpected fresh ClientHello result: {other:?}"),
+            }
+        }
+        drop(new);
+        (old_first, new_flight)
+    })
+    .await
+    .unwrap();
+
+    let mut fixture = crate::generation_tests::Fixture::new();
+    let generation = fixture.next();
+    let generation_id = generation.id.get();
+    let event_file = fixture.owner.event_file();
+    let event_lock = fixture.owner.event_lock();
+    let mut runtime = ResidentUdpGenerationRuntime::start(
+        &generation,
+        &event_file,
+        &event_lock,
+        &Arc::new(AtomicUsize::new(0)),
+        &Arc::new(ResidentUdpSessionAdmission::new(None)),
+        &Arc::new(tokio::sync::Notify::new()),
+    );
+    let wait = Duration::from_millis(100);
+    let distinct_domain_routes = RoutingMatcher::from_fixture_value(&json!({
+        "matches": [
+            {"type": "domain_set", "outbound": "block"},
+            {"type": "domain_set", "outbound": "user:3", "mark": 0x3333},
+            {"type": "fallback", "outbound": "user:2"}
+        ],
+        "domain_sets": [
+            {"bit": 0, "key": "full", "patterns": ["old.example"]},
+            {"bit": 1, "key": "full", "patterns": ["new.example"]}
+        ],
+        "lpm_sets": []
+    }))
+    .unwrap();
+
+    for (matcher, requires_sni) in [
+        (fallback_matcher("user:2", 0), false),
+        (distinct_domain_routes, true),
+    ] {
+        let mut router = test_udp_router_with_matcher(matcher, TcpDialMode::DomainPlusPlus);
+        router.test_routing_result = Some(route_result(2, 0));
+        runtime.router = Some(Arc::new(router));
+        runtime.sniffers = UdpSnifferTable::new(wait, Arc::clone(&generation.metrics));
+        let mut pins = UdpGenerationPins::default();
+        let key = UdpGenerationPinKey {
+            peer,
+            original_dst: destination,
+        };
+        let now = Instant::now();
+        let queued = generation.metrics.snapshot()["udpSessionDispatchQueued"]
+            .as_u64()
+            .unwrap();
+        let submit = |runtime: &mut ResidentUdpGenerationRuntime,
+                      pins: &mut UdpGenerationPins,
+                      payload: &[u8],
+                      at| {
+            let mut packet = sniff_test_packet(payload);
+            packet.peer = peer;
+            packet.original_dst = Some(destination);
+            runtime.handle_packet(packet, at, generation_id, pins, &event_file, &event_lock);
+        };
+
+        submit(&mut runtime, &mut pins, &old_first, now);
+        assert!(runtime.has_pending_sniffer(key));
+        for packet in &new_flight {
+            submit(
+                &mut runtime,
+                &mut pins,
+                packet,
+                now + Duration::from_millis(10),
+            );
+        }
+        assert!(runtime.has_pending_sniffer(key));
+        assert_eq!(
+            generation.metrics.snapshot()["udpSessionDispatchQueued"],
+            queued
+        );
+        runtime.dispatch_expired_sniffers(
+            now + wait,
+            generation_id,
+            &mut pins,
+            &event_file,
+            &event_lock,
+        );
+
+        let pin = pins.get(&key).unwrap();
+        assert_eq!(pin.requires_sni, requires_sni);
+        assert!(!runtime.has_pending_sniffer(key));
+        if requires_sni {
+            assert!(pin.route.is_none());
+            assert_eq!(
+                generation.metrics.snapshot()["udpSessionDispatchQueued"],
+                queued
+            );
+            for payload in &new_flight {
+                submit(&mut runtime, &mut pins, payload, now + wait);
+            }
+            let Some(ResidentUdpPinnedRoute::Proxy {
+                route,
+                sniffed_domain,
+                ..
+            }) = &pins.get(&key).unwrap().route
+            else {
+                panic!("replaying the new flight after expiry must resolve its own route");
+            };
+            assert_eq!(route.final_outbound, 3);
+            assert_eq!(route.final_mark, 0x3333);
+            assert_eq!(sniffed_domain.as_deref(), Some("new.example"));
+        } else {
+            let Some(ResidentUdpPinnedRoute::Proxy {
+                route,
+                sniffed_domain,
+                ..
+            }) = &pin.route
+            else {
+                panic!("optional sniffing must send the buffered datagrams through fallback");
+            };
+            assert_eq!(route.final_outbound, 2);
+            assert!(sniffed_domain.is_none());
+            assert_eq!(
+                generation.metrics.snapshot()["udpSessionDispatchQueued"],
+                queued + 1 + new_flight.len() as u64
+            );
+        }
+    }
+    assert_eq!(runtime.shutdown().await["status"], "pass");
+    assert_eq!(fixture.owner.shutdown()["status"], "pass");
 }
 
 #[tokio::test]
@@ -569,6 +1144,7 @@ async fn udp_sniff_expiry_dispatches_without_a_followup_packet() {
             key,
             UdpGenerationPin {
                 requires_sni: false,
+                recheck_quic: false,
                 generation: generation_id,
                 expires_at: deadline + Duration::from_secs(1),
                 route: None,

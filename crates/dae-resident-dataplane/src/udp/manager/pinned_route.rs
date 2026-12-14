@@ -198,14 +198,11 @@ pub(super) fn retained_udp_resources_for_generation(
     let mut retained = ResidentUdpRetainedResources::default();
     for pin in pins.values().filter(|pin| pin.generation == generation) {
         retained.has_pin = true;
-        match pin.route.as_ref() {
-            Some(route) => {
-                retained.dns_runtime |= route.uses_dns_fast_path();
-            }
-            None => {
-                retained.router = true;
-                retained.dns_runtime = true;
-            }
+        if let Some(route) = pin.route.as_ref().filter(|_| !pin.recheck_quic) {
+            retained.dns_runtime |= route.uses_dns_fast_path();
+        } else {
+            retained.router = true;
+            retained.dns_runtime = true;
         }
     }
     retained
