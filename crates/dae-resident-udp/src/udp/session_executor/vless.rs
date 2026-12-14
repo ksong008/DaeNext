@@ -32,7 +32,6 @@ pub(in crate::udp) struct VlessXudpStreamSession {
     shared_mux: Option<UdpSharedIo<VlessMuxLogicalStream>>,
     plain_mux: bool,
     key: Option<[u8; 16]>,
-    uuid_sent: bool,
     response_header_seen: bool,
     tls_underlay: Option<&'static str>,
     response_unpadder: Option<VisionUnpadder>,
@@ -54,17 +53,12 @@ impl VlessXudpStreamSession {
         }
     }
 
-    fn request_frame(&mut self, frame: Vec<u8>, key: [u8; 16]) -> Vec<u8> {
+    fn request_frame(&self, frame: Vec<u8>, key: [u8; 16], first: bool) -> Vec<u8> {
         if self.plain_mux {
             frame
         } else {
-            vision_padding_block(
-                &frame,
-                VISION_COMMAND_CONTINUE,
-                key,
-                &mut self.uuid_sent,
-                false,
-            )
+            let mut uuid_sent = !first;
+            vision_padding_block(&frame, VISION_COMMAND_CONTINUE, key, &mut uuid_sent, false)
         }
     }
 
@@ -86,7 +80,7 @@ impl VlessXudpStreamSession {
             .key
             .ok_or_else(|| "VLESS XUDP key missing".to_owned())?;
         let frame = xudp_keep_frame(payload)?;
-        let block = self.request_frame(frame, key);
+        let block = self.request_frame(frame, key, false);
         if let Some(encrypted) = self.encrypted.as_mut() {
             Ok(Some(ProxyDnsUdpSend::stream(
                 encrypted.share()?,
@@ -156,7 +150,9 @@ impl VlessXudpStreamSession {
             let mut request =
                 packet::request_header(&key, &proxy.flow, "tcp", XUDP_MUX_TARGET, true, &[])
                     .map_err(|err| format!("build VLESS Vision XUDP mux request header: {err}"))?;
-            request.extend_from_slice(&self.request_frame(frame, key));
+            // A failed dial or first write leaves no carrier. Include the UUID
+            // again when the next datagram tries to open a fresh carrier.
+            request.extend_from_slice(&self.request_frame(frame, key, true));
             if let Some(encryption) = proxy.vless_encryption()? {
                 let (client, underlay) = open_vless_carrier(binding, proxy.mptcp, None).await?;
                 self.tls_underlay = Some(underlay);
@@ -184,7 +180,7 @@ impl VlessXudpStreamSession {
             }
         } else {
             let frame = xudp_keep_frame(payload)?;
-            let block = self.request_frame(frame, key);
+            let block = self.request_frame(frame, key, false);
             if let Some(encrypted) = self.encrypted.as_mut() {
                 write_vless_xudp_encrypted_bytes(
                     encrypted,
@@ -396,6 +392,22 @@ impl VlessXudpStreamSession {
         self.encrypted.take();
         self.fixed_target.clear();
     }
+}
+
+#[cfg(test)]
+#[test]
+fn xudp_vision_uuid_is_present_on_every_new_carrier() {
+    let session = VlessXudpStreamSession::default();
+    let key = [0xaa; 16];
+    let payload = vec![0x01, 0x02];
+    let opening = session.request_frame(payload.clone(), key, true);
+    let retry = session.request_frame(payload.clone(), key, true);
+    let followup = session.request_frame(payload.clone(), key, false);
+
+    assert_eq!(opening[..16], key);
+    assert_eq!(retry[..16], key);
+    assert_eq!(followup[0], VISION_COMMAND_CONTINUE);
+    assert_eq!(followup[5..7], payload);
 }
 
 async fn write_vless_xudp_encrypted_bytes(
