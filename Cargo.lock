@@ -1259,6 +1259,7 @@ dependencies = [
  "sha2",
  "smallvec",
  "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]
