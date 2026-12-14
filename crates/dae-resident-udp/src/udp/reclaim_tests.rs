@@ -103,6 +103,7 @@ async fn downstream_keeps_session_alive(proxy_mode: bool, payload: &[u8], accept
     let upstream = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let target = upstream.local_addr().unwrap();
     let peer = "127.0.0.1:32123".parse().unwrap();
+    let availability_reports = Arc::new(AtomicUsize::new(0));
     // Keep the channel sender alive so only the idle deadline ends the actor.
     let (actor, _proxy_sender, _direct_sender) = if proxy_mode {
         let binding = proxy(target);
@@ -110,14 +111,18 @@ async fn downstream_keeps_session_alive(proxy_mode: bool, payload: &[u8], accept
         let (sender, receiver) = mpsc::channel(1);
         let (cleanup, _rx) = mpsc::channel(1);
         let actor = spawn_udp_session_actor(key, 1, Arc::clone(&context), receiver, cleanup);
+        let reports = Arc::clone(&availability_reports);
         sender
             .send(ManagedUdpPacket {
                 work: None,
                 packet: packet(peer, target),
                 original_dst: target,
                 proxy: binding,
-                data_udp_network_type: None,
-                data_udp_availability: ResidentDataUdpAvailabilityHandle::new(|_, _| {}),
+                data_udp_network_type: Some(dae_outbound_core::NetworkType::DATA_UDP4),
+                data_udp_availability: ResidentDataUdpAvailabilityHandle::new(move |network, _| {
+                    assert_eq!(network, dae_outbound_core::NetworkType::DATA_UDP4);
+                    reports.fetch_add(1, Ordering::Relaxed);
+                }),
                 force_proxy_packet: true,
                 dscp: 0,
             })
@@ -145,6 +150,16 @@ async fn downstream_keeps_session_alive(proxy_mode: bool, payload: &[u8], accept
         .await
         .unwrap()
         .unwrap();
+    if proxy_mode {
+        time::timeout(Duration::from_secs(1), async {
+            while metrics.snapshot()["udpProxyUploadCompleted"] != 1 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(availability_reports.load(Ordering::Relaxed), 0);
+    }
     let invalid_sender = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
     for sequence in 0..8 {
         time::sleep(Duration::from_millis(50)).await;
@@ -188,6 +203,10 @@ async fn downstream_keeps_session_alive(proxy_mode: bool, payload: &[u8], accept
         .await
         .expect("idle session did not expire")
         .unwrap();
+    assert_eq!(
+        availability_reports.load(Ordering::Relaxed),
+        if proxy_mode && accepted { 8 } else { 0 }
+    );
     assert_eq!(
         metrics.traffic_counters().download_total,
         if accepted {
@@ -278,7 +297,7 @@ async fn rejected_proxy_responses_and_pending_results_do_not_renew_session() {
         UdpExchangeResult::new(vec![], "test")
             .with_decoded_response_identity(Some("127.0.0.1:9878".parse().unwrap()), None),
     ] {
-        record_udp_session_response_result(
+        let validated = record_udp_session_response_result(
             &binding,
             target,
             target,
@@ -291,6 +310,7 @@ async fn rejected_proxy_responses_and_pending_results_do_not_renew_session() {
             &mut last_activity,
         )
         .await;
+        assert!(!validated);
         assert_eq!(last_activity, initial);
     }
     assert_eq!(metrics.traffic_counters().queue_depth, 0);

@@ -33,7 +33,7 @@ pub(super) async fn record_udp_exchange_result(
     packet_session: &Value,
     exchange: Result<(ResidentEventKind, UdpExchangeResult), String>,
     last_activity: &mut time::Instant,
-) {
+) -> bool {
     record_udp_session_exchange_result(
         proxy,
         packet.peer,
@@ -49,7 +49,7 @@ pub(super) async fn record_udp_exchange_result(
         exchange,
         last_activity,
     )
-    .await;
+    .await
 }
 
 pub(super) async fn record_udp_session_response_result(
@@ -63,7 +63,7 @@ pub(super) async fn record_udp_session_response_result(
     packet_session: &Value,
     exchange: Result<(ResidentEventKind, UdpExchangeResult), String>,
     last_activity: &mut time::Instant,
-) {
+) -> bool {
     record_udp_session_exchange_result(
         proxy,
         peer,
@@ -79,7 +79,7 @@ pub(super) async fn record_udp_session_response_result(
         exchange,
         last_activity,
     )
-    .await;
+    .await
 }
 
 async fn record_udp_session_exchange_result(
@@ -96,12 +96,15 @@ async fn record_udp_session_exchange_result(
     packet_session: &Value,
     exchange: Result<(ResidentEventKind, UdpExchangeResult), String>,
     last_activity: &mut time::Instant,
-) {
+) -> bool {
     if count_upload {
         metrics.add_upload(request_len);
     }
     match exchange {
         Ok((event_kind, mut response)) => {
+            if count_upload {
+                metrics.udp_proxy_upload_completed();
+            }
             let (response_len, response_validation, forwarded_payload) = if response.reply_forwarded
             {
                 metrics.udp_response_received();
@@ -125,6 +128,7 @@ async fn record_udp_session_exchange_result(
                 }
                 response.reply_forwarded = validation.should_forward();
             }
+            let validated = response_validation == Some(UdpFixedTargetValidation::Validated);
             if let Some(payload) = forwarded_payload {
                 *last_activity = time::Instant::now();
                 if let Err(err) = udp_reply.try_send_detached(original_dst, peer, payload, true) {
@@ -136,7 +140,7 @@ async fn record_udp_session_exchange_result(
                             || json!({"event": ResidentEventKind::UdpReplyFailed.name(), "peer": resident_socket_addr_display(peer), "original_dst": resident_socket_addr_display(original_dst), "error": err.to_string()}),
                         );
                     }
-                    return;
+                    return validated;
                 }
             }
             append_event_with_metadata(
@@ -189,34 +193,38 @@ async fn record_udp_session_exchange_result(
                     response.append_session_fields(&mut event_json);
                     event_json
                 },
-            )
+            );
+            validated
         }
-        Err(err) => append_event_with_metadata(
-            event_file,
-            event_lock,
-            ResidentEventMetadata::new(ResidentEventKind::UdpExchangeFailed),
-            || {
-                let handler = resident_udp_proxy_handler_name(proxy);
-                let network = udp_network_name(original_dst);
-                let mut event_json = udp_exchange_base_event(
-                    "udp_exchange_failed",
-                    proxy,
-                    peer,
-                    original_dst,
-                    handler,
-                    network,
-                    false,
-                    packet_session,
-                );
-                if let Some(map) = event_json.as_object_mut() {
-                    map.insert("error".to_owned(), Value::String(err));
-                    if let Some(dscp) = dscp {
-                        map.insert("dscp".to_owned(), Value::from(dscp));
+        Err(err) => {
+            append_event_with_metadata(
+                event_file,
+                event_lock,
+                ResidentEventMetadata::new(ResidentEventKind::UdpExchangeFailed),
+                || {
+                    let handler = resident_udp_proxy_handler_name(proxy);
+                    let network = udp_network_name(original_dst);
+                    let mut event_json = udp_exchange_base_event(
+                        "udp_exchange_failed",
+                        proxy,
+                        peer,
+                        original_dst,
+                        handler,
+                        network,
+                        false,
+                        packet_session,
+                    );
+                    if let Some(map) = event_json.as_object_mut() {
+                        map.insert("error".to_owned(), Value::String(err));
+                        if let Some(dscp) = dscp {
+                            map.insert("dscp".to_owned(), Value::from(dscp));
+                        }
                     }
-                }
-                event_json
-            },
-        ),
+                    event_json
+                },
+            );
+            false
+        }
     }
 }
 

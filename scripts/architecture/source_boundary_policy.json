@@ -66,8 +66,8 @@
       "tests": 915
     },
     "dae-resident-udp": {
-      "production": 14398,
-      "tests": 3251
+      "production": 14460,
+      "tests": 3271
     },
     "dae-resident-dns": {
       "production": 20904,
@@ -116,5 +116,6 @@
   "webui_telemetry_rationale": "Measured source growth for the telemetry view, user ID authentication, and regressions for response compatibility, SSE cache isolation, and heartbeat token rotation.",
   "general_state_read_snapshot_rationale": "Measured source growth for live SQLite read transactions and validated compact general state reports.",
   "webui_idle_memory_rationale": "Measured source growth for bounded parsed-log caching, UI drain and expiry, releasing serialized overview snapshots, and using live read-only SQLite connections.",
-  "udp_sniff_timeout_rationale": "Measured source growth for deadline-based UDP sniffing, route-aware SNI requirements, reclaim before overload admission, and regressions for incremental QUIC reassembly and per-flow resource limits."
+  "udp_sniff_timeout_rationale": "Measured source growth for deadline-based UDP sniffing, route-aware SNI requirements, reclaim before overload admission, and regressions for incremental QUIC reassembly and per-flow resource limits.",
+  "udp_reachability_rationale": "Measured source growth for reply-based UDP availability, upload completion metrics, and their regression coverage."
 }

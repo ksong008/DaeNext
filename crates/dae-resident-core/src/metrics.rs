@@ -115,6 +115,7 @@ pub struct ResidentDataplaneMetrics {
     dns_transport_owner_bytes_current: AtomicU64,
     dns_transport_owner_bytes_maximum: AtomicU64,
     proxied_doh3_cleanup: ProxiedDoh3CleanupMetrics,
+    udp_proxy_upload_completed: AtomicU64,
     udp_response_validated: AtomicU64,
     udp_response_compatibility_unverified: AtomicU64,
     udp_response_dropped: AtomicU64,
@@ -662,6 +663,11 @@ impl ResidentDataplaneMetrics {
             .fetch_add(bytes as u64, Ordering::Relaxed);
     }
 
+    pub fn udp_proxy_upload_completed(&self) {
+        self.udp_proxy_upload_completed
+            .fetch_add(1, Ordering::Relaxed);
+    }
+
     pub fn udp_response_validated(&self) {
         self.udp_response_validated.fetch_add(1, Ordering::Relaxed);
     }
@@ -882,6 +888,8 @@ impl ResidentDataplaneMetrics {
             "udpReplySocketIdleEvicted": self.udp_reply_socket_idle_evicted.load(Ordering::Relaxed),
             "udpReplyFailed": self.udp_reply_failed.load(Ordering::Relaxed),
         });
+        snapshot["udpProxyUploadCompleted"] =
+            json!(self.udp_proxy_upload_completed.load(Ordering::Relaxed));
         snapshot["udpGenerationSnapshotReselected"] = json!(
             self.udp_generation_snapshot_reselected
                 .load(Ordering::Relaxed)
