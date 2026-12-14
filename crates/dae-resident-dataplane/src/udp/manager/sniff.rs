@@ -1,77 +1,121 @@
 use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
 
+use dae_datapath::OUTBOUND_CONTROL_PLANE_ROUTING;
 use dae_ebpf_support::BpfRoutingResult;
-use dae_sniffing::{PacketSniffer, is_sniffing_error};
+use dae_resident_core::ResidentDataplaneMetrics;
+use dae_sniffing::{PACKET_SNIFFER_MAX_BUFFERED_BYTES, QuicInitialSniffer, SniffingError};
 
 use super::router::ResidentUdpRouter;
 use super::*;
 
 const UDP_PACKET_SNIFFER_TTL: Duration = Duration::from_secs(3);
-const UDP_PACKET_SNIFFER_MAX_ENTRIES: usize = 1024;
+pub(super) const UDP_PACKET_SNIFFER_MAX_ENTRIES: usize = 1024;
+// Leave capacity for flows that cannot select an outbound without SNI.
+pub(super) const UDP_PACKET_SNIFFER_REQUIRED_RESERVE: usize = 128;
 
-#[derive(Clone, Copy, Eq)]
-pub(super) struct UdpSniffKey {
-    peer: SocketAddr,
-    original_dst: SocketAddr,
-}
-
-impl UdpSniffKey {
-    pub(super) const fn new(peer: SocketAddr, original_dst: SocketAddr) -> Self {
-        Self { peer, original_dst }
-    }
-}
-
-impl PartialEq for UdpSniffKey {
-    fn eq(&self, other: &Self) -> bool {
-        self.peer == other.peer && self.original_dst == other.original_dst
-    }
-}
-
-impl Hash for UdpSniffKey {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.peer.hash(state);
-        self.original_dst.hash(state);
-    }
-}
-
-pub(super) struct UdpPendingSniffer {
-    sniffer: PacketSniffer,
+struct UdpPendingSniffer {
+    sniffer: QuicInitialSniffer,
     packets: Vec<UdpOriginalDstPacket>,
+    retained_bytes: usize,
     initial: BpfRoutingResult,
-    created_at: Instant,
+    deadline: Instant,
+    requires_sni: bool,
 }
 
-#[derive(Default)]
 pub(super) struct UdpSnifferTable {
-    entries: HashMap<UdpSniffKey, UdpPendingSniffer>,
+    entries: HashMap<UdpGenerationPinKey, UdpPendingSniffer>,
     next_expiry: Option<Instant>,
+    optional_wait: Duration,
+    metrics: Arc<ResidentDataplaneMetrics>,
 }
 
 impl UdpSnifferTable {
+    pub(super) fn new(sniffing_timeout: Duration, metrics: Arc<ResidentDataplaneMetrics>) -> Self {
+        Self {
+            entries: HashMap::new(),
+            next_expiry: None,
+            optional_wait: sniffing_timeout.min(UDP_PACKET_SNIFFER_TTL),
+            metrics,
+        }
+    }
+
     pub(super) fn clear(&mut self) {
         self.entries.clear();
         self.next_expiry = None;
     }
 
-    pub(super) fn contains_key(&self, key: &UdpSniffKey) -> bool {
+    pub(super) fn contains_key(&self, key: &UdpGenerationPinKey) -> bool {
         self.entries.contains_key(key)
     }
 
     pub(super) fn next_expiry(&self) -> Option<Instant> {
         self.next_expiry
     }
+
+    pub(super) fn take_expired(
+        &mut self,
+        now: Instant,
+    ) -> Vec<(UdpGenerationPinKey, UdpSniffReady)> {
+        if self.next_expiry.is_none_or(|deadline| deadline > now) {
+            return Vec::new();
+        }
+        let mut next_expiry = None::<Instant>;
+        let ready = self
+            .entries
+            .extract_if(|_, entry| {
+                if entry.deadline <= now {
+                    return true;
+                }
+                next_expiry =
+                    Some(next_expiry.map_or(entry.deadline, |old| old.min(entry.deadline)));
+                false
+            })
+            .collect::<Vec<_>>();
+        self.next_expiry = next_expiry;
+        ready
+            .into_iter()
+            .map(|(key, entry)| (key, self.finish_timed_out(entry)))
+            .collect()
+    }
+
+    fn finish_timed_out(&self, entry: UdpPendingSniffer) -> UdpSniffReady {
+        self.metrics.udp_sniff_timed_out(entry.requires_sni);
+        entry.into_ready(String::new())
+    }
+
+    fn finish_resource_exhausted(&self, entry: UdpPendingSniffer) -> UdpSniffReady {
+        self.metrics
+            .udp_sniff_resource_budget_exhausted(entry.requires_sni);
+        entry.into_ready(String::new())
+    }
+}
+
+impl UdpPendingSniffer {
+    fn into_ready(self, sniffed_domain: String) -> UdpSniffReady {
+        UdpSniffReady {
+            packets: self.packets,
+            initial: self.initial,
+            requires_sni: self.requires_sni,
+            sniffed_domain,
+        }
+    }
+
+    fn retained_packet_bytes(packet: &UdpOriginalDstPacket) -> usize {
+        packet.payload.retained_capacity() + std::mem::size_of::<UdpOriginalDstPacket>()
+    }
 }
 
 pub(super) struct UdpSniffReady {
     pub(super) packets: Vec<UdpOriginalDstPacket>,
     pub(super) initial: BpfRoutingResult,
+    pub(super) requires_sni: bool,
     pub(super) sniffed_domain: String,
 }
 
 pub(super) enum UdpSniffDecision {
     Ready(UdpSniffReady),
     Pending,
+    CapacityRejected,
 }
 
 pub(super) fn udp_sniff_reroute_decision(
@@ -80,91 +124,116 @@ pub(super) fn udp_sniff_reroute_decision(
     original_dst: SocketAddr,
     initial: BpfRoutingResult,
     sniffers: &mut UdpSnifferTable,
+    now: Instant,
+    expired: &mut Vec<(UdpGenerationPinKey, UdpSniffReady)>,
+    previous_requires_sni: bool,
 ) -> UdpSniffDecision {
+    let key = UdpGenerationPinKey {
+        peer: packet.peer,
+        original_dst,
+    };
     if !router.needs_sniffed_domain_for_reroute(original_dst, initial) {
+        let mut packets = sniffers
+            .entries
+            .remove(&key)
+            .map_or_else(Vec::new, |entry| entry.packets);
+        packets.push(packet);
         return UdpSniffDecision::Ready(UdpSniffReady {
-            packets: vec![packet],
+            packets,
             initial,
+            requires_sni: false,
             sniffed_domain: String::new(),
         });
     }
 
-    prune_udp_sniffers(sniffers);
-    let key = UdpSniffKey::new(packet.peer, original_dst);
-    if !sniffers.entries.contains_key(&key) {
-        if sniffers.entries.len() >= UDP_PACKET_SNIFFER_MAX_ENTRIES {
-            evict_oldest_udp_sniffer(sniffers);
+    let pending = sniffers.entries.remove(&key);
+    let continuing = pending.is_some();
+    let (entry, result) = match pending {
+        Some(mut entry) => {
+            if entry.deadline <= now {
+                entry.packets.push(packet);
+                return UdpSniffDecision::Ready(sniffers.finish_timed_out(entry));
+            }
+            entry.retained_bytes += UdpPendingSniffer::retained_packet_bytes(&packet);
+            let result = entry.sniffer.feed(&packet.payload);
+            entry.packets.push(packet);
+            (entry, result)
         }
-        let now = Instant::now();
-        let deadline = now + UDP_PACKET_SNIFFER_TTL;
-        sniffers.next_expiry = Some(
-            sniffers
-                .next_expiry
-                .map_or(deadline, |old| old.min(deadline)),
-        );
-        sniffers.entries.insert(
-            key,
-            UdpPendingSniffer {
-                sniffer: PacketSniffer::new(&packet.payload),
+        None => {
+            let mut sniffer = QuicInitialSniffer::default();
+            let result = sniffer.feed(&packet.payload);
+            let unresolved_initial = match &result {
+                Ok(_) | Err(SniffingError::NotFound) => false,
+                Err(SniffingError::DataTooLarge | SniffingError::QuicDecryptionBudgetExhausted) => {
+                    true
+                }
+                Err(_) => sniffer.has_crypto(),
+            };
+            if !unresolved_initial {
+                return UdpSniffDecision::Ready(UdpSniffReady {
+                    packets: vec![packet],
+                    initial,
+                    requires_sni: previous_requires_sni,
+                    sniffed_domain: result.unwrap_or_default(),
+                });
+            }
+            let requires_sni = previous_requires_sni
+                || router.requires_sni_for_incomplete_initial(packet.peer, original_dst, initial);
+            let wait = if initial.outbound == OUTBOUND_CONTROL_PLANE_ROUTING {
+                UDP_PACKET_SNIFFER_TTL
+            } else {
+                sniffers.optional_wait
+            };
+            let retained_bytes = UdpPendingSniffer::retained_packet_bytes(&packet);
+            let entry = UdpPendingSniffer {
+                sniffer,
                 packets: vec![packet],
+                retained_bytes,
                 initial,
-                created_at: now,
-            },
-        );
-    } else if let Some(entry) = sniffers.entries.get_mut(&key) {
-        entry.sniffer.append_data(&packet.payload);
-        entry.packets.push(packet);
-    }
-
-    let Some(entry) = sniffers.entries.get_mut(&key) else {
-        return UdpSniffDecision::Pending;
-    };
-    match entry.sniffer.sniff_udp() {
-        Ok(sniffed_domain) => {
-            let entry = sniffers.entries.remove(&key).expect("sniffer entry exists");
-            UdpSniffDecision::Ready(UdpSniffReady {
-                packets: entry.packets,
-                initial: entry.initial,
-                sniffed_domain,
-            })
+                deadline: now + wait,
+                requires_sni,
+            };
+            (entry, result)
         }
-        Err(err) if entry.sniffer.need_more() && is_sniffing_error(&err) => {
+    };
+    match result {
+        Ok(domain) => UdpSniffDecision::Ready(entry.into_ready(domain)),
+        Err(SniffingError::NeedMore) if entry.deadline <= now => {
+            UdpSniffDecision::Ready(sniffers.finish_timed_out(entry))
+        }
+        Err(SniffingError::NeedMore)
+            if entry.retained_bytes > PACKET_SNIFFER_MAX_BUFFERED_BYTES =>
+        {
+            UdpSniffDecision::Ready(sniffers.finish_resource_exhausted(entry))
+        }
+        Err(SniffingError::DataTooLarge | SniffingError::QuicDecryptionBudgetExhausted) => {
+            UdpSniffDecision::Ready(sniffers.finish_resource_exhausted(entry))
+        }
+        Err(SniffingError::NeedMore) => {
+            let limit = if entry.requires_sni {
+                UDP_PACKET_SNIFFER_MAX_ENTRIES
+            } else {
+                UDP_PACKET_SNIFFER_MAX_ENTRIES - UDP_PACKET_SNIFFER_REQUIRED_RESERVE
+            };
+            if !continuing && sniffers.entries.len() >= limit {
+                expired.extend(sniffers.take_expired(now));
+                if sniffers.entries.len() >= limit {
+                    if entry.requires_sni {
+                        sniffers.metrics.udp_sniff_capacity_rejected();
+                        return UdpSniffDecision::CapacityRejected;
+                    }
+                    sniffers.metrics.udp_sniff_capacity_fallback();
+                    return UdpSniffDecision::Ready(entry.into_ready(String::new()));
+                }
+            }
+            sniffers.next_expiry = Some(
+                sniffers
+                    .next_expiry
+                    .map_or(entry.deadline, |old| old.min(entry.deadline)),
+            );
+            sniffers.entries.insert(key, entry);
             UdpSniffDecision::Pending
         }
-        Err(_) => {
-            let entry = sniffers.entries.remove(&key).expect("sniffer entry exists");
-            UdpSniffDecision::Ready(UdpSniffReady {
-                packets: entry.packets,
-                initial: entry.initial,
-                sniffed_domain: String::new(),
-            })
-        }
+        Err(_) => UdpSniffDecision::Ready(entry.into_ready(String::new())),
     }
-}
-
-pub(super) fn prune_udp_sniffers(sniffers: &mut UdpSnifferTable) {
-    let now = Instant::now();
-    if sniffers.next_expiry.is_some_and(|deadline| deadline > now) {
-        return;
-    }
-    sniffers
-        .entries
-        .retain(|_, entry| now.duration_since(entry.created_at) < UDP_PACKET_SNIFFER_TTL);
-    sniffers.next_expiry = sniffers
-        .entries
-        .values()
-        .map(|entry| entry.created_at + UDP_PACKET_SNIFFER_TTL)
-        .min();
-}
-
-fn evict_oldest_udp_sniffer(sniffers: &mut UdpSnifferTable) {
-    let Some(oldest) = sniffers
-        .entries
-        .iter()
-        .min_by_key(|(_, entry)| entry.created_at)
-        .map(|(key, _)| *key)
-    else {
-        return;
-    };
-    sniffers.entries.remove(&oldest);
 }

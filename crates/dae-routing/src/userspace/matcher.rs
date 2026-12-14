@@ -219,4 +219,61 @@ impl RoutingMatcher {
 
         Err(RoutingError::InvalidFixture("no match set hit".to_owned()))
     }
+
+    /// Prove that every possible domain outcome leaves the given route intact.
+    /// Domain predicates are treated independently, so uncertainty is conservative.
+    pub fn preserves_route_with_unknown_domain(
+        &self,
+        query: &Query,
+        expected: MatchOutcome,
+    ) -> bool {
+        let mut rule_may_match = true;
+        let mut rule_must_match = true;
+        let mut subrule_may_match = false;
+        let mut subrule_must_match = false;
+        let mut must_may_be_set = false;
+        let mut must_is_set = false;
+
+        for (index, set) in self.matches.iter().enumerate() {
+            let domain = set.match_type == MatchType::DomainSet;
+            let matches = !domain && set.matches(index, query, &[], &self.lpm_sets);
+            subrule_may_match |= domain || matches;
+            subrule_must_match |= matches;
+            if set.outbound == OutboundIndex::LOGICAL_OR {
+                continue;
+            }
+            if set.not {
+                rule_may_match &= !subrule_must_match;
+                rule_must_match &= !subrule_may_match;
+            } else {
+                rule_may_match &= subrule_may_match;
+                rule_must_match &= subrule_must_match;
+            }
+            subrule_may_match = false;
+            subrule_must_match = false;
+            if set.outbound.value() & OutboundIndex::LOGICAL_MASK.value()
+                == OutboundIndex::LOGICAL_MASK.value()
+            {
+                continue;
+            }
+            if set.outbound == OutboundIndex::MUST_RULES {
+                must_may_be_set |= rule_may_match;
+                must_is_set |= rule_must_match;
+            } else if rule_may_match {
+                if set.outbound != expected.outbound
+                    || set.mark != expected.mark
+                    || (set.must || must_may_be_set) != expected.must
+                    || (set.must || must_is_set) != expected.must
+                {
+                    return false;
+                }
+                if rule_must_match {
+                    return true;
+                }
+            }
+            rule_may_match = true;
+            rule_must_match = true;
+        }
+        false
+    }
 }

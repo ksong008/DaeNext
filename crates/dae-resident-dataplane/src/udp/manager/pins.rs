@@ -101,6 +101,7 @@ mod tests {
                 pins.insert(
                     key(id),
                     UdpGenerationPin {
+                        requires_sni: false,
                         generation: 1,
                         expires_at: now + Duration::from_millis(step % 2000),
                         route: None,
@@ -116,6 +117,7 @@ mod tests {
         pins.insert(
             key(1),
             UdpGenerationPin {
+                requires_sni: false,
                 generation: 1,
                 expires_at: now,
                 route: None,
@@ -131,6 +133,7 @@ mod tests {
         pins.insert(
             key(1),
             UdpGenerationPin {
+                requires_sni: false,
                 generation: 1,
                 expires_at: now + Duration::from_secs(60),
                 route: None,
@@ -143,6 +146,7 @@ mod tests {
         pins.insert(
             key(2),
             UdpGenerationPin {
+                requires_sni: false,
                 generation: 2,
                 expires_at: now,
                 route: None,

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+mod crypto;
 
 use aes::Aes128;
 use aes::cipher::{BlockEncrypt, KeyInit as BlockKeyInit, generic_array::GenericArray};
@@ -7,6 +7,7 @@ use aes_gcm::aead::AeadInPlace;
 use hkdf::Hkdf;
 use sha2::Sha256;
 
+use self::crypto::CryptoReassembly;
 use crate::SniffingError;
 use crate::normalize_domain;
 use crate::tls::sniff_tls_client_hello_sni;
@@ -26,72 +27,89 @@ const QUIC_AEAD_TAG_LEN: usize = 16;
 const QUIC_INITIAL_SECRET_LEN: usize = 32;
 const QUIC_INITIAL_KEY_LEN: usize = 16;
 const QUIC_INITIAL_IV_LEN: usize = 12;
+const MAX_INITIAL_DECRYPT_ATTEMPTS: usize = 64;
+const MAX_CONNECTION_ID_LEN: usize = 20;
+// First byte, version, two CID lengths, token length, packet length, and HP sample window.
+const MIN_INITIAL_PACKET_BYTES: usize = 1 + 4 + 1 + 1 + 1 + 1 + 4 + QUIC_HP_SAMPLE_LEN;
 
 pub(crate) fn sniff_quic_initial_sni(chunks: &[&[u8]]) -> Result<String, SniffingError> {
-    let mut crypto = BTreeMap::<u64, Vec<u8>>::new();
-    let mut initial_states = BTreeMap::<Vec<u8>, QuicInitialState>::new();
-    let mut saw_quic = false;
-    let mut needs_more = false;
-
+    let mut sniffer = QuicInitialSniffer::default();
+    let mut result = Err(SniffingError::NotApplicable);
     for chunk in chunks {
-        match extract_quic_initial_crypto(chunk, &mut crypto, &mut initial_states) {
-            Ok(found) => saw_quic |= found,
-            Err(SniffingError::NeedMore) => needs_more = true,
-            Err(SniffingError::NotApplicable | SniffingError::NotFound) => {}
-            Err(err) => return Err(err),
+        result = sniffer.feed(chunk);
+        if !matches!(
+            result,
+            Err(SniffingError::NeedMore | SniffingError::NotApplicable | SniffingError::NotFound)
+        ) {
+            break;
         }
     }
-
-    let crypto_stream = assemble_crypto_stream(&crypto)?;
-    if crypto_stream.is_empty() {
-        return if needs_more {
-            Err(SniffingError::NeedMore)
-        } else if saw_quic {
-            Err(SniffingError::NotFound)
-        } else {
-            Err(SniffingError::NotApplicable)
-        };
-    }
-    match sniff_tls_client_hello_sni(&crypto_stream) {
-        Ok(domain) => Ok(normalize_domain(domain)),
-        Err(SniffingError::NeedMore) => Err(SniffingError::NeedMore),
-        Err(err) if needs_more => Err(err),
-        Err(err) => Err(err),
-    }
+    result
 }
 
-fn extract_quic_initial_crypto(
-    datagram: &[u8],
-    crypto: &mut BTreeMap<u64, Vec<u8>>,
-    initial_states: &mut BTreeMap<Vec<u8>, QuicInitialState>,
-) -> Result<bool, SniffingError> {
-    let mut offset = 0_usize;
-    let mut found = false;
-    while offset < datagram.len() {
-        match decrypt_quic_initial_packet(&datagram[offset..], initial_states) {
-            Ok(packet) => {
-                found = true;
-                extract_crypto_frames(&packet.plaintext, crypto)?;
-                offset += packet.consumed;
+/// Incrementally parses the CRYPTO stream of one client's QUIC Initial flight.
+#[derive(Default)]
+pub struct QuicInitialSniffer {
+    initial: Option<QuicInitialState>,
+    crypto: CryptoReassembly,
+    decrypt_attempts: usize,
+}
+
+impl QuicInitialSniffer {
+    pub fn feed(&mut self, datagram: &[u8]) -> Result<String, SniffingError> {
+        let mut offset = 0;
+        while offset < datagram.len() {
+            match decrypt_quic_initial_packet(
+                &datagram[offset..],
+                &mut self.initial,
+                &mut self.decrypt_attempts,
+            ) {
+                Ok(packet) => {
+                    offset += packet.consumed;
+                    if let Some(plaintext) = packet.plaintext {
+                        match extract_crypto_frames(&plaintext, &mut self.crypto) {
+                            Ok(()) | Err(SniffingError::NeedMore | SniffingError::NotFound) => {}
+                            Err(error) => return Err(error),
+                        }
+                    }
+                }
+                Err(
+                    SniffingError::NeedMore
+                    | SniffingError::NotApplicable
+                    | SniffingError::NotFound,
+                ) => break,
+                Err(error) => return Err(error),
             }
-            Err(SniffingError::NotApplicable) if found => break,
-            Err(err) => return Err(err),
         }
+        if self.crypto.is_empty() {
+            return Err(if self.initial.is_some() {
+                SniffingError::NotFound
+            } else {
+                SniffingError::NotApplicable
+            });
+        }
+        let hello = self.crypto.client_hello()?;
+        sniff_tls_client_hello_sni(&hello).map(normalize_domain)
     }
-    Ok(found)
+
+    /// Whether this flight has supplied an authenticated CRYPTO fragment.
+    pub fn has_crypto(&self) -> bool {
+        !self.crypto.is_empty()
+    }
 }
 
 struct DecryptedInitialPacket {
     consumed: usize,
-    plaintext: Vec<u8>,
+    plaintext: Option<Vec<u8>>, // Already processed or for a different DCID.
 }
 
 fn decrypt_quic_initial_packet(
     packet: &[u8],
-    initial_states: &mut BTreeMap<Vec<u8>, QuicInitialState>,
+    initial: &mut Option<QuicInitialState>,
+    decrypt_attempts: &mut usize,
 ) -> Result<DecryptedInitialPacket, SniffingError> {
-    if packet.len() < 7 {
-        return Err(SniffingError::NeedMore);
+    if packet.len() < MIN_INITIAL_PACKET_BYTES {
+        return Err(SniffingError::NotApplicable);
     }
     let first = packet[0];
     if first & QUIC_LONG_HEADER_FORM == 0 || first & QUIC_FIXED_BIT == 0 {
@@ -107,12 +125,15 @@ fn decrypt_quic_initial_packet(
 
     let mut offset = 5_usize;
     let dcid_len = read_u8(packet, &mut offset)? as usize;
+    if dcid_len > MAX_CONNECTION_ID_LEN {
+        return Err(SniffingError::NotApplicable);
+    }
     let dcid = read_slice(packet, &mut offset, dcid_len)?;
     let scid_len = read_u8(packet, &mut offset)? as usize;
     let _scid = read_slice(packet, &mut offset, scid_len)?;
-    let token_len = read_varint(packet, &mut offset)? as usize;
+    let token_len = read_length(packet, &mut offset)?;
     let _token = read_slice(packet, &mut offset, token_len)?;
-    let packet_len = read_varint(packet, &mut offset)? as usize;
+    let packet_len = read_length(packet, &mut offset)?;
     let pn_offset = offset;
     let packet_end = pn_offset
         .checked_add(packet_len)
@@ -127,14 +148,25 @@ fn decrypt_quic_initial_packet(
         return Err(SniffingError::NeedMore);
     }
 
-    let state = match initial_states.entry(dcid.to_vec()) {
-        std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-        std::collections::btree_map::Entry::Vacant(entry) => entry.insert(QuicInitialState {
-            keys: initial_keys(dcid)?,
-            largest_authenticated_packet_number: None,
-        }),
+    let existing = initial.as_ref().filter(|state| state.dcid == dcid);
+    if initial.is_some() && existing.is_none() {
+        return Ok(DecryptedInitialPacket {
+            consumed: packet_end,
+            plaintext: None,
+        });
+    }
+    let first_keys = if existing.is_none() {
+        if *decrypt_attempts >= MAX_INITIAL_DECRYPT_ATTEMPTS {
+            return Err(SniffingError::QuicDecryptionBudgetExhausted);
+        }
+        Some(initial_keys(dcid)?)
+    } else {
+        None
     };
-    let keys = &state.keys;
+    let keys = existing
+        .map(|state| &state.keys)
+        .or(first_keys.as_ref())
+        .expect("Initial keys are available");
     let sample = &packet[pn_offset + 4..pn_offset + 4 + QUIC_HP_SAMPLE_LEN];
     let mask = header_protection_mask(&keys.hp, sample)?;
     let unprotected_first = first ^ (mask[0] & QUIC_LONG_HEADER_HP_MASK);
@@ -150,10 +182,20 @@ fn decrypt_quic_initial_packet(
         truncated_packet_number = (truncated_packet_number << 8) | u64::from(byte);
     }
     let packet_number = reconstruct_packet_number(
-        state.largest_authenticated_packet_number,
+        existing.map(|state| state.largest_packet_number),
         truncated_packet_number,
         pn_len,
     );
+    if existing.is_some_and(|state| state.authenticated_packets.contains(&packet_number)) {
+        return Ok(DecryptedInitialPacket {
+            consumed: packet_end,
+            plaintext: None,
+        });
+    }
+    if *decrypt_attempts >= MAX_INITIAL_DECRYPT_ATTEMPTS {
+        return Err(SniffingError::QuicDecryptionBudgetExhausted);
+    }
+    *decrypt_attempts += 1;
 
     let mut header = packet[..pn_offset + pn_len].to_vec();
     header[0] = unprotected_first;
@@ -164,14 +206,20 @@ fn decrypt_quic_initial_packet(
     cipher
         .decrypt_in_place(GenericArray::from_slice(&nonce), &header, &mut ciphertext)
         .map_err(|_| SniffingError::NotApplicable)?;
-    state.largest_authenticated_packet_number = Some(
-        state
-            .largest_authenticated_packet_number
-            .map_or(packet_number, |largest| largest.max(packet_number)),
-    );
+    if let Some(state) = initial {
+        state.largest_packet_number = state.largest_packet_number.max(packet_number);
+        state.authenticated_packets.push(packet_number);
+    } else {
+        *initial = Some(QuicInitialState {
+            dcid: dcid.to_vec(),
+            keys: first_keys.expect("new Initial keys"),
+            largest_packet_number: packet_number,
+            authenticated_packets: vec![packet_number],
+        });
+    }
     Ok(DecryptedInitialPacket {
         consumed: packet_end,
-        plaintext: ciphertext,
+        plaintext: Some(ciphertext),
     })
 }
 
@@ -182,8 +230,10 @@ struct InitialKeys {
 }
 
 struct QuicInitialState {
+    dcid: Vec<u8>,
     keys: InitialKeys,
-    largest_authenticated_packet_number: Option<u64>,
+    largest_packet_number: u64,
+    authenticated_packets: Vec<u64>,
 }
 
 fn reconstruct_packet_number(
@@ -269,20 +319,24 @@ fn initial_nonce(iv: &[u8; QUIC_INITIAL_IV_LEN], packet_number: u64) -> [u8; QUI
 
 fn extract_crypto_frames(
     plaintext: &[u8],
-    crypto: &mut BTreeMap<u64, Vec<u8>>,
+    crypto: &mut CryptoReassembly,
 ) -> Result<(), SniffingError> {
     let mut offset = 0_usize;
     while offset < plaintext.len() {
         let frame_type = plaintext[offset];
         offset += 1;
         match frame_type {
-            0x00 | 0x01 => {}
+            0x00 => {
+                let padding = &plaintext[offset..];
+                offset += padding.iter().take_while(|&&byte| byte == 0).count();
+            }
+            0x01 => {}
             0x02 | 0x03 => skip_ack_frame(plaintext, &mut offset, frame_type == 0x03)?,
             0x06 => {
                 let crypto_offset = read_varint(plaintext, &mut offset)?;
-                let crypto_len = read_varint(plaintext, &mut offset)? as usize;
+                let crypto_len = read_length(plaintext, &mut offset)?;
                 let data = read_slice(plaintext, &mut offset, crypto_len)?;
-                crypto.insert(crypto_offset, data.to_vec());
+                crypto.insert(crypto_offset, data)?;
             }
             0x1c | 0x1d => break,
             _ => return Err(SniffingError::NotFound),
@@ -306,22 +360,6 @@ fn skip_ack_frame(input: &[u8], offset: &mut usize, has_ecn: bool) -> Result<(),
         let _ecn_ce = read_varint(input, offset)?;
     }
     Ok(())
-}
-
-fn assemble_crypto_stream(crypto: &BTreeMap<u64, Vec<u8>>) -> Result<Vec<u8>, SniffingError> {
-    let mut next_offset = 0_u64;
-    let mut out = Vec::new();
-    for (offset, data) in crypto {
-        if *offset > next_offset {
-            return Err(SniffingError::NeedMore);
-        }
-        let overlap = next_offset.saturating_sub(*offset) as usize;
-        if overlap < data.len() {
-            out.extend_from_slice(&data[overlap..]);
-            next_offset += (data.len() - overlap) as u64;
-        }
-    }
-    Ok(out)
 }
 
 fn read_u8(input: &[u8], offset: &mut usize) -> Result<u8, SniffingError> {
@@ -358,6 +396,10 @@ fn read_varint(input: &[u8], offset: &mut usize) -> Result<u64, SniffingError> {
     Ok(value)
 }
 
+fn read_length(input: &[u8], offset: &mut usize) -> Result<usize, SniffingError> {
+    usize::try_from(read_varint(input, offset)?).map_err(|_| SniffingError::NotApplicable)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -381,6 +423,111 @@ mod tests {
         );
         let got = sniff_quic_initial_sni(&[first.as_slice(), second.as_slice()]).unwrap();
         assert_eq!(got, "www.example.com");
+    }
+
+    #[test]
+    fn incremental_initial_reassembles_out_of_order_without_decrypting_duplicates() {
+        let handshake = test_tls_client_hello("www.example.com");
+        let first = test_quic_initial_packet_with_crypto(0, &handshake[..2], 0);
+        let mut sniffer = QuicInitialSniffer::default();
+        for _ in 0..12 {
+            assert_eq!(sniffer.feed(&first), Err(SniffingError::NeedMore));
+        }
+        assert_eq!(sniffer.decrypt_attempts, 1);
+        for (sequence, offset) in (4..handshake.len()).step_by(2).enumerate().rev() {
+            let end = (offset + 2).min(handshake.len());
+            let packet = test_quic_initial_packet_with_crypto(
+                offset as u64,
+                &handshake[offset..end],
+                sequence as u64 + 2,
+            );
+            assert_eq!(sniffer.feed(&packet), Err(SniffingError::NeedMore));
+        }
+        let last = test_quic_initial_packet_with_crypto(2, &handshake[2..4], 1);
+        assert_eq!(sniffer.feed(&last).unwrap(), "www.example.com");
+        assert_eq!(
+            sniffer.decrypt_attempts,
+            (handshake.len() - 4).div_ceil(2) + 2
+        );
+    }
+
+    #[test]
+    fn incremental_initial_bounds_crypto_and_decryption_work() {
+        let handshake = test_tls_client_hello("www.example.com");
+        let first = test_quic_initial_packet_with_crypto(0, &handshake[..2], 0);
+        let mut sniffer = QuicInitialSniffer::default();
+        assert_eq!(sniffer.feed(&first), Err(SniffingError::NeedMore));
+        let conflict = test_quic_initial_packet_with_crypto(1, &[0xff], 1);
+        assert_eq!(
+            sniffer.feed(&conflict),
+            Err(SniffingError::ConflictingQuicCrypto)
+        );
+
+        let mut sniffer = QuicInitialSniffer::default();
+        let outside = test_quic_initial_packet_with_crypto(65_536, &[0], 0);
+        assert_eq!(sniffer.feed(&outside), Err(SniffingError::DataTooLarge));
+
+        let mut sniffer = QuicInitialSniffer::default();
+        for number in 0..MAX_INITIAL_DECRYPT_ATTEMPTS {
+            let packet = test_quic_initial_packet_with_crypto(0, &handshake[..2], number as u64);
+            assert_eq!(sniffer.feed(&packet), Err(SniffingError::NeedMore));
+        }
+        let last = test_quic_initial_packet_with_crypto(
+            2,
+            &handshake[2..],
+            MAX_INITIAL_DECRYPT_ATTEMPTS as u64,
+        );
+        assert_eq!(
+            sniffer.feed(&last),
+            Err(SniffingError::QuicDecryptionBudgetExhausted)
+        );
+    }
+
+    #[test]
+    fn incremental_initial_does_not_mix_connection_ids() {
+        let handshake = test_tls_client_hello("www.example.com");
+        let first = test_quic_initial_packet_with_crypto(0, &handshake[..20], 0);
+        let other = test_quic_initial_packet_for_dcid([3; 8], 20, &handshake[20..], 1);
+        let last = test_quic_initial_packet_with_crypto(20, &handshake[20..], 1);
+        let mut sniffer = QuicInitialSniffer::default();
+        assert_eq!(sniffer.feed(&first), Err(SniffingError::NeedMore));
+        assert_eq!(sniffer.feed(&other), Err(SniffingError::NeedMore));
+        assert_eq!(sniffer.decrypt_attempts, 1);
+        assert_eq!(sniffer.feed(&last).unwrap(), "www.example.com");
+    }
+
+    #[test]
+    fn incremental_initial_reassembles_a_client_hello_across_pages() {
+        let mut hello = test_tls_client_hello("www.example.com");
+        let extension_start = 47;
+        let extension_len =
+            u16::from_be_bytes([hello[extension_start - 2], hello[extension_start - 1]]);
+        let padding = 2048u16;
+        hello[extension_start - 2..extension_start]
+            .copy_from_slice(&(extension_len + padding + 4).to_be_bytes());
+        hello.splice(
+            extension_start..extension_start,
+            [0, 21]
+                .into_iter()
+                .chain(padding.to_be_bytes())
+                .chain(std::iter::repeat_n(0, usize::from(padding))),
+        );
+        let len = (hello.len() as u32 - 4).to_be_bytes();
+        hello[1..4].copy_from_slice(&len[1..]);
+
+        let mut sniffer = QuicInitialSniffer::default();
+        for (sequence, offset) in [(2, 1400), (1, 700)] {
+            let packet = test_quic_initial_packet_with_crypto(
+                offset as u64,
+                &hello[offset..offset + 700],
+                sequence,
+            );
+            assert_eq!(sniffer.feed(&packet), Err(SniffingError::NeedMore));
+        }
+        let last = test_quic_initial_packet_with_crypto(2100, &hello[2100..], 3);
+        assert_eq!(sniffer.feed(&last), Err(SniffingError::NeedMore));
+        let first = test_quic_initial_packet_with_crypto(0, &hello[..700], 0);
+        assert_eq!(sniffer.feed(&first).unwrap(), "www.example.com");
     }
 
     #[test]
@@ -422,7 +569,20 @@ mod tests {
         crypto: &[u8],
         packet_number: u64,
     ) -> Vec<u8> {
-        let dcid = [0x83, 0x94, 0xc8, 0xf0, 0x3e, 0x51, 0x57, 0x08];
+        test_quic_initial_packet_for_dcid(
+            [0x83, 0x94, 0xc8, 0xf0, 0x3e, 0x51, 0x57, 0x08],
+            crypto_offset,
+            crypto,
+            packet_number,
+        )
+    }
+
+    fn test_quic_initial_packet_for_dcid(
+        dcid: [u8; 8],
+        crypto_offset: u64,
+        crypto: &[u8],
+        packet_number: u64,
+    ) -> Vec<u8> {
         let scid = [0x12, 0x34, 0x56, 0x78];
         let mut plaintext = Vec::new();
         plaintext.push(0x06);
@@ -506,6 +666,8 @@ mod tests {
         } else if value < 16384 {
             out.push(0x40 | ((value >> 8) as u8));
             out.push(value as u8);
+        } else if value < 1 << 30 {
+            out.extend_from_slice(&((value as u32) | (1 << 31)).to_be_bytes());
         } else {
             panic!("test varint too large");
         }

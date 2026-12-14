@@ -60,6 +60,12 @@ pub struct ResidentDataplaneMetrics {
     udp_ingress_truncated: AtomicU64,
     udp_ingress_control_truncated: AtomicU64,
     udp_ingress_invalid: AtomicU64,
+    udp_sniff_capacity_fallback: AtomicU64,
+    udp_sniff_capacity_rejected: AtomicU64,
+    udp_sniff_timeout_fallback: AtomicU64,
+    udp_sniff_timeout_rejected: AtomicU64,
+    udp_sniff_resource_budget_fallback: AtomicU64,
+    udp_sniff_resource_budget_rejected: AtomicU64,
     dns_fast_path_active: AtomicU64,
     dns_fast_path_maximum_active: AtomicU64,
     dns_fast_path_queued: AtomicU64,
@@ -327,6 +333,34 @@ impl ResidentDataplaneMetrics {
 
     pub fn udp_opened(&self) {
         self.active_udp_sessions.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn udp_sniff_capacity_fallback(&self) {
+        self.udp_sniff_capacity_fallback
+            .fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn udp_sniff_timed_out(&self, requires_sni: bool) {
+        let counter = if requires_sni {
+            &self.udp_sniff_timeout_rejected
+        } else {
+            &self.udp_sniff_timeout_fallback
+        };
+        counter.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn udp_sniff_capacity_rejected(&self) {
+        self.udp_sniff_capacity_rejected
+            .fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn udp_sniff_resource_budget_exhausted(&self, requires_sni: bool) {
+        let counter = if requires_sni {
+            &self.udp_sniff_resource_budget_rejected
+        } else {
+            &self.udp_sniff_resource_budget_fallback
+        };
+        counter.fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn udp_session_dispatch_queued(&self) {
@@ -884,6 +918,22 @@ impl ResidentDataplaneMetrics {
         snapshot["udpIngressControlTruncated"] =
             json!(self.udp_ingress_control_truncated.load(Ordering::Relaxed));
         snapshot["udpIngressInvalid"] = json!(self.udp_ingress_invalid.load(Ordering::Relaxed));
+        snapshot["udpSniffCapacityFallback"] =
+            json!(self.udp_sniff_capacity_fallback.load(Ordering::Relaxed));
+        snapshot["udpSniffCapacityRejected"] =
+            json!(self.udp_sniff_capacity_rejected.load(Ordering::Relaxed));
+        snapshot["udpSniffTimeoutFallback"] =
+            json!(self.udp_sniff_timeout_fallback.load(Ordering::Relaxed));
+        snapshot["udpSniffTimeoutRejected"] =
+            json!(self.udp_sniff_timeout_rejected.load(Ordering::Relaxed));
+        snapshot["udpSniffResourceBudgetFallback"] = json!(
+            self.udp_sniff_resource_budget_fallback
+                .load(Ordering::Relaxed)
+        );
+        snapshot["udpSniffResourceBudgetRejected"] = json!(
+            self.udp_sniff_resource_budget_rejected
+                .load(Ordering::Relaxed)
+        );
         snapshot["udpReplySyscalls"] = json!(self.udp_reply_syscalls.load(Ordering::Relaxed));
         snapshot["udpReplyDatagrams"] = json!(self.udp_reply_datagrams.load(Ordering::Relaxed));
         snapshot["udpReplyBatches"] = json!(self.udp_reply_batches.load(Ordering::Relaxed));
