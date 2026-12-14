@@ -5,32 +5,55 @@ pub(super) async fn wait_and_record_udp_session_response(
     key: &UdpSessionKey,
     context: &UdpSessionActorContext,
     executor: &mut Option<Box<UdpSessionExecutor>>,
-    proxy: Option<&ResidentProxyBinding>,
+    upstream: Option<&UdpSessionUpstream>,
     packet_session: &Value,
     last_activity: &mut time::Instant,
 ) -> Result<(), String> {
-    let (Some(executor), Some(proxy)) = (executor.as_mut(), proxy) else {
+    let (Some(executor), Some(upstream)) = (executor.as_mut(), upstream) else {
         return std::future::pending().await;
     };
     let exchange = match executor.wait_response().await {
         Ok(Some(exchange)) => exchange,
         Ok(None) => return Ok(()),
         Err(err) => {
-            record_response_error(key, context, proxy, &err, packet_session, last_activity).await;
+            record_response_error(
+                key,
+                context,
+                &upstream.proxy,
+                &err,
+                packet_session,
+                last_activity,
+            )
+            .await;
             return Err(format!("upstream-read-failed: {err}"));
         }
     };
-    record_response(key, context, proxy, exchange, packet_session, last_activity).await;
-    drain_udp_session_responses(key, context, executor, proxy, packet_session, last_activity)
-        .await
-        .map(|_| ())
+    record_response(
+        key,
+        context,
+        upstream,
+        exchange,
+        packet_session,
+        last_activity,
+    )
+    .await;
+    drain_udp_session_responses(
+        key,
+        context,
+        executor,
+        upstream,
+        packet_session,
+        last_activity,
+    )
+    .await
+    .map(|_| ())
 }
 
 pub(super) async fn drain_udp_session_responses(
     key: &UdpSessionKey,
     context: &UdpSessionActorContext,
     executor: &mut UdpSessionExecutor,
-    proxy: &ResidentProxyBinding,
+    upstream: &UdpSessionUpstream,
     packet_session: &Value,
     last_activity: &mut time::Instant,
 ) -> Result<bool, String> {
@@ -39,12 +62,27 @@ pub(super) async fn drain_udp_session_responses(
             Ok(Some(exchange)) => exchange,
             Ok(None) => return Ok(false),
             Err(err) => {
-                record_response_error(key, context, proxy, &err, packet_session, last_activity)
-                    .await;
+                record_response_error(
+                    key,
+                    context,
+                    &upstream.proxy,
+                    &err,
+                    packet_session,
+                    last_activity,
+                )
+                .await;
                 return Err(format!("upstream-read-failed: {err}"));
             }
         };
-        record_response(key, context, proxy, exchange, packet_session, last_activity).await;
+        record_response(
+            key,
+            context,
+            upstream,
+            exchange,
+            packet_session,
+            last_activity,
+        )
+        .await;
     }
     Ok(true)
 }
@@ -52,7 +90,7 @@ pub(super) async fn drain_udp_session_responses(
 async fn record_response(
     key: &UdpSessionKey,
     context: &UdpSessionActorContext,
-    proxy: &ResidentProxyBinding,
+    upstream: &UdpSessionUpstream,
     exchange: (ResidentEventKind, UdpExchangeResult),
     packet_session: &Value,
     last_activity: &mut time::Instant,
@@ -61,8 +99,8 @@ async fn record_response(
         Arc::clone(&context.metrics),
         ResidentUdpWorkStage::Processing,
     );
-    record_udp_session_response_result(
-        proxy,
+    let validated = record_udp_session_response_result(
+        &upstream.proxy,
         key.peer(),
         key.original_destination(),
         &context.event_file,
@@ -74,6 +112,7 @@ async fn record_response(
         last_activity,
     )
     .await;
+    upstream.record_validated_response(validated);
 }
 
 async fn record_response_error(
