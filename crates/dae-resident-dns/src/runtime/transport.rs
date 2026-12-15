@@ -21,7 +21,7 @@ use h3::forward_dns_h3_async;
 pub use plain::forward_dns_tcp_asis_async;
 use plain::{forward_dns_tcp_async, forward_dns_udp_upstream_async};
 use quic::forward_dns_quic_async;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 pub use route::{
     dns_upstream_candidates_for_l4protos, select_dns_upstream_candidates,
     select_dns_upstream_targets,
@@ -29,7 +29,7 @@ pub use route::{
 pub use tcp_multiplex::ResidentDnsTcpMultiplexHandle;
 use tcp_udp::forward_dns_tcp_udp_async;
 use tls_https::{forward_dns_https_async, forward_dns_tls_async};
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 pub use wire::parse_doh_http_response;
 
 type ResidentDnsUpstreamExchangeFuture<'a> =

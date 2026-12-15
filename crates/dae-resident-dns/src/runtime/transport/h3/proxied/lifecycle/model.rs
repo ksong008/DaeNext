@@ -1,16 +1,16 @@
 use super::*;
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 use dae_resident_core::RESIDENT_RUNTIME_RESOURCE_DRAIN_GRACE;
 use dae_resident_core::{ProxiedDoh3CleanupMetricObservation, ResidentOwnedTaskShutdownCompletion};
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 #[derive(Clone, Copy, Debug)]
 struct ProxiedDoh3CleanupProfile {
     drain_grace: std::time::Duration,
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 impl ProxiedDoh3CleanupProfile {
     const CURRENT: Self = Self {
         drain_grace: RESIDENT_RUNTIME_RESOURCE_DRAIN_GRACE,
@@ -21,7 +21,7 @@ impl ProxiedDoh3CleanupProfile {
 pub struct ProxiedDoh3CleanupDeadline(time::Instant);
 
 impl ProxiedDoh3CleanupDeadline {
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(feature = "test-support")]
     pub fn from_profile() -> Self {
         Self(time::Instant::now() + ProxiedDoh3CleanupProfile::CURRENT.drain_grace)
     }
@@ -34,7 +34,7 @@ impl ProxiedDoh3CleanupDeadline {
         Self(deadline)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(feature = "test-support")]
     pub fn from_timeout(timeout: std::time::Duration) -> Self {
         Self(time::Instant::now() + timeout)
     }
