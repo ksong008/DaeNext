@@ -335,17 +335,22 @@ where
         }
 
         if attempted > 0 && every_attempt_invalidates_stale && pass == 0 {
+            // Every attempted connection already failed. A deadline while
+            // refreshing the targets must preserve that transport failure
+            // for callers that can serve a retained positive answer.
+            let retry_timeout = || {
+                ResidentDnsTransportError::response_timeout(format!(
+                    "{operation}: {}",
+                    ProxyDnsRequestError::deadline(ProxyDnsRequestStage::Retry)
+                ))
+            };
             if context.ensure(ProxyDnsRequestStage::Retry).is_err() {
-                return Err(ResidentDnsTransportError::proxy(
-                    ProxyDnsRequestError::deadline(ProxyDnsRequestStage::Retry),
-                ));
+                return Err(retry_timeout());
             }
             let refreshed = match tokio::time::timeout_at(context.deadline(), refresh()).await {
                 Ok(result) => result,
                 Err(_) => {
-                    return Err(ResidentDnsTransportError::proxy(
-                        ProxyDnsRequestError::deadline(ProxyDnsRequestStage::Retry),
-                    ));
+                    return Err(retry_timeout());
                 }
             };
             match refreshed {
@@ -356,9 +361,7 @@ where
                 }
                 Ok(None) => {}
                 Err(ResidentDnsTargetRefreshError::Deadline) => {
-                    return Err(ResidentDnsTransportError::proxy(
-                        ProxyDnsRequestError::deadline(ProxyDnsRequestStage::Retry),
-                    ));
+                    return Err(retry_timeout());
                 }
                 Err(ResidentDnsTargetRefreshError::Resolver(error)) => {
                     return Err(ResidentDnsTransportError::refresh(format!(
@@ -678,20 +681,16 @@ mod tests {
                 }
             },
             |_target| async {
-                Err(ResidentDnsTransportError::TargetConnect(
-                    "stale target refused".to_owned(),
+                Err(ResidentDnsTransportError::proxy(
+                    ProxyDnsRequestError::deadline(ProxyDnsRequestStage::Connect),
                 ))
             },
         )
         .await
         .unwrap_err();
 
-        assert!(matches!(
-            error,
-            ResidentDnsTransportError::Proxy(error)
-                if error.stage() == ProxyDnsRequestStage::Retry
-                    && error.failure() == ProxyDnsRequestFailure::Deadline
-        ));
+        assert!(error.allows_stale_response());
+        assert!(error.to_string().contains("deadline during retry"));
         assert_eq!(refreshes.load(Ordering::Relaxed), 0);
     }
 

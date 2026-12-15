@@ -515,6 +515,11 @@ impl ResidentDnsTcpForwarder {
             let connection = self.connection(context).await?;
             match connection.exchange(payload, context).await {
                 Ok(response) => return Ok(response),
+                // Retrying shares this absolute deadline. Preserve the stage
+                // that timed out before the owner lookup can replace it.
+                Err(error) if error.failure() == ProxyDnsRequestFailure::Deadline => {
+                    return Err(error);
+                }
                 Err(error) => {
                     first_error.get_or_insert_with(|| error.clone());
                     if error.failure() == ProxyDnsRequestFailure::Capacity {
