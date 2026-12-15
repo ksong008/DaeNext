@@ -254,9 +254,11 @@ const HIGH_PERFORMANCE_DNS_PROXY_UDP_ACTORS: usize = 16;
 const LOW_MEMORY_DNS_FLIGHT_ENTRY_LIMIT: usize = 1_024;
 const BALANCED_DNS_FLIGHT_ENTRY_LIMIT: usize = 4_096;
 const HIGH_PERFORMANCE_DNS_FLIGHT_ENTRY_LIMIT: usize = 16_384;
-const LOW_MEMORY_DNS_CACHE_ENTRY_LIMIT: usize = 1_024;
-const BALANCED_DNS_CACHE_ENTRY_LIMIT: usize = 4_096;
-const HIGH_PERFORMANCE_DNS_CACHE_ENTRY_LIMIT: usize = 4_096;
+const LOW_MEMORY_DNS_CACHE_ENTRY_LIMIT: usize = 8_192;
+const BALANCED_DNS_CACHE_ENTRY_LIMIT: usize = 16_384;
+const HIGH_PERFORMANCE_DNS_CACHE_ENTRY_LIMIT: usize = 65_535;
+const LOW_MEMORY_DNS_ROUTING_CACHE_ENTRY_LIMIT: usize = 1_024;
+const DNS_ROUTING_CACHE_ENTRY_LIMIT: usize = 4_096;
 const LOW_MEMORY_DNS_FLIGHT_FOLLOWERS_PER_ENTRY: usize = 512;
 const BALANCED_DNS_FLIGHT_FOLLOWERS_PER_ENTRY: usize = 4_096;
 const HIGH_PERFORMANCE_DNS_FLIGHT_FOLLOWERS_PER_ENTRY: usize = 16_384;
@@ -403,6 +405,7 @@ impl QuicCandidateRaceResourceProfile {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ResidentDnsResourceProfile {
     dns_cache_entry_limit: usize,
+    dns_routing_cache_entry_limit: usize,
     flight_entry_limit: usize,
     flight_followers_per_entry: usize,
     flight_retained_bytes: usize,
@@ -488,6 +491,7 @@ impl ResidentDnsResourceProfile {
         match profile {
             ResidentRuntimeProfile::LowMemory => Self {
                 dns_cache_entry_limit: LOW_MEMORY_DNS_CACHE_ENTRY_LIMIT,
+                dns_routing_cache_entry_limit: LOW_MEMORY_DNS_ROUTING_CACHE_ENTRY_LIMIT,
                 flight_entry_limit: LOW_MEMORY_DNS_FLIGHT_ENTRY_LIMIT,
                 flight_followers_per_entry: LOW_MEMORY_DNS_FLIGHT_FOLLOWERS_PER_ENTRY,
                 flight_retained_bytes: LOW_MEMORY_DNS_FLIGHT_RETAINED_BYTES,
@@ -504,6 +508,7 @@ impl ResidentDnsResourceProfile {
             },
             ResidentRuntimeProfile::Balanced => Self {
                 dns_cache_entry_limit: BALANCED_DNS_CACHE_ENTRY_LIMIT,
+                dns_routing_cache_entry_limit: DNS_ROUTING_CACHE_ENTRY_LIMIT,
                 flight_entry_limit: BALANCED_DNS_FLIGHT_ENTRY_LIMIT,
                 flight_followers_per_entry: BALANCED_DNS_FLIGHT_FOLLOWERS_PER_ENTRY,
                 flight_retained_bytes: BALANCED_DNS_FLIGHT_RETAINED_BYTES,
@@ -520,6 +525,7 @@ impl ResidentDnsResourceProfile {
             },
             ResidentRuntimeProfile::HighPerformance => Self {
                 dns_cache_entry_limit: HIGH_PERFORMANCE_DNS_CACHE_ENTRY_LIMIT,
+                dns_routing_cache_entry_limit: DNS_ROUTING_CACHE_ENTRY_LIMIT,
                 flight_entry_limit: HIGH_PERFORMANCE_DNS_FLIGHT_ENTRY_LIMIT,
                 flight_followers_per_entry: HIGH_PERFORMANCE_DNS_FLIGHT_FOLLOWERS_PER_ENTRY,
                 flight_retained_bytes: HIGH_PERFORMANCE_DNS_FLIGHT_RETAINED_BYTES,
@@ -540,6 +546,10 @@ impl ResidentDnsResourceProfile {
 
     pub const fn flight_entry_limit(self) -> usize {
         self.flight_entry_limit
+    }
+
+    pub const fn dns_routing_cache_entry_limit(self) -> usize {
+        self.dns_routing_cache_entry_limit
     }
 
     pub const fn dns_cache_entry_limit(self) -> usize {
@@ -605,6 +615,7 @@ impl ResidentDnsResourceProfile {
     pub fn json(self) -> Value {
         json!({
             "dnsCacheEntryLimit": self.dns_cache_entry_limit,
+            "dnsRoutingCacheEntryLimit": self.dns_routing_cache_entry_limit(),
             "flightEntryLimit": self.flight_entry_limit,
             "flightFollowersPerEntry": self.flight_followers_per_entry,
             "flightRetainedBytes": self.flight_retained_bytes,
@@ -2042,11 +2053,12 @@ mod tests {
 
         assert!(low.flight_entry_limit() < balanced.flight_entry_limit());
         assert!(balanced.flight_entry_limit() < high.flight_entry_limit());
-        assert!(low.dns_cache_entry_limit() < balanced.dns_cache_entry_limit());
-        assert_eq!(
-            balanced.dns_cache_entry_limit(),
-            high.dns_cache_entry_limit()
-        );
+        assert_eq!(low.dns_cache_entry_limit(), 8_192);
+        assert_eq!(balanced.dns_cache_entry_limit(), 16_384);
+        assert_eq!(high.dns_cache_entry_limit(), 65_535);
+        assert_eq!(low.dns_routing_cache_entry_limit(), 1_024);
+        assert_eq!(balanced.dns_routing_cache_entry_limit(), 4_096);
+        assert_eq!(high.dns_routing_cache_entry_limit(), 4_096);
         assert!(low.flight_followers_per_entry() < balanced.flight_followers_per_entry());
         assert!(balanced.flight_followers_per_entry() < high.flight_followers_per_entry());
         assert!(low.flight_retained_bytes() < balanced.flight_retained_bytes());

@@ -814,6 +814,7 @@ async fn handle_resident_dns_request_without_preference(
                 let asis_transport = asis_transport.ok_or_else(|| {
                     "asis DNS transport is unavailable for this request".to_owned()
                 })?;
+                plan.cache.record_upstream_exchange();
                 let response = forward_dns_asis_async(
                     original_dst,
                     payload,
@@ -945,6 +946,7 @@ async fn handle_resident_dns_request_without_preference_trace(
                 let asis_transport = asis_transport.ok_or_else(|| {
                     "asis DNS transport is unavailable for this request".to_owned()
                 })?;
+                plan.cache.record_upstream_exchange();
                 let response = forward_dns_asis_async(
                     original_dst,
                     payload,
@@ -1109,6 +1111,7 @@ async fn resolve_dns_response_routing(
     context: ProxyDnsRequestContext,
 ) -> Result<Vec<u8>, String> {
     for _ in 0..DNS_RESPONSE_REROUTE_LIMIT {
+        plan.cache.record_upstream_exchange();
         let response = forward_dns_to_upstream_async(
             &upstream,
             request_payload,
@@ -1151,6 +1154,7 @@ async fn resolve_dns_response_routing_trace(
 ) -> Result<ResidentDnsQueryResult, String> {
     for _ in 0..DNS_RESPONSE_REROUTE_LIMIT {
         trace.push_upstream_attempt(&upstream);
+        plan.cache.record_upstream_exchange();
         let response = forward_dns_to_upstream_async(
             &upstream,
             request_payload,

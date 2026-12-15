@@ -123,6 +123,7 @@ impl ResidentDataplaneReadHandle {
             .iter()
             .map(|group| group.candidate_count())
             .sum::<usize>();
+        metrics["dnsCache"] = generation.dns_reload_handle.cache_metrics();
         metrics["dnsCacheEntries"] = json!(dns_cache_entries);
         metrics["dnsRoutingCacheEntries"] = json!(dns_routing_cache_entries);
         metrics["residentNodeCount"] = json!(resident_node_count);

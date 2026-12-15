@@ -49,16 +49,9 @@ impl ResidentDnsRuntimeCache {
             if entry.cache_expires_at() <= now_unix {
                 continue;
             }
-            let mut state = lock_cache_shard(self.shard(&key.base));
-            remove_expired_entries(&mut state, now_unix);
-            // A live query may have already published a fresher response while
-            // reload was preparing its snapshot. Restore only missing scopes.
-            if state.entries.contains_key(key) {
-                continue;
-            }
-            evict_entries(&mut state, now_unix, self.shard_limit(&key.base));
-            insert_cache_entry(&mut state, key.clone(), Arc::clone(entry));
-            restored += 1;
+            // A live query may already have published a newer response.
+            restored +=
+                usize::from(self.store_response(now_unix, key.clone(), Arc::clone(entry), true));
         }
         Ok(restored)
     }

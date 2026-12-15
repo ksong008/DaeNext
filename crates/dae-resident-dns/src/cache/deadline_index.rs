@@ -35,6 +35,10 @@ impl ResidentDnsCacheDeadlineIndex {
         self.entries.remove(deadline);
     }
 
+    pub(super) fn next_expiry(&self) -> Option<i64> {
+        self.entries.first().map(|deadline| deadline.expires_at)
+    }
+
     pub(super) fn pop_expired(&mut self, now_unix: i64) -> Option<ResidentDnsCacheDeadline> {
         if self
             .entries
@@ -46,8 +50,8 @@ impl ResidentDnsCacheDeadlineIndex {
         self.entries.pop_first()
     }
 
-    pub(super) fn pop_first(&mut self) -> Option<ResidentDnsCacheDeadline> {
-        self.entries.pop_first()
+    pub(super) fn first(&self) -> Option<&ResidentDnsCacheDeadline> {
+        self.entries.first()
     }
 
     #[cfg(any(test, feature = "test-support"))]

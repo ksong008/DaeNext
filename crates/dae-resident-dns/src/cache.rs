@@ -3,7 +3,7 @@ use std::hash::BuildHasher;
 use std::net::SocketAddr;
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicI64, AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering},
 };
 
 use dae_resident_core::ResidentDnsResourceProfile;
@@ -22,6 +22,8 @@ mod maintenance;
 use self::maintenance::lock_cache_shard;
 
 const DNS_RUNTIME_CACHE_SWEEP_INTERVAL_SECS: i64 = 60;
+const DNS_RUNTIME_CACHE_BYTES_PER_SLOT: usize = 1024;
+const DNS_RUNTIME_CACHE_MIN_SHARD_BYTES: usize = 16 * 1024;
 const DNS_RUNTIME_CACHE_MAX_PACKED_RESPONSE_BYTES: usize = 4 * 1024;
 
 #[derive(Debug)]
@@ -29,6 +31,10 @@ pub struct ResidentDnsRuntimeCache {
     shards: Vec<Mutex<ResidentDnsRuntimeCacheState>>,
     shard_hasher: RandomState,
     next_sweep: AtomicI64,
+    maintenance_running: AtomicBool,
+    deadline_changed: tokio::sync::Notify,
+    flight_followers_joined: AtomicU64,
+    upstream_exchanges: AtomicU64,
     inflight: Mutex<BTreeMap<ResidentDnsResponseCacheKey, Arc<ResidentDnsFlightState>>>,
     cache_entry_limit: usize,
     flight_entry_limit: usize,
@@ -43,6 +49,10 @@ impl Default for ResidentDnsRuntimeCache {
             shards: Self::new_shards(resources.dns_cache_entry_limit()),
             shard_hasher: RandomState::new(),
             next_sweep: AtomicI64::new(0),
+            maintenance_running: AtomicBool::new(false),
+            deadline_changed: tokio::sync::Notify::new(),
+            flight_followers_joined: AtomicU64::new(0),
+            upstream_exchanges: AtomicU64::new(0),
             inflight: Mutex::new(BTreeMap::new()),
             cache_entry_limit: resources.dns_cache_entry_limit(),
             flight_entry_limit: resources.flight_entry_limit(),
@@ -60,12 +70,15 @@ struct ResidentDnsRuntimeCacheState {
     deadlines: ResidentDnsCacheDeadlineIndex,
     stats: DnsCacheStats,
     next_sweep_unix: i64,
+    retained_bytes: usize,
+    capacity_evictions: u64,
 }
 
 #[derive(Debug)]
 struct ResidentDnsStoredCacheEntry {
     entry: Arc<DnsCacheEntry>,
     deadline: ResidentDnsCacheDeadline,
+    bytes: usize,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -235,6 +248,10 @@ pub struct ResidentDnsFlightPermit<'a> {
 }
 
 impl ResidentDnsRuntimeCache {
+    pub(crate) fn record_upstream_exchange(&self) {
+        self.upstream_exchanges.fetch_add(1, Ordering::Relaxed);
+    }
+
     fn new_shards(limit: usize) -> Vec<Mutex<ResidentDnsRuntimeCacheState>> {
         let count = if limit < 64 { 1 } else { 16 };
         (0..count).map(|_| Mutex::default()).collect()
@@ -262,6 +279,10 @@ impl ResidentDnsRuntimeCache {
             shards: Self::new_shards(cache_entry_limit.max(1)),
             shard_hasher: RandomState::new(),
             next_sweep: AtomicI64::new(0),
+            maintenance_running: AtomicBool::new(false),
+            deadline_changed: tokio::sync::Notify::new(),
+            flight_followers_joined: AtomicU64::new(0),
+            upstream_exchanges: AtomicU64::new(0),
             inflight: Mutex::new(BTreeMap::new()),
             cache_entry_limit: cache_entry_limit.max(1),
             flight_entry_limit: resources.flight_entry_limit(),
@@ -293,6 +314,10 @@ impl ResidentDnsRuntimeCache {
             shards: Self::new_shards(resources.dns_cache_entry_limit()),
             shard_hasher: RandomState::new(),
             next_sweep: AtomicI64::new(0),
+            maintenance_running: AtomicBool::new(false),
+            deadline_changed: tokio::sync::Notify::new(),
+            flight_followers_joined: AtomicU64::new(0),
+            upstream_exchanges: AtomicU64::new(0),
             inflight: Mutex::new(BTreeMap::new()),
             cache_entry_limit: resources.dns_cache_entry_limit(),
             flight_entry_limit: flight_entry_limit.max(1),
@@ -327,6 +352,7 @@ impl ResidentDnsRuntimeCache {
                                 self.flight_follower_limit
                             )
                         })?;
+                    self.flight_followers_joined.fetch_add(1, Ordering::Relaxed);
                     (Arc::clone(state), ResidentDnsFlightRole::Follower)
                 }
                 None => {
@@ -450,7 +476,9 @@ impl ResidentDnsRuntimeCache {
     ) -> Result<bool, String> {
         let now_unix = unix_now();
         let mut state = lock_cache_shard(self.shard(key));
-        sweep_expired_if_due(&mut state, now_unix);
+        if !self.maintenance_running.load(Ordering::Relaxed) {
+            sweep_expired_if_due(&mut state, now_unix);
+        }
         let first_scoped_key = ResidentDnsResponseCacheKey::first_for_base(key);
         Ok(state
             .entries
@@ -472,19 +500,51 @@ impl ResidentDnsRuntimeCache {
         {
             return Ok(());
         }
-        self.sweep_all_if_due(now_unix);
-        let mut state = lock_cache_shard(self.shard(&key.base));
-        sweep_expired_if_due(&mut state, now_unix);
-        if !state.entries.contains_key(&key) {
-            evict_entries(&mut state, now_unix, self.shard_limit(&key.base));
-        }
         if !dae_dns::parse_dns_cache_key_view(&entry.route_owner_key)
             .is_some_and(|owner| key.base.matches_view(owner))
         {
             entry.route_owner_key = key.base.to_string();
         }
-        insert_cache_entry(&mut state, key, entry);
+        self.store_response(now_unix, key, Arc::new(entry), false);
         Ok(())
+    }
+
+    fn store_response(
+        &self,
+        now_unix: i64,
+        key: ResidentDnsResponseCacheKey,
+        entry: Arc<DnsCacheEntry>,
+        restore: bool,
+    ) -> bool {
+        let limit = self.shard_limit(&key.base);
+        let byte_limit =
+            (limit * DNS_RUNTIME_CACHE_BYTES_PER_SLOT).max(DNS_RUNTIME_CACHE_MIN_SHARD_BYTES);
+        let bytes = cache_entry_bytes(&key, &entry);
+        if bytes > byte_limit {
+            return false;
+        }
+        let active = self.maintenance_running.load(Ordering::Relaxed);
+        if !active && !restore {
+            self.sweep_all_if_due(now_unix);
+        }
+        let mut state = lock_cache_shard(self.shard(&key.base));
+        if restore && state.entries.contains_key(&key) {
+            return false;
+        }
+        if !active {
+            sweep_expired_if_due(&mut state, now_unix);
+        }
+        let previous_deadline = state.deadlines.next_expiry();
+        remove_cache_entry_shared(&mut state, &key);
+        evict_entries(&mut state, now_unix, limit, byte_limit - bytes);
+        insert_cache_entry(&mut state, key, entry, bytes);
+        let earlier = previous_deadline
+            .is_none_or(|old| state.deadlines.next_expiry().is_some_and(|new| new < old));
+        drop(state);
+        if earlier {
+            self.deadline_changed.notify_one();
+        }
+        true
     }
 
     pub fn remove_base_key(&self, key: &DnsCacheKey) -> Result<Vec<DnsCacheEntry>, String> {
@@ -554,7 +614,9 @@ impl ResidentDnsRuntimeCache {
         let mut count = 0;
         for shard in &self.shards {
             let mut state = lock_cache_shard(shard);
-            sweep_expired_if_due(&mut state, now_unix);
+            if !self.maintenance_running.load(Ordering::Relaxed) {
+                sweep_expired_if_due(&mut state, now_unix);
+            }
             count += state.entries.len();
         }
         Ok(count)
@@ -567,6 +629,27 @@ impl ResidentDnsRuntimeCache {
             .map(lock_cache_shard)
             .map(|state| state.deadlines.len())
             .sum()
+    }
+
+    pub fn cache_metrics(&self) -> serde_json::Value {
+        let mut entries = 0;
+        let mut bytes = 0;
+        let mut hits = 0;
+        let mut expired = 0;
+        let mut capacity = 0;
+        for state in self.shards.iter().map(lock_cache_shard) {
+            entries += state.entries.len();
+            bytes += state.retained_bytes;
+            hits += state.stats.hit_total;
+            expired += state.stats.expired_removal_total;
+            capacity += state.capacity_evictions;
+        }
+        serde_json::json!({
+            "entries": entries, "retainedBytes": bytes, "freshHits": hits,
+            "expiredRemovals": expired, "capacityEvictions": capacity,
+            "flightFollowersJoined": self.flight_followers_joined.load(Ordering::Relaxed),
+            "upstreamExchanges": self.upstream_exchanges.load(Ordering::Relaxed),
+        })
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -592,8 +675,8 @@ fn lookup_scoped_response_snapshot(
         state.stats.hit_total += 1;
         return Some(Arc::clone(&stored.entry));
     }
-    if stored.entry.cache_expires_at() <= now_unix {
-        remove_cache_entry(state, key);
+    if stored.deadline.expires_at <= now_unix {
+        remove_cache_entry_shared(state, key);
         state.stats.expired_removal_total += 1;
         state.stats.remove_callback_total += 1;
     }
@@ -604,19 +687,21 @@ fn evict_entries(
     state: &mut ResidentDnsRuntimeCacheState,
     now_unix: i64,
     cache_entry_limit: usize,
+    remaining_bytes: usize,
 ) {
-    remove_expired_entries(state, now_unix);
-    while state.entries.len() >= cache_entry_limit.max(1) {
-        let Some(deadline) = state.deadlines.pop_first() else {
+    while state.entries.len() >= cache_entry_limit.max(1) || state.retained_bytes > remaining_bytes
+    {
+        let Some(oldest) = state.deadlines.first() else {
             break;
         };
-        if state
-            .entries
-            .get(deadline.key.as_ref())
-            .is_some_and(|stored| stored.deadline == deadline)
-        {
-            state.entries.remove(deadline.key.as_ref());
-            state.stats.remove_callback_total += 1;
+        let expired = oldest.expires_at <= now_unix;
+        let key = Arc::clone(&oldest.key);
+        remove_cache_entry_shared(state, &key).expect("indexed cache entry exists");
+        state.stats.remove_callback_total += 1;
+        if expired {
+            state.stats.expired_removal_total += 1;
+        } else {
+            state.capacity_evictions += 1;
         }
     }
 }
@@ -630,14 +715,21 @@ fn sweep_expired_if_due(state: &mut ResidentDnsRuntimeCacheState, now_unix: i64)
 }
 
 fn remove_expired_entries(state: &mut ResidentDnsRuntimeCacheState, now_unix: i64) {
+    remove_expired_batch(state, now_unix, usize::MAX);
+}
+
+fn remove_expired_batch(state: &mut ResidentDnsRuntimeCacheState, now_unix: i64, limit: usize) {
     let mut removed = 0_usize;
-    while let Some(deadline) = state.deadlines.pop_expired(now_unix) {
+    for _ in 0..limit {
+        let Some(deadline) = state.deadlines.pop_expired(now_unix) else {
+            break;
+        };
         if state
             .entries
             .get(deadline.key.as_ref())
             .is_some_and(|stored| stored.deadline == deadline)
         {
-            state.entries.remove(deadline.key.as_ref());
+            remove_cache_entry_shared(state, deadline.key.as_ref());
             removed += 1;
         }
     }
@@ -645,29 +737,45 @@ fn remove_expired_entries(state: &mut ResidentDnsRuntimeCacheState, now_unix: i6
     state.stats.remove_callback_total += removed as u64;
 }
 
+fn cache_entry_bytes(key: &ResidentDnsResponseCacheKey, entry: &DnsCacheEntry) -> usize {
+    let scope_bytes = match &key.scope {
+        ResidentDnsResponseCacheScope::Upstream {
+            authority, path, ..
+        } => authority.len() + path.len(),
+        _ => 0,
+    };
+    // Charge both ordered indexes, the shared entry, and the owned buffers.
+    // Node slack and allocator overhead are measured separately by RSS.
+    size_of::<ResidentDnsResponseCacheKey>() * 2
+        + size_of::<ResidentDnsStoredCacheEntry>()
+        + size_of::<ResidentDnsCacheDeadline>()
+        + size_of::<DnsCacheEntry>()
+        + key.base.qname.capacity() * 2
+        + scope_bytes
+        + entry.route_owner_key.capacity()
+        + entry.ips.capacity() * size_of::<std::net::IpAddr>()
+        + entry.domain_bitmap.capacity() * size_of::<u32>()
+        + entry.packed_response.capacity()
+}
+
 fn insert_cache_entry(
     state: &mut ResidentDnsRuntimeCacheState,
     key: ResidentDnsResponseCacheKey,
-    entry: impl Into<Arc<DnsCacheEntry>>,
+    entry: Arc<DnsCacheEntry>,
+    bytes: usize,
 ) {
-    if let Some(previous) = state.entries.remove(&key) {
-        state.deadlines.remove(&previous.deadline);
-    }
-    let entry = entry.into();
     let deadline = state
         .deadlines
         .insert(key.clone(), entry.cache_expires_at());
-    state
-        .entries
-        .insert(key, ResidentDnsStoredCacheEntry { entry, deadline });
-}
-
-fn remove_cache_entry(
-    state: &mut ResidentDnsRuntimeCacheState,
-    key: &ResidentDnsResponseCacheKey,
-) -> Option<DnsCacheEntry> {
-    remove_cache_entry_shared(state, key)
-        .map(|entry| Arc::try_unwrap(entry).unwrap_or_else(|entry| entry.as_ref().clone()))
+    state.retained_bytes += bytes;
+    state.entries.insert(
+        key,
+        ResidentDnsStoredCacheEntry {
+            entry,
+            deadline,
+            bytes,
+        },
+    );
 }
 
 fn remove_cache_entry_shared(
@@ -676,6 +784,7 @@ fn remove_cache_entry_shared(
 ) -> Option<Arc<DnsCacheEntry>> {
     let stored = state.entries.remove(key)?;
     state.deadlines.remove(&stored.deadline);
+    state.retained_bytes -= stored.bytes;
     Some(stored.entry)
 }
 
