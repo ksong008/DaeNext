@@ -13,9 +13,9 @@ use dae_dns::{
     DNS_DEFAULT_PORT, DOH_MEDIA_TYPE, DnsCacheKey, DnsDomainSet, DnsPacketView,
     DnsRequestMatchKind, DnsRequestMatchSpec, DnsRequestOutboundIndex, DnsResponseCachePlan,
     DnsResponseMatchKind, DnsResponseMatchSpec, DnsResponseOutboundIndex, RequestMatcher,
-    ResponseMatcher, build_doh_request, build_response_cache_plan_from_packet,
-    dns_data_with_zero_id, restore_packed_response_request_id,
-    validate_dns_packet_response_for_request_fast, validate_doh_response,
+    ResponseMatcher, build_doh_request, build_response_cache_plan_with_ttl, dns_data_with_zero_id,
+    restore_packed_response_request_id, validate_dns_packet_response_for_request_fast,
+    validate_doh_response,
 };
 use dae_outbound_core::{L4Proto, NetworkType};
 use dae_routing::{IpPrefix, Query, RoutingMatcher};
@@ -234,6 +234,7 @@ pub struct ResidentDnsPlan {
     pub domain_routing: Option<Arc<ResidentDnsDomainRouting>>,
     pub cache: Arc<ResidentDnsRuntimeCache>,
     pub forwarders: Arc<ResidentDnsForwarderCache>,
+    cache_ttl: u32,
     pub fixed_domain_ttl: Arc<BTreeMap<String, i64>>,
     pub ipversion_prefer: Option<u16>,
     pub mark: u32,
@@ -348,6 +349,7 @@ impl ResidentDnsPlan {
             domain_routing: None,
             cache: Arc::new(ResidentDnsRuntimeCache::default()),
             forwarders: Arc::new(ResidentDnsForwarderCache::default()),
+            cache_ttl: 0,
             fixed_domain_ttl: Arc::new(BTreeMap::new()),
             ipversion_prefer: None,
             mark,
@@ -528,6 +530,7 @@ pub fn build_resident_dns_plan_with_refresh_interval(
             config.dns.stale_retention,
         )),
         forwarders: Arc::new(ResidentDnsForwarderCache::default()),
+        cache_ttl: config.dns.cache_ttl,
         fixed_domain_ttl: Arc::new(fixed_domain_ttl),
         ipversion_prefer,
         mark: so_mark_from_dae,
@@ -608,7 +611,7 @@ fn plan_dns_response_cache(
     response: &[u8],
 ) -> Result<Option<DnsResponseCachePlan>, String> {
     let fixed_domain_ttl = fixed_domain_ttl_for_response(plan, response)?;
-    build_response_cache_plan_from_packet(now, response, fixed_domain_ttl)
+    build_response_cache_plan_with_ttl(now, response, fixed_domain_ttl, plan.cache_ttl)
         .map_err(|error| format!("build resident DNS response cache plan: {error}"))
 }
 

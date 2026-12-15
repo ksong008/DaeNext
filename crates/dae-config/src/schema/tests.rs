@@ -266,11 +266,15 @@ fn project_params(params: &[Param]) -> Vec<Value> {
 }
 
 #[test]
-fn dns_stale_retention_defaults_off_and_round_trips() {
+fn dns_cache_durations_default_to_zero_and_round_trip() {
     let read = |text| build_config(&parse_config(text).unwrap()).unwrap();
-    assert_eq!(read("global {}\nrouting {}\n").dns.stale_retention, 0);
-    let set = read("global {}\nrouting {}\ndns { stale_retention: 30 }\n");
-    assert_eq!(set.dns.stale_retention, 30);
+    let defaults = read("global {}\nrouting {}\n");
+    assert_eq!(
+        (defaults.dns.cache_ttl, defaults.dns.stale_retention),
+        (0, 0)
+    );
+    let set = read("global {}\nrouting {}\ndns { cache_ttl: 300 stale_retention: 30 }\n");
+    assert_eq!((set.dns.cache_ttl, set.dns.stale_retention), (300, 30));
     assert_eq!(
         read(&crate::marshal::marshal_config(&set, 4).unwrap()).dns,
         set.dns

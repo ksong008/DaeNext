@@ -74,6 +74,15 @@ pub fn build_response_cache_plan_from_packet(
     response_packet: &[u8],
     fixed_domain_ttl: Option<i64>,
 ) -> Result<Option<DnsResponseCachePlan>, DnsError> {
+    build_response_cache_plan_with_ttl(now_unix, response_packet, fixed_domain_ttl, 0)
+}
+
+pub fn build_response_cache_plan_with_ttl(
+    now_unix: i64,
+    response_packet: &[u8],
+    fixed_domain_ttl: Option<i64>,
+    cache_ttl: u32,
+) -> Result<Option<DnsResponseCachePlan>, DnsError> {
     let flags = read_u16(response_packet, 2)?;
     if flags & DNS_FLAG_RESPONSE == 0
         || flags & DNS_FLAG_TRUNCATED != 0
@@ -152,8 +161,10 @@ pub fn build_response_cache_plan_from_packet(
     let client_ttl_zeroed = matches!(question.qtype(), DNS_QTYPE_A | DNS_QTYPE_AAAA);
     let packed_response =
         normalized_packed_response(response_packet, &response, client_ttl_zeroed)?;
+    let positive_ttl = fixed_domain_ttl
+        .or_else(|| (cache_ttl != 0 && min_ttl != 0).then_some(i64::from(cache_ttl)));
     let (deadline_unix, original_deadline_unix) =
-        effective_deadline_from_ttl(now_unix, i64::from(min_ttl), fixed_domain_ttl);
+        effective_deadline_from_ttl(now_unix, i64::from(min_ttl), positive_ttl);
     let key = DnsCacheKey::new(&qname, question.qtype(), question.qclass());
     let mut entry = DnsCacheEntry::new(deadline_unix, original_deadline_unix);
     entry.route_owner_key = key.to_string();

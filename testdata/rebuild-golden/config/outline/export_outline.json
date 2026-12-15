@@ -452,6 +452,13 @@
           },
           {
             "defaultValue": "0",
+            "desc": "Seconds to cache positive DNS answers. Zero follows upstream TTL. A matching fixed_domain_ttl takes precedence.",
+            "mapping": "cache_ttl",
+            "name": "CacheTtl",
+            "type": "uint32"
+          },
+          {
+            "defaultValue": "0",
             "desc": "Seconds an expired positive DNS answer may be reused after an upstream failure. Zero disables stale reuse.",
             "mapping": "stale_retention",
             "name": "StaleRetention",

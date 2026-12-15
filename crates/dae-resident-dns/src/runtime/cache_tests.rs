@@ -1,5 +1,5 @@
 use super::*;
-use dae_dns::DnsCacheEntry;
+use dae_dns::{DnsCacheEntry, build_response_cache_plan_from_packet};
 use std::time::Duration;
 
 const QUERY: &[u8] = &[
@@ -69,6 +69,69 @@ fn resident_dns_response_cache_honors_fixed_domain_ttl() {
             .unwrap()
     );
     assert!(!cached_response.is_empty());
+}
+
+#[test]
+fn global_positive_cache_ttl_preserves_upstream_and_domain_ttl_precedence() {
+    let mut plan = ResidentDnsPlan::asis(0);
+    let mut answer = a_response([203, 0, 113, 42]);
+    let now = 1_000;
+
+    let cache_plan = plan_dns_response_cache(&plan, now, &answer)
+        .unwrap()
+        .unwrap();
+    assert_eq!(cache_plan.entry.deadline_unix, now + 60);
+
+    plan.cache_ttl = 300;
+    let cache_plan = plan_dns_response_cache(&plan, now, &answer)
+        .unwrap()
+        .unwrap();
+    assert_eq!(cache_plan.entry.deadline_unix, now + 300);
+    assert_eq!(cache_plan.entry.original_deadline_unix, now + 60);
+
+    plan.cache_ttl = 20;
+    let cache_plan = plan_dns_response_cache(&plan, now, &answer)
+        .unwrap()
+        .unwrap();
+    assert_eq!(cache_plan.entry.deadline_unix, now + 20);
+
+    for ttl in [0, 10] {
+        plan.fixed_domain_ttl = Arc::new(BTreeMap::from([("example.com".to_owned(), ttl)]));
+        let cache_plan = plan_dns_response_cache(&plan, now, &answer)
+            .unwrap()
+            .unwrap();
+        assert_eq!(cache_plan.entry.deadline_unix, now + ttl);
+    }
+
+    plan.fixed_domain_ttl = Arc::default();
+    let ttl_offset = QUERY.len() + 6;
+    answer[ttl_offset..ttl_offset + 4].copy_from_slice(&0_u32.to_be_bytes());
+    let cache_plan = plan_dns_response_cache(&plan, now, &answer)
+        .unwrap()
+        .unwrap();
+    assert_eq!(cache_plan.entry.deadline_unix, now);
+}
+
+#[test]
+fn global_positive_cache_ttl_preserves_negative_ttl() {
+    let mut plan = ResidentDnsPlan::asis(0);
+    plan.cache_ttl = 300;
+    let now = 1_000;
+    let mut answer = QUERY.to_vec();
+    answer[2..4].copy_from_slice(&[0x81, 0x83]);
+    answer[9] = 1;
+    // A single authority SOA with record TTL 120 and MINIMUM 30.
+    answer.extend([0xc0, 0x0c, 0, 6, 0, 1]);
+    answer.extend(120_u32.to_be_bytes());
+    answer.extend([0, 22, 0, 0]);
+    for field in [1_u32, 2, 3, 4, 30] {
+        answer.extend(field.to_be_bytes());
+    }
+
+    let cache_plan = plan_dns_response_cache(&plan, now, &answer)
+        .unwrap()
+        .unwrap();
+    assert_eq!(cache_plan.entry.deadline_unix, now + 30);
 }
 
 #[test]
