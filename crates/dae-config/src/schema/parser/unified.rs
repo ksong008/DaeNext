@@ -315,6 +315,9 @@ pub(crate) fn parse_dns<'a, M: InputMode>(section: M::Value<'a, Section>) -> Res
                     "ipversion_prefer" => {
                         dns.ipversion_prefer = decode_value(key.get(), val.get(), "int")?
                     }
+                    "stale_retention" => {
+                        dns.stale_retention = decode_value(key.get(), val.get(), "uint32")?
+                    }
                     "bind" => dns.bind = val.take(),
                     key => return Err(format!("unexpected key: {key}")),
                 }

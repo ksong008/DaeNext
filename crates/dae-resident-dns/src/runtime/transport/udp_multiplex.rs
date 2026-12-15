@@ -1,3 +1,4 @@
+use super::ResidentDnsTransportError;
 use std::collections::{HashMap, VecDeque};
 use std::os::fd::AsRawFd;
 use std::sync::{
@@ -154,7 +155,7 @@ struct UdpMultiplexRequest {
     payload: Vec<u8>,
     deadline: time::Instant,
     _payload_admission: ResidentUdpPayloadPermit,
-    response: tokio::sync::oneshot::Sender<Result<Vec<u8>, String>>,
+    response: tokio::sync::oneshot::Sender<Result<Vec<u8>, ResidentDnsTransportError>>,
 }
 
 struct UdpMultiplexCancellationGuard {
@@ -176,7 +177,7 @@ struct PendingUdpRequest {
     generation: u64,
     deadline: time::Instant,
     questions: Vec<PendingDnsQuestion>,
-    response: tokio::sync::oneshot::Sender<Result<Vec<u8>, String>>,
+    response: tokio::sync::oneshot::Sender<Result<Vec<u8>, ResidentDnsTransportError>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -307,20 +308,21 @@ impl ResidentDnsUdpMultiplexHandle {
     pub async fn exchange_once(&self, payload: &[u8]) -> Result<Vec<u8>, String> {
         self.exchange_once_until(payload, time::Instant::now() + self.attempt_timeout)
             .await
+            .map_err(|error| error.to_string())
     }
 
     pub async fn exchange_once_until(
         &self,
         payload: &[u8],
         request_deadline: time::Instant,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<Vec<u8>, ResidentDnsTransportError> {
         let (response_tx, response_rx) = tokio::sync::oneshot::channel();
         let payload_admission = self.payload_admission.try_acquire(payload.len()).map_err(
             |error| {
-                format!(
+                ResidentDnsTransportError::message(format!(
                     "DNS UDP queued payload byte limit reached: requested={}, current={}, limit={}",
                     error.requested, error.current, error.limit
-                )
+                ))
             },
         )?;
         let attempt_deadline = request_deadline.min(time::Instant::now() + self.attempt_timeout);
@@ -336,10 +338,16 @@ impl ResidentDnsUdpMultiplexHandle {
         .await;
         match queued {
             Ok(Ok(())) => {}
-            Ok(Err(_)) => return Err("DNS UDP multiplex actor is closed".to_owned()),
+            Ok(Err(_)) => {
+                return Err(ResidentDnsTransportError::message(
+                    "DNS UDP multiplex actor is closed",
+                ));
+            }
             Err(_) => {
                 self.metrics.dns_udp_queue_wait_timeout();
-                return Err("DNS UDP multiplex request queue wait timeout".to_owned());
+                return Err(ResidentDnsTransportError::message(
+                    "DNS UDP multiplex request queue wait timeout",
+                ));
             }
         }
         let mut cancellation = UdpMultiplexCancellationGuard {
@@ -351,8 +359,12 @@ impl ResidentDnsUdpMultiplexHandle {
             cancellation.armed = false;
         }
         result
-            .map_err(|_| "DNS UDP multiplex exchange timeout".to_owned())?
-            .map_err(|_| "DNS UDP multiplex actor dropped response".to_owned())?
+            .map_err(|_| {
+                ResidentDnsTransportError::response_timeout("DNS UDP multiplex exchange timeout")
+            })?
+            .map_err(|_| {
+                ResidentDnsTransportError::message("DNS UDP multiplex actor dropped response")
+            })?
     }
 }
 

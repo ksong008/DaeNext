@@ -549,6 +549,13 @@ fn record_runtime_publication(state: &mut ProductRuntimeState) {
     state.allocator_publication_id = NEXT_ALLOCATOR_PUBLICATION_ID.fetch_add(1, Ordering::Relaxed);
 }
 
+fn same_dns_cache_policy(active: &Config, next: &Config) -> bool {
+    active.dns == next.dns
+        && active.routing == next.routing
+        && active.global.fallback_resolver == next.global.fallback_resolver
+        && active.global.so_mark_from_dae == next.global.so_mark_from_dae
+}
+
 #[allow(clippy::too_many_arguments)]
 fn publish_resident_runtime_generation(
     inner: &Arc<Mutex<ProductRuntimeState>>,
@@ -568,7 +575,7 @@ fn publish_resident_runtime_generation(
         let preserve_dns_cache = state
             .config
             .as_ref()
-            .is_some_and(|active| active.dns == config.dns)
+            .is_some_and(|active| same_dns_cache_policy(active, &config))
             && state
                 .transition_identity
                 .map(|identity| identity.geodata_input_version)
@@ -726,8 +733,7 @@ fn replace_prepared_product_runtime_with_config_content(
         .filter(|snapshot| !snapshot.is_empty());
     let dns_config_unchanged = previous_config
         .as_ref()
-        .map(|previous| previous.dns == config.dns)
-        .unwrap_or(false)
+        .is_some_and(|previous| same_dns_cache_policy(previous, &config))
         && previous_transition_identity.map(|identity| identity.geodata_input_version)
             == desired_identity.map(|identity| identity.geodata_input_version);
     let dns_reload_plan = dae_runtime_control::ReloadDnsCachePlan::decide(

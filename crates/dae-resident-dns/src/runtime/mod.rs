@@ -9,11 +9,11 @@ use dae_config::{Config, DynamicFunctionValue, Function, Param, RoutingRule};
 use dae_datapath::{OUTBOUND_BLOCK, OUTBOUND_CONTROL_PLANE_ROUTING, OUTBOUND_DIRECT};
 use dae_dns::{
     DNS_DEFAULT_PORT, DOH_MEDIA_TYPE, DnsCacheKey, DnsDomainSet, DnsPacketView,
-    DnsRequestMatchKind, DnsRequestMatchSpec, DnsRequestOutboundIndex, DnsResponseMatchKind,
-    DnsResponseMatchSpec, DnsResponseOutboundIndex, RequestMatcher, ResponseMatcher,
-    build_doh_request, build_response_cache_plan_from_packet, dns_data_with_zero_id,
-    restore_packed_response_request_id, validate_dns_packet_response_for_request_fast,
-    validate_doh_response,
+    DnsRequestMatchKind, DnsRequestMatchSpec, DnsRequestOutboundIndex, DnsResponseCachePlan,
+    DnsResponseMatchKind, DnsResponseMatchSpec, DnsResponseOutboundIndex, RequestMatcher,
+    ResponseMatcher, build_doh_request, build_response_cache_plan_from_packet,
+    dns_data_with_zero_id, restore_packed_response_request_id,
+    validate_dns_packet_response_for_request_fast, validate_doh_response,
 };
 use dae_outbound_core::{L4Proto, NetworkType};
 use dae_routing::{IpPrefix, Query, RoutingMatcher};
@@ -69,7 +69,8 @@ pub use self::transport::udp_multiplex::{
     ResidentDnsUdpActorLifecycle, ResidentDnsUdpActorRegistration,
 };
 use self::transport::{
-    ResidentDnsTcpMultiplexHandle, forward_dns_tcp_asis_async, forward_dns_to_upstream_async,
+    ResidentDnsTcpMultiplexHandle, ResidentDnsTransportError, forward_dns_tcp_asis_async,
+    forward_dns_to_upstream_async,
 };
 
 pub use self::upstream_model::{
@@ -463,7 +464,9 @@ pub fn build_resident_dns_plan_with_refresh_interval(
         response_actions: upstreams.response_actions,
         response_default_action,
         domain_routing: None,
-        cache: Arc::new(ResidentDnsRuntimeCache::default()),
+        cache: Arc::new(ResidentDnsRuntimeCache::with_stale_retention(
+            config.dns.stale_retention,
+        )),
         forwarders: Arc::new(ResidentDnsForwarderCache::default()),
         fixed_domain_ttl: Arc::new(fixed_domain_ttl),
         ipversion_prefer,
@@ -539,6 +542,16 @@ fn parse_i64_base0(raw: &str) -> Result<i64, String> {
     Ok(if negative { -parsed } else { parsed })
 }
 
+fn plan_dns_response_cache(
+    plan: &ResidentDnsPlan,
+    now: i64,
+    response: &[u8],
+) -> Result<Option<DnsResponseCachePlan>, String> {
+    let fixed_domain_ttl = fixed_domain_ttl_for_response(plan, response)?;
+    build_response_cache_plan_from_packet(now, response, fixed_domain_ttl)
+        .map_err(|error| format!("build resident DNS response cache plan: {error}"))
+}
+
 #[cfg(any(test, feature = "test-support"))]
 pub fn record_accepted_dns_response(
     plan: &ResidentDnsPlan,
@@ -546,11 +559,7 @@ pub fn record_accepted_dns_response(
     response: &[u8],
 ) -> Result<(), String> {
     let now_unix = unix_now();
-    let fixed_domain_ttl = fixed_domain_ttl_for_response(plan, response)?;
-    let Some(cache_plan) =
-        build_response_cache_plan_from_packet(now_unix, response, fixed_domain_ttl)
-            .map_err(|err| format!("build resident DNS response cache plan: {err}"))?
-    else {
+    let Some(cache_plan) = plan_dns_response_cache(plan, now_unix, response)? else {
         return Ok(());
     };
     if let Some(domain_routing) = plan.domain_routing.as_ref() {
@@ -560,15 +569,14 @@ pub fn record_accepted_dns_response(
                 cache_key.with_base(cache_plan.key.clone()),
                 cache_plan.entry.clone(),
             )
-        })?;
+        })
     } else {
         plan.cache.insert_response(
             now_unix,
             cache_key.with_base(cache_plan.key),
             cache_plan.entry,
-        )?;
+        )
     }
-    Ok(())
 }
 
 async fn record_accepted_dns_response_async(
@@ -578,11 +586,10 @@ async fn record_accepted_dns_response_async(
     context: ProxyDnsRequestContext,
 ) -> Result<(), String> {
     let now_unix = unix_now();
-    let fixed_domain_ttl = fixed_domain_ttl_for_response(plan, response)?;
-    let Some(cache_plan) =
-        build_response_cache_plan_from_packet(now_unix, response, fixed_domain_ttl)
-            .map_err(|err| format!("build resident DNS response cache plan: {err}"))?
-    else {
+    let Some(cache_plan) = plan_dns_response_cache(plan, now_unix, response)? else {
+        if plan.cache.stale_enabled() && response[3] & 0x0f != 2 {
+            plan.cache.discard_response(cache_key);
+        }
         return Ok(());
     };
     if let Some(domain_routing) = plan.domain_routing.as_ref() {
@@ -593,15 +600,14 @@ async fn record_accepted_dns_response_async(
             .record_accepted_response_async(cache_plan, context, move || {
                 cache.insert_response(now_unix, key, entry)
             })
-            .await?;
+            .await
     } else {
         plan.cache.insert_response(
             now_unix,
             cache_key.with_base(cache_plan.key),
             cache_plan.entry,
-        )?;
+        )
     }
-    Ok(())
 }
 
 async fn remove_dns_response_cache_for_request(
@@ -815,7 +821,7 @@ async fn handle_resident_dns_request_without_preference(
                     "asis DNS transport is unavailable for this request".to_owned()
                 })?;
                 plan.cache.record_upstream_exchange();
-                let response = forward_dns_asis_async(
+                let response = match forward_dns_asis_async(
                     original_dst,
                     payload,
                     plan.mark,
@@ -823,7 +829,18 @@ async fn handle_resident_dns_request_without_preference(
                     &plan.forwarders,
                     context,
                 )
-                .await?;
+                .await
+                {
+                    Ok(response) => response,
+                    Err(error) => {
+                        if error.allows_stale_response()
+                            && let Some(stale) = plan.cache.stale_response(&cache_key, request)
+                        {
+                            return Ok(stale);
+                        }
+                        return Err(error.to_string());
+                    }
+                };
                 validate_dns_response_for_request(request, &response, true)?;
                 let response_action = select_response_action_for_upstream(
                     plan,
@@ -833,6 +850,11 @@ async fn handle_resident_dns_request_without_preference(
                 )?;
                 match response_action {
                     ResidentDnsResponseAction::Accept => {
+                        if response[3] & 0x0f == 2
+                            && let Some(stale) = plan.cache.stale_response(&cache_key, request)
+                        {
+                            return Ok(stale);
+                        }
                         record_accepted_dns_response_async(plan, &cache_key, &response, context)
                             .await?;
                         Ok(response)
@@ -947,7 +969,7 @@ async fn handle_resident_dns_request_without_preference_trace(
                     "asis DNS transport is unavailable for this request".to_owned()
                 })?;
                 plan.cache.record_upstream_exchange();
-                let response = forward_dns_asis_async(
+                let response = match forward_dns_asis_async(
                     original_dst,
                     payload,
                     plan.mark,
@@ -955,7 +977,19 @@ async fn handle_resident_dns_request_without_preference_trace(
                     &plan.forwarders,
                     context,
                 )
-                .await?;
+                .await
+                {
+                    Ok(response) => response,
+                    Err(error) => {
+                        if error.allows_stale_response()
+                            && let Some(stale) = plan.cache.stale_response(&cache_key, request)
+                        {
+                            trace.cache = "stale".to_owned();
+                            return Ok(trace.finish(stale, "DNS upstream transport failed"));
+                        }
+                        return Err(error.to_string());
+                    }
+                };
                 validate_dns_response_for_request(request, &response, true)?;
                 let routing_started = Instant::now();
                 let response_action = select_response_action_for_upstream(
@@ -968,6 +1002,12 @@ async fn handle_resident_dns_request_without_preference_trace(
                 trace.add_routing_elapsed(routing_started);
                 match response_action {
                     ResidentDnsResponseAction::Accept => {
+                        if response[3] & 0x0f == 2
+                            && let Some(stale) = plan.cache.stale_response(&cache_key, request)
+                        {
+                            trace.cache = "stale".to_owned();
+                            return Ok(trace.finish(stale, "DNS upstream returned SERVFAIL"));
+                        }
                         record_accepted_dns_response_async(plan, &cache_key, &response, context)
                             .await?;
                         trace.response_routing = DNS_TRACE_ROUTING_ACCEPT.to_owned();
@@ -1019,19 +1059,16 @@ async fn forward_dns_asis_async(
     transport: ResidentDnsAsisTransport,
     forwarders: &Arc<ResidentDnsForwarderCache>,
     context: ProxyDnsRequestContext,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, ResidentDnsTransportError> {
     match transport {
         ResidentDnsAsisTransport::Udp => {
-            let forwarder = forwarders.asis_udp_forwarder(original_dst, mark)?;
-            forwarder
-                .exchange(payload, context)
-                .await
-                .map_err(|err| format!("forward DNS UDP asis to {original_dst}: {err}"))
+            let forwarder = forwarders
+                .asis_udp_forwarder(original_dst, mark)
+                .map_err(ResidentDnsTransportError::message)?;
+            forwarder.exchange(payload, context).await
         }
         ResidentDnsAsisTransport::Tcp => {
-            forward_dns_tcp_asis_async(original_dst, payload, mark, context)
-                .await
-                .map_err(|err| format!("forward DNS TCP asis to {original_dst}: {err}"))
+            forward_dns_tcp_asis_async(original_dst, payload, mark, context).await
         }
     }
 }
@@ -1112,7 +1149,7 @@ async fn resolve_dns_response_routing(
 ) -> Result<Vec<u8>, String> {
     for _ in 0..DNS_RESPONSE_REROUTE_LIMIT {
         plan.cache.record_upstream_exchange();
-        let response = forward_dns_to_upstream_async(
+        let response = match forward_dns_to_upstream_async(
             &upstream,
             request_payload,
             plan,
@@ -1120,7 +1157,17 @@ async fn resolve_dns_response_routing(
             context,
         )
         .await
-        .map_err(|error| error.to_string())?;
+        {
+            Ok(response) => response,
+            Err(error) => {
+                if error.allows_stale_response()
+                    && let Some(stale) = plan.cache.stale_response(cache_key, request)
+                {
+                    return Ok(stale);
+                }
+                return Err(error.to_string());
+            }
+        };
         validate_dns_response_for_request(
             request,
             &response,
@@ -1129,6 +1176,11 @@ async fn resolve_dns_response_routing(
         let response_action = select_response_action(plan, request, &response, &upstream)?;
         match response_action {
             ResidentDnsResponseAction::Accept => {
+                if response[3] & 0x0f == 2
+                    && let Some(stale) = plan.cache.stale_response(cache_key, request)
+                {
+                    return Ok(stale);
+                }
                 record_accepted_dns_response_async(plan, cache_key, &response, context).await?;
                 return Ok(response);
             }
@@ -1155,7 +1207,7 @@ async fn resolve_dns_response_routing_trace(
     for _ in 0..DNS_RESPONSE_REROUTE_LIMIT {
         trace.push_upstream_attempt(&upstream);
         plan.cache.record_upstream_exchange();
-        let response = forward_dns_to_upstream_async(
+        let response = match forward_dns_to_upstream_async(
             &upstream,
             request_payload,
             plan,
@@ -1163,7 +1215,18 @@ async fn resolve_dns_response_routing_trace(
             context,
         )
         .await
-        .map_err(|error| error.to_string())?;
+        {
+            Ok(response) => response,
+            Err(error) => {
+                if error.allows_stale_response()
+                    && let Some(stale) = plan.cache.stale_response(cache_key, request)
+                {
+                    trace.cache = "stale".to_owned();
+                    return Ok(trace.finish(stale, "DNS upstream transport failed"));
+                }
+                return Err(error.to_string());
+            }
+        };
         validate_dns_response_for_request(
             request,
             &response,
@@ -1175,6 +1238,12 @@ async fn resolve_dns_response_routing_trace(
         trace.add_routing_elapsed(routing_started);
         match response_action {
             ResidentDnsResponseAction::Accept => {
+                if response[3] & 0x0f == 2
+                    && let Some(stale) = plan.cache.stale_response(cache_key, request)
+                {
+                    trace.cache = "stale".to_owned();
+                    return Ok(trace.finish(stale, "DNS upstream returned SERVFAIL"));
+                }
                 record_accepted_dns_response_async(plan, cache_key, &response, context).await?;
                 trace.response_routing = DNS_TRACE_ROUTING_ACCEPT.to_owned();
                 return Ok(trace.finish(response, DNS_TRACE_REASON_UPSTREAM_ACCEPTED));

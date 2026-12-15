@@ -264,3 +264,15 @@ fn project_params(params: &[Param]) -> Vec<Value> {
         })
         .collect()
 }
+
+#[test]
+fn dns_stale_retention_defaults_off_and_round_trips() {
+    let read = |text| build_config(&parse_config(text).unwrap()).unwrap();
+    assert_eq!(read("global {}\nrouting {}\n").dns.stale_retention, 0);
+    let set = read("global {}\nrouting {}\ndns { stale_retention: 30 }\n");
+    assert_eq!(set.dns.stale_retention, 30);
+    assert_eq!(
+        read(&crate::marshal::marshal_config(&set, 4).unwrap()).dns,
+        set.dns
+    );
+}

@@ -16,7 +16,7 @@ mod tls_https;
 pub mod udp_multiplex;
 pub mod wire;
 
-use error::ResidentDnsTransportError;
+pub(super) use error::ResidentDnsTransportError;
 use h3::forward_dns_h3_async;
 pub use plain::forward_dns_tcp_asis_async;
 use plain::{forward_dns_tcp_async, forward_dns_udp_upstream_async};

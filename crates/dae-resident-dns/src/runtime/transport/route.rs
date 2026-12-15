@@ -304,6 +304,7 @@ where
         let mut attempts = FuturesUnordered::new();
         let mut attempted = 0_usize;
         let mut every_attempt_invalidates_stale = true;
+        let mut every_attempt_allows_stale_response = true;
         let mut single_truncated_error = None;
         for _ in 0..width.max(1) {
             let Some(target) = remaining.next() else {
@@ -320,6 +321,7 @@ where
                     }
                     attempted += 1;
                     every_attempt_invalidates_stale &= error.invalidates_stale_target();
+                    every_attempt_allows_stale_response &= error.allows_stale_response();
                     if preserve_single_truncated_error && error.is_udp_truncated() {
                         single_truncated_error = Some(error);
                     } else {
@@ -368,9 +370,12 @@ where
         if let Some(error) = single_truncated_error {
             return Err(error);
         }
-        return Err(ResidentDnsTransportError::message(
-            dns_upstream_targets_failed(upstream, operation, current_failures),
-        ));
+        let detail = dns_upstream_targets_failed(upstream, operation, current_failures);
+        return Err(if attempted > 0 && every_attempt_allows_stale_response {
+            ResidentDnsTransportError::response_timeout(detail)
+        } else {
+            ResidentDnsTransportError::message(detail)
+        });
     }
     unreachable!("bounded stale retry loop exhausted")
 }
@@ -766,6 +771,7 @@ mod tests {
         .unwrap_err();
 
         assert!(error.to_string().contains("response-timeout fixture"));
+        assert!(error.allows_stale_response());
         assert_eq!(refreshes.load(Ordering::Relaxed), 0);
     }
 

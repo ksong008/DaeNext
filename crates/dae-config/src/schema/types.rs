@@ -172,6 +172,7 @@ impl Default for Routing {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Dns {
     pub ipversion_prefer: i32,
+    pub stale_retention: u32,
     pub fixed_domain_ttl: Vec<KeyableString>,
     pub upstream: Vec<KeyableString>,
     pub routing: DnsRouting,

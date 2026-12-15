@@ -222,9 +222,14 @@ fn combined_tcp_udp_error(
     udp: ResidentDnsTransportError,
     tcp: ResidentDnsTransportError,
 ) -> ResidentDnsTransportError {
-    ResidentDnsTransportError::message(dns_upstream_targets_failed(
+    let detail = dns_upstream_targets_failed(
         upstream,
         "forward DNS tcp+udp to",
         vec![format!("UDP branch: {udp}"), format!("TCP branch: {tcp}")],
-    ))
+    );
+    if udp.allows_stale_response() && tcp.allows_stale_response() {
+        ResidentDnsTransportError::response_timeout(detail)
+    } else {
+        ResidentDnsTransportError::message(detail)
+    }
 }

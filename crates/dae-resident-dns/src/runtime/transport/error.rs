@@ -42,11 +42,30 @@ impl ResidentDnsTransportError {
     pub fn combined_attempts(context: &str, first: Self, retry: Self) -> Self {
         let invalidates_stale_target =
             first.invalidates_stale_target() && retry.invalidates_stale_target();
+        let upstream_failed = first.allows_stale_response() && retry.allows_stale_response();
         let detail = format!("{context} failed after {first}: {retry}");
         if invalidates_stale_target {
             Self::TargetConnect(detail)
+        } else if upstream_failed {
+            Self::ResponseTimeout(detail)
         } else {
             Self::Message(detail)
+        }
+    }
+
+    pub(crate) fn allows_stale_response(&self) -> bool {
+        match self {
+            Self::TargetConnect(_) | Self::ResponseTimeout(_) => true,
+            Self::Proxy(error) => matches!(
+                (error.stage(), error.failure()),
+                (
+                    ProxyDnsRequestStage::Connect
+                        | ProxyDnsRequestStage::Send
+                        | ProxyDnsRequestStage::Read,
+                    ProxyDnsRequestFailure::Network | ProxyDnsRequestFailure::Deadline
+                )
+            ),
+            _ => false,
         }
     }
 

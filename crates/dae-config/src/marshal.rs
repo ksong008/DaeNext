@@ -241,6 +241,9 @@ impl Marshaller {
             })?;
             Ok(())
         })?;
+        if dns.stale_retention != 0 {
+            self.leaf("stale_retention", dns.stale_retention, 1);
+        }
         self.leaf("bind", &dns.bind, 1);
         Ok(())
     }

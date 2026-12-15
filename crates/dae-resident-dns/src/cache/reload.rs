@@ -23,7 +23,14 @@ impl ResidentDnsRuntimeCache {
                 state
                     .entries
                     .iter()
-                    .filter(|(_, stored)| stored.entry.cache_expires_at() > now_unix)
+                    .filter(|(_, stored)| {
+                        let expires = if self.stale_enabled() {
+                            stored.entry.deadline_unix
+                        } else {
+                            stored.entry.cache_expires_at()
+                        };
+                        expires > now_unix
+                    })
                     .map(|(key, stored)| (key.clone(), Arc::clone(&stored.entry))),
             );
         }
