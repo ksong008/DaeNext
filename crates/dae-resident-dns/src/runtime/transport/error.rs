@@ -55,7 +55,9 @@ impl ResidentDnsTransportError {
 
     pub(crate) fn allows_stale_response(&self) -> bool {
         match self {
-            Self::TargetConnect(_) | Self::ResponseTimeout(_) => true,
+            // Only the UDP branch of tcp+udp uses this error. The combined
+            // result still requires a TCP failure eligible for stale fallback.
+            Self::TargetConnect(_) | Self::ResponseTimeout(_) | Self::UdpTruncated(_) => true,
             Self::Proxy(error) => matches!(
                 (error.stage(), error.failure()),
                 (

@@ -702,6 +702,79 @@ async fn tc_udp_then_tcp_and_edns_retry_reach_the_upstream() {
 }
 
 #[tokio::test]
+async fn truncated_udp_uses_stale_when_tcp_connect_or_read_fails() {
+    for stall_tcp in [false, true] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target = listener.local_addr().unwrap();
+        let udp = tokio::net::UdpSocket::bind(target).await.unwrap();
+        let udp_server = tokio::spawn(async move {
+            let mut query = [0; 512];
+            let (len, peer) = udp.recv_from(&mut query).await.unwrap();
+            let mut truncated = a_response_for_query(&query[..len], [203, 0, 113, 2]);
+            truncated[2] |= 2;
+            udp.send_to(&truncated, peer).await.unwrap();
+        });
+        let tcp_server = if stall_tcp {
+            let (queried, observed_query) = tokio::sync::oneshot::channel();
+            let server = tokio::spawn(async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let len = stream.read_u16().await.unwrap();
+                let mut query = vec![0; usize::from(len)];
+                stream.read_exact(&mut query).await.unwrap();
+                queried.send(()).unwrap();
+                // Leave the connection open until the request's read deadline.
+                std::future::pending::<()>().await;
+            });
+            Some((server, observed_query))
+        } else {
+            drop(listener);
+            None
+        };
+
+        let mut plan = ResidentDnsPlan::asis(0);
+        plan.cache = Arc::new(ResidentDnsRuntimeCache::with_stale_retention(30));
+        let upstream =
+            routing::parse_dns_upstream(0, "fixture", &format!("tcp+udp://{target}"), target, 0)
+                .unwrap();
+        let request = DnsPacketView::parse(QUERY).unwrap();
+        let key = dns_response_cache_key_for_request_action(
+            &request,
+            &ResidentDnsRequestAction::Upstream(upstream.clone()),
+            target,
+        )
+        .unwrap();
+        let received_at = unix_now() - 61;
+        let cached =
+            build_response_cache_plan_from_packet(received_at, &a_response([203, 0, 113, 1]), None)
+                .unwrap()
+                .unwrap();
+        plan.cache
+            .insert_response(received_at, key.clone(), cached.entry)
+            .unwrap();
+
+        let context = ProxyDnsRequestContext::from_timeout(Duration::from_secs(2));
+        let outcome = time::timeout(
+            Duration::from_secs(3),
+            resolve_dns_response_routing(&plan, QUERY, &request, upstream, &key, context),
+        )
+        .await;
+        time::timeout(Duration::from_secs(1), udp_server)
+            .await
+            .unwrap()
+            .unwrap();
+        if let Some((server, mut observed_query)) = tcp_server {
+            observed_query.try_recv().unwrap();
+            server.abort();
+            let _ = server.await;
+        }
+        let response = outcome.unwrap().unwrap();
+        assert_eq!(response[2] & 2, 0);
+        assert!(response.ends_with(&[203, 0, 113, 1]));
+        assert_eq!(plan.cache.cache_metrics()["staleHits"], 1);
+    }
+}
+
+#[tokio::test]
 async fn cache_and_flight_share_only_compatible_requests_and_restore_case() {
     let cache = ResidentDnsRuntimeCache::default();
     let view = DnsPacketView::parse(QUERY).unwrap();
