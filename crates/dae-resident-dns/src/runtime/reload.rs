@@ -58,6 +58,10 @@ impl ResidentDnsReloadHandle {
         })
     }
 
+    pub fn cache_metrics(&self) -> Value {
+        self.response_cache.cache_metrics()
+    }
+
     pub fn cache_entry_counts(&self) -> Result<(usize, usize), String> {
         let response_cache_entries = self.response_cache.entry_count()?;
         let domain_routing_entries = self

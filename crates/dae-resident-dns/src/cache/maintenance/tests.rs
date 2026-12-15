@@ -144,3 +144,67 @@ fn discard_base_key_keeps_shared_snapshots_and_removes_all_scopes() {
     assert_eq!(cache.deadline_len(), 0);
     assert_eq!(cache.stats().remove_callback_total, 3);
 }
+
+#[tokio::test]
+async fn maintenance_expires_idle_entries_without_removing_replaced_entries() {
+    let cache = Arc::new(ResidentDnsRuntimeCache::with_cache_entry_limit(64));
+    let stop = dae_resident_core::ResidentStopSignal::shared();
+    let runner = tokio::spawn({
+        let cache = cache.clone();
+        let stop = stop.clone();
+        async move { cache.maintain(stop).await }
+    });
+    while !cache.maintenance_running.load(Ordering::Acquire) {
+        tokio::task::yield_now().await;
+    }
+    let now = unix_now();
+    let expires = key_in_shard(&cache, 0, "expires");
+    let replaced = key_in_shard(&cache, 0, "replaced");
+    for key in [&expires, &replaced] {
+        cache
+            .insert_response(now, key.clone(), DnsCacheEntry::new(now + 1, now + 1))
+            .unwrap();
+    }
+    cache
+        .insert_response(
+            now,
+            replaced.clone(),
+            DnsCacheEntry::new(now + 60, now + 60),
+        )
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while cache.entry_len() == 2 {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(cache.entry_len(), 1);
+    assert_eq!(cache.stats().expired_removal_total, 1);
+    assert_eq!(cache.deadline_len(), 1);
+    assert!(
+        cache.shards[0]
+            .lock()
+            .unwrap()
+            .entries
+            .contains_key(&replaced)
+    );
+    stop.store(true, Ordering::Release);
+    runner.await.unwrap();
+}
+
+#[test]
+fn byte_budget_evicts_even_below_the_entry_limit() {
+    let cache = ResidentDnsRuntimeCache::with_cache_entry_limit(32);
+    let now = unix_now();
+    for n in 0..10 {
+        let key = key_in_shard(&cache, 0, &format!("bytes-{n}"));
+        let mut entry = DnsCacheEntry::new(now + 60, now + 60);
+        entry.packed_response = vec![0; 4000];
+        cache.insert_response(now, key, entry).unwrap();
+    }
+    let metrics = cache.cache_metrics();
+    assert!(metrics["retainedBytes"].as_u64().unwrap() <= 32 * 1024);
+    assert!(metrics["capacityEvictions"].as_u64().unwrap() > 0);
+    assert!(cache.entry_len() < 10);
+}

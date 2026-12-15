@@ -147,7 +147,7 @@ impl ResidentDnsDomainRouting {
                 owner: DomainRoutingOwner::default(),
                 owner_checked_out: false,
                 cache: DnsCacheStore::new(
-                    ResidentDnsResourceProfile::selected().dns_cache_entry_limit(),
+                    ResidentDnsResourceProfile::selected().dns_routing_cache_entry_limit(),
                 ),
                 domain_bitmap: Vec::new(),
             }),

@@ -698,3 +698,38 @@ async fn cache_and_flight_share_only_compatible_requests_and_restore_case() {
     assert!(first.is_leader() && second.is_leader());
     assert_eq!(cache.inflight_len(), 0);
 }
+
+#[tokio::test]
+async fn resident_dns_coalesces_transparent_and_local_listener_queries() {
+    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let target = socket.local_addr().unwrap();
+    let server = async move {
+        let mut query = [0; 512];
+        let (n, peer) = socket.recv_from(&mut query).await.unwrap();
+        time::sleep(Duration::from_millis(40)).await;
+        socket
+            .send_to(&a_response_for_query(&query[..n], [203, 0, 113, 44]), peer)
+            .await
+            .unwrap();
+        assert!(
+            time::timeout(Duration::from_millis(60), socket.recv_from(&mut query))
+                .await
+                .is_err()
+        );
+    };
+    let mut plan = ResidentDnsPlan::asis(0);
+    plan.request_default_action = ResidentDnsRequestAction::Upstream(
+        routing::parse_dns_upstream(0, "fixture", &format!("udp://{target}"), target, 0).unwrap(),
+    );
+    let mut local = QUERY.to_vec();
+    local[1] = local[1].wrapping_add(1);
+    let (transparent, listener, _) = tokio::join!(
+        handle_resident_dns_udp_async(&plan, target, QUERY),
+        handle_resident_dns_local_udp_trace_async(&plan, target, &local),
+        server,
+    );
+    assert_eq!(&transparent.unwrap()[..2], &QUERY[..2]);
+    assert_eq!(&listener.unwrap().response[..2], &local[..2]);
+    assert_eq!(plan.cache.cache_metrics()["flightFollowersJoined"], 1);
+    assert_eq!(plan.cache.cache_metrics()["upstreamExchanges"], 1);
+}
