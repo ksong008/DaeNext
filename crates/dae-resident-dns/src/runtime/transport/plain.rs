@@ -6,10 +6,10 @@ use super::route::{
 };
 use super::udp_multiplex::ResidentDnsUdpMultiplexHandle;
 use super::wire::{forward_dns_framed_stream_async, open_dns_tcp_stream_async};
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 use std::os::fd::AsRawFd;
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 const DNS_UDP_MAX_STALE_RESPONSES: usize = 8;
 
 pub async fn forward_dns_udp_upstream_async(
@@ -51,7 +51,7 @@ pub async fn forward_dns_udp_upstream_async(
     .await
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 pub async fn forward_dns_udp_with_attempts_async(
     target: SocketAddr,
     payload: &[u8],
@@ -125,7 +125,7 @@ pub async fn forward_dns_udp_with_attempts_async(
     ))
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 fn validate_dns_udp_response(
     target: SocketAddr,
     peer: SocketAddr,
@@ -793,7 +793,7 @@ pub async fn forward_dns_tcp_asis_async(
     )
     .await
     .map_err(|_| ResidentDnsTransportError::response_timeout("DNS TCP asis exchange timeout"))?
-    .map_err(|err| ResidentDnsTransportError::TargetConnect(err))
+    .map_err(ResidentDnsTransportError::TargetConnect)
 }
 
 #[cfg(all(test, feature = "dns-runtime-tests"))]

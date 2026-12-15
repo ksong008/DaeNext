@@ -539,7 +539,7 @@ pub fn build_resident_dns_plan_with_refresh_interval(
     })
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 pub fn build_resident_dns_plan(
     config: &Config,
     geodata: &dyn ResidentDnsGeodata,
