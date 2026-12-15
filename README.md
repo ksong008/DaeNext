@@ -303,6 +303,25 @@ scripts/release_gate.sh
 For product-level usage documentation, refer to the upstream dae documentation:
 [Quick Start Guide](https://github.com/daeuniverse/dae/blob/main/docs/en/README.md).
 
+## DNS Cache
+
+Add the cache settings to the existing `dns` block. Both accept whole seconds
+from `0` to `4294967295` and default to `0`.
+
+```text
+dns {
+    cache_ttl: 3600
+    stale_retention: 30
+}
+```
+
+- `cache_ttl` overrides the cache lifetime for cacheable positive answers.
+  Use `0` to follow the upstream TTL. Matching `fixed_domain_ttl` settings take
+  precedence.
+- `stale_retention` sets how long after expiry a positive answer can be reused
+  when an upstream query fails, for example when it times out. Use `0` to
+  disable fallback.
+
 ## Notes
 
 1. DaeNext is the Rust-native core workspace. Product packaging and the `daed`
