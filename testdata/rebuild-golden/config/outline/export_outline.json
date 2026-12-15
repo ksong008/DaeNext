@@ -86,7 +86,7 @@
           },
           {
             "defaultValue": "4096",
-            "desc": "Deprecated compatibility field. Resident UDP capacity is selected by the runtime profile and resident_udp_session_limit; this field is not consumed by the production dataplane.",
+            "desc": "Deprecated compatibility field. Resident UDP admission uses resource headroom or resident_udp_session_limit; this field is not consumed by the production dataplane.",
             "mapping": "udp_endpoint_pool_size",
             "name": "UdpEndpointPoolSize",
             "type": "int"
@@ -222,7 +222,7 @@
             "type": "time.Duration"
           },
           {
-            "desc": "Optional fixed resident UDP session ceiling. Leave empty for automatic count admission; bounded queues, payload bytes, socket caches, idle cleanup, and physical transport-owner budgets still apply.",
+            "desc": "Optional fixed resident UDP session ceiling. Leave empty for automatic admission based on sampled FD and memory headroom, with a profile budget as fallback if sampling is incomplete; bounded queues, payload bytes, socket caches, idle cleanup, and physical transport-owner budgets still apply.",
             "mapping": "resident_udp_session_limit",
             "name": "ResidentUdpSessionLimit",
             "type": "uint64"
@@ -246,7 +246,7 @@
             "type": "uint64"
           },
           {
-            "desc": "Optional maximum number of admitted resident TCP flows. Excess connections remain in the kernel listen backlog until capacity is available.",
+            "desc": "Optional fixed maximum number of admitted resident TCP flows. Leave empty for automatic admission starting at the profile default and growing with available FD and memory headroom. Excess connections remain in the kernel listen backlog until capacity is available.",
             "mapping": "resident_tcp_connection_limit",
             "name": "ResidentTcpConnectionLimit",
             "type": "uint64"
