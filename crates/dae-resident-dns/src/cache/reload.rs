@@ -2,8 +2,15 @@ use super::*;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ResidentDnsRuntimeCacheSnapshot {
-    entries: Vec<(ResidentDnsResponseCacheKey, Arc<DnsCacheEntry>)>,
+    entries: Vec<SnapshotEntry>,
     epoch: Option<std::time::Instant>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct SnapshotEntry {
+    key: ResidentDnsResponseCacheKey,
+    entry: Arc<DnsCacheEntry>,
+    stale_until: Option<i64>,
 }
 
 impl ResidentDnsRuntimeCacheSnapshot {
@@ -30,11 +37,18 @@ impl ResidentDnsRuntimeCache {
                             stored.entry.cache_expires_at()
                         };
                         expires > now_unix
+                            || stored
+                                .stale_until
+                                .is_some_and(|deadline| deadline > now_unix)
                     })
-                    .map(|(key, stored)| (key.clone(), Arc::clone(&stored.entry))),
+                    .map(|(key, stored)| SnapshotEntry {
+                        key: key.clone(),
+                        entry: Arc::clone(&stored.entry),
+                        stale_until: stored.stale_until,
+                    }),
             );
         }
-        entries.sort_by(|(left, _), (right, _)| left.cmp(right));
+        entries.sort_by(|left, right| left.key.cmp(&right.key));
         Ok(ResidentDnsRuntimeCacheSnapshot {
             entries,
             epoch: Some(crate::clock::cache_epoch()),
@@ -52,13 +66,27 @@ impl ResidentDnsRuntimeCache {
         }
         let now_unix = unix_now();
         let mut restored = 0_usize;
-        for (key, entry) in &snapshot.entries {
-            if entry.cache_expires_at() <= now_unix {
+        for stored in &snapshot.entries {
+            let entry = &stored.entry;
+            // Carry the source's absolute cutoff across the reload. Allow a
+            // stricter destination policy to shorten or disable that window.
+            let stale_until = stored
+                .stale_until
+                .filter(|_| self.stale_enabled())
+                .map(|deadline| {
+                    deadline.min(entry.deadline_unix.saturating_add(self.stale_retention))
+                })
+                .filter(|deadline| *deadline > now_unix);
+            if entry.cache_expires_at() <= now_unix && stale_until.is_none() {
                 continue;
             }
-            // A live query may already have published a newer response.
-            restored +=
-                usize::from(self.store_response(now_unix, key.clone(), Arc::clone(entry), true));
+            restored += usize::from(self.store_response(
+                now_unix,
+                stored.key.clone(),
+                Arc::clone(entry),
+                stale_until,
+                true,
+            ));
         }
         Ok(restored)
     }
@@ -90,6 +118,63 @@ mod tests {
     }
 
     #[test]
+    fn reload_restores_the_absolute_stale_window_without_evicting_fresh_entries() {
+        let now = unix_now();
+        let key = ResidentDnsResponseCacheKey::new(
+            DnsCacheKey::new("stale.example", 1, 1),
+            ResidentDnsResponseCacheScope::Reject,
+        );
+        let mut snapshot = ResidentDnsRuntimeCacheSnapshot {
+            entries: vec![SnapshotEntry {
+                key: key.clone(),
+                entry: Arc::new(DnsCacheEntry::new(now - 5, now - 5)),
+                stale_until: Some(now + 20),
+            }],
+            epoch: Some(crate::clock::cache_epoch()),
+        };
+
+        let disabled = ResidentDnsRuntimeCache::with_cache_entry_limit(1);
+        assert_eq!(disabled.restore_reload_snapshot(&snapshot).unwrap(), 0);
+
+        let mut enlarged = ResidentDnsRuntimeCache::with_cache_entry_limit(1);
+        enlarged.stale_retention = 60;
+        assert_eq!(enlarged.restore_reload_snapshot(&snapshot).unwrap(), 1);
+        let state = enlarged.shard(&key.base).lock().unwrap();
+        assert_eq!(state.entries[&key].stale_until, Some(now + 20));
+        drop(state);
+
+        let mut shortened = ResidentDnsRuntimeCache::with_cache_entry_limit(1);
+        shortened.stale_retention = 10;
+        assert_eq!(shortened.restore_reload_snapshot(&snapshot).unwrap(), 1);
+        let state = shortened.shard(&key.base).lock().unwrap();
+        assert_eq!(state.entries[&key].stale_until, Some(now + 5));
+        drop(state);
+
+        let mut occupied = ResidentDnsRuntimeCache::with_cache_entry_limit(1);
+        occupied.stale_retention = 30;
+        let fresh = ResidentDnsResponseCacheKey::new(
+            DnsCacheKey::new("fresh.example", 1, 1),
+            ResidentDnsResponseCacheScope::Reject,
+        );
+        occupied
+            .insert_response(now, fresh.clone(), DnsCacheEntry::new(now + 60, now + 60))
+            .unwrap();
+        assert_eq!(occupied.restore_reload_snapshot(&snapshot).unwrap(), 0);
+        assert!(
+            occupied
+                .shard(&fresh.base)
+                .lock()
+                .unwrap()
+                .entries
+                .contains_key(&fresh)
+        );
+
+        snapshot.entries[0].stale_until = Some(now);
+        let expired = ResidentDnsRuntimeCache::with_stale_retention(30);
+        assert_eq!(expired.restore_reload_snapshot(&snapshot).unwrap(), 0);
+    }
+
+    #[test]
     fn reload_snapshot_shares_entries_with_the_source_cache() {
         let cache = ResidentDnsRuntimeCache::with_cache_entry_limit(4);
         let key = ResidentDnsResponseCacheKey::new(
@@ -106,11 +191,11 @@ mod tests {
 
         let snapshot = cache.snapshot_for_reload().unwrap();
         assert_eq!(snapshot.entry_count(), 1);
-        assert_eq!(Arc::strong_count(&snapshot.entries[0].1), 2);
+        assert_eq!(Arc::strong_count(&snapshot.entries[0].entry), 2);
 
         let restored = ResidentDnsRuntimeCache::with_cache_entry_limit(4);
         assert_eq!(restored.restore_reload_snapshot(&snapshot).unwrap(), 1);
-        assert_eq!(Arc::strong_count(&snapshot.entries[0].1), 3);
+        assert_eq!(Arc::strong_count(&snapshot.entries[0].entry), 3);
     }
 
     #[test]
