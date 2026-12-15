@@ -559,7 +559,11 @@ impl ResidentDnsRuntimeCache {
         {
             entry.route_owner_key = key.base.to_string();
         }
-        self.store_response(now_unix, key, Arc::new(entry), false);
+        let stale_until = (self.stale_enabled()
+            && entry.deadline_unix > now_unix
+            && is_positive_response(&key, &entry))
+        .then(|| entry.deadline_unix.saturating_add(self.stale_retention));
+        self.store_response(now_unix, key, Arc::new(entry), stale_until, false);
         Ok(())
     }
 
@@ -568,15 +572,12 @@ impl ResidentDnsRuntimeCache {
         now_unix: i64,
         key: ResidentDnsResponseCacheKey,
         entry: Arc<DnsCacheEntry>,
+        stale_until: Option<i64>,
         restore: bool,
     ) -> bool {
         let limit = self.shard_limit(&key.base);
         let byte_limit =
             (limit * DNS_RUNTIME_CACHE_BYTES_PER_SLOT).max(DNS_RUNTIME_CACHE_MIN_SHARD_BYTES);
-        let stale_until = (self.stale_enabled()
-            && entry.deadline_unix > now_unix
-            && is_positive_response(&key, &entry))
-        .then(|| entry.deadline_unix.saturating_add(self.stale_retention));
         let mut bytes = cache_entry_bytes(&key, &entry);
         if stale_until.is_some() {
             bytes += size_of::<(i64, Arc<ResidentDnsResponseCacheKey>)>();
@@ -594,6 +595,14 @@ impl ResidentDnsRuntimeCache {
         }
         if !active {
             sweep_expired_if_due(&mut state, now_unix);
+        }
+        // A restored answer that is only available for fallback must not
+        // displace fresh entries when the destination is already full.
+        if restore
+            && entry.cache_expires_at() <= now_unix
+            && (state.entries.len() >= limit || state.retained_bytes > byte_limit - bytes)
+        {
+            return false;
         }
         let previous_deadline = state.deadlines.next_expiry();
         remove_cache_entry_shared(&mut state, &key);

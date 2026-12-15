@@ -925,7 +925,17 @@ fn resident_dns_stale_does_not_reuse_fixed_ttl_zero_or_cross_scope() {
     assert!(cache.stale_response(&key, &request).is_some());
     let other = test_scoped_cache_key(&request, ResidentDnsResponseCacheScope::Reject);
     assert!(cache.stale_response(&other, &request).is_none());
-    assert_eq!(cache.snapshot_for_reload().unwrap().entry_count(), 0);
+    let snapshot = cache.snapshot_for_reload().unwrap();
+    assert_eq!(snapshot.entry_count(), 1);
+    let restored = ResidentDnsRuntimeCache::with_stale_retention(30);
+    assert_eq!(restored.restore_reload_snapshot(&snapshot).unwrap(), 1);
+    let mut out = Vec::new();
+    assert!(
+        !restored
+            .lookup_response_into(&key, &request, false, &mut out)
+            .unwrap()
+    );
+    assert!(restored.stale_response(&key, &request).is_some());
 
     let elapsed = build_response_cache_plan_from_packet(now - 34, &response, Some(2))
         .unwrap()
