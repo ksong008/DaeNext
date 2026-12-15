@@ -198,9 +198,7 @@ pub async fn forward_dns_udp_to_routed_target_async(
             let forwarder = forwarders
                 .udp_forwarder(upstream, remote, *mark, &target.selection)
                 .map_err(ResidentDnsTransportError::message)?;
-            forwarder.exchange(payload, context).await.map_err(|err| {
-                ResidentDnsTransportError::response_timeout(format!("{remote}: {err}"))
-            })
+            forwarder.exchange(payload, context).await
         }
         ResidentDnsUpstreamSelection::Proxy { binding } => {
             let forwarder = forwarders
@@ -258,14 +256,21 @@ impl ResidentDnsUdpForwarder {
         &self,
         payload: &[u8],
         context: ProxyDnsRequestContext,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<Vec<u8>, ResidentDnsTransportError> {
         let (shard_index, _shard_lease) = self.acquire_shard();
         let mut failures = Vec::new();
+        let mut upstream_failed = false;
         for attempt in 0..self.runtime_config.attempts {
-            context
-                .ensure(ProxyDnsRequestStage::Pending)
-                .map_err(|error| error.to_string())?;
-            let handle = self.handle(shard_index).await?;
+            if let Err(error) = context.ensure(ProxyDnsRequestStage::Pending) {
+                if upstream_failed {
+                    break;
+                }
+                return Err(ResidentDnsTransportError::proxy(error));
+            }
+            let handle = self
+                .handle(shard_index)
+                .await
+                .map_err(ResidentDnsTransportError::message)?;
             if attempt > 0 {
                 handle.record_retry();
             }
@@ -274,19 +279,25 @@ impl ResidentDnsUdpForwarder {
                 .await
             {
                 Ok(response) => return Ok(response),
-                Err(err) => {
-                    failures.push(err);
+                Err(error) => {
+                    upstream_failed |= error.allows_stale_response();
+                    failures.push(error.to_string());
                     if handle.is_closed() {
                         self.clear_closed_handle(shard_index, &handle).await;
                     }
                 }
             }
         }
-        Err(format!(
+        let detail = format!(
             "receive DNS UDP response timeout after {} attempts: {}",
             self.runtime_config.attempts,
             failures.join("; ")
-        ))
+        );
+        if upstream_failed {
+            Err(ResidentDnsTransportError::response_timeout(detail))
+        } else {
+            Err(ResidentDnsTransportError::message(detail))
+        }
     }
 
     fn acquire_shard(&self) -> (usize, ResidentDnsUdpShardLease<'_>) {
@@ -754,22 +765,30 @@ pub async fn forward_dns_tcp_asis_async(
     payload: &[u8],
     mark: u32,
     context: ProxyDnsRequestContext,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, ResidentDnsTransportError> {
     let connected = time::timeout_at(
         context.deadline(),
         open_direct_tcp_connection_async(target.to_string(), mark, false),
     )
     .await
-    .map_err(|_| "DNS TCP asis connect absolute deadline expired".to_owned())?
-    .map_err(|err| format!("connect DNS TCP asis {target}: {err}"))?;
-    let mut stream = TokioTcpStream::from_std(connected.stream)
-        .map_err(|err| format!("adopt DNS TCP asis stream: {err}"))?;
+    .map_err(|_| {
+        ResidentDnsTransportError::response_timeout(
+            "DNS TCP asis connect absolute deadline expired",
+        )
+    })?
+    .map_err(|err| {
+        ResidentDnsTransportError::TargetConnect(format!("connect DNS TCP asis {target}: {err}"))
+    })?;
+    let mut stream = TokioTcpStream::from_std(connected.stream).map_err(|err| {
+        ResidentDnsTransportError::message(format!("adopt DNS TCP asis stream: {err}"))
+    })?;
     time::timeout_at(
         context.deadline(),
         forward_dns_framed_stream_async(&mut stream, payload),
     )
     .await
-    .map_err(|_| "DNS TCP asis exchange timeout".to_owned())?
+    .map_err(|_| ResidentDnsTransportError::response_timeout("DNS TCP asis exchange timeout"))?
+    .map_err(|err| ResidentDnsTransportError::TargetConnect(err))
 }
 
 #[cfg(all(test, feature = "dns-runtime-tests"))]

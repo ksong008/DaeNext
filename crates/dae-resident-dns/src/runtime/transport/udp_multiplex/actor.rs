@@ -142,7 +142,9 @@ fn fail_queued_udp_requests(
     let mut failed = 0_usize;
     while let Ok(request) = receiver.try_recv() {
         failed = failed.saturating_add(1);
-        let _ = request.response.send(Err(error.to_owned()));
+        let _ = request
+            .response
+            .send(Err(ResidentDnsTransportError::message(error)));
     }
     failed
 }
@@ -234,13 +236,17 @@ fn prepare_udp_multiplex_request(
         config.metrics.dns_udp_pending_rejected();
         let _ = request
             .response
-            .send(Err("DNS UDP multiplex pending queue is full".to_owned()));
+            .send(Err(ResidentDnsTransportError::message(
+                "DNS UDP multiplex pending queue is full",
+            )));
         return None;
     }
     if request.deadline <= time::Instant::now() {
-        let _ = request.response.send(Err(
-            "DNS UDP multiplex request deadline expired before admission".to_owned(),
-        ));
+        let _ = request
+            .response
+            .send(Err(ResidentDnsTransportError::message(
+                "DNS UDP multiplex request deadline expired before admission",
+            )));
         return None;
     }
     let request_view = match DnsPacketView::parse(&request.payload) {
@@ -248,7 +254,9 @@ fn prepare_udp_multiplex_request(
         Err(err) => {
             let _ = request
                 .response
-                .send(Err(format!("parse DNS UDP multiplex request: {err}")));
+                .send(Err(ResidentDnsTransportError::protocol(format!(
+                    "parse DNS UDP multiplex request: {err}"
+                ))));
             return None;
         }
     };
@@ -258,7 +266,9 @@ fn prepare_udp_multiplex_request(
         Ok(id) => id,
         Err(err) => {
             config.metrics.dns_udp_id_exhausted();
-            let _ = request.response.send(Err(err));
+            let _ = request
+                .response
+                .send(Err(ResidentDnsTransportError::message(err)));
             return None;
         }
     };
@@ -306,9 +316,11 @@ async fn send_prepared_udp_request(
             if let Some(pending) = pending.remove(&request.upstream_id) {
                 id_allocator.release(request.upstream_id);
                 config.metrics.dns_udp_pending_removed(1);
-                let _ = pending.response.send(Err(format!(
-                    "send DNS UDP multiplex packet to {target}: {err}"
-                )));
+                let _ = pending
+                    .response
+                    .send(Err(ResidentDnsTransportError::TargetConnect(format!(
+                        "send DNS UDP multiplex packet to {target}: {err}"
+                    ))));
             }
         }
     }
@@ -418,7 +430,9 @@ pub fn expire_pending_udp_requests(
             metrics.dns_udp_pending_removed(1);
             let _ = request
                 .response
-                .send(Err("DNS UDP multiplex pending request timed out".to_owned()));
+                .send(Err(ResidentDnsTransportError::response_timeout(
+                    "DNS UDP multiplex pending request timed out",
+                )));
         }
     }
 }
@@ -450,7 +464,9 @@ fn fail_pending_udp_requests(
     metrics.dns_udp_pending_removed(failed);
     for (id, request) in pending_requests {
         id_allocator.release(id);
-        let _ = request.response.send(Err(error.clone()));
+        let _ = request
+            .response
+            .send(Err(ResidentDnsTransportError::TargetConnect(error.clone())));
     }
     failed
 }
