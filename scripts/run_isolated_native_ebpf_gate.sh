@@ -9,6 +9,27 @@ if (( EUID != 0 )); then
   exit 2
 fi
 
+# Creating the child happens before the private cgroup mount exists.
+if [[ ! -f /sys/fs/cgroup/cgroup.controllers ]]; then
+  echo "isolated native eBPF gate requires cgroup v2 mounted at /sys/fs/cgroup" >&2
+  exit 2
+fi
+if [[ ! -w /sys/fs/cgroup ]]; then
+  echo "isolated native eBPF gate requires a writable /sys/fs/cgroup to create a temporary cgroup" >&2
+  exit 2
+fi
+case "$#:${1-}" in
+  0:) ;;
+  1:--preflight)
+    echo "host cgroup v2 root is writable"
+    exit 0
+    ;;
+  *)
+    echo "usage: $0 [--preflight]" >&2
+    exit 2
+    ;;
+esac
+
 # The parent stays outside the test cgroup so it can remove it after unshare.
 group=$(mktemp -d /sys/fs/cgroup/dae-native-gate-XXXXXXXX)
 trap 'rmdir "$group" || exit 1' EXIT

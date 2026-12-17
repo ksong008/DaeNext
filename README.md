@@ -365,9 +365,14 @@ pull requests and manual runs requires the native eBPF job. The release
 workflow also requires it for the selected commit before building artifacts.
 
 The job runs `scripts/run_isolated_native_ebpf_gate.sh` as root on Linux with
-cgroup v2, BPF, TCX, iproute2 and namespace support. It uses a private
-network, BPF filesystem, cgroup and writable `/run/lock`. Before invoking it
-locally, populate the Cargo cache with
+cgroup v2, BPF, TCX, iproute2 and namespace support. The host must allow
+root to create a temporary cgroup under `/sys/fs/cgroup` before isolation.
+The workflow runs `sudo scripts/run_isolated_native_ebpf_gate.sh --preflight`
+before installing build tools. The job stops with a diagnostic if cgroup v2
+is missing or its root is read-only. The script leaves host mounts unchanged.
+
+The gate uses a private network, BPF filesystem, cgroup and writable
+`/run/lock`. Before invoking it locally, populate the Cargo cache with
 `cargo fetch --locked --target "$(rustc --print host-tuple)"` and build
 the BPF object as shown in
 [the workflow](.github/workflows/native-ebpf.yml). The isolated network
