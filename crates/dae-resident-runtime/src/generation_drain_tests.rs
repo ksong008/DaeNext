@@ -417,3 +417,54 @@ fn detached_udp_owner_is_force_stopped_at_the_generation_deadline() {
     drain.reap(now + Duration::from_secs(12));
     assert_eq!(drain.snapshot()["retired"], 0);
 }
+
+#[test]
+fn publication_and_rollback_keep_a_single_owner_on_resource_failure() {
+    use dae_resident_core::{
+        ActiveGenerationSlot, GenerationCoordinator, GenerationGate, GenerationToken,
+        PhysicalRuntimeId,
+    };
+    let token = |id| GenerationToken::new(PhysicalRuntimeId::new(1), LogicalGenerationId::new(id));
+    let drain = test_drain(Duration::from_secs(60), 2);
+    let (first, first_stops) = TestGeneration::new(1);
+    let (second, second_stops) = TestGeneration::new(2);
+    let slot = GenerationCoordinator::with_gate(
+        ActiveGenerationSlot::new(first.clone()),
+        Arc::new(GenerationGate::new(Some(token(1)))),
+    );
+    let (bad, bad_stops) = TestGeneration::new(3);
+    assert!(
+        drain
+            .publish_and_retire(
+                &slot,
+                token(3),
+                bad,
+                |_| Err("activate".to_owned()),
+                || panic!()
+            )
+            .is_err()
+    );
+    assert_eq!(bad_stops.load(Ordering::Acquire), 1);
+    assert!(Arc::ptr_eq(&first, &slot.load()));
+    drain
+        .publish_and_retire(&slot, token(2), second.clone(), |_| Ok(()), || {})
+        .unwrap();
+    assert!(
+        drain
+            .restore_and_stop_displaced(
+                &slot,
+                token(1),
+                first.clone(),
+                |_| Err("dns".to_owned()),
+                || panic!()
+            )
+            .is_err()
+    );
+    assert!(Arc::ptr_eq(&second, &slot.load()));
+    drain
+        .restore_and_stop_displaced(&slot, token(1), first.clone(), |_| Ok(()), || {})
+        .unwrap();
+    assert!(Arc::ptr_eq(&first, &slot.load()));
+    assert_eq!(second_stops.load(Ordering::Acquire), 1);
+    assert_eq!(first_stops.load(Ordering::Acquire), 0);
+}
