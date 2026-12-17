@@ -6,6 +6,7 @@ pub enum ResidentProtocolShape {
     VlessVision,
     VlessMux,
     Socks5,
+    Mieru,
     HttpProxy,
     ShadowsocksAead,
     Shadowsocks2022,
@@ -82,6 +83,7 @@ impl ResidentProtocolShape {
             ResidentProxyProtocolPlan::VlessVisionTcpTls { .. } => Self::VlessStandard,
             ResidentProxyProtocolPlan::VlessMuxTcpTls { .. } => Self::VlessMux,
             ResidentProxyProtocolPlan::Socks5Tcp { .. } => Self::Socks5,
+            ResidentProxyProtocolPlan::MieruTcp(_) => Self::Mieru,
             ResidentProxyProtocolPlan::HttpProxyTcp { .. } => Self::HttpProxy,
             ResidentProxyProtocolPlan::ShadowsocksAeadTcp { .. } => Self::ShadowsocksAead,
             ResidentProxyProtocolPlan::Shadowsocks2022Tcp { .. } => Self::Shadowsocks2022,
@@ -132,6 +134,7 @@ impl ResidentProtocolShape {
             Self::VlessMux if wrapper == ResidentStreamWrapperPlan::Mux => "resident-vless-mux-tcp",
             Self::VlessMux => "resident-vless-tcp-stream",
             Self::Socks5 => "resident-socks5-connect",
+            Self::Mieru => "resident-mieru-tcp",
             Self::HttpProxy => "resident-http-connect",
             Self::ShadowsocksAead => "resident-shadowsocks-aead-stream",
             Self::Shadowsocks2022 => "resident-shadowsocks-2022-stream",
@@ -174,7 +177,7 @@ impl ResidentProtocolShape {
 
     pub fn probe_dispatch(self) -> ResidentTcpProbeDispatch {
         match self {
-            Self::Socks5 | Self::HttpProxy => ResidentTcpProbeDispatch::Basic,
+            Self::Socks5 | Self::HttpProxy | Self::Mieru => ResidentTcpProbeDispatch::Basic,
             Self::VlessStandard | Self::VlessVision | Self::VlessMux => {
                 ResidentTcpProbeDispatch::Vless
             }

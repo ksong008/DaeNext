@@ -104,6 +104,10 @@ impl UdpSessionExecutor {
                 ResidentUdpExecutorFactory::Socks5Associate,
             ) => Self::Socks5(Socks5UdpAssociateSession::default()),
             (
+                ResidentProxyProtocolPlan::MieruTcp(_),
+                ResidentUdpExecutorFactory::MieruPacketStream,
+            ) => Self::Mieru(MieruUdpSession::default()),
+            (
                 ResidentProxyProtocolPlan::VlessVisionTcpTls { .. },
                 ResidentUdpExecutorFactory::VlessVisionXudp,
             ) => Self::VlessVision(VlessXudpStreamSession::default()),

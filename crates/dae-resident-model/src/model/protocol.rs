@@ -14,6 +14,7 @@ pub enum ResidentProxyProtocolPlan {
         username: String,
         password: String,
     },
+    MieruTcp(Arc<dae_outbound_stream::mieru::MieruProfile>),
     HttpProxyTcp {
         username: String,
         password: String,
@@ -171,6 +172,12 @@ impl ResidentProxyProtocolPlan {
                 packet_semantics: "udp-associate",
                 udp_policy_closed: false,
             },
+            Self::MieruTcp(_) => ResidentProtocolExecutorContract {
+                tcp_executor: "resident-mieru-tcp",
+                udp_executor: "resident-mieru-udp-over-tcp",
+                packet_semantics: "udp-over-stream",
+                udp_policy_closed: false,
+            },
             Self::HttpProxyTcp { .. } => ResidentProtocolExecutorContract {
                 tcp_executor: "resident-http-connect",
                 // Protocol-closed: RFC HTTP CONNECT establishes a TCP tunnel;
@@ -294,7 +301,7 @@ impl ResidentProxyProtocolPlan {
 impl ResidentProxyProtocolPlan {
     pub(super) fn compact_allocations(&mut self) {
         match self {
-            Self::VlessVisionTcpTls { .. } | Self::VlessMuxTcpTls { .. } => {}
+            Self::VlessVisionTcpTls { .. } | Self::VlessMuxTcpTls { .. } | Self::MieruTcp(_) => {}
             Self::Socks5Tcp { username, password } => {
                 compact_string(username);
                 compact_string(password);

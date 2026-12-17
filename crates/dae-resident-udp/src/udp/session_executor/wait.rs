@@ -11,6 +11,7 @@ impl UdpSessionExecutor {
             Self::Hysteria2(session) => session.wait_response().await?,
             Self::Tuic(session) => session.wait_response().await?,
             Self::VlessVision(session) => session.wait_response().await?,
+            Self::Mieru(session) => session.wait_response().await?,
             Self::VlessStandard(session) => session.wait_response().await?,
             Self::VlessXhttpH2(session) => session.wait_response().await?,
             Self::VlessXhttpH3(session) => session.wait_response().await?,

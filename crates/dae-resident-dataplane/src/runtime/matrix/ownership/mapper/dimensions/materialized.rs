@@ -22,6 +22,7 @@ fn materialized_protocol(protocol: Protocol) -> MaterializedProtocol {
         Protocol::VlessVision => MaterializedProtocol::VlessVision,
         Protocol::VlessMux => MaterializedProtocol::VlessMux,
         Protocol::Socks5 => MaterializedProtocol::Socks5,
+        Protocol::Mieru => MaterializedProtocol::Mieru,
         Protocol::HttpProxy => MaterializedProtocol::HttpProxy,
         Protocol::ShadowsocksAead => MaterializedProtocol::ShadowsocksAead,
         Protocol::Shadowsocks2022 => MaterializedProtocol::Shadowsocks2022,
@@ -89,6 +90,7 @@ fn materialized_wrapper(wrapper: WrapperDimension) -> MaterializedWrapper {
 fn materialized_udp(udp: UdpDimension) -> MaterializedUdp {
     match udp {
         UdpDimension::Socks5Associate => MaterializedUdp::Socks5Associate,
+        UdpDimension::MieruPacketStream => MaterializedUdp::MieruPacketStream,
         UdpDimension::ShadowsocksAead => MaterializedUdp::ShadowsocksAead,
         UdpDimension::Shadowsocks2022 => MaterializedUdp::Shadowsocks2022,
         UdpDimension::Vless(transport) => MaterializedUdp::Vless(materialized_stream(transport)),

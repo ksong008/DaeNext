@@ -6,7 +6,7 @@ pub const TLS_PLAIN_RELAY_FLUSH_DELAY: Duration = Duration::from_millis(1);
 
 pub async fn relay_tcp_over_resident_tls_plain_async(
     inbound: &mut (impl AsyncRead + AsyncWrite + Unpin + Send),
-    client: &mut AsyncResidentTlsClient,
+    client: &mut (impl AsyncRead + AsyncWrite + Unpin + Send),
     stop: SharedResidentStopSignal,
     metrics: &ResidentDataplaneMetrics,
     leftover: Vec<u8>,
@@ -24,7 +24,7 @@ pub async fn relay_tcp_over_resident_tls_plain_async(
 
 pub(crate) async fn relay_tcp_over_resident_tls_plain_with_limit(
     inbound: &mut (impl AsyncRead + AsyncWrite + Unpin + Send),
-    client: &mut AsyncResidentTlsClient,
+    client: &mut (impl AsyncRead + AsyncWrite + Unpin + Send),
     stop: SharedResidentStopSignal,
     metrics: &ResidentDataplaneMetrics,
     leftover: Vec<u8>,

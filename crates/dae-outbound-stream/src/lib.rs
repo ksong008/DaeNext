@@ -10,6 +10,7 @@ pub mod ir;
 pub mod link_identity;
 pub mod link_parser;
 pub mod meek;
+pub mod mieru;
 pub mod mux;
 pub mod shadowsocks;
 pub mod shared_transport;

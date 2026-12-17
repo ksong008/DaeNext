@@ -1,3 +1,4 @@
+use crate::mieru::MieruProfile;
 use crate::vless::VLESSLink;
 use crate::vmess::VMessLink;
 use dae_outbound_core::anytls::AnyTLSLink;
@@ -86,6 +87,7 @@ fn classify_link(scheme: &str, raw: &str) -> (&'static str, bool, &'static str) 
         "block" => ("block", true, "native-boundary"),
         "ss" | "shadowsocks" => (shadowsocks_protocol(raw), true, "rust-native"),
         "socks" | "socks5" => ("socks5", true, "rust-native"),
+        "mierus" => ("mieru", true, "rust-native"),
         "http" | "https" => (scheme_to_protocol(scheme), true, "rust-native"),
         "trojan" | "trojan-go" => (trojan_protocol(raw), true, "rust-native"),
         "vmess" => ("vmess", true, "rust-native"),
@@ -164,6 +166,11 @@ fn property_address(scheme: &str, raw: &str) -> Option<String> {
     }
     if scheme == "anytls" {
         return AnyTLSLink::parse(raw).ok().map(|link| link.address());
+    }
+    if scheme == "mierus" {
+        return MieruProfile::parse(raw)
+            .ok()
+            .map(|profile| profile.address());
     }
     if !matches!(scheme, "socks" | "socks5") {
         return None;

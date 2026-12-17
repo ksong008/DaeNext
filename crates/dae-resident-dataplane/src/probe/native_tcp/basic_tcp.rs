@@ -26,6 +26,16 @@ pub(super) async fn open_basic_native_tcp_tunnel(
                 .map_err(NativeTcpProbeError::Open)?;
             Ok(boxed_native_tcp_tunnel(stream))
         }
+        ResidentProxyProtocolPlan::MieruTcp(_) => {
+            let stream = dae_resident_transport::open_mieru_session(
+                &selection.proxy,
+                target,
+                dae_outbound_stream::socks5::Socks5Command::Connect,
+            )
+            .await
+            .map_err(NativeTcpProbeError::Open)?;
+            Ok(boxed_native_tcp_tunnel(stream))
+        }
         ResidentProxyProtocolPlan::HttpProxyTcp {
             username,
             password,

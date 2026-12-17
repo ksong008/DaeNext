@@ -7,6 +7,7 @@ pub enum MaterializedProtocol {
     VlessVision,
     VlessMux,
     Socks5,
+    Mieru,
     HttpProxy,
     ConnectUdpH2,
     ConnectUdpH3,
@@ -134,6 +135,7 @@ pub enum MaterializedPolicyClosedReason {
 #[serde(rename_all = "kebab-case")]
 pub enum MaterializedUdp {
     Socks5Associate,
+    MieruPacketStream,
     ShadowsocksAead,
     Shadowsocks2022,
     Vless(MaterializedStreamPacketTransport),
