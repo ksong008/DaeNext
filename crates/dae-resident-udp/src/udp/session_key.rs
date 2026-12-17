@@ -184,8 +184,6 @@ impl UdpSessionKey {
             value["sessionIdentity"]["dispatchLane"] = json!(dispatch_lane);
             value["sessionIdentity"]["sessionHash"] = json!(lane_hash);
         }
-        value["sourceContract"] =
-            source_contract_from_identity(self.packet_semantics, self.wire_identity).json();
         value
     }
 

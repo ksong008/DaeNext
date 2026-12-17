@@ -30,7 +30,7 @@ pub(super) async fn record_udp_exchange_result(
     event_lock: &Mutex<()>,
     metrics: &ResidentDataplaneMetrics,
     udp_reply: &UdpReplyHandle,
-    packet_session: &Value,
+    packet_session: &(impl std::ops::Deref<Target = Value> + Sync),
     exchange: Result<(ResidentEventKind, UdpExchangeResult), String>,
     last_activity: &mut time::Instant,
 ) -> bool {
@@ -60,7 +60,7 @@ pub(super) async fn record_udp_session_response_result(
     event_lock: &Mutex<()>,
     metrics: &ResidentDataplaneMetrics,
     udp_reply: &UdpReplyHandle,
-    packet_session: &Value,
+    packet_session: &(impl std::ops::Deref<Target = Value> + Sync),
     exchange: Result<(ResidentEventKind, UdpExchangeResult), String>,
     last_activity: &mut time::Instant,
 ) -> bool {
@@ -93,7 +93,7 @@ async fn record_udp_session_exchange_result(
     event_lock: &Mutex<()>,
     metrics: &ResidentDataplaneMetrics,
     udp_reply: &UdpReplyHandle,
-    packet_session: &Value,
+    packet_session: &(impl std::ops::Deref<Target = Value> + Sync),
     exchange: Result<(ResidentEventKind, UdpExchangeResult), String>,
     last_activity: &mut time::Instant,
 ) -> bool {
