@@ -1,4 +1,7 @@
 mod publication;
+pub use publication::smoke::{
+    ListenerHandoffSmoke, run_listen_socket_map_fd_smoke, run_loaded_listen_socket_map_fd_smoke,
+};
 use publication::{KernelMap, ListenerPublication, MapIo};
 use std::io;
 use std::mem::size_of;
@@ -85,60 +88,6 @@ pub enum ListenerPublicationOutcome {
 pub struct ListenerMapUpdate {
     pub map: RuntimeMapInfo,
     pub publication: ListenerPublicationOutcome,
-}
-
-pub fn run_listen_socket_map_fd_smoke() -> io::Result<ListenSocketMapFdSmoke> {
-    let map_fd = create_sockmap()?;
-    let tcp_listener = TcpListener::bind(("127.0.0.1", 0))?;
-    let udp_socket = UdpSocket::bind(("127.0.0.1", 0))?;
-
-    ListenerPublication::stage(
-        map_fd,
-        [
-            tcp_listener.as_raw_fd(),
-            tcp_listener.as_raw_fd(),
-            udp_socket.as_raw_fd(),
-            udp_socket.as_raw_fd(),
-        ],
-    )?
-    .publish()?;
-
-    Ok(ListenSocketMapFdSmoke {
-        map_type: "SockMap",
-        key_size: 4,
-        value_size: 8,
-        max_entries: LISTEN_SOCKET_MAP_MAX_ENTRIES,
-        keys_updated: LISTEN_SOCKET_KEYS.to_vec(),
-        tcp_listener_fd: tcp_listener.as_raw_fd(),
-        udp_socket_fd: udp_socket.as_raw_fd(),
-    })
-}
-
-pub fn run_loaded_listen_socket_map_fd_smoke(
-    before_map_ids: &[u32],
-) -> io::Result<LoadedListenSocketMapFdSmoke> {
-    let (map_fd, map, new_map_ids) = open_new_loaded_listen_socket_map(before_map_ids)?;
-    let tcp_listener = TcpListener::bind(("127.0.0.1", 0))?;
-    let udp_socket = UdpSocket::bind(("127.0.0.1", 0))?;
-
-    ListenerPublication::stage(
-        map_fd,
-        [
-            tcp_listener.as_raw_fd(),
-            tcp_listener.as_raw_fd(),
-            udp_socket.as_raw_fd(),
-            udp_socket.as_raw_fd(),
-        ],
-    )?
-    .publish()?;
-
-    Ok(LoadedListenSocketMapFdSmoke {
-        map,
-        new_map_ids,
-        keys_updated: LISTEN_SOCKET_KEYS.to_vec(),
-        tcp_listener_fd: tcp_listener.as_raw_fd(),
-        udp_socket_fd: udp_socket.as_raw_fd(),
-    })
 }
 
 pub fn run_loaded_tproxy_listen_socket_map_fd_smoke(

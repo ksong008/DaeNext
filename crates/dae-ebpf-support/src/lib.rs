@@ -178,7 +178,7 @@ pub use runtime_maps::{
 pub use sockmap::{
     LISTEN_SOCKET_KEY_READY, LISTEN_SOCKET_KEY_TCP4, LISTEN_SOCKET_KEY_TCP6,
     LISTEN_SOCKET_KEY_UDP4, LISTEN_SOCKET_KEY_UDP6, LISTEN_SOCKET_KEYS,
-    LISTEN_SOCKET_MAP_MAX_ENTRIES, ListenSocketMapFdSmoke, ListenerMapUpdate,
+    LISTEN_SOCKET_MAP_MAX_ENTRIES, ListenSocketMapFdSmoke, ListenerHandoffSmoke, ListenerMapUpdate,
     ListenerPublicationOutcome, LiveLoadedTproxyListenSocketMap, LoadedListenSocketMapFdSmoke,
     LoadedTproxyListenSocketMapFdSmoke, listen_socket_cookie_snapshot,
     run_listen_socket_map_fd_smoke, run_loaded_listen_socket_map_fd_smoke,

@@ -1,8 +1,53 @@
 use super::*;
 #[test]
 pub(super) fn run_report_executes_bounded_lifecycle_and_smokes() {
-    let root =
-        std::env::temp_dir().join(format!("dae-daemon-run-report-test-{}", std::process::id()));
+    check_bounded_report(false);
+}
+
+#[test]
+#[ignore = "requires kernel SockMap access and IPv4 loopback"]
+fn kernel_bounded_reload_owner_handoff() {
+    check_bounded_report(true);
+    check_bounded_command(true);
+}
+
+fn assert_reload_status(report: &Value, requested: bool) {
+    assert_eq!(report["reload_owner_handoff_smoke_executed"], requested);
+    let handoff = &report["reload_owner_handoff"];
+    if !requested {
+        assert_eq!(handoff["skipped"], true);
+        assert_eq!(report["reload_owner_handoff_smoke_passed"], false);
+        return;
+    }
+    assert_eq!(
+        report["reload_owner_handoff_smoke_passed"], true,
+        "{handoff}"
+    );
+    for field in [
+        "listen_socket_map_key_handoff_smoke_passed",
+        "reload_current_swap_smoke_passed",
+        "old_owner_close_smoke_passed",
+        "listener_reuse_sequence_smoke_passed",
+        "reload_scoped_cleanup_smoke_passed",
+    ] {
+        assert_eq!(handoff[field], true, "{field}: {handoff}");
+    }
+    assert_eq!(
+        handoff["restore_blocker"]["current_preserved_on_failure"],
+        true
+    );
+    assert_eq!(
+        handoff["reload_owner_handoff"]["keys_updated"],
+        serde_json::json!([0, 1, 2, 3])
+    );
+    assert_eq!(handoff["reload_owner_handoff"]["ready_key"], 4);
+}
+
+fn check_bounded_report(reload: bool) {
+    let root = std::env::temp_dir().join(format!(
+        "dae-daemon-run-report-test-{reload}-{}",
+        std::process::id()
+    ));
     let config = root.join("config").join("run.dae");
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
     std::fs::write(
@@ -11,6 +56,7 @@ pub(super) fn run_report_executes_bounded_lifecycle_and_smokes() {
     )
     .unwrap();
     let mut options = RunOptions::under_root(&root, &config);
+    options.reload_smoke = reload;
     options.disable_timestamp = true;
     options.disable_sudo = true;
 
@@ -33,16 +79,7 @@ pub(super) fn run_report_executes_bounded_lifecycle_and_smokes() {
             .as_bool()
             .unwrap()
     );
-    assert!(
-        report["reload_owner_handoff_smoke_passed"]
-            .as_bool()
-            .unwrap()
-    );
-    assert!(
-        report["reload_owner_handoff"]["listener_reuse_sequence_smoke_passed"]
-            .as_bool()
-            .unwrap()
-    );
+    assert_reload_status(&report, reload);
     assert!(
         !report["production_dataplane_harness_executed"]
             .as_bool()
@@ -105,8 +142,14 @@ pub(super) fn run_report_executes_bounded_lifecycle_and_smokes() {
 
 #[test]
 pub(super) fn daemon_runner_run_command_outputs_json() {
-    let root =
-        std::env::temp_dir().join(format!("dae-daemon-run-runner-test-{}", std::process::id()));
+    check_bounded_command(false);
+}
+
+fn check_bounded_command(reload: bool) {
+    let root = std::env::temp_dir().join(format!(
+        "dae-daemon-run-runner-test-{reload}-{}",
+        std::process::id()
+    ));
     let config = root.join("config").join("run.dae");
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
     std::fs::write(
@@ -116,42 +159,43 @@ pub(super) fn daemon_runner_run_command_outputs_json() {
     .unwrap();
     let active_dns_target_ip = std::net::Ipv4Addr::LOCALHOST.to_string();
     let active_dns_target_port = 8053_u16;
-    let output = run_with_args_and_version(
-        [
-            "run".to_owned(),
-            "--config".to_owned(),
-            config.display().to_string(),
-            "--root".to_owned(),
-            root.display().to_string(),
-            "--disable-timestamp".to_owned(),
-            "--disable-sudo".to_owned(),
-            "--production-runtime-tproxy-port=23456".to_owned(),
-            "--production-runtime-dae-netns-id=123".to_owned(),
-            "--production-runtime-active-tcp-target-ip=198.18.60.1".to_owned(),
-            "--production-runtime-active-tcp-client-ip=10.220.60.2".to_owned(),
-            "--production-runtime-active-tcp-target-port=19090".to_owned(),
-            "--production-runtime-active-tcp-so-mark=4321".to_owned(),
-            "--production-runtime-active-tcp-no-mptcp".to_owned(),
-            "--production-runtime-active-udp-target-ip=198.18.63.1".to_owned(),
-            "--production-runtime-active-udp-target-port=19093".to_owned(),
-            "--production-runtime-active-udp-benchmark-iters=11".to_owned(),
-            format!("--production-runtime-active-dns-target-ip={active_dns_target_ip}"),
-            format!("--production-runtime-active-dns-target-port={active_dns_target_port}"),
-            "--production-runtime-active-dns-upstream-ip=127.0.0.1".to_owned(),
-            "--production-runtime-active-dns-upstream-port=11530".to_owned(),
-            "--production-runtime-active-dns-qname=runner.fixture.invalid.".to_owned(),
-            "--production-runtime-active-dns-benchmark-iters=13".to_owned(),
-            "--dataplane-benchmark-iters=7".to_owned(),
-            "--exit-after-ready".to_owned(),
-        ],
-        "test-version",
-    );
+    let mut args = vec![
+        "run".to_owned(),
+        "--config".to_owned(),
+        config.display().to_string(),
+        "--root".to_owned(),
+        root.display().to_string(),
+        "--disable-timestamp".to_owned(),
+        "--disable-sudo".to_owned(),
+        "--production-runtime-tproxy-port=23456".to_owned(),
+        "--production-runtime-dae-netns-id=123".to_owned(),
+        "--production-runtime-active-tcp-target-ip=198.18.60.1".to_owned(),
+        "--production-runtime-active-tcp-client-ip=10.220.60.2".to_owned(),
+        "--production-runtime-active-tcp-target-port=19090".to_owned(),
+        "--production-runtime-active-tcp-so-mark=4321".to_owned(),
+        "--production-runtime-active-tcp-no-mptcp".to_owned(),
+        "--production-runtime-active-udp-target-ip=198.18.63.1".to_owned(),
+        "--production-runtime-active-udp-target-port=19093".to_owned(),
+        "--production-runtime-active-udp-benchmark-iters=11".to_owned(),
+        format!("--production-runtime-active-dns-target-ip={active_dns_target_ip}"),
+        format!("--production-runtime-active-dns-target-port={active_dns_target_port}"),
+        "--production-runtime-active-dns-upstream-ip=127.0.0.1".to_owned(),
+        "--production-runtime-active-dns-upstream-port=11530".to_owned(),
+        "--production-runtime-active-dns-qname=runner.fixture.invalid.".to_owned(),
+        "--production-runtime-active-dns-benchmark-iters=13".to_owned(),
+        "--dataplane-benchmark-iters=7".to_owned(),
+        "--exit-after-ready".to_owned(),
+    ];
+    if !reload {
+        args.push("--no-reload-smoke".to_owned());
+    }
+    let output = run_with_args_and_version(args, "test-version");
     assert_eq!(output.exit_code, 0, "{}", output.stderr);
     assert_eq!(output.stderr, "");
     let json: Value = serde_json::from_str(&output.stdout).unwrap();
     assert!(json["run_command_supported"].as_bool().unwrap());
     assert!(json["listener_smoke_passed"].as_bool().unwrap());
-    assert!(json["reload_owner_handoff_smoke_passed"].as_bool().unwrap());
+    assert_reload_status(&json, reload);
     assert_eq!(
         json["production_runtime_owner"]["contract"]["tproxy_port"]
             .as_u64()
@@ -314,6 +358,8 @@ pub(super) fn daemon_runner_run_command_derives_active_dns_target_from_config() 
             root.display().to_string(),
             "--disable-timestamp".to_owned(),
             "--disable-sudo".to_owned(),
+            "--no-reload-smoke".to_owned(),
+            "--no-listener-smoke".to_owned(),
             "--exit-after-ready".to_owned(),
         ],
         "test-version",
@@ -321,6 +367,10 @@ pub(super) fn daemon_runner_run_command_derives_active_dns_target_from_config() 
     assert_eq!(output.exit_code, 0, "{}", output.stderr);
     assert_eq!(output.stderr, "");
     let json: Value = serde_json::from_str(&output.stdout).unwrap();
+    assert_eq!(json["listener"]["skipped"], true);
+    assert_eq!(json["listener_smoke_executed"], false);
+    assert_eq!(json["listener_smoke_passed"], false);
+    assert_reload_status(&json, false);
     assert_eq!(
         json["production_runtime_owner"]["contract"]["active_dns"]["target_ip"]
             .as_str()
