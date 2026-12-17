@@ -1,4 +1,6 @@
+use dae_ebpf_abi::{BpfIpBytes, BpfRoutingResult, BpfTuplesKey};
 use std::io;
+use std::net::{IpAddr, SocketAddr};
 mod batch;
 use std::mem::size_of;
 use std::os::fd::{AsRawFd, RawFd};
@@ -39,7 +41,40 @@ pub struct RuntimeMapLookupHandle {
     fd: OwnedFd,
     info: std::sync::OnceLock<RuntimeMapInfo>,
 }
+fn routing_tuple_key(peer: SocketAddr, destination: SocketAddr, l4proto: u8) -> BpfTuplesKey {
+    let ip_bytes = |ip| BpfIpBytes {
+        u6_addr8: match ip {
+            IpAddr::V4(v4) => v4.to_ipv6_mapped().octets(),
+            IpAddr::V6(v6) => v6.octets(),
+        },
+    };
+    BpfTuplesKey {
+        sip: ip_bytes(peer.ip()),
+        dip: ip_bytes(destination.ip()),
+        sport: peer.port().to_be(),
+        dport: destination.port().to_be(),
+        l4proto,
+        padding: [0; 3],
+    }
+}
+
 impl RuntimeMapLookupHandle {
+    pub fn lookup_routing_result(
+        &self,
+        peer: SocketAddr,
+        destination: SocketAddr,
+        l4proto: u8,
+    ) -> io::Result<BpfRoutingResult> {
+        let key = routing_tuple_key(peer, destination, l4proto);
+        // SAFETY: the repr(C) tuple is 40 bytes of initialized integer fields,
+        // including its explicit padding. The ABI size is checked at compile time.
+        let key = unsafe { std::mem::transmute::<BpfTuplesKey, [u8; 40]>(key) };
+        let mut value = [0; 36];
+        self.lookup_elem_bytes(&key, &mut value)?;
+        // SAFETY: every bit pattern is valid for the repr(C) integer-only result.
+        Ok(unsafe { std::mem::transmute::<[u8; 36], BpfRoutingResult>(value) })
+    }
+
     pub fn new(fd: OwnedFd) -> Self {
         Self {
             fd,
@@ -771,4 +806,25 @@ struct BpfMapInfo {
     btf_value_type_id: u32,
     padding: u32,
     map_extra: u64,
+}
+
+#[test]
+fn routing_tuple_uses_mapped_ipv4_and_network_order_for_both_transports() {
+    let v4 = "192.0.2.1:4660".parse().unwrap();
+    let v6 = "[2001:db8::2]:443".parse().unwrap();
+    for proto in [6, 17] {
+        let key = routing_tuple_key(v4, v6, proto);
+        assert_eq!(
+            key.sip.u6_addr8,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 192, 0, 2, 1]
+        );
+        assert_eq!(
+            key.dip.u6_addr8,
+            [32, 1, 13, 184, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2]
+        );
+        assert_eq!(key.sport.to_ne_bytes(), [0x12, 0x34]);
+        assert_eq!(key.dport.to_ne_bytes(), [1, 187]);
+        assert_eq!(key.l4proto, proto);
+        assert_eq!(key.padding, [0; 3]);
+    }
 }

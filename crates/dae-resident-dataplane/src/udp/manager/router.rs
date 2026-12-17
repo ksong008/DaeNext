@@ -1,7 +1,5 @@
-use std::mem::size_of;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::SocketAddr;
 use std::os::fd::OwnedFd;
-use std::slice;
 
 use dae_core_types::OutboundIndex;
 use dae_datapath::{
@@ -9,9 +7,7 @@ use dae_datapath::{
     outbound_is_reserved,
 };
 use dae_dns::DNS_DEFAULT_PORT;
-use dae_ebpf_support::{
-    BpfIpBytes, BpfRoutingResult, BpfTuplesKey, RuntimeMapLookupHandle, open_map_fd,
-};
+use dae_ebpf_support::{BpfRoutingResult, RuntimeMapLookupHandle, open_map_fd};
 use dae_outbound_core::NetworkType;
 use dae_routing::userspace::MatchOutcome;
 use dae_routing::{Query, RoutingMatcher};
@@ -30,14 +26,12 @@ fn udp_routing_query(
     initial: BpfRoutingResult,
     sniffed_domain: &str,
 ) -> Query {
-    let mut query = Query::udp(original_dst.ip(), original_dst.port(), sniffed_domain);
-    query.source = Some(peer.ip());
-    query.source_port = Some(peer.port());
-    query.ip_version = Some(routing_ip_version(original_dst.ip()));
-    query.process_name = udp_process_name(&initial.pname);
-    query.dscp = Some(initial.dscp);
-    query.mac = Some(initial.mac);
-    query
+    Query::udp(original_dst.ip(), original_dst.port(), sniffed_domain).with_flow(
+        peer,
+        &initial.pname,
+        initial.dscp,
+        initial.mac,
+    )
 }
 
 pub(super) struct ResidentUdpRouter {
@@ -158,7 +152,7 @@ impl ResidentUdpRouter {
         initial: BpfRoutingResult,
     ) -> Result<ResidentUdpSelection, String> {
         self.select_from_routing_result_with_domain(
-            SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0),
+            SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), 0),
             original_dst,
             initial,
             "",
@@ -178,24 +172,26 @@ impl ResidentUdpRouter {
         }
         let userspace_route_executed =
             self.should_userspace_reroute(initial.outbound, sniffed_domain);
-        let final_result = if userspace_route_executed {
-            self.userspace_reroute(peer, original_dst, initial, sniffed_domain)?
-        } else {
-            initial
-        };
-        let final_mark = if final_result.mark == 0 {
-            self.so_mark_from_dae
-        } else {
-            final_result.mark
-        };
+        let outcome = self
+            .routing_matcher
+            .resolve_flow(
+                initial.outbound,
+                initial.mark,
+                self.so_mark_from_dae,
+                userspace_route_executed
+                    .then(|| udp_routing_query(peer, original_dst, initial, sniffed_domain)),
+            )
+            .map_err(|err| format!("resident UDP userspace reroute: {err}"))?;
+        let final_mark = outcome.mark;
+        let final_outbound = outcome.outbound.value();
         let route = ResidentUdpRouteSelection {
             initial_outbound: initial.outbound,
-            final_outbound: final_result.outbound,
+            final_outbound,
             final_mark,
             userspace_route_executed,
-            userspace_route_must: userspace_route_executed && final_result.must > 0,
+            userspace_route_must: outcome.must,
         };
-        match final_result.outbound {
+        match final_outbound {
             OUTBOUND_BLOCK => Ok(ResidentUdpSelection::Block(route)),
             OUTBOUND_DIRECT => Ok(ResidentUdpSelection::Direct(ResidentUdpDirectSelection {
                 route,
@@ -238,30 +234,6 @@ impl ResidentUdpRouter {
             && (outbound == OUTBOUND_CONTROL_PLANE_ROUTING
                 || (self.dial_mode == TcpDialMode::DomainPlusPlus
                     && !outbound_is_reserved(outbound)))
-    }
-
-    fn userspace_reroute(
-        &self,
-        peer: SocketAddr,
-        original_dst: SocketAddr,
-        initial: BpfRoutingResult,
-        sniffed_domain: &str,
-    ) -> Result<BpfRoutingResult, String> {
-        let query = udp_routing_query(peer, original_dst, initial, sniffed_domain);
-        let outcome = self
-            .routing_matcher
-            .match_query_detail(&query)
-            .map_err(|err| format!("resident UDP userspace reroute: {err}"))?;
-        Ok(BpfRoutingResult {
-            outbound: outcome.outbound.value(),
-            mark: outcome.mark,
-            must: u8::from(outcome.must),
-            mac: initial.mac,
-            pname: initial.pname,
-            pid: initial.pid,
-            dscp: initial.dscp,
-            padding: initial.padding,
-        })
     }
 
     pub(super) fn requires_sni_for_incomplete_initial(
@@ -340,23 +312,13 @@ impl ResidentUdpRouter {
         let Some(fd) = self.routing_tuple_map_fd.as_ref() else {
             return Err("resident UDP router has no routing_tuples_map fd".to_owned());
         };
-        let key = BpfTuplesKey {
-            sip: udp_ip_addr_bytes(peer.ip()),
-            dip: udp_ip_addr_bytes(original_dst.ip()),
-            sport: peer.port().to_be(),
-            dport: original_dst.port().to_be(),
-            l4proto: BPF_L4_UDP,
-            padding: [0; 3],
-        };
-        let mut result = BpfRoutingResult::default();
-        fd.lookup_elem_bytes(bytes_of(&key), bytes_of_mut(&mut result))
+        fd.lookup_routing_result(peer, original_dst, BPF_L4_UDP)
             .map_err(|err| {
                 format!(
                     "lookup routing_tuples_map id {} for {} -> {} udp: {err}",
                     self.routing_tuple_map_id, peer, original_dst
                 )
-            })?;
-        Ok(result)
+            })
     }
 }
 
@@ -386,41 +348,4 @@ pub(super) enum ResidentUdpSelection {
     Proxy(ResidentUdpProxySelection),
     Direct(ResidentUdpDirectSelection),
     Block(ResidentUdpRouteSelection),
-}
-
-fn udp_ip_addr_bytes(addr: IpAddr) -> BpfIpBytes {
-    match addr {
-        IpAddr::V4(addr) => udp_ipv4_mapped_ip_bytes(addr),
-        IpAddr::V6(addr) => BpfIpBytes {
-            u6_addr8: addr.octets(),
-        },
-    }
-}
-
-fn udp_ipv4_mapped_ip_bytes(addr: Ipv4Addr) -> BpfIpBytes {
-    let mut out = [0_u8; 16];
-    out[10] = 0xff;
-    out[11] = 0xff;
-    out[12..16].copy_from_slice(&addr.octets());
-    BpfIpBytes { u6_addr8: out }
-}
-
-fn routing_ip_version(addr: IpAddr) -> u8 {
-    match addr {
-        IpAddr::V4(_) => 1,
-        IpAddr::V6(_) => 2,
-    }
-}
-
-fn udp_process_name(raw: &[u8; 16]) -> Option<String> {
-    let end = raw.iter().position(|byte| *byte == 0).unwrap_or(raw.len());
-    (end > 0).then(|| String::from_utf8_lossy(&raw[..end]).into_owned())
-}
-
-fn bytes_of<T>(value: &T) -> &[u8] {
-    unsafe { slice::from_raw_parts((value as *const T).cast::<u8>(), size_of::<T>()) }
-}
-
-fn bytes_of_mut<T>(value: &mut T) -> &mut [u8] {
-    unsafe { slice::from_raw_parts_mut((value as *mut T).cast::<u8>(), size_of::<T>()) }
 }
