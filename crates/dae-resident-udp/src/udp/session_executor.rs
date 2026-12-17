@@ -1,5 +1,27 @@
 use super::*;
 
+/// Consume one complete length-prefixed packet, retaining a partial next frame.
+fn pop_length_prefixed_packet(buffer: &mut Vec<u8>) -> Option<Vec<u8>> {
+    let len = usize::from(u16::from_be_bytes(*buffer.first_chunk::<2>()?));
+    let end = 2 + len;
+    let payload = buffer.get(2..end)?.to_vec();
+    buffer.drain(..end);
+    Some(payload)
+}
+
+#[test]
+fn length_packets_preserve_partial_headers_and_following_frames() {
+    let mut buf = vec![0];
+    assert_eq!(pop_length_prefixed_packet(&mut buf), None);
+    buf.extend([3, 10, 20]);
+    assert_eq!(pop_length_prefixed_packet(&mut buf), None);
+    buf.extend([30, 0, 0, 0, 1, 40, 1]);
+    assert_eq!(pop_length_prefixed_packet(&mut buf), Some(vec![10, 20, 30]));
+    assert_eq!(pop_length_prefixed_packet(&mut buf), Some(vec![]));
+    assert_eq!(pop_length_prefixed_packet(&mut buf), Some(vec![40]));
+    assert_eq!(buf, [1]);
+}
+
 mod identity_cache;
 use identity_cache::ProtocolIdentityCache;
 
