@@ -1,6 +1,24 @@
 use super::*;
 
 pub(super) fn api_nodes(app: &AppState, request: &HttpRequest, api_path: &str) -> HttpResponse {
+    if api_path == "/nodes/capabilities" {
+        if request.method != "POST" {
+            return HttpResponse::json(405, json!({"error": "method not allowed"}));
+        }
+        let body = match json_body(request) {
+            Ok(body) => body,
+            Err(err) => return HttpResponse::json(400, json!({"error": err})),
+        };
+        let Some(links) = body
+            .get("links")
+            .and_then(Value::as_array)
+            .filter(|items| (1..=128).contains(&items.len()))
+            .and_then(|items| items.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
+        else {
+            return HttpResponse::json(400, json!({"error":"expected 1 to 128 node links"}));
+        };
+        return HttpResponse::json(200, json!({"items":resident_node_capabilities(&links)}));
+    }
     if api_path == "/nodes" {
         return match request.method.as_str() {
             "GET" => list_nodes_for_request(&app.state, request),
