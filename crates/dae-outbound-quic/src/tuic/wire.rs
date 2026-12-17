@@ -40,12 +40,12 @@ pub struct TuicUdpPacket {
     payload: Vec<u8>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct TuicAddress {
-    atyp: u8,
-    addr: Vec<u8>,
-    port: u16,
-    target: String,
+// The encoder borrows domains and keeps parsed IP addresses inline.
+enum TuicAddress<'a> {
+    V4(Ipv4Addr, u16),
+    V6(Ipv6Addr, u16),
+    Domain(&'a str, u16),
+    None,
 }
 
 pub fn parse_uuid(input: &str) -> Result<[u8; 16], OutboundError> {
@@ -133,7 +133,6 @@ pub fn encode_tuic_udp_packet(packet: &TuicUdpPacket) -> Result<Vec<u8>, Outboun
 }
 
 /// Length of a complete datagram without encoding or copying its payload.
-/// Parsing the target address can still allocate.
 pub fn tuic_udp_payload_wire_len(target: &str, payload: &[u8]) -> Result<usize, OutboundError> {
     validate_udp_packet_fields(1, 0, Some(target), payload)?;
     let address = address_for_optional_target(Some(target))?;
@@ -173,14 +172,13 @@ pub fn decode_tuic_udp_packet(input: &[u8]) -> Result<TuicUdpPacket, OutboundErr
     let fragment_count = input[6];
     let fragment_id = input[7];
     let size = u16::from_be_bytes([input[8], input[9]]) as usize;
-    let (address, offset) = read_address(input, 10)?;
+    let (target, offset) = read_address(input, 10)?;
     let payload_end = offset
         .checked_add(size)
         .ok_or_else(|| bad_wire("TUIC packet payload length overflow"))?;
     if input.len() != payload_end {
         return Err(bad_wire("TUIC packet payload length mismatch"));
     }
-    let target = (address.atyp != ATYP_NONE).then_some(address.target);
     TuicUdpPacket::from_parts(
         assoc_id,
         packet_id,
@@ -286,52 +284,26 @@ pub const fn build_tuic_heartbeat_frame() -> [u8; TUIC_HEARTBEAT_FRAME_LEN] {
     [TUIC_VERSION5, TUIC_HEARTBEAT_TYPE]
 }
 
-fn build_address(target: &str) -> Result<TuicAddress, OutboundError> {
+fn build_address(target: &str) -> Result<TuicAddress<'_>, OutboundError> {
     let (host, port) = split_host_port(target)?;
-    if let Ok(ipv4) = host.parse::<Ipv4Addr>() {
-        return Ok(TuicAddress {
-            atyp: ATYP_IPV4,
-            addr: ipv4.octets().to_vec(),
-            port,
-            target: format!("{ipv4}:{port}"),
-        });
+    if let Ok(ip) = host.parse::<Ipv4Addr>() {
+        return Ok(TuicAddress::V4(ip, port));
     }
-    if let Ok(ipv6) = host.parse::<Ipv6Addr>() {
-        return Ok(TuicAddress {
-            atyp: ATYP_IPV6,
-            addr: ipv6.octets().to_vec(),
-            port,
-            target: format!("[{ipv6}]:{port}"),
-        });
+    if let Ok(ip) = host.parse::<Ipv6Addr>() {
+        return Ok(TuicAddress::V6(ip, port));
     }
     if host.is_empty() || host.len() > u8::MAX as usize {
         return Err(bad_wire("invalid TUIC domain address length"));
     }
-    let mut addr = Vec::with_capacity(host.len() + 1);
-    addr.push(host.len() as u8);
-    addr.extend_from_slice(host.as_bytes());
-    Ok(TuicAddress {
-        atyp: ATYP_DOMAIN_NAME,
-        addr,
-        port,
-        target: format!("{host}:{port}"),
-    })
+    Ok(TuicAddress::Domain(host, port))
 }
 
-fn read_address(input: &[u8], offset: usize) -> Result<(TuicAddress, usize), OutboundError> {
+fn read_address(input: &[u8], offset: usize) -> Result<(Option<String>, usize), OutboundError> {
     let Some(&atyp) = input.get(offset) else {
         return Err(bad_wire("missing TUIC address type"));
     };
     if atyp == ATYP_NONE {
-        return Ok((
-            TuicAddress {
-                atyp,
-                addr: Vec::new(),
-                port: 0,
-                target: String::new(),
-            },
-            offset + 1,
-        ));
+        return Ok((None, offset + 1));
     }
     let mut cursor = offset + 1;
     let addr = match atyp {
@@ -339,7 +311,7 @@ fn read_address(input: &[u8], offset: usize) -> Result<(TuicAddress, usize), Out
             if input.len() < cursor + 4 {
                 return Err(bad_wire("short TUIC IPv4 address"));
             }
-            let addr = input[cursor..cursor + 4].to_vec();
+            let addr = &input[cursor..cursor + 4];
             cursor += 4;
             addr
         }
@@ -347,7 +319,7 @@ fn read_address(input: &[u8], offset: usize) -> Result<(TuicAddress, usize), Out
             if input.len() < cursor + 16 {
                 return Err(bad_wire("short TUIC IPv6 address"));
             }
-            let addr = input[cursor..cursor + 16].to_vec();
+            let addr = &input[cursor..cursor + 16];
             cursor += 16;
             addr
         }
@@ -359,7 +331,7 @@ fn read_address(input: &[u8], offset: usize) -> Result<(TuicAddress, usize), Out
             if domain_len == 0 || input.len() < cursor + 1 + domain_len {
                 return Err(bad_wire("invalid TUIC domain length"));
             }
-            let addr = input[cursor..cursor + 1 + domain_len].to_vec();
+            let addr = &input[cursor..cursor + 1 + domain_len];
             cursor += 1 + domain_len;
             addr
         }
@@ -370,29 +342,20 @@ fn read_address(input: &[u8], offset: usize) -> Result<(TuicAddress, usize), Out
     }
     let port = u16::from_be_bytes([input[cursor], input[cursor + 1]]);
     cursor += 2;
-    let target = target_from_address(atyp, &addr, port)?;
-    Ok((
-        TuicAddress {
-            atyp,
-            addr,
-            port,
-            target,
-        },
-        cursor,
-    ))
+    Ok((Some(target_from_address(atyp, addr, port)?), cursor))
 }
 
-fn split_host_port(target: &str) -> Result<(String, u16), OutboundError> {
+fn split_host_port(target: &str) -> Result<(&str, u16), OutboundError> {
     if let Some(rest) = target.strip_prefix('[') {
         let (host, port) = rest
             .split_once("]:")
             .ok_or_else(|| bad_wire(format!("invalid TUIC target: {target}")))?;
-        return Ok((host.to_owned(), parse_port(port)?));
+        return Ok((host, parse_port(port)?));
     }
     let (host, port) = target
         .rsplit_once(':')
         .ok_or_else(|| bad_wire(format!("invalid TUIC target: {target}")))?;
-    Ok((host.to_owned(), parse_port(port)?))
+    Ok((host, parse_port(port)?))
 }
 
 fn parse_port(input: &str) -> Result<u16, OutboundError> {
@@ -432,21 +395,36 @@ fn target_from_address(atyp: u8, addr: &[u8], port: u16) -> Result<String, Outbo
     }
 }
 
-impl TuicAddress {
+impl TuicAddress<'_> {
     fn encoded_len(&self) -> usize {
-        if self.atyp == ATYP_NONE {
-            1
-        } else {
-            1 + self.addr.len() + 2
+        match self {
+            Self::None => 1,
+            Self::V4(..) => 7,
+            Self::V6(..) => 19,
+            Self::Domain(host, _) => 4 + host.len(),
         }
     }
 
     fn write_to(&self, out: &mut Vec<u8>) {
-        out.push(self.atyp);
-        if self.atyp != ATYP_NONE {
-            out.extend_from_slice(&self.addr);
-            out.extend_from_slice(&self.port.to_be_bytes());
-        }
+        let port = match self {
+            Self::None => return out.push(ATYP_NONE),
+            Self::V4(ip, port) => {
+                out.push(ATYP_IPV4);
+                out.extend_from_slice(&ip.octets());
+                port
+            }
+            Self::V6(ip, port) => {
+                out.push(ATYP_IPV6);
+                out.extend_from_slice(&ip.octets());
+                port
+            }
+            Self::Domain(host, port) => {
+                out.extend_from_slice(&[ATYP_DOMAIN_NAME, host.len() as u8]);
+                out.extend_from_slice(host.as_bytes());
+                port
+            }
+        };
+        out.extend_from_slice(&port.to_be_bytes());
     }
 }
 
@@ -520,16 +498,8 @@ impl TuicUdpPacket {
     }
 }
 
-fn address_for_optional_target(target: Option<&str>) -> Result<TuicAddress, OutboundError> {
-    match target {
-        Some(target) => build_address(target),
-        None => Ok(TuicAddress {
-            atyp: ATYP_NONE,
-            addr: Vec::new(),
-            port: 0,
-            target: String::new(),
-        }),
-    }
+fn address_for_optional_target(target: Option<&str>) -> Result<TuicAddress<'_>, OutboundError> {
+    target.map_or(Ok(TuicAddress::None), build_address)
 }
 
 fn validate_command_head(
