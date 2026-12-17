@@ -208,3 +208,23 @@ fn byte_budget_evicts_even_below_the_entry_limit() {
     assert!(metrics["capacityEvictions"].as_u64().unwrap() > 0);
     assert!(cache.entry_len() < 10);
 }
+
+#[test]
+fn eviction_discards_dangling_indices_without_charging_extra_removals() {
+    let cache = ResidentDnsRuntimeCache::with_cache_entry_limit(32);
+    let key = key_in_shard(&cache, 0, "live");
+    let missing = key_in_shard(&cache, 0, "missing");
+    let now = unix_now();
+    cache
+        .insert_response(now, key.clone(), DnsCacheEntry::new(now + 60, now + 60))
+        .unwrap();
+    let mut state = cache.shard(&key.base).lock().unwrap();
+    state.deadlines.insert(missing.clone(), now - 1);
+    state.stale_candidates.insert((now - 1, Arc::new(missing)));
+    evict_entries(&mut state, now, 1, usize::MAX);
+    assert!(state.entries.is_empty() && state.stale_candidates.is_empty());
+    assert_eq!(state.deadlines.len(), 0);
+    assert_eq!(state.stats.remove_callback_total, 1);
+    assert_eq!(state.stats.expired_removal_total, 0);
+    assert_eq!(state.capacity_evictions, 1);
+}

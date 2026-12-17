@@ -766,17 +766,21 @@ fn evict_entries(
             break;
         };
         let expired = oldest.expires_at <= now_unix;
-        let key = if !expired
-            && let Some((_, stale)) = state
-                .stale_candidates
-                .first()
-                .filter(|(deadline, _)| *deadline <= now_unix)
-        {
-            Arc::clone(stale)
-        } else {
-            Arc::clone(&oldest.key)
-        };
-        remove_cache_entry_shared(state, &key).expect("indexed cache entry exists");
+        let stale = state
+            .stale_candidates
+            .first()
+            .filter(|(deadline, _)| !expired && *deadline <= now_unix);
+        let key = Arc::clone(stale.map_or(&oldest.key, |(_, key)| key));
+        let evict_stale = stale.is_some();
+        if remove_cache_entry_shared(state, &key).is_none() {
+            // Discard a dangling index entry and retry without charging an eviction.
+            if evict_stale {
+                state.stale_candidates.pop_first();
+            } else {
+                state.deadlines.pop_expired(i64::MAX);
+            }
+            continue;
+        }
         state.stats.remove_callback_total += 1;
         if expired {
             state.stats.expired_removal_total += 1;

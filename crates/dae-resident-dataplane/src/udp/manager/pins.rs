@@ -2,12 +2,15 @@ use super::*;
 use std::collections::BTreeSet;
 use std::ops::{Deref, DerefMut};
 
+type Expiry = (Instant, UdpGenerationPinKey);
+type ExpiryIndex = BTreeSet<Expiry>;
+
 #[derive(Default)]
 pub(super) struct UdpGenerationPins {
     entries: HashMap<UdpGenerationPinKey, UdpGenerationPin>,
     next_expiry: Option<Instant>,
     // Build only on the first eviction. Uncongested refreshes stay O(1).
-    pressure: Option<BTreeSet<(Instant, UdpGenerationPinKey)>>,
+    pressure: Option<ExpiryIndex>,
 }
 
 impl UdpGenerationPins {
@@ -21,7 +24,7 @@ impl UdpGenerationPins {
             pressure: self
                 .pressure
                 .as_mut()
-                .map(|index| (index, pin.expires_at, *key)),
+                .map(|index| (index, (pin.expires_at, *key))),
             pin,
             next_expiry: &mut self.next_expiry,
         })
@@ -36,8 +39,15 @@ impl UdpGenerationPins {
                     .map(|(key, pin)| (pin.expires_at, *key))
                     .collect()
             });
-            let (_, oldest) = index.pop_first().expect("full UDP pin table");
-            self.entries.remove(&oldest);
+            if index
+                .pop_first()
+                .and_then(|(_, oldest)| self.entries.remove(&oldest))
+                .is_none()
+            {
+                // Keep the hard cap and rebuild a stale index on the next admission.
+                self.pressure = None;
+                return;
+            }
         }
         if let Some(index) = self.pressure.as_mut() {
             if let Some(old) = self.entries.get(&key) {
@@ -60,12 +70,12 @@ impl UdpGenerationPins {
         self.entries.retain(|key, pin| {
             let old = pin.expires_at;
             let retained = keep(key, pin);
-            if let Some(index) = self.pressure.as_mut() {
-                if !retained || old != pin.expires_at {
-                    index.remove(&(old, *key));
-                    if retained {
-                        index.insert((pin.expires_at, *key));
-                    }
+            if let Some(index) = self.pressure.as_mut()
+                && (!retained || old != pin.expires_at)
+            {
+                index.remove(&(old, *key));
+                if retained {
+                    index.insert((pin.expires_at, *key));
                 }
             }
             if !retained {
@@ -90,11 +100,7 @@ impl UdpGenerationPins {
 
 pub(super) struct PinUpdate<'a> {
     pin: &'a mut UdpGenerationPin,
-    pressure: Option<(
-        &'a mut BTreeSet<(Instant, UdpGenerationPinKey)>,
-        Instant,
-        UdpGenerationPinKey,
-    )>,
+    pressure: Option<(&'a mut ExpiryIndex, Expiry)>,
     next_expiry: &'a mut Option<Instant>,
 }
 
@@ -113,7 +119,7 @@ impl DerefMut for PinUpdate<'_> {
 
 impl Drop for PinUpdate<'_> {
     fn drop(&mut self) {
-        if let Some((index, old, key)) = self.pressure.take()
+        if let Some((index, (old, key))) = self.pressure.take()
             && old != self.pin.expires_at
         {
             index.remove(&(old, key));
@@ -261,6 +267,14 @@ fn pressure_index_tracks_refresh_and_bulk_expiry() {
             start.elapsed().as_nanos() / 4096
         );
     }
+    table.pressure = Some(ExpiryIndex::new());
+    let fresh = limit + 4098;
+    table.insert(key(fresh), pin(fresh));
+    assert_eq!(table.entries.len(), usize::from(limit));
+    assert!(table.pressure.is_none());
+    table.insert(key(fresh), pin(fresh));
+    assert!(table.get(&key(fresh)).is_some());
+    assert_eq!(table.entries.len(), usize::from(limit));
     table.retain(|k, _| k.peer.port() == 1);
     assert!(table.pressure.is_none());
     assert_eq!(table.entries.len(), 1);
