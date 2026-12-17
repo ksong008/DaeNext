@@ -26,7 +26,7 @@
       "tests": 311
     },
     "dae-product-runtime": {
-      "production": 6862,
+      "production": 6881,
       "tests": 310
     },
     "dae-product-subscription": {
@@ -35,7 +35,7 @@
     },
     "dae-daemon": {
       "production": 51197,
-      "tests": 24650
+      "tests": 24731
     },
     "dae-outbound": {
       "production": 9255,
@@ -54,8 +54,8 @@
       "tests": 245
     },
     "dae-resident-dataplane": {
-      "production": 33873,
-      "tests": 37326
+      "production": 34054,
+      "tests": 37900
     },
     "dae-resident-transport": {
       "production": 38731,
@@ -63,15 +63,15 @@
     },
     "dae-resident-tcp": {
       "production": 14295,
-      "tests": 915
+      "tests": 917
     },
     "dae-resident-udp": {
-      "production": 14472,
-      "tests": 3271
+      "production": 14716,
+      "tests": 3318
     },
     "dae-resident-dns": {
       "production": 20904,
-      "tests": 4749
+      "tests": 5155
     }
   },
   "counting": "production means non-test-named Rust LOC, including inline tests, comments and blanks; overlapping subtrees are not summed",
@@ -83,11 +83,11 @@
   "subtrees": {
     "crates/dae-daemon/src/daed_product": {
       "production": 20550,
-      "tests": 18498
+      "tests": 18524
     },
     "crates/dae-daemon/src/production_runtime_owner": {
       "production": 17646,
-      "tests": 4202
+      "tests": 4207
     }
   },
   "dns_audit_regression_rationale": "2026-10-17: account only for new DNS audit regression test lines; production limits unchanged.",
@@ -118,5 +118,6 @@
   "webui_idle_memory_rationale": "Measured source growth for bounded parsed-log caching, UI drain and expiry, releasing serialized overview snapshots, and using live read-only SQLite connections.",
   "udp_sniff_timeout_rationale": "Measured source growth for deadline-based UDP sniffing, route-aware SNI requirements, reclaim before overload admission, and regressions for incremental QUIC reassembly and per-flow resource limits.",
   "udp_reachability_rationale": "Measured source growth for reply-based UDP availability, upload completion metrics, and their regression coverage.",
-  "vision_xudp_retry_rationale": "Measured coverage for the first datagram on a newly opened Vision XUDP carrier."
+  "vision_xudp_retry_rationale": "Measured coverage for the first datagram on a newly opened Vision XUDP carrier.",
+  "resident_runtime_regression_rationale": "Measured cleanup diagnostics, node admission, UDP pin expiry and session handling, DNS cache eviction and index recovery tests, TLS download coverage, and daemon shutdown and listener handoff regressions."
 }
