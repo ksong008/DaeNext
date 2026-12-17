@@ -22,6 +22,7 @@ const EXPLICIT_NON_PRODUCTION_CONSTRUCTORS: &[&str] = &[
     "crates/dae-resident-dataplane/src/runtime/hysteria2_owner_live_tests.rs",
     "crates/dae-resident-dataplane/src/runtime/tuic_owner_live_tests.rs",
     "crates/dae-resident-dataplane/src/runtime/juicity_owner_live_tests.rs",
+    "crates/dae-resident-dataplane/src/udp/manager/tests.rs",
     "crates/dae-resident-transport/src/xhttp/h3_tls_tests.rs",
     "crates/dae-outbound/src/hysteria2/auth/tests.rs",
     "crates/dae-outbound/src/hysteria2/quic_loopback.rs",
@@ -42,6 +43,11 @@ fn production_quinn_endpoint_constructors_are_centralized() {
         .join("../..")
         .canonicalize()
         .unwrap();
+    // The UDP sniffing fixtures create real loopback endpoints only in tests.
+    assert!(
+        include_str!("../../../../dae-resident-dataplane/src/udp/manager.rs")
+            .contains("#[cfg(test)]\nmod tests;")
+    );
     let mut files = Vec::new();
     collect_rust_files(&repo.join("crates"), &mut files);
     let constructors = [
