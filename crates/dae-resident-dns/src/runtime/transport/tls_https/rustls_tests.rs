@@ -117,7 +117,7 @@ async fn exchange(ca_path: &Path) {
             let tcp = TokioTcpStream::connect(address).await.unwrap();
             let context = ProxyDnsRequestContext::from_timeout(Duration::from_secs(2));
             let result = open_dns_tls_with_alpn(&upstream, tcp, &["h2"], context).await;
-            let error = result.err().expect("the old CA must no longer be trusted");
+            let error = result.expect_err("the old CA must no longer be trusted");
             assert!(error.contains("invalid peer certificate"), "{error}");
         };
         tokio::join!(peer, dial);
