@@ -91,6 +91,12 @@ jobs:
           git tag -a "${TAG}" -m "${TAG}" "${source_sha}"
           git push origin "refs/tags/${TAG}"
 
+  native-ebpf:
+    needs: [prepare-tag]
+    uses: ./.github/workflows/native-ebpf.yml
+    with:
+      source_sha: ${{ needs.prepare-tag.outputs.source_sha }}
+
   release-gate:
     name: release gate
     needs: [prepare-tag]
@@ -155,7 +161,7 @@ jobs:
 
   shared-artifacts:
     name: shared release artifacts
-    needs: [prepare-tag, release-gate]
+    needs: [prepare-tag, release-gate, native-ebpf]
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:

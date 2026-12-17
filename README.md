@@ -333,6 +333,55 @@ scripts/release_gate.sh
 For product-level usage documentation, refer to the upstream dae documentation:
 [Quick Start Guide](https://github.com/daeuniverse/dae/blob/main/docs/en/README.md).
 
+### Listener and reload checks
+
+The bounded `daed-contract-runner run --exit-after-ready` report enables both
+checks by default. Normal resident service startup follows a separate path.
+Read each `*_executed` flag before interpreting its matching `*_passed` flag.
+
+| Check | Executed | Passed |
+| --- | --- | --- |
+| Listener | `listener_smoke_executed` | `listener_smoke_passed` |
+| Reload | `reload_owner_handoff_smoke_executed` | `reload_owner_handoff_smoke_passed` |
+
+With `--no-listener-smoke` or `--no-reload-smoke`, the corresponding pair is
+now `false, false` and the nested report contains `"skipped": true`. Older
+reports treated disabled checks as passed. Consumers that allow optional
+checks can use `!executed || passed`. Require `executed && passed` for evidence.
+A successful command exit means a report was produced. Check the JSON for
+individual failures.
+
+The reload check uses a private SockMap and requires BPF access and IPv4
+loopback. The nested `reload_owner_handoff.reload_owner_handoff.loopback_mode`
+in the bounded report records `dual-stack` or `ipv4-only` after publication.
+When IPv6 loopback is unavailable, the IPv4 TCP and UDP listeners also fill
+slots 1 and 3. The adjacent `ipv6_loopback_errno` records the reason. Require
+`dual-stack` for IPv6 coverage. Permission and resource failures remain errors.
+
+The private check and its benchmark report
+`evidence_scope = private-loopback-sockmap`. They do not attach TC programs.
+The default library suite leaves kernel tests marked as ignored. CI on pushes, non-draft
+pull requests and manual runs requires the native eBPF job. The release
+workflow also requires it for the selected commit before building artifacts.
+
+The job runs `scripts/run_isolated_native_ebpf_gate.sh` as root on Linux with
+cgroup v2, BPF, TCX, iproute2 and namespace support. It uses a private
+network, BPF filesystem, cgroup and writable `/run/lock`. Before invoking it
+locally, populate the Cargo cache with
+`cargo fetch --locked --target "$(rustc --print host-tuple)"` and build
+the BPF object as shown in
+[the workflow](.github/workflows/native-ebpf.yml). The isolated network
+has only loopback.
+
+The wrapper calls `scripts/run_native_ebpf_runtime_gate.sh`. It runs the
+kernel tests explicitly, disables IPv6 in a child network namespace and
+requires an IPv4-only handoff. The separate runtime check loads the native
+BPF object, attaches TC programs and verifies that a reload reuses the same
+physical owner and the same five SockMap cookies. The legacy
+`production_bpf_owner_transferred` field aliases
+`production_bpf_owner_continuity_verified`. Neither check demonstrates
+transfer to a different physical owner.
+
 ## DNS Cache
 
 Add the cache settings to the existing `dns` block. Both accept whole seconds

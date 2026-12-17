@@ -40,9 +40,16 @@ jobs:
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
           "$(go env GOPATH)/bin/actionlint"
 
+  native-ebpf:
+    needs: [workflow-lint]
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
+    uses: ./.github/workflows/native-ebpf.yml
+    with:
+      source_sha: ${{ github.sha }}
+
   release-gate:
     name: release gate
-    needs: [workflow-lint]
+    needs: [workflow-lint, native-ebpf]
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-22.04
     timeout-minutes: 60

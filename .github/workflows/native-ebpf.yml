@@ -1,0 +1,47 @@
+name: Native eBPF validation
+
+on:
+  workflow_call:
+    inputs:
+      source_sha:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.0"
+          components: rust-src
+
+      - name: Install native build and network tools
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang cmake iproute2 libelf-dev libssl-dev llvm perl pkg-config util-linux
+          cargo install bpf-linker --version 0.10.3 --locked
+
+      - name: Fetch dependencies before entering the isolated network
+        run: |
+          cargo fetch --locked --target "$(rustc --print host-tuple)"
+          RUSTC_BOOTSTRAP=1 cargo build --locked -Z build-std=core \
+            -p dae-ebpf-program --target bpfel-unknown-none --release
+
+      - name: Verify kernel listeners, IPv4 fallback and reload continuity
+        run: |
+          sudo env PATH="$PATH" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
+            CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" CARGO_NET_OFFLINE=true \
+            CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 \
+            scripts/run_isolated_native_ebpf_gate.sh
+          git diff --exit-code -- Cargo.lock
