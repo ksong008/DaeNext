@@ -6,6 +6,8 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
 const HEADER_LEN: usize = 16;
+// Linux UAPI <linux/rtnetlink.h>. libc only exports RTA_VIA on GNU.
+const RTA_VIA: u16 = 18;
 
 pub fn attr(message: &mut Vec<u8>, kind: u16, bytes: &[u8]) {
     let size = 4 + bytes.len();
@@ -262,7 +264,7 @@ pub fn default_routes(family: u8) -> io::Result<Vec<DefaultRoute>> {
 }
 
 fn route_gateway(attrs: &[u8], family: u8) -> io::Result<Option<IpAddr>> {
-    if let Some(via) = find_attr(attrs, libc::RTA_VIA)? {
+    if let Some(via) = find_attr(attrs, RTA_VIA)? {
         let header = via.get(..2).ok_or_else(malformed)?;
         let family =
             u8::try_from(u16::from_ne_bytes([header[0], header[1]])).map_err(|_| malformed())?;

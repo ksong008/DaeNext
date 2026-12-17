@@ -397,7 +397,7 @@ fn set_timeouts(fd: i32, timeout: Duration) -> io::Result<()> {
             "socket timeout seconds exceed the platform timeval limit",
         )
     })?;
-    let tv_usec = i64::from(timeout.subsec_micros());
+    let tv_usec = timeout.subsec_micros() as libc::suseconds_t;
     let timeval = libc::timeval { tv_sec, tv_usec };
     set_timeval_opt(fd, libc::SO_SNDTIMEO, timeval)?;
     set_timeval_opt(fd, libc::SO_RCVTIMEO, timeval)
