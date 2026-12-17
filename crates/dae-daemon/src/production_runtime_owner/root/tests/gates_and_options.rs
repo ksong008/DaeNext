@@ -82,6 +82,36 @@ pub(super) fn production_runtime_owner_report_admits_generic_udp_dns_with_eviden
 }
 
 #[test]
+fn udp_fragment_support_depends_on_native_loader_even_for_tc_command() {
+    for (requested, backend) in [
+        (false, AttachBackend::TcNetlink),
+        (true, AttachBackend::TcCommand),
+        (true, AttachBackend::TcNetlink),
+    ] {
+        let options = ProductionRuntimeOwnerOptions {
+            native_ebpf_requested: requested,
+            native_ebpf_backend: backend,
+            native_ebpf_local_admission: true,
+            ..ProductionRuntimeOwnerOptions::default()
+        };
+        let mut decision = native_ebpf::native_backend_runtime_decision_for_options(&options);
+        let report = native_ebpf::native_backend_runtime_decision_json(&decision);
+        let fragments = &report["ipv4_udp_fragments"];
+        if requested && backend == AttachBackend::TcNetlink && cfg!(feature = "native-ebpf") {
+            assert_eq!(fragments["status"], "sk_lookup_planned");
+            assert!(fragments["reason"].is_null());
+            // A native owner can use tc-command internally after admission.
+            decision.selected_backend = Some(AttachBackend::TcCommand);
+            let internal = native_ebpf::native_backend_runtime_decision_json(&decision);
+            assert_eq!(internal["ipv4_udp_fragments"], *fragments);
+        } else {
+            assert_eq!(fragments["status"], "unsupported");
+            assert_eq!(fragments["reason"], "external_tc_does_not_attach_sk_lookup");
+        }
+    }
+}
+
+#[test]
 pub(super) fn production_runtime_owner_native_ebpf_requested_requires_compiled_loader() {
     let options = ProductionRuntimeOwnerOptions {
         native_ebpf_requested: true,

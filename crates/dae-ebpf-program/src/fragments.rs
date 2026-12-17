@@ -7,7 +7,15 @@ use crate::{helpers, maps, packet::ParsedPacket};
 pub(crate) const WAN_EGRESS: u8 = 0;
 pub(crate) const LAN_INGRESS: u8 = 1;
 pub(crate) const PROXY_REPLY: u8 = 2;
+// IPv4 IDs can wrap well before ipfrag_time. Bound reuse of stale marks
+// and ports independently of the kernel reassembly queue.
 const FRAGMENT_ROUTE_LIFETIME_NS: u64 = 2_000_000_000;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RouteError {
+    Miss,
+    Expired,
+}
 
 #[repr(C)]
 #[cfg_attr(test, derive(Debug, Eq, PartialEq))]
@@ -94,7 +102,7 @@ pub(crate) unsafe fn lookup(
     skb: *const __sk_buff,
     packet: &ParsedPacket,
     hook: u8,
-) -> *const FragmentRoute {
+) -> Result<*const FragmentRoute, RouteError> {
     let key = unsafe { key(skb, packet, hook) };
     let route = unsafe {
         helpers::bpf_map_lookup_elem(
@@ -103,16 +111,42 @@ pub(crate) unsafe fn lookup(
         )
     }
     .cast::<FragmentRoute>();
-    if route.is_null() || unsafe { (*route).expires } <= now_ns() {
-        return ptr::null();
+    unsafe { check_route(route, now_ns()) }
+}
+
+#[inline(always)]
+unsafe fn check_route(
+    route: *const FragmentRoute,
+    now: u64,
+) -> Result<*const FragmentRoute, RouteError> {
+    if route.is_null() {
+        return Err(RouteError::Miss);
     }
-    route
+    if unsafe { (*route).expires } <= now {
+        return Err(RouteError::Expired);
+    }
+    Ok(route)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::packet::IPPROTO_UDP;
+
+    #[test]
+    fn route_misses_and_expiry_at_two_seconds_are_distinct() {
+        let mut route: FragmentRoute = unsafe { core::mem::zeroed() };
+        route.expires = 17 + FRAGMENT_ROUTE_LIFETIME_NS;
+        unsafe {
+            assert_eq!(check_route(ptr::null(), 17), Err(RouteError::Miss));
+            assert!(check_route(&route, 2_000_000_016).is_ok());
+            assert_eq!(check_route(&route, 2_000_000_017), Err(RouteError::Expired));
+            assert_eq!(
+                check_route(&route, 30_000_000_017),
+                Err(RouteError::Expired)
+            );
+        }
+    }
 
     #[test]
     fn fragment_keys_keep_interfaces_and_paths_distinct_without_udp_ports() {

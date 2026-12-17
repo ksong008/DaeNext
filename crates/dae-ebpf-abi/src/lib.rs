@@ -252,6 +252,11 @@ pub struct BpfTproxyMetrics {
     pub redirect_return_abi_mismatch_total: u64,
     pub listener_not_ready_total: u64,
     pub listener_lookup_miss_total: u64,
+    pub fragment_forward_miss_total: u64,
+    pub fragment_forward_expired_total: u64,
+    pub fragment_reply_miss_total: u64,
+    pub fragment_reply_expired_total: u64,
+    pub fragment_update_failure_total: u64,
 }
 
 #[repr(C)]
@@ -435,7 +440,7 @@ mod tests {
         assert_eq!(size_of::<BpfUdpConnState>(), 24);
         assert_eq!(offset_of!(BpfUdpConnState, timer), 8);
         assert_eq!(offset_of!(BpfUdpConnState, is_wan_ingress_direction), 0);
-        assert_eq!(size_of::<BpfTproxyMetrics>(), 80);
+        assert_eq!(size_of::<BpfTproxyMetrics>(), 120);
         assert_eq!(align_of::<BpfTproxyMetrics>(), 8);
         assert_eq!(
             core::mem::offset_of!(BpfTproxyMetrics, redirect_track_update_failure_total),

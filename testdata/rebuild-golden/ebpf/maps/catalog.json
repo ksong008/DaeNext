@@ -107,7 +107,7 @@
       "name": "tproxy_metrics",
       "pinning": "PinNone",
       "type": "PerCpuArray",
-      "value_size": 80
+      "value_size": 120
     },
     {
       "flags": 0,
