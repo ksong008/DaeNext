@@ -4,6 +4,7 @@
 set -euo pipefail
 target="${1:?expected a Rust target}"
 case "$target" in
+  mips-unknown-linux-musl|mipsel-unknown-linux-musl) arch="${target%%-*}"; triple="$arch-linux-gnu" ;;
   mips64*-unknown-linux-muslabi64) arch="${target%%-*}"; triple="$arch-linux-gnuabi64" ;;
   riscv64gc-unknown-linux-musl) arch=riscv64; triple=riscv64-linux-gnu ;;
   *) echo "Unsupported musl target: $target" >&2; exit 2 ;;

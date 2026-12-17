@@ -167,14 +167,30 @@ cargo test -p dae-daemon --test service_contract
 Build the Rust `dae` binary:
 
 ```bash
-cargo build --locked --release -p dae-cli --bin dae
+bash scripts/build_release.sh dae
 ```
 
 Build the Rust-native `daed` product binary:
 
 ```bash
-cargo build --locked --release -p dae-daemon --bin daed
+bash scripts/build_release.sh daed
 ```
+
+The release script builds a Linux static PIE and prints the checked binary path.
+It uses `RUST_TARGET`, then `CARGO_BUILD_TARGET`, then the host triple. Passing
+an explicit Cargo target confines the static flags to target crates. GNU
+`readelf` verifies the PIE flag and rejects an interpreter or shared dependencies.
+Direct Cargo commands keep their usual development settings.
+
+Release builds use GNU libc on i686, x86-64 v1/v2/v3 and ARM64. RISC-V and
+both byte orders of MIPS32 and MIPS64 use musl with a locally built Rust standard library.
+The release workflow runs `scripts/prepare_musl_pie.sh` with the target triple
+to prepare a temporary sysroot, LLVM libunwind and the compiler environment.
+
+The i686 build uses the core's `scripts/build_i686.py` helper. It prepares a
+temporary Cargo path override for `aya-obj` 0.6.0, which lacks x86 bindings.
+The helper adapts the 32-bit little-endian Linux bindings, checks BPF field
+offsets at compile time and leaves the Cargo registry untouched.
 
 The default `dae-daemon` feature set is the production set. It includes the
 product API, resident runtime, native Aya/eBPF loader, jemalloc, and the
@@ -196,7 +212,7 @@ production dependency graph.
 | `RUSTFLAGS="-C target-cpu=..."` | Selects the minimum CPU instruction baseline. It affects compatibility and must match the artifact label. |
 | `DAE_DAEMON_VERSION` | Overrides the complete version text embedded in `daed --version`; product builds normally set this automatically. |
 | `DAE_RUST_NATIVE_BPF_TOOLCHAIN` | Selects the compiler for the embedded eBPF objects; the default is the official `1.100.0` toolchain. The nested build enables bootstrap for `build-std` and BPF assembly. |
-| `DAE_RUST_BUILD_STD_TOOLCHAIN` | Selects the compiler for the release workflow's MIPS standard-library builds; it defaults to the official `1.100.0` toolchain and enables bootstrap for that command only. |
+| `DAE_RUST_BUILD_STD_TOOLCHAIN` | Selects the compiler for the release workflow's musl standard-library builds; it defaults to the official `1.100.0` toolchain and enables bootstrap for that command only. |
 | `DAE_RUST_NATIVE_BPF_OBJECT` | Reuses a prebuilt generic native eBPF object instead of rebuilding it. The object is still validated before embedding. |
 | `DAE_RUST_NATIVE_BPF_PNAME_CORE_OBJECT` | Reuses the corresponding prebuilt process-name CO-RE eBPF object. |
 
@@ -215,7 +231,7 @@ For example, build a reproducible x86_64-v2 daemon with the default Fat LTO prof
 CARGO_PROFILE_RELEASE_LTO=fat \
 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
 RUSTFLAGS="-C target-cpu=x86-64-v2" \
-cargo build --locked --release -p dae-daemon --bin daed
+bash scripts/build_release.sh daed
 ```
 
 Do not use `target-cpu=native` for a redistributable binary: it may enable
