@@ -68,13 +68,12 @@ fn direction(loaded: &AyaUserspaceLoadedObject, key: &BpfTuplesKey) -> u8 {
 }
 
 #[test]
+#[ignore = "requires kernel BPF access and DAE_TEST_NATIVE_BPF_OBJECT"]
 fn expired_proxy_reply_does_not_reclassify_client_as_inbound() {
     let mut observations = Vec::new();
     for ipv6 in [false, true] {
         for outbound in [1, 2] {
-            let Some(mut loaded) = loaded_with_timeout(Some(100_000_000)) else {
-                return;
-            };
+            let mut loaded = loaded_with_timeout(Some(100_000_000));
             for name in ["tproxy_lan_ingress_l2", "tproxy_lan_egress_l2"] {
                 load(&mut loaded, name);
             }
@@ -124,11 +123,10 @@ fn expired_proxy_reply_does_not_reclassify_client_as_inbound() {
 }
 
 #[test]
+#[ignore = "requires kernel BPF access and DAE_TEST_NATIVE_BPF_OBJECT"]
 fn ordinary_inbound_reply_keeps_direction_contract() {
     for ipv6 in [false, true] {
-        let Some(mut loaded) = loaded_with_timeout(None) else {
-            return;
-        };
+        let mut loaded = loaded_with_timeout(None);
         for name in ["tproxy_lan_ingress_l2", "tproxy_lan_egress_l2"] {
             load(&mut loaded, name);
         }
@@ -143,13 +141,12 @@ fn ordinary_inbound_reply_keeps_direction_contract() {
 }
 
 #[test]
+#[ignore = "requires kernel BPF access and DAE_TEST_NATIVE_BPF_OBJECT"]
 fn proxy_reply_provenance_is_scoped_to_each_loaded_param_object() {
     for ipv6 in [false, true] {
         let mut objects = Vec::new();
         for expected in [0, 1, 7] {
-            let Some(mut loaded) = loaded_with_dae0_ifindex(None, None, expected) else {
-                return;
-            };
+            let mut loaded = loaded_with_dae0_ifindex(None, None, expected);
             load(&mut loaded, "tproxy_lan_egress_l2");
             objects.push((expected, loaded));
         }
@@ -192,11 +189,10 @@ fn proxy_reply_provenance_is_scoped_to_each_loaded_param_object() {
 }
 
 #[test]
+#[ignore = "requires kernel BPF access and DAE_TEST_NATIVE_BPF_OBJECT"]
 fn proxy_reply_preserves_existing_client_direction_and_proxy_policy() {
     for ipv6 in [false, true] {
-        let Some(mut loaded) = loaded_with_timeout(None) else {
-            return;
-        };
+        let mut loaded = loaded_with_timeout(None);
         for name in ["tproxy_lan_ingress_l2", "tproxy_lan_egress_l2"] {
             load(&mut loaded, name);
         }
@@ -224,11 +220,10 @@ fn proxy_reply_preserves_existing_client_direction_and_proxy_policy() {
 }
 
 #[test]
+#[ignore = "requires kernel BPF access and DAE_TEST_NATIVE_BPF_OBJECT"]
 fn ordinary_inbound_collision_cannot_replace_existing_client_ownership() {
     for ipv6 in [false, true] {
-        let Some(mut loaded) = loaded_with_timeout(None) else {
-            return;
-        };
+        let mut loaded = loaded_with_timeout(None);
         let ingress = "tproxy_lan_ingress_l2";
         let egress = "tproxy_lan_egress_l2";
         for name in [ingress, egress] {
@@ -259,16 +254,13 @@ fn ordinary_inbound_collision_cannot_replace_existing_client_ownership() {
 }
 
 #[test]
+#[ignore = "kernel benchmark requires BPF access and DAE_TEST_NATIVE_BPF_OBJECT"]
 fn udp_datapath_cost_by_direction_and_rule_depth() {
-    if std::env::var_os("DAE_MEASURE_UDP_PATHS").is_none() {
-        return;
-    }
     for name in ["tproxy_lan_ingress_l2", "tproxy_wan_egress_l2"] {
         for ipv6 in [false, true] {
             for outbound in [0, 2] {
                 for depth in [1u32, 16] {
-                    let mut loaded =
-                        loaded_with_timeout(Some(5_000_000_000)).expect("native object");
+                    let mut loaded = loaded_with_timeout(Some(5_000_000_000));
                     load(&mut loaded, name);
                     let route = map_fd(&loaded, "routing_map");
                     for index in 0..depth {

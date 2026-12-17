@@ -292,6 +292,7 @@ fn assert_no_bindings_or_topology() {
 }
 
 #[test]
+#[ignore = "requires root, BPF, private cgroup and network namespaces"]
 fn real_start_rejects_unreadable_or_corrupted_publication_and_rolls_back() {
     let name = concat!(
         module_path!(),

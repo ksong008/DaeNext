@@ -73,11 +73,8 @@ fn receive_prepare(socket: &UnixStream) -> (Value, Vec<OwnedFd>) {
     )
 }
 #[test]
+#[ignore = "requires kernel SockMap access and transparent listeners"]
 fn real_open_handoff_publishes_only_after_adoption_and_reclaims_failures() {
-    if std::env::var("DAE_RUN_LISTENER_HANDOFF_SMOKE").as_deref() != Ok("1") {
-        eprintln!("skip real listener handoff smoke: opt-in required");
-        return;
-    }
     for scenario in ["success", "bad-ack", "closed", "timeout", "send-failure"] {
         let map = cold_map();
         let map_id = dae_ebpf_support::map_info(map.as_raw_fd()).unwrap().id;
@@ -134,11 +131,8 @@ fn real_open_handoff_publishes_only_after_adoption_and_reclaims_failures() {
 }
 
 #[test]
+#[ignore = "requires kernel SockMap access"]
 fn real_update_map_reports_only_keys_written_by_this_invocation() {
-    if std::env::var("DAE_RUN_SOCKMAP_LIFECYCLE_SMOKE").as_deref() != Ok("1") {
-        eprintln!("skip real listener update evidence smoke: opt-in required");
-        return;
-    }
     let map = cold_map();
     let map_id = dae_ebpf_support::map_info(map.as_raw_fd()).unwrap().id;
     let tcp = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();

@@ -13,10 +13,6 @@ pub(super) fn command(args: &[&str]) {
 
 pub(super) fn enter_private_namespace(test_name: &str) -> bool {
     const CHILD: &str = "DAE_RESIDENT_STARTUP_TEST_CHILD";
-    if env::var("DAE_RUN_RESIDENT_STARTUP_SMOKE").as_deref() != Ok("1") {
-        eprintln!("skip real resident startup kernel test: opt-in required");
-        return false;
-    }
     assert_eq!(unsafe { libc::geteuid() }, 0);
     if env::var_os(CHILD).is_none() {
         let cgroup = dae_ebpf_support::detect_cgroup2_mount()
@@ -26,7 +22,13 @@ pub(super) fn enter_private_namespace(test_name: &str) -> bool {
         let output = Command::new("unshare")
             .args(["--mount", "--net", "--fork"])
             .arg(env::current_exe().unwrap())
-            .args(["--exact", test_name, "--nocapture", "--test-threads=1"])
+            .args([
+                "--exact",
+                test_name,
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
             .env(CHILD, &cgroup)
             .env("RESIDENT_DATAPLANE", "1")
             .output();
@@ -67,6 +69,7 @@ pub(super) fn enter_private_namespace(test_name: &str) -> bool {
 }
 
 #[test]
+#[ignore = "requires root, BPF, private cgroup and network namespaces"]
 fn stale_pin_cleanup_checks_omitted_interfaces_and_pending_owners() {
     let test_name = concat!(
         module_path!(),
@@ -123,6 +126,7 @@ fn stale_pin_cleanup_checks_omitted_interfaces_and_pending_owners() {
 }
 
 #[test]
+#[ignore = "requires root, BPF, private cgroup and network namespaces"]
 fn real_resident_start_prepares_before_attach_and_reuses_the_kernel_map_cache() {
     let test_name = concat!(
         module_path!(),

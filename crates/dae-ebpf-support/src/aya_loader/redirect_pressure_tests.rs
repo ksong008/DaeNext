@@ -34,14 +34,11 @@ fn packet(ipv6: bool, proto: u8) -> (Vec<u8>, Vec<u8>) {
 }
 
 #[test]
+#[ignore = "requires kernel BPF access and DAE_TEST_NATIVE_BPF_OBJECT"]
 fn low_memory_protocol_churn_cannot_evict_the_other_protocol_at_either_boundary() {
     for ipv6 in [false, true] {
         for churn_protocol in [6, 17] {
-            let Some(mut loaded) =
-                loaded_with_profile(None, Some(crate::RuntimeMapProfile::LowMemory))
-            else {
-                return;
-            };
+            let mut loaded = loaded_with_profile(None, Some(crate::RuntimeMapProfile::LowMemory));
             for name in [
                 "tproxy_lan_ingress_l2",
                 "tproxy_dae0peer_ingress",
@@ -111,10 +108,9 @@ fn low_memory_protocol_churn_cannot_evict_the_other_protocol_at_either_boundary(
 }
 
 #[test]
+#[ignore = "requires kernel BPF access and DAE_TEST_NATIVE_BPF_OBJECT"]
 fn redirect_pools_preserve_single_protocol_capacity_for_every_profile() {
-    let Some(default) = loaded_with_profile(None, None) else {
-        return;
-    };
+    let default = loaded_with_profile(None, None);
     for name in ["redirect_track", "redirect_udp"] {
         assert_eq!(
             crate::map_info(map_fd(&default, name)).unwrap().max_entries,
@@ -129,7 +125,7 @@ fn redirect_pools_preserve_single_protocol_capacity_for_every_profile() {
     ] {
         for ipv6 in [false, true] {
             for protocol in [6, 17] {
-                let mut loaded = loaded_with_profile(None, Some(profile)).unwrap();
+                let mut loaded = loaded_with_profile(None, Some(profile));
                 for name in [
                     "tproxy_lan_ingress_l2",
                     "tproxy_dae0peer_ingress",

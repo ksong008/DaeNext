@@ -21,10 +21,9 @@ impl Drop for Namespace {
 }
 
 #[test]
+#[ignore = "requires kernel BPF access and DAE_TEST_NATIVE_BPF_OBJECT"]
 fn retained_peer_detaches_before_its_namespace_is_deleted() {
-    let Some(mut loaded) = super::super::listener_lifecycle_tests::loaded_with_timeout(None) else {
-        return;
-    };
+    let mut loaded = super::super::listener_lifecycle_tests::loaded_with_timeout(None);
     let original = fs::metadata("/proc/thread-self/ns/net").unwrap().ino();
     for backend in [AttachBackend::TcNetlink, AttachBackend::Tcx] {
         let ns = Namespace(format!("dae-retained-{}", std::process::id()));
