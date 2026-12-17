@@ -9,7 +9,7 @@ use dae_product_persistence::{
 use dae_product_runtime::parse_boolish;
 use dae_product_subscription::{
     NodeListScope, ParsedNodeLink, StableNodeKey, get_node_value, list_nodes_by_scope,
-    list_nodes_value, parse_node_link,
+    list_nodes_value, parse_node_link, validate_mieru_node_link,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
@@ -82,6 +82,13 @@ pub fn import_nodes(
                 return PreparedNodeImport::Rejected(json!({
                     "link": link,
                     "error": "link is required",
+                    "node": Value::Null
+                }));
+            }
+            if let Err(error) = validate_mieru_node_link(&link) {
+                return PreparedNodeImport::Rejected(json!({
+                    "link": link,
+                    "error": error,
                     "node": Value::Null
                 }));
             }
@@ -190,13 +197,19 @@ pub fn update_node(state: &Path, request: &HttpRequest, id: i64) -> HttpResponse
         Ok(body) => body,
         Err(err) => return HttpResponse::json(400, json!({"error": err})),
     };
+    let link = body.get("link").and_then(Value::as_str);
+    if let Some(link) = link
+        && let Err(error) = validate_mieru_node_link(link)
+    {
+        return HttpResponse::json(400, json!({"error": error}));
+    }
     let mut conn = match open_state_connection(state) {
         Ok(conn) => conn,
         Err(err) => return HttpResponse::json(500, json!({"error": err.to_string()})),
     };
     let tag_present = body.get("tag").is_some();
     let tag = body.get("tag").and_then(Value::as_str);
-    if let Some(link) = body.get("link").and_then(Value::as_str) {
+    if let Some(link) = link {
         let parsed = parse_node_link(link, tag);
         let stored_link = parsed
             .normalized_link
