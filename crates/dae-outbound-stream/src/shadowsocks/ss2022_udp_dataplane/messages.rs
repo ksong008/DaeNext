@@ -4,8 +4,15 @@ pub(super) fn encode_client_message(
     payload: &[u8],
     timestamp: u64,
 ) -> Result<Vec<u8>, OutboundError> {
-    let target = Socks5Address::parse(target)?;
-    let mut message = Vec::new();
+    encode_client_message_to(&Socks5Address::parse(target)?, payload, timestamp)
+}
+
+pub(super) fn encode_client_message_to(
+    target: &Socks5Address,
+    payload: &[u8],
+    timestamp: u64,
+) -> Result<Vec<u8>, OutboundError> {
+    let mut message = Vec::with_capacity(11 + target.encoded_len() + payload.len());
     message.push(HEADER_TYPE_CLIENT_PACKET);
     message.extend_from_slice(&timestamp.to_be_bytes());
     message.extend_from_slice(&0_u16.to_be_bytes());

@@ -11,14 +11,17 @@ pub(super) fn encode_separate_header_client_packet(
     payload: &[u8],
     timestamp: u64,
 ) -> Result<Ss2022UdpEncodedPacket, OutboundError> {
-    let separate_header = separate_header(session_id, packet_id);
-    let mut out = Vec::new();
-    out.extend_from_slice(&header_cipher.encrypt_block(&separate_header)?);
-    let identity_headers = encode_udp_identity_headers(psk_list, &separate_header)?;
-    out.extend_from_slice(&identity_headers);
-    let message = encode_client_message(target, payload, timestamp)?;
-    let sealed = payload_cipher.encrypt(&separate_header[4..16], &message)?;
-    out.extend_from_slice(&sealed);
+    let target = Socks5Address::parse(target)?;
+    let out = encode_separate_client_wire(
+        psk_list,
+        header_cipher,
+        payload_cipher,
+        session_id,
+        packet_id,
+        &target,
+        payload,
+        timestamp,
+    )?;
     Ok(Ss2022UdpEncodedPacket {
         wire: out,
         cipher: cipher.to_owned(),
@@ -27,14 +30,37 @@ pub(super) fn encode_separate_header_client_packet(
         packet_id,
         session_id,
         client_session_id: None,
-        target: Socks5Address::parse(target)?.authority(),
+        target: target.authority(),
         payload_len: payload.len(),
         timestamp,
         separate_header_len: AES_BLOCK_LEN,
         packet_nonce_len: 0,
         identity_header_count: psk_list.len().saturating_sub(1),
-        identity_header_bytes_len: identity_headers.len(),
+        identity_header_bytes_len: psk_list.len().saturating_sub(1) * AES_BLOCK_LEN,
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn encode_separate_client_wire(
+    psk_list: &[Vec<u8>],
+    header_cipher: &Ss2022AesBlockCipher,
+    payload_cipher: &Ss2022SeparatePayloadCipher,
+    session_id: [u8; 8],
+    packet_id: u64,
+    target: &Socks5Address,
+    payload: &[u8],
+    timestamp: u64,
+) -> Result<Vec<u8>, OutboundError> {
+    let header = separate_header(session_id, packet_id);
+    let encrypted_header = header_cipher.encrypt_block(&header)?;
+    let identities = encode_udp_identity_headers(psk_list, &header)?;
+    let message = encode_client_message_to(target, payload, timestamp)?;
+    let sealed = payload_cipher.encrypt(&header[4..16], &message)?;
+    let mut out = Vec::with_capacity(encrypted_header.len() + identities.len() + sealed.len());
+    out.extend_from_slice(&encrypted_header);
+    out.extend_from_slice(&identities);
+    out.extend_from_slice(&sealed);
+    Ok(out)
 }
 
 // SS2022 UDP packet encoding mirrors the wire fields explicitly.

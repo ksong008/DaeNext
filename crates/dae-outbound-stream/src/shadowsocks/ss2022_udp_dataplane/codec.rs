@@ -55,6 +55,37 @@ impl Ss2022UdpCodec {
         self.psk_list.len().saturating_sub(1)
     }
 
+    /// Data-plane callers only need owned wire bytes for the send queue.
+    pub fn encode_client_wire(
+        &mut self,
+        target: &Socks5Address,
+        payload: &[u8],
+        timestamp: u64,
+        packet_nonce: Option<&[u8]>,
+    ) -> Result<Vec<u8>, OutboundError> {
+        if self.conf.packet_cipher {
+            return self
+                .encode_client_packet(&target.authority(), payload, timestamp, packet_nonce)
+                .map(|packet| packet.wire);
+        }
+        let packet_id = self.next_packet_id;
+        self.next_packet_id += 1;
+        encode_separate_client_wire(
+            &self.psk_list,
+            &self.client_header_cipher,
+            self.client_payload_cipher.as_ref().ok_or_else(|| {
+                OutboundError::BadShadowsocks(
+                    "SS2022 client payload cipher is not initialized".to_owned(),
+                )
+            })?,
+            self.session_id,
+            packet_id,
+            target,
+            payload,
+            timestamp,
+        )
+    }
+
     pub fn encode_client_packet(
         &mut self,
         target: &str,

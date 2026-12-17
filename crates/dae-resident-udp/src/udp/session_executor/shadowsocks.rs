@@ -212,8 +212,8 @@ impl Shadowsocks2022DatagramSession {
                 .map_err(|error| format!("generate Shadowsocks UDP wire randomness: {error}"))?;
         }
         let request = codec
-            .encode_client_packet(
-                &original_dst.to_string(),
+            .encode_client_wire(
+                &shadowsocks_udp_target(original_dst),
                 payload,
                 ss2022_udp_unix_timestamp_now(),
                 if self.packet_nonce_len > 0 {
@@ -223,7 +223,7 @@ impl Shadowsocks2022DatagramSession {
                 },
             )
             .map_err(|err| format!("encode Shadowsocks 2022 UDP packet: {err}"))?;
-        Ok(self.relay.begin_dns_send(request.wire, false))
+        Ok(self.relay.begin_dns_send(request, false))
     }
 
     pub(super) async fn exchange(
@@ -259,8 +259,8 @@ impl Shadowsocks2022DatagramSession {
                 .map_err(|error| format!("generate Shadowsocks UDP wire randomness: {error}"))?;
         }
         let request = codec
-            .encode_client_packet(
-                &original_dst.to_string(),
+            .encode_client_wire(
+                &shadowsocks_udp_target(original_dst),
                 payload,
                 ss2022_udp_unix_timestamp_now(),
                 if self.packet_nonce_len > 0 {
@@ -271,7 +271,7 @@ impl Shadowsocks2022DatagramSession {
             )
             .map_err(|err| format!("encode Shadowsocks 2022 UDP packet: {err}"))?;
         self.relay
-            .send(binding, &request.wire, "Shadowsocks 2022")
+            .send(binding, &request, "Shadowsocks 2022")
             .await?;
         if self.relay.batch.is_some() {
             return Ok(self.pending_response_result());
