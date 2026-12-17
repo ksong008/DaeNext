@@ -5,14 +5,11 @@ use aya::programs::{TestRun, TestRunOptions};
 use std::time::{Duration, Instant};
 
 #[test]
+#[ignore = "requires kernel BPF access and DAE_TEST_NATIVE_BPF_OBJECT"]
 fn low_memory_udp_state_preserves_entries_until_ttl_and_recovers_full_capacity() {
     let idle_ns = std::env::var("DAE_TEST_UDP_IDLE_TIMEOUT_NS")
         .map_or(5_000_000_000, |value| value.parse::<u64>().unwrap());
-    let Some(mut loaded) =
-        loaded_with_profile(Some(idle_ns), Some(crate::RuntimeMapProfile::LowMemory))
-    else {
-        return;
-    };
+    let mut loaded = loaded_with_profile(Some(idle_ns), Some(crate::RuntimeMapProfile::LowMemory));
     let name = "tproxy_lan_ingress_l2";
     load(&mut loaded, name);
     let direct = crate::BpfMatchSet {

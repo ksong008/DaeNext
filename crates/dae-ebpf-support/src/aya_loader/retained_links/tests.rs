@@ -44,10 +44,9 @@ fn original_ns() -> u64 {
 }
 
 #[test]
+#[ignore = "requires kernel BPF access and DAE_TEST_NATIVE_BPF_OBJECT"]
 fn stale_netlink_recovery_requires_the_program_pinned_for_the_slot() {
-    let Some(mut stale) = super::super::listener_lifecycle_tests::loaded_with_timeout(None) else {
-        return;
-    };
+    let mut stale = super::super::listener_lifecycle_tests::loaded_with_timeout(None);
     let ns = Namespace::new();
     ns.iface("owned0");
     let mut spec = spec(&ns, "owned0");
@@ -127,8 +126,7 @@ fn stale_netlink_recovery_requires_the_program_pinned_for_the_slot() {
     recover(spec.handle, &[stale_owner()]).unwrap();
     stale.cleanup_retained_links(None).unwrap();
 
-    let mut replacement =
-        super::super::listener_lifecycle_tests::loaded_with_timeout(None).unwrap();
+    let mut replacement = super::super::listener_lifecycle_tests::loaded_with_timeout(None);
     let replacement_root = replacement.report.map_pin_path.clone().unwrap();
     let replacement_report = attach(&mut replacement, &replacement_root);
     assert_eq!(report.program_name, replacement_report.program_name);
@@ -157,10 +155,9 @@ fn stale_netlink_recovery_requires_the_program_pinned_for_the_slot() {
 }
 
 #[test]
+#[ignore = "requires kernel BPF access and DAE_TEST_NATIVE_BPF_OBJECT"]
 fn loaded_object_exercises_legacy_recovery_for_all_host_roles_without_program_pins() {
-    let Some(mut loaded) = super::super::listener_lifecycle_tests::loaded_with_timeout(None) else {
-        return;
-    };
+    let mut loaded = super::super::listener_lifecycle_tests::loaded_with_timeout(None);
     let ns = Namespace::new();
     ns.iface("owned0");
     let root = loaded.report.map_pin_path.clone().unwrap();
@@ -210,10 +207,9 @@ fn loaded_object_exercises_legacy_recovery_for_all_host_roles_without_program_pi
 }
 
 #[test]
+#[ignore = "requires kernel BPF access and DAE_TEST_NATIVE_BPF_OBJECT"]
 fn pending_namespace_failure_does_not_skip_other_links_and_can_retry() {
-    let Some(mut loaded) = super::super::listener_lifecycle_tests::loaded_with_timeout(None) else {
-        return;
-    };
+    let mut loaded = super::super::listener_lifecycle_tests::loaded_with_timeout(None);
     let original = original_ns();
     for backend in [AttachBackend::TcNetlink, AttachBackend::Tcx] {
         let ns = Namespace::new();
@@ -248,10 +244,9 @@ fn pending_namespace_failure_does_not_skip_other_links_and_can_retry() {
 }
 
 #[test]
+#[ignore = "requires kernel BPF access and DAE_TEST_NATIVE_BPF_OBJECT"]
 fn consumed_netlink_detach_error_recovers_from_exact_identity() {
-    let Some(mut loaded) = super::super::listener_lifecycle_tests::loaded_with_timeout(None) else {
-        return;
-    };
+    let mut loaded = super::super::listener_lifecycle_tests::loaded_with_timeout(None);
     let ns = Namespace::new();
     ns.iface("owned0");
     let wrong = Namespace::new(); // only loopback, no matching ifindex
@@ -287,11 +282,10 @@ fn consumed_netlink_detach_error_recovers_from_exact_identity() {
 }
 
 #[test]
+#[ignore = "requires kernel BPF access and DAE_TEST_NATIVE_BPF_OBJECT"]
 fn same_location_replacement_is_never_deleted_by_the_old_owner() {
-    let Some(mut loaded) = super::super::listener_lifecycle_tests::loaded_with_timeout(None) else {
-        return;
-    };
-    let mut foreign = super::super::listener_lifecycle_tests::loaded_with_timeout(None).unwrap();
+    let mut loaded = super::super::listener_lifecycle_tests::loaded_with_timeout(None);
+    let mut foreign = super::super::listener_lifecycle_tests::loaded_with_timeout(None);
     let ns = Namespace::new();
     ns.iface("owned0");
     load_attach_aya_sched_classifier(&mut loaded, &spec(&ns, "owned0"), AttachBackend::TcNetlink)

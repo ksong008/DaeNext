@@ -76,7 +76,7 @@ if ! DAE_RUN_AYA_CGROUP_ATTACH_SMOKE=1 DAE_TEST_NATIVE_BPF_OBJECT="$rust_native_
   tail -c 20000 "$cgroup_log" >&2 || true
   exit 1
 fi
-if grep -q 'skip aya cgroup attach smoke' "$cgroup_log"; then
+if ! grep -Fq 'test result: ok. 1 passed;' "$cgroup_log" || grep -q 'skip aya cgroup attach smoke' "$cgroup_log"; then
   echo "Aya cgroup attach/detach gate skipped; this is not admission evidence" >&2
   tail -c 20000 "$cgroup_log" >&2 || true
   exit 1
@@ -92,7 +92,7 @@ if ! DAE_RUN_AYA_LOAD_SMOKE=1 DAE_TEST_NATIVE_BPF_OBJECT="$rust_native_object" c
   tail -c 20000 "$tc_roles_log" >&2 || true
   exit 1
 fi
-if ! grep -Fq 'test result: ok. 1 passed;' "$tc_roles_log"; then
+if ! grep -Fq 'test result: ok. 1 passed;' "$tc_roles_log" || grep -Eq '(^|[[:space:]])skip ' "$tc_roles_log"; then
   echo "L2 TC verifier gate did not execute its required test" >&2
   tail -c 20000 "$tc_roles_log" >&2 || true
   exit 1
@@ -100,46 +100,50 @@ fi
 
 # These tests must execute, not silently pass an env-gated empty body.
 run_listener_lifecycle_test() {
-  local label="$1" expected="$2" flag="$3" package="$4" feature="$5" filter="$6"
+  local label="$1" expected="$2" package="$3" feature="$4" filter="$5"
   local log="${cgroup_log}.${label}"
-  if ! env "$flag=1" DAE_TEST_NATIVE_BPF_OBJECT="$rust_native_object" \
+  shift 5
+  if ! DAE_TEST_NATIVE_BPF_OBJECT="$rust_native_object" \
     cargo test --locked -p "$package" --features "$feature" --lib "$filter" \
-    -- --test-threads=1 --nocapture >"$log" 2>&1; then
+    -- "$@" --test-threads=1 --nocapture >"$log" 2>&1; then
     tail -c 4000 "$log" >&2 || true
     exit 1
   fi
-  if ! grep -Fq "test result: ok. $expected passed;" "$log" || grep -q '^skip ' "$log"; then
+  if ! grep '^test result:' "$log" | tail -n 1 | grep -Fq "test result: ok. $expected passed;" ||
+    grep -Eq '(^|[[:space:]])skip ' "$log"; then
     echo "listener lifecycle gate did not execute: $label" >&2
     tail -c 4000 "$log" >&2 || true
     exit 1
   fi
 }
-run_listener_lifecycle_test retained-cleanup 5 DAE_RUN_LISTENER_LIFECYCLE_SMOKE \
-  dae-ebpf-support aya-loader retained_links::tests
-run_listener_lifecycle_test retained-netns 1 DAE_RUN_LISTENER_LIFECYCLE_SMOKE \
-  dae-ebpf-support aya-loader retained_netns_tests
-run_listener_lifecycle_test listener-negative 4 DAE_RUN_LISTENER_LIFECYCLE_SMOKE \
-  dae-ebpf-support aya-loader listener_lifecycle_tests
-run_listener_lifecycle_test startup-routing 6 DAE_RUN_STARTUP_ROUTING_TESTS \
+run_listener_lifecycle_test retained-cleanup 5 \
+  dae-ebpf-support aya-loader retained_links::tests --ignored
+run_listener_lifecycle_test retained-netns 1 \
+  dae-ebpf-support aya-loader retained_netns_tests --ignored
+run_listener_lifecycle_test listener-negative 4 \
+  dae-ebpf-support aya-loader listener_lifecycle_tests --ignored
+run_listener_lifecycle_test startup-routing 6 \
   dae-daemon native-ebpf startup_routing_tests
-run_listener_lifecycle_test resident-startup 2 DAE_RUN_RESIDENT_STARTUP_SMOKE \
-  dae-daemon native-ebpf startup_routing_kernel_tests
-run_listener_lifecycle_test resident-listener-failure 1 DAE_RUN_RESIDENT_STARTUP_SMOKE \
-  dae-daemon native-ebpf startup_listener_kernel_tests
-run_listener_lifecycle_test udp-timer-capacity 1 DAE_RUN_LISTENER_LIFECYCLE_SMOKE \
-  dae-ebpf-support aya-loader udp_timer_capacity_tests
-run_listener_lifecycle_test udp-direction 5 DAE_RUN_LISTENER_LIFECYCLE_SMOKE \
-  dae-ebpf-support aya-loader udp_direction_tests
-run_listener_lifecycle_test redirect-pressure 2 DAE_RUN_LISTENER_LIFECYCLE_SMOKE \
-  dae-ebpf-support aya-loader redirect_pressure_tests
-run_listener_lifecycle_test sockmap-publication 1 DAE_RUN_SOCKMAP_LIFECYCLE_SMOKE \
-  dae-ebpf-support aya-loader kernel_sockmap_staging_rollback_and_cookie_idempotence
-run_listener_lifecycle_test sockmap-public-api 1 DAE_RUN_SOCKMAP_LIFECYCLE_SMOKE \
-  dae-ebpf-support aya-loader kernel_public_staging_and_parity_preserve_ready_and_socket_identity
-run_listener_lifecycle_test listener-update-evidence 1 DAE_RUN_SOCKMAP_LIFECYCLE_SMOKE \
-  dae-ebpf-loader native-ebpf real_update_map_reports_only_keys_written_by_this_invocation
-run_listener_lifecycle_test listener-handoff 1 DAE_RUN_LISTENER_HANDOFF_SMOKE \
-  dae-ebpf-loader native-ebpf real_open_handoff_publishes_only_after_adoption_and_reclaims_failures
+run_listener_lifecycle_test resident-startup 2 \
+  dae-daemon native-ebpf startup_routing_kernel_tests --ignored
+run_listener_lifecycle_test resident-listener-failure 1 \
+  dae-daemon native-ebpf startup_listener_kernel_tests --ignored
+run_listener_lifecycle_test udp-timer-capacity 1 \
+  dae-ebpf-support aya-loader udp_timer_capacity_tests --ignored
+run_listener_lifecycle_test udp-direction 5 \
+  dae-ebpf-support aya-loader udp_direction_tests --ignored --skip udp_datapath_cost_by_direction_and_rule_depth
+run_listener_lifecycle_test redirect-pressure 2 \
+  dae-ebpf-support aya-loader redirect_pressure_tests --ignored
+run_listener_lifecycle_test reload-owner 1 \
+  dae-daemon native-ebpf kernel_bounded_reload_owner_handoff --ignored
+run_listener_lifecycle_test sockmap-publication 1 \
+  dae-ebpf-support aya-loader kernel_sockmap_staging_rollback_and_cookie_idempotence --ignored
+run_listener_lifecycle_test sockmap-public-api 1 \
+  dae-ebpf-support aya-loader kernel_public_staging_and_parity_preserve_ready_and_socket_identity --ignored
+run_listener_lifecycle_test listener-update-evidence 1 \
+  dae-ebpf-loader native-ebpf real_update_map_reports_only_keys_written_by_this_invocation --ignored
+run_listener_lifecycle_test listener-handoff 1 \
+  dae-ebpf-loader native-ebpf real_open_handoff_publishes_only_after_adoption_and_reclaims_failures --ignored
 
 process_tree_pids() {
   local root_pid="$1"
@@ -226,6 +230,39 @@ if ! cargo build --locked --manifest-path Cargo.toml \
   tail -c 20000 "$cargo_log" >&2 || true
   exit 1
 fi
+# Disable IPv6 only inside the child network namespace. The runner also exits
+# successfully when a probe fails, so verify both the result and the coverage.
+ipv4_report="${cgroup_log}.reload-owner-ipv4.json"
+ipv4_root=$(mktemp -d /tmp/dae-reload-owner-handoff-native-XXXXXXXX)
+trap 'rm -rf -- "$ipv4_root"' EXIT
+unshare --net -- bash -seu -- "$cargo_target_dir/debug/daed-contract-runner" "$ipv4_root" >"$ipv4_report" <<'IPV4_ONLY'
+  if [[ -e /proc/sys/net/ipv6/conf/all/disable_ipv6 ]]; then
+    echo 1 > /proc/sys/net/ipv6/conf/all/disable_ipv6
+    test "$(cat /proc/sys/net/ipv6/conf/lo/disable_ipv6)" = 1
+  fi
+  ip link set lo up
+  exec "$1" reload-owner-handoff-smoke --root "$2"
+IPV4_ONLY
+python3 - "$ipv4_report" <<'PYTHON'
+import errno
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as source:
+    report = json.load(source)
+evidence = report.get("reload_owner_handoff") or {}
+if not (
+    report.get("non_production_daemon_reload_owner_transfer_smoke_passed") is True
+    and report.get("evidence_scope") == "private-loopback-sockmap"
+    and evidence.get("loopback_mode") == "ipv4-only"
+    and evidence.get("ipv6_loopback_errno") in (errno.EAFNOSUPPORT, errno.EPROTONOSUPPORT, errno.EADDRNOTAVAIL)
+    and evidence.get("keys_updated") == [0, 1, 2, 3]
+    and evidence.get("ready_key") == 4
+):
+    raise SystemExit(f"IPv4-only listener handoff failed: {report}")
+print("IPv4-only listener handoff passed with IPv6 disabled")
+PYTHON
+
 if ! run_with_resource_sample "$resource_log" timeout "$runtime_timeout" \
   "$cargo_target_dir/debug/daed-contract-runner" run \
   --config "$config_file" \

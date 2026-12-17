@@ -36,27 +36,23 @@ pub(super) fn bytes<T>(value: &T) -> &[u8] {
 }
 use std::mem::size_of;
 
-fn loaded() -> Option<AyaUserspaceLoadedObject> {
+fn loaded() -> AyaUserspaceLoadedObject {
     loaded_with_timeout(None)
 }
-pub(super) fn loaded_with_timeout(idle_ns: Option<u64>) -> Option<AyaUserspaceLoadedObject> {
+pub(super) fn loaded_with_timeout(idle_ns: Option<u64>) -> AyaUserspaceLoadedObject {
     loaded_with_profile(idle_ns, None)
 }
 pub(super) fn loaded_with_profile(
     idle_ns: Option<u64>,
     profile: Option<crate::RuntimeMapProfile>,
-) -> Option<AyaUserspaceLoadedObject> {
+) -> AyaUserspaceLoadedObject {
     loaded_with_dae0_ifindex(idle_ns, profile, 1)
 }
 pub(super) fn loaded_with_dae0_ifindex(
     idle_ns: Option<u64>,
     profile: Option<crate::RuntimeMapProfile>,
     dae0_ifindex: u32,
-) -> Option<AyaUserspaceLoadedObject> {
-    if std::env::var("DAE_RUN_LISTENER_LIFECYCLE_SMOKE").as_deref() != Ok("1") {
-        eprintln!("skip listener lifecycle kernel tests: opt-in required");
-        return None;
-    }
+) -> AyaUserspaceLoadedObject {
     let path = PathBuf::from(
         std::env::var_os("DAE_TEST_NATIVE_BPF_OBJECT").expect("native object required"),
     );
@@ -81,12 +77,13 @@ pub(super) fn loaded_with_dae0_ifindex(
     }
     let mut loaded = load_aya_userspace_object(options).unwrap();
     loaded.pin_guard = Some(AyaTestPinGuard(pins.take_path()));
-    Some(loaded)
+    loaded
 }
 
 #[test]
+#[ignore = "requires kernel BPF access and DAE_TEST_NATIVE_BPF_OBJECT"]
 fn private_pins_live_until_the_loaded_object_is_released() {
-    let Some(loaded) = loaded() else { return };
+    let loaded = loaded();
     let path = loaded.report.map_pin_path.clone().unwrap();
     assert!(path.is_dir());
     assert!(path.join("cookie_pid_map").exists());
@@ -144,8 +141,9 @@ fn run(loaded: &AyaUserspaceLoadedObject, name: &str, proto: u8) -> u32 {
         .return_value
 }
 #[test]
+#[ignore = "requires kernel BPF access and DAE_TEST_NATIVE_BPF_OBJECT"]
 fn listener_unpublished_missing_and_assign_failed_packets_are_dropped_and_counted() {
-    let Some(mut loaded) = loaded() else { return };
+    let mut loaded = loaded();
     let program = "tproxy_dae0peer_ingress";
     load(&mut loaded, program);
     let tuples = tuple(6);
@@ -208,10 +206,9 @@ fn listener_unpublished_missing_and_assign_failed_packets_are_dropped_and_counte
     );
 }
 #[test]
+#[ignore = "requires kernel BPF access and DAE_TEST_NATIVE_BPF_OBJECT"]
 fn visible_udp_entry_is_initialized_by_its_first_observer_before_classification() {
-    let Some(mut loaded) = loaded_with_timeout(Some(100_000_000)) else {
-        return;
-    };
+    let mut loaded = loaded_with_timeout(Some(100_000_000));
     let program = "tproxy_lan_ingress_l2";
     load(&mut loaded, program);
     // Freeze the insertion window, without leaving another CPU to initialize.
@@ -254,13 +251,12 @@ fn visible_udp_entry_is_initialized_by_its_first_observer_before_classification(
 }
 
 #[test]
+#[ignore = "requires kernel BPF access and DAE_TEST_NATIVE_BPF_OBJECT"]
 fn concurrent_udp_creation_refresh_and_timer_expiry_release_every_entry() {
     let idle_ns = std::env::var("DAE_TEST_UDP_IDLE_TIMEOUT_NS").map_or(500_000_000, |value| {
         value.parse::<u64>().expect("valid test timer TTL")
     });
-    let Some(mut loaded) = loaded_with_timeout(Some(idle_ns)) else {
-        return;
-    };
+    let mut loaded = loaded_with_timeout(Some(idle_ns));
     let name = "tproxy_lan_ingress_l2";
     load(&mut loaded, name);
     let direct = crate::BpfMatchSet {

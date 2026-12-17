@@ -359,9 +359,14 @@ async fn proxy_buffer_idle_deadline_slides_and_reallocation_waits_for_data() {
 }
 
 #[test]
+#[ignore = "RSS benchmark requires DAE_SESSION_LOG_MEASURE=off, lifecycle or packet"]
 fn session_log_memory_by_admission() {
-    let Ok(mode) = std::env::var("DAE_SESSION_LOG_MEASURE") else {
-        return;
+    let mode = std::env::var("DAE_SESSION_LOG_MEASURE").expect("select off, lifecycle or packet");
+    let n = match mode.as_str() {
+        "off" => 0,
+        "lifecycle" => 2,
+        "packet" => 18,
+        _ => panic!("unknown mode"),
     };
     let target = "127.0.0.1:5678".parse().unwrap();
     let binding = proxy(target);
@@ -387,12 +392,6 @@ fn session_log_memory_by_admission() {
     let before = rss();
     let started = std::time::Instant::now();
     for entry in &sessions {
-        let n = match mode.as_str() {
-            "off" => 0,
-            "lifecycle" => 2,
-            "packet" => 18,
-            _ => panic!("unknown mode"),
-        };
         for _ in 0..n {
             std::hint::black_box(serde_json::to_vec(&**entry).unwrap());
         }

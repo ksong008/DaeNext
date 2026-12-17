@@ -95,11 +95,8 @@ fn socket_prevalidation_rejects_streams_and_non_ip_fds() {
     assert!(validate_socket(unix.as_raw_fd(), true).is_err());
 }
 #[test]
+#[ignore = "requires kernel SockMap access"]
 fn kernel_sockmap_staging_rollback_and_cookie_idempotence() {
-    if std::env::var("DAE_RUN_SOCKMAP_LIFECYCLE_SMOKE").as_deref() != Ok("1") {
-        eprintln!("skip kernel sockmap lifecycle smoke: opt-in required");
-        return;
-    }
     let map = create_sockmap().unwrap();
     let tcp = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let udp = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
@@ -109,13 +106,12 @@ fn kernel_sockmap_staging_rollback_and_cookie_idempotence() {
         udp.as_raw_fd(),
         udp.as_raw_fd(),
     ];
-    let duplicate = || {
-        let fd = unsafe { libc::fcntl(map.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
-        assert!(fd >= 0);
-        unsafe { OwnedFd::from_raw_fd(fd) }
-    };
+    let duplicate = || map.try_clone().unwrap();
+    // This anonymous map has no other writer. Public API coverage below
+    // deliberately keeps the production writer lock.
+    let stage_private = |fds| ListenerPublication::stage_with_lock(duplicate(), fds, None);
     {
-        let _staged = ListenerPublication::stage(duplicate(), fds).unwrap();
+        let _staged = stage_private(fds).unwrap();
         assert_eq!(
             KernelMap(duplicate())
                 .cookie(LISTEN_SOCKET_KEY_READY)
@@ -126,26 +122,14 @@ fn kernel_sockmap_staging_rollback_and_cookie_idempotence() {
     for key in 0..5 {
         assert_eq!(KernelMap(duplicate()).cookie(key).unwrap(), None);
     }
-    ListenerPublication::stage(duplicate(), fds)
-        .unwrap()
-        .publish()
-        .unwrap();
-    ListenerPublication::stage(duplicate(), fds)
-        .unwrap()
-        .publish()
-        .unwrap();
+    stage_private(fds).unwrap().publish().unwrap();
+    stage_private(fds).unwrap().publish().unwrap();
     let other = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    assert!(
-        ListenerPublication::stage(
-            duplicate(),
-            [
-                other.as_raw_fd(),
-                other.as_raw_fd(),
-                udp.as_raw_fd(),
-                udp.as_raw_fd()
-            ]
-        )
-        .is_err()
+    let mut foreign = fds;
+    foreign[..2].fill(other.as_raw_fd());
+    assert_eq!(
+        stage_private(foreign).unwrap_err().kind(),
+        io::ErrorKind::AlreadyExists
     );
     for key in 0..5 {
         assert!(KernelMap(duplicate()).cookie(key).unwrap().is_some());
@@ -153,11 +137,8 @@ fn kernel_sockmap_staging_rollback_and_cookie_idempotence() {
 }
 
 #[test]
+#[ignore = "requires kernel SockMap access, transparent listeners and a writable /run/lock"]
 fn kernel_public_staging_and_parity_preserve_ready_and_socket_identity() {
-    if std::env::var("DAE_RUN_SOCKMAP_LIFECYCLE_SMOKE").as_deref() != Ok("1") {
-        eprintln!("skip public listener lifecycle smoke: opt-in required");
-        return;
-    }
     let mut attr = BpfMapCreateAttr {
         map_type: BPF_MAP_TYPE_SOCKMAP,
         key_size: 4,
