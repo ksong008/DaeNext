@@ -208,6 +208,45 @@ impl ResidentGenerationDrain {
         }
     }
 
+    /// Callers serialize transitions and supply only the resource-specific hooks.
+    pub fn publish_and_retire<T: ResidentDrainableGeneration + 'static>(
+        &self,
+        slot: &super::ResidentRuntimeCoordinator<T>,
+        token: dae_resident_core::GenerationToken,
+        next: Arc<T>,
+        activate: impl FnOnce(&T) -> Result<(), String>,
+        commit: impl FnOnce(),
+    ) -> Result<LogicalGenerationId, String> {
+        if let Err(err) = activate(&next) {
+            next.request_force_stop();
+            return Err(err);
+        }
+        let previous = slot.publish_with(token, next, commit);
+        let id = previous.drain_control().id();
+        self.retire_before_commit(previous);
+        Ok(id)
+    }
+
+    /// Preserve drain ownership if restoring the DNS generation fails.
+    pub fn restore_and_stop_displaced<T: ResidentDrainableGeneration + 'static>(
+        &self,
+        slot: &super::ResidentRuntimeCoordinator<T>,
+        token: dae_resident_core::GenerationToken,
+        previous: Arc<T>,
+        restore_resources: impl FnOnce(&T) -> Result<(), String>,
+        commit: impl FnOnce(),
+    ) -> Result<LogicalGenerationId, String> {
+        self.reactivate(token.logical())?;
+        if let Err(err) = restore_resources(&previous) {
+            self.retire_before_commit(previous);
+            return Err(err);
+        }
+        let displaced = slot.publish_with(token, previous, commit);
+        let id = displaced.drain_control().id();
+        displaced.request_force_stop();
+        Ok(id)
+    }
+
     pub fn retire_before_commit(&self, generation: Arc<dyn ResidentDrainableGeneration>) {
         self.retire_at(generation, Instant::now());
     }
