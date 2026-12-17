@@ -9,6 +9,20 @@ pub struct ParsedNodeLink {
     pub normalized_link: Option<String>,
 }
 
+pub fn validate_mieru_node_link(link: &str) -> Result<(), &'static str> {
+    match link.trim().split_once("://").map(|(scheme, _)| scheme) {
+        Some("mierus") if link.starts_with("mierus://") => {
+            dae_outbound_stream::mieru::MieruProfile::parse(link).map(|_| ())
+        }
+        Some(scheme)
+            if scheme.eq_ignore_ascii_case("mieru") || scheme.eq_ignore_ascii_case("mierus") =>
+        {
+            Err("Mieru requires a simple mierus:// share link")
+        }
+        _ => Ok(()),
+    }
+}
+
 pub fn parse_node_link(link: &str, tag: Option<&str>) -> ParsedNodeLink {
     if let Some(parsed) = parse_node_link_with_outbound_parser(link, tag) {
         return parsed;
@@ -50,6 +64,26 @@ pub fn parse_node_link(link: &str, tag: Option<&str>) -> ParsedNodeLink {
 
 fn parse_node_link_with_outbound_parser(link: &str, tag: Option<&str>) -> Option<ParsedNodeLink> {
     let tag = tag.map(decode_node_label);
+    if link.starts_with("mierus://")
+        && let Ok(parsed) = dae_outbound_stream::mieru::MieruProfile::parse(link)
+    {
+        let address = parsed.address();
+        let display_name = tag
+            .or_else(|| {
+                url::Url::parse(link)
+                    .ok()?
+                    .fragment()
+                    .map(decode_node_label)
+            })
+            .unwrap_or_else(|| format!("mieru-{address}"));
+        return Some(ParsedNodeLink {
+            display_name,
+            address,
+            protocol: "mieru".to_owned(),
+            stable_key: StableNodeKey::from_link(link),
+            normalized_link: None,
+        });
+    }
     if let Ok(parsed) = dae_outbound_stream::VMessLink::parse(link) {
         let address = parsed.address();
         return Some(ParsedNodeLink {
@@ -159,6 +193,20 @@ fn hex_value(byte: u8) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mieru_node_validation_matches_the_resident_parser() {
+        let link = "mierus://user%40mail:p%3Ass@[2001:db8::1]?port=30775&protocol=TCP#node";
+        assert_eq!(validate_mieru_node_link(link), Ok(()));
+        let parsed = parse_node_link(link, None);
+        assert_eq!(parsed.address, "[2001:db8::1]:30775");
+        assert_eq!(parsed.protocol, "mieru");
+        assert_eq!(parsed.display_name, "node");
+        assert!(validate_mieru_node_link(&link.replace("protocol=TCP", "protocol=UDP")).is_err());
+        assert!(validate_mieru_node_link("mieru://config").is_err());
+        assert!(validate_mieru_node_link("MIERUS://user:pass@host?port=1&protocol=UDP").is_err());
+        assert!(validate_mieru_node_link("socks5://127.0.0.1:1080").is_ok());
+    }
 
     #[test]
     fn percent_decode_is_utf8_boundary_safe() {
