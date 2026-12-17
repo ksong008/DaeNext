@@ -30,7 +30,9 @@ pub async fn handle_resident_proxy_tcp_connection_async(
             )
             .await
         }
-        ResidentProtocolShape::Socks5 | ResidentProtocolShape::HttpProxy => {
+        ResidentProtocolShape::Socks5
+        | ResidentProtocolShape::HttpProxy
+        | ResidentProtocolShape::Mieru => {
             handle_basic_stream_proxy_async(
                 inbound,
                 peer,

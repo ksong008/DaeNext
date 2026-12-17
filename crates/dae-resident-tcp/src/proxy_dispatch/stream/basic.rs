@@ -27,6 +27,55 @@ pub async fn handle_basic_stream_proxy_async(
             )
             .await
         }
+        ResidentProxyProtocolPlan::MieruTcp(_) => {
+            let mut tunnel = dae_resident_transport::open_mieru_session(
+                &selection.proxy,
+                &selection.route.dial_target,
+                dae_outbound_stream::socks5::Socks5Command::Connect,
+            )
+            .await?;
+            let initial = sniff.take_payload();
+            tunnel
+                .write_all(&initial)
+                .await
+                .map_err(|error| format!("write Mieru initial payload: {error}"))?;
+            tunnel
+                .flush()
+                .await
+                .map_err(|error| format!("flush Mieru initial payload: {error}"))?;
+            metrics.add_upload(initial.len());
+            let result = relay_tcp_over_resident_tls_plain_async(
+                &mut inbound,
+                &mut tunnel,
+                stop,
+                &metrics,
+                Vec::new(),
+            )
+            .await;
+            match result {
+                Ok(mut stats) => {
+                    stats.client_to_direct += initial.len();
+                    Ok(generic_proxy_tcp_finished_event(
+                        peer,
+                        original_dst,
+                        &selection,
+                        &sniff,
+                        "mieru",
+                        &stats,
+                        "mieru-tcp-stream",
+                    ))
+                }
+                Err(error) => Ok(generic_proxy_tcp_failed_event(
+                    peer,
+                    original_dst,
+                    &selection,
+                    &sniff,
+                    "mieru",
+                    &error,
+                    "mieru-tcp-stream",
+                )),
+            }
+        }
         ResidentProxyProtocolPlan::HttpProxyTcp {
             username,
             password,

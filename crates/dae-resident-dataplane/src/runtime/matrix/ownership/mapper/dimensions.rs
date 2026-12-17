@@ -84,6 +84,7 @@ pub(super) enum StreamPacketDimension {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum UdpDimension {
     Socks5Associate,
+    MieruPacketStream,
     ShadowsocksAead,
     Shadowsocks2022,
     Vless(StreamPacketDimension),
@@ -166,6 +167,7 @@ fn udp_dimension(udp: plan::ResidentUdpExecutorFactory) -> UdpDimension {
 
     match udp {
         Udp::Socks5Associate => UdpDimension::Socks5Associate,
+        Udp::MieruPacketStream => UdpDimension::MieruPacketStream,
         Udp::ShadowsocksAead => UdpDimension::ShadowsocksAead,
         Udp::Shadowsocks2022 => UdpDimension::Shadowsocks2022,
         Udp::VlessStandard(transport) => UdpDimension::Vless(stream_packet_dimension(transport)),

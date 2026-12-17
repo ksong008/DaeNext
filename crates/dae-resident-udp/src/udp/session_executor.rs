@@ -12,6 +12,7 @@ pub enum UdpSessionExecutor {
     ShadowsocksAead(ShadowsocksAeadDatagramSession),
     Shadowsocks2022(Shadowsocks2022DatagramSession),
     Socks5(Socks5UdpAssociateSession),
+    Mieru(MieruUdpSession),
     VlessStandard(VlessStandardUdpOverStreamSession),
     VlessVision(VlessXudpStreamSession),
     VlessXhttpH2(VlessXhttpH2UdpSession),
@@ -62,7 +63,8 @@ impl UdpSessionExecutor {
                     .saturating_add(*packet_nonce_len)
                     .saturating_add(identities)
             }
-            ResidentProxyProtocolPlan::Socks5Tcp { .. } => 3 + address,
+            ResidentProxyProtocolPlan::Socks5Tcp { .. }
+            | ResidentProxyProtocolPlan::MieruTcp(_) => 3 + address,
             _ => return Ok(()),
         };
         // Bound the IP datagram of the relay's underlay, whose family can differ
@@ -148,6 +150,7 @@ impl UdpSessionExecutor {
             Self::ShadowsocksAead(_)
             | Self::Shadowsocks2022(_)
             | Self::Socks5(_)
+            | Self::Mieru(_)
             | Self::VlessStandard(_)
             | Self::VlessVision(_)
             | Self::VlessXhttpH2(_)
@@ -180,6 +183,7 @@ impl UdpSessionExecutor {
             Self::ShadowsocksAead(_) => "shadowsocks-aead",
             Self::Shadowsocks2022(_) => "shadowsocks-2022",
             Self::Socks5(_) => "socks5",
+            Self::Mieru(_) => "mieru",
             Self::VlessStandard(_) => "vless-standard",
             Self::VlessVision(_) => "vless-vision",
             Self::VlessXhttpH2(_) => "vless-xhttp-h2",
@@ -215,6 +219,8 @@ use self::datagram::*;
 pub use self::test_support::{ProxyUdpSessionCheckpoint, exercise_proxy_udp_packet_session};
 
 mod anytls;
+mod mieru;
+use self::mieru::MieruUdpSession;
 mod quic;
 mod shadowsocks;
 mod socks5;

@@ -92,6 +92,13 @@ fn profile_for_shape(shape: TypedOwnershipShape) -> Option<RuntimeOwnershipProfi
             UdpDimension::Socks5Associate,
             FLOW_STREAM_ASSOCIATION_OWNERSHIP,
         ),
+        Protocol::Mieru => exact_profile(
+            shape,
+            &[SecurityDimension::Aead],
+            WrapperDimension::None,
+            UdpDimension::MieruPacketStream,
+            FLOW_STREAM_PACKET_OWNERSHIP,
+        ),
         Protocol::HttpProxy => http_proxy_profile(shape),
         Protocol::ShadowsocksAead => exact_profile(
             shape,

@@ -17,8 +17,47 @@ pub(crate) fn build_socks5_proxy_plan(
         .ok_or_else(|| format!("parse SOCKS node {node_tag}: missing host"))?
         .to_owned();
     let server_port = parsed.port().unwrap_or(1080);
-    let graph = resident_graph_identity(&link);
-    Ok(ResidentProxyPlan {
+    let handler = ResidentProxyProtocolPlan::Socks5Tcp {
+        username: parsed.username().to_owned(),
+        password: parsed.password().unwrap_or_default().to_owned(),
+    };
+    Ok(build_basic_tcp_proxy_plan(
+        config,
+        group_name,
+        node_tag,
+        &link,
+        (server_host, server_port),
+        handler,
+    ))
+}
+
+pub(crate) fn build_mieru_proxy_plan(
+    config: &Config,
+    group_name: String,
+    node_tag: String,
+    link: String,
+) -> Result<ResidentProxyPlan, String> {
+    let profile = dae_outbound_stream::mieru::MieruProfile::parse(&link)
+        .map_err(|error| format!("Mieru node {node_tag}: {error}"))?;
+    let endpoint = (profile.host.clone(), profile.port);
+    let handler = ResidentProxyProtocolPlan::MieruTcp(Arc::new(profile));
+    let mut plan =
+        build_basic_tcp_proxy_plan(config, group_name, node_tag, &link, endpoint, handler);
+    plan.protocol = "mieru";
+    plan.tls = "aead".to_owned();
+    Ok(plan)
+}
+
+fn build_basic_tcp_proxy_plan(
+    config: &Config,
+    group_name: String,
+    node_tag: String,
+    link: &str,
+    (server_host, server_port): (String, u16),
+    handler: ResidentProxyProtocolPlan,
+) -> ResidentProxyPlan {
+    let graph = resident_graph_identity(link);
+    ResidentProxyPlan {
         graph_id: graph.graph_id,
         graph_link_hash: graph.link_hash,
         redacted_link_source: graph.redacted_link_source,
@@ -48,15 +87,12 @@ pub(crate) fn build_socks5_proxy_plan(
         utls_fingerprint: None,
         ech: None,
         reality: None,
-        handler: ResidentProxyProtocolPlan::Socks5Tcp {
-            username: parsed.username().to_owned(),
-            password: parsed.password().unwrap_or_default().to_owned(),
-        },
+        handler,
         execution: None,
         chain_parent: None,
         mark: config.global.so_mark_from_dae,
         mptcp: config.global.mptcp,
-    })
+    }
 }
 
 pub(crate) fn build_http_proxy_plan(

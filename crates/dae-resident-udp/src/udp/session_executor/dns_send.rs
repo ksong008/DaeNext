@@ -82,6 +82,7 @@ impl UdpSessionExecutor {
             Self::ShadowsocksAead(session) => session.begin_dns_send(target, payload),
             Self::Shadowsocks2022(session) => session.begin_dns_send(target, payload),
             Self::Socks5(session) => session.begin_dns_send(target, payload),
+            Self::Mieru(session) => session.begin_dns_send(target, payload),
             Self::VlessStandard(session) => session.begin_dns_send(payload),
             Self::VlessVision(session) => session.begin_dns_send(payload),
             Self::VlessXhttpH2(session) => session.begin_dns_send(payload),

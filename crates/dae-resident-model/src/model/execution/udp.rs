@@ -96,6 +96,7 @@ impl ResidentUdpPolicyClosedReason {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ResidentUdpExecutorFactory {
     Socks5Associate,
+    MieruPacketStream,
     ShadowsocksAead,
     Shadowsocks2022,
     VlessStandard(ResidentStreamPacketTransport),
@@ -119,6 +120,7 @@ impl ResidentUdpExecutorFactory {
         use ResidentUdpWireIdentityContract as Wire;
         match self {
             Self::Socks5Associate
+            | Self::MieruPacketStream
             | Self::ShadowsocksAead
             | Self::Trojan(_)
             | Self::JuicityStreamPacket => {
@@ -145,6 +147,7 @@ impl ResidentUdpExecutorFactory {
         match self {
             Self::JuicityStreamPacket => true,
             Self::Socks5Associate
+            | Self::MieruPacketStream
             | Self::ShadowsocksAead
             | Self::Shadowsocks2022
             | Self::VlessStandard(_)
@@ -169,6 +172,7 @@ impl ResidentUdpExecutorFactory {
 
         match proxy.handler {
             ResidentProxyProtocolPlan::Socks5Tcp { .. } => Self::Socks5Associate,
+            ResidentProxyProtocolPlan::MieruTcp(_) => Self::MieruPacketStream,
             ResidentProxyProtocolPlan::HttpProxyTcp { .. } => {
                 Self::PolicyClosed(Closed::HttpConnect)
             }
@@ -282,6 +286,7 @@ impl ResidentUdpExecutorFactory {
     pub fn executor_label(self) -> &'static str {
         match self {
             Self::Socks5Associate => "resident-socks5-udp-associate",
+            Self::MieruPacketStream => "resident-mieru-udp-over-tcp",
             Self::ShadowsocksAead => "resident-shadowsocks-aead-datagram",
             Self::Shadowsocks2022 => "resident-shadowsocks-2022-datagram",
             Self::VlessVisionXudp | Self::VlessMuxXudp => "resident-vless-xudp",
@@ -304,6 +309,7 @@ impl ResidentUdpExecutorFactory {
     pub fn packet_semantics(self) -> UdpPacketSemantics {
         match self {
             Self::Socks5Associate => UdpPacketSemantics::UdpAssociate,
+            Self::MieruPacketStream => UdpPacketSemantics::UdpOverStream,
             Self::ShadowsocksAead => UdpPacketSemantics::DatagramAead,
             Self::Shadowsocks2022 => UdpPacketSemantics::DatagramAead2022,
             Self::VlessVisionXudp | Self::VlessMuxXudp => UdpPacketSemantics::Xudp,

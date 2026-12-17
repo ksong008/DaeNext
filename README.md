@@ -52,6 +52,7 @@ it does not imply that the network underlay itself is UDP.
 | Shadowsocks AEAD | Native | TCP stream and AEAD UDP datagram |
 | Shadowsocks 2022 | Native | TCP stream and 2022 UDP datagram |
 | SOCKS5 | CONNECT / UDP ASSOCIATE | TCP and UDP |
+| Mieru | TCP with the standard Mieru handshake | TCP and UDP over stream |
 | HTTP proxy | CONNECT | TCP |
 | VLESS Vision | TLS over TCP | TCP and XUDP |
 | VLESS | TLS over WebSocket | TCP and UDP over stream |
@@ -93,6 +94,19 @@ Current limits:
   [trust metadata configuration](docs/tls-trust-metadata.md).
 - Unsupported packet chains fail closed instead of silently falling back to a
   direct connection or a different transport.
+- Mieru uses a separate TCP connection for each session. Use a `mierus://`
+  link with one TCP port and `MULTIPLEXING_OFF`. Native UDP carriers, custom
+  traffic patterns, and full `mieru://` configuration links are unsupported.
+
+For a Mieru outbound, add a node like this and select it from a routing group.
+
+```text
+node {
+    mieru: 'mierus://user:password@proxy.example?profile=default&port=30775&protocol=TCP&multiplexing=MULTIPLEXING_OFF'
+}
+```
+
+Percent-encode reserved characters in the username and password.
 
 ## Getting Started
 

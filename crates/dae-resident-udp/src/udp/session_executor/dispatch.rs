@@ -75,6 +75,10 @@ impl UdpSessionExecutor {
                 .exchange(binding, original_dst, payload)
                 .await
                 .map(|response| (ResidentEventKind::UdpPacketFinished, response)),
+            Self::Mieru(session) => session
+                .exchange(binding, original_dst, payload)
+                .await
+                .map(|response| (ResidentEventKind::UdpPacketFinished, response)),
             Self::VlessStandard(session) => session
                 .exchange(binding, original_dst, payload)
                 .await
@@ -129,6 +133,7 @@ impl UdpSessionExecutor {
             Self::AnyTls(session) => session.shutdown().await,
             Self::VlessVision(session) => session.shutdown().await,
             Self::VlessStandard(session) => session.shutdown().await,
+            Self::Mieru(session) => session.shutdown().await,
             Self::VlessXhttpH2(session) => session.shutdown().await,
             Self::VlessXhttpH3(session) => session.shutdown().await,
             Self::Dns
@@ -147,6 +152,9 @@ impl UdpSessionExecutor {
                 response.map(|response| (ResidentEventKind::UdpPacketFinished, response))
             }),
             Self::Shadowsocks2022(session) => session.poll_response().map(|response| {
+                response.map(|response| (ResidentEventKind::UdpPacketFinished, response))
+            }),
+            Self::Mieru(session) => session.poll_response().await.map(|response| {
                 response.map(|response| (ResidentEventKind::UdpPacketFinished, response))
             }),
             Self::Socks5(session) => session.poll_response().map(|response| {
