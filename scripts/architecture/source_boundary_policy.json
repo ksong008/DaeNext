@@ -26,7 +26,7 @@
       "tests": 311
     },
     "dae-product-runtime": {
-      "production": 6862,
+      "production": 6881,
       "tests": 310
     },
     "dae-product-subscription": {
@@ -35,7 +35,7 @@
     },
     "dae-daemon": {
       "production": 51195,
-      "tests": 24523
+      "tests": 24604
     },
     "dae-outbound": {
       "production": 9255,
@@ -50,28 +50,28 @@
       "tests": 978
     },
     "dae-outbound-stream": {
-      "production": 26031,
+      "production": 26692,
       "tests": 245
     },
     "dae-resident-dataplane": {
-      "production": 33801,
-      "tests": 37208
+      "production": 33982,
+      "tests": 37785
     },
     "dae-resident-transport": {
-      "production": 37980,
-      "tests": 10594
+      "production": 38021,
+      "tests": 10606
     },
     "dae-resident-tcp": {
       "production": 14295,
-      "tests": 915
+      "tests": 917
     },
     "dae-resident-udp": {
-      "production": 14472,
-      "tests": 3274
+      "production": 14711,
+      "tests": 3321
     },
     "dae-resident-dns": {
       "production": 20904,
-      "tests": 4297
+      "tests": 4718
     }
   },
   "counting": "production means non-test-named Rust LOC, including inline tests, comments and blanks; overlapping subtrees are not summed",
@@ -83,11 +83,11 @@
   "subtrees": {
     "crates/dae-daemon/src/daed_product": {
       "production": 20527,
-      "tests": 18371
+      "tests": 18397
     },
     "crates/dae-daemon/src/production_runtime_owner": {
       "production": 17646,
-      "tests": 4202
+      "tests": 4207
     }
   },
   "dns_audit_regression_rationale": "2026-10-17: account only for new DNS audit regression test lines; production limits unchanged.",
@@ -114,5 +114,6 @@
   "webui_idle_memory_rationale": "Measured source growth for bounded parsed-log caching, UI drain and expiry, releasing serialized overview snapshots, and using live read-only SQLite connections.",
   "udp_sniff_timeout_rationale": "Measured source growth for deadline-based UDP sniffing, route-aware SNI requirements, reclaim before overload admission, and regressions for incremental QUIC reassembly and per-flow resource limits.",
   "udp_reachability_rationale": "Measured source growth for reply-based UDP availability, upload completion metrics, and their regression coverage.",
-  "vision_xudp_retry_rationale": "Measured coverage for the first datagram on a newly opened Vision XUDP carrier."
+  "vision_xudp_retry_rationale": "Measured coverage for the first datagram on a newly opened Vision XUDP carrier.",
+  "resident_runtime_regression_rationale": "Measured Mieru support, transport handling, node admission, cleanup and shutdown, UDP pin expiry, DNS cache recovery, and listener handoff tests for the BoringSSL build."
 }
