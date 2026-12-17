@@ -12,25 +12,28 @@ pub fn resident_node_source_admissions(links: &[String]) -> Vec<ResidentNodeSour
     links
         .iter()
         .enumerate()
-        .map(|(index, link)| resident_node_source_admission(&config, index, link))
+        .map(|(index, link)| {
+            node_plan(&config, index, link)
+                .map_or_else(|reason| reason, |_| ResidentNodeSourceAdmission::Admitted)
+        })
         .collect()
 }
 
-fn resident_node_source_admission(
+fn node_plan(
     config: &Config,
     index: usize,
     link: &str,
-) -> ResidentNodeSourceAdmission {
+) -> Result<ResidentProxyPlan, ResidentNodeSourceAdmission> {
     let link = link.trim();
     if link.is_empty() {
-        return ResidentNodeSourceAdmission::Invalid {
+        return Err(ResidentNodeSourceAdmission::Invalid {
             reason: "node source is empty".to_owned(),
-        };
+        });
     }
     if let Err(err) = parse_link_chain(link) {
-        return ResidentNodeSourceAdmission::Invalid {
+        return Err(ResidentNodeSourceAdmission::Invalid {
             reason: format!("parse node source: {err}"),
-        };
+        });
     }
     match build_resident_proxy_plan_for_node(
         config,
@@ -38,12 +41,47 @@ fn resident_node_source_admission(
         format!("__subscription_source_{index}"),
         link.to_owned(),
     ) {
-        Ok(plan) if plan.net == "xdrive" => ResidentNodeSourceAdmission::NotAdmitted {
+        Ok(plan) if plan.net == "xdrive" => Err(ResidentNodeSourceAdmission::NotAdmitted {
             reason: "XDrive local requires a locally configured storage directory".to_owned(),
-        },
-        Ok(_) => ResidentNodeSourceAdmission::Admitted,
-        Err(reason) => ResidentNodeSourceAdmission::NotAdmitted { reason },
+        }),
+        Ok(plan) => Ok(plan),
+        Err(reason) => Err(ResidentNodeSourceAdmission::NotAdmitted { reason }),
     }
+}
+
+/// Inspect the same configuration-time execution plan used by subscriptions.
+/// The response intentionally omits raw parser errors and node source text.
+pub fn resident_node_capabilities(links: &[&str]) -> Vec<serde_json::Value> {
+    use serde_json::json;
+    let config = source_admission_config();
+    links.iter().enumerate().map(|(index, link)| {
+        match node_plan(&config, index, link) {
+            Ok(plan) => {
+                let execution = plan.execution_plan();
+                let contract = execution.executor_contract();
+                let chain = dae_resident_plan::resident_udp_chain_admission(&plan);
+                json!({
+                    "admitted": true,
+                    "tcp": contract.tcp_executor,
+                    "udp": contract.udp_executor,
+                    "udpReason": chain.unsupported_reason().or_else(|| execution.udp.policy_closed_reason()),
+                    "carrier":chain.carrier(),
+                    "probe": execution.protocol.probe_dispatch().as_str(),
+                    "chained": plan.chain_parent.is_some(),
+                })
+            }
+            Err(reason) => {
+                let why = match reason {
+                    _ if link.trim().split_once("://").is_some_and(|(scheme,_)| scheme.eq_ignore_ascii_case("masque")) => "masque-unavailable",
+                    ResidentNodeSourceAdmission::Invalid { .. } => "invalid-link",
+                    _ if link.contains("->") => "chain-unavailable",
+                    _ if link.contains("type=xdrive") => "xdrive-local-storage",
+                    _ => "unsupported-transport",
+                };
+                json!({"admitted":false, "reason":why})
+            }
+        }
+    }).collect()
 }
 
 fn source_admission_config() -> Config {
@@ -60,6 +98,22 @@ fn source_admission_config() -> Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capabilities_match_admission_without_disclosing_links() {
+        let rows = resident_node_capabilities(&[
+            "socks://127.0.0.1:1080",
+            "http://127.0.0.1:80",
+            "masque://private@localhost:443",
+            "",
+        ]);
+        assert_eq!(rows[0]["admitted"], true);
+        assert!(rows[0]["udpReason"].is_null());
+        assert!(rows[1]["udpReason"].is_string());
+        assert_eq!(rows[2]["admitted"], false);
+        assert!(!rows[2].to_string().contains("private"));
+        assert_eq!(rows[3]["reason"], "invalid-link");
+    }
 
     #[test]
     fn source_admission_uses_the_real_resident_builder() {

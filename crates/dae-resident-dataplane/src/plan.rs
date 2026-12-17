@@ -86,7 +86,9 @@ use self::proxy_builders::*;
 mod public_helpers;
 pub(super) use self::public_helpers::*;
 mod source_admission;
-pub use self::source_admission::{ResidentNodeSourceAdmission, resident_node_source_admissions};
+pub use self::source_admission::{
+    ResidentNodeSourceAdmission, resident_node_capabilities, resident_node_source_admissions,
+};
 mod fingerprint_dial;
 use self::fingerprint_dial::*;
 mod selection_policy;

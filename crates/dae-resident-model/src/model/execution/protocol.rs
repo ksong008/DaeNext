@@ -57,7 +57,6 @@ impl ResidentTcpRuntimeDispatch {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
 impl ResidentTcpProbeDispatch {
     pub fn as_str(self) -> &'static str {
         match self {

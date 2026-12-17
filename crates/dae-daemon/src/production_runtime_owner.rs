@@ -41,9 +41,10 @@ pub(crate) use dae_resident_dataplane::facade::{
     resident_live_adapter_config_assessment, resident_live_adapter_entry_missing,
     resident_live_adapter_entry_remote_live_matrix_ready, resident_live_adapter_matrix_contract,
     resident_live_adapter_udp_probe, resident_live_matrix_evidence_from_env,
-    resident_manual_latency_probe_concurrency_from_config, resident_node_source_admissions,
-    resident_runtime_defaults_contract, resident_tcp_latency_probe_timeout_from_config,
-    run_resident_manual_latency_probe_helper, run_resident_manual_latency_probe_helper_streaming,
+    resident_manual_latency_probe_concurrency_from_config, resident_node_capabilities,
+    resident_node_source_admissions, resident_runtime_defaults_contract,
+    resident_tcp_latency_probe_timeout_from_config, run_resident_manual_latency_probe_helper,
+    run_resident_manual_latency_probe_helper_streaming,
 };
 #[cfg(feature = "benchmark-support")]
 pub use dae_resident_dataplane::facade::{

@@ -49,9 +49,9 @@ use crate::production_runtime_owner::{
     ResidentPreparedGeneration, ResidentProductionRuntime, ResidentProductionRuntimeReadHandle,
     ResidentTrafficCounters, prepare_resident_production_generation,
     resident_live_adapter_config_assessment, resident_live_adapter_udp_probe,
-    resident_node_source_admissions, resident_runtime_defaults_contract,
-    set_resident_event_log_policies, set_resident_event_log_sink,
-    start_prepared_resident_production_runtime,
+    resident_node_capabilities, resident_node_source_admissions,
+    resident_runtime_defaults_contract, set_resident_event_log_policies,
+    set_resident_event_log_sink, start_prepared_resident_production_runtime,
     start_resident_production_runtime_with_latency_seed_and_dns_reload_snapshot,
 };
 

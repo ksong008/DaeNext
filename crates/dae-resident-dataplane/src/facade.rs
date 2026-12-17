@@ -32,8 +32,8 @@ pub use super::ownership_bench::{
 };
 pub use super::plan::{
     ResidentNodeSourceAdmission, ResidentPreparedDataplane,
-    build_resident_prepared_dataplane_with_geodata, resident_node_source_admissions,
-    validate_resident_dns_config,
+    build_resident_prepared_dataplane_with_geodata, resident_node_capabilities,
+    resident_node_source_admissions, validate_resident_dns_config,
 };
 pub use super::read_view::ResidentDataplaneReadHandle;
 pub use super::remote_strategy_live_tests::{
