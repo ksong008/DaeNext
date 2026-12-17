@@ -20,6 +20,9 @@ jobs:
           ref: ${{ inputs.source_sha }}
           persist-credentials: false
 
+      - name: Check host cgroup v2 access
+        run: sudo scripts/run_isolated_native_ebpf_gate.sh --preflight
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: "1.100.0"
