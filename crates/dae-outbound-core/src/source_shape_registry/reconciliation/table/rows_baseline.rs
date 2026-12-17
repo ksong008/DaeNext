@@ -143,6 +143,16 @@ pub(super) const BASELINE_CONNECT_ENDPOINT: SourceShapeReconciliation = producti
     )],
 );
 
+pub(super) const BASELINE_MIERU_ENDPOINT: SourceShapeReconciliation = production(
+    "baseline-mieru-endpoint",
+    &[standalone(
+        MaterializedProtocol::Mieru,
+        AEAD_VARIANTS,
+        MaterializedWrapper::None,
+        MaterializedUdp::MieruPacketStream,
+    )],
+);
+
 pub(super) const BASELINE_SOCKS_ENDPOINT: SourceShapeReconciliation = production(
     "baseline-socks-endpoint",
     &[standalone(

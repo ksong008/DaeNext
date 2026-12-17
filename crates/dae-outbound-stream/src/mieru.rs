@@ -49,9 +49,20 @@ impl MieruProfile {
         }
         let mut port = None;
         let mut tcp = false;
+        let mut mtu_seen = false;
         for (key, value) in url.query_pairs() {
             match key.as_ref() {
                 "profile" => {}
+                "mtu" => {
+                    // The upstream stream carrier always uses maxPDU, independent of MTU.
+                    if mtu_seen
+                        || !value.bytes().all(|b| b.is_ascii_digit())
+                        || !matches!(value.parse::<u16>(), Ok(0 | 1280..=1500))
+                    {
+                        return Err("Mieru mtu must appear once at most and be 0 or 1280-1500");
+                    }
+                    mtu_seen = true;
+                }
                 "port" if port.is_none() => {
                     port = Some(value.parse::<u16>().map_err(|_| "invalid Mieru TCP port")?)
                 }
@@ -119,6 +130,24 @@ mod tests {
         let debug = format!("{profile:?}");
         assert!(!debug.contains("u@example"));
         assert!(!debug.contains("p:ss"));
+    }
+
+    #[test]
+    fn validates_official_stream_profile_mtu_without_changing_credentials() {
+        let link = "mierus://u:p@proxy.example?handshake-mode=HANDSHAKE_STANDARD&mtu=1400&multiplexing=MULTIPLEXING_OFF&port=30775&profile=default&protocol=TCP";
+        let original = MieruProfile::parse(&link.replace("mtu=1400&", "")).unwrap();
+        for value in ["0", "1280", "1400", "1500"] {
+            let parsed = MieruProfile::parse(&link.replace("1400", value)).unwrap();
+            assert_eq!(parsed.secret.as_ref(), original.secret.as_ref());
+            assert_eq!(parsed.address(), original.address());
+        }
+        for value in ["", "-1", "1279", "1501", "1400&mtu=0", "14e2", "bogus"] {
+            assert!(
+                MieruProfile::parse(&link.replace("1400", value))
+                    .unwrap_err()
+                    .contains("mtu")
+            );
+        }
     }
 
     #[test]

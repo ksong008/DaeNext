@@ -4,6 +4,11 @@ use super::*;
 fn expanded_source_matrix_builds_each_production_node_once() {
     let nodes = vec![
         plan::ResidentNodeLinkShape {
+            tag: "mieru-source".to_owned(),
+            scheme: "mierus".to_owned(),
+            link: "mierus://u:p@proxy.example?mtu=1400&multiplexing=MULTIPLEXING_OFF&port=30775&profile=default&protocol=TCP".to_owned(),
+        },
+        plan::ResidentNodeLinkShape {
             tag: "vless-source".to_owned(),
             scheme: "vless".to_owned(),
             link: "vless://7c12c745-63a5-433d-9e60-022e469b5bd4@vless.fixture.invalid:443?allowInsecure=0&host=front.fixture.invalid&path=%2Fws&security=tls&sni=front.fixture.invalid&type=ws"
@@ -25,7 +30,11 @@ fn expanded_source_matrix_builds_each_production_node_once() {
     reset_source_matrix_builder_calls();
     let rows = resident_expanded_source_matrix_rows(&fixture_config(), &nodes, &[]);
 
-    assert_eq!(source_matrix_builder_calls(), 2);
+    assert_eq!(source_matrix_builder_calls(), 3);
+    assert_eq!(candidate_occurrences(&rows, "mieru-source"), 1);
+    let mieru = row(&rows, "baseline-mieru-endpoint");
+    assert_eq!(mieru["admitted_count"], 1);
+    assert_eq!(mieru["candidates"][0]["node_tag"], "mieru-source");
     assert_eq!(candidate_occurrences(&rows, "vless-source"), 1);
     assert_eq!(candidate_occurrences(&rows, "trojan-source"), 1);
 

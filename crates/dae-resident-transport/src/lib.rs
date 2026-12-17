@@ -49,7 +49,7 @@ mod mieru;
 mod resolver;
 mod stream_io;
 mod tls_client;
-pub use mieru::open_mieru_session;
+pub use mieru::{MieruSessionError, open_mieru_session, open_mieru_session_staged};
 mod transport_identity;
 mod tuic_owner;
 mod vision;

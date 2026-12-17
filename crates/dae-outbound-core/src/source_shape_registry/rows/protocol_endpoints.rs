@@ -129,6 +129,15 @@ pub(super) const BASELINE_CONNECT_ENDPOINT: SourceShapeRegistryRow = admitted_ro
         ),
 );
 
+pub(super) const BASELINE_MIERU_ENDPOINT: SourceShapeRegistryRow = admitted_row(
+    registry_source("baseline-mieru-endpoint", "mieru", &["mierus"])
+        .with_transport("aead", "none", "udp-over-stream")
+        .with_runtime(
+            FLOW_STREAM_PACKET_OWNERSHIP,
+            "registry:baseline-mieru-endpoint",
+        ),
+);
+
 pub(super) const BASELINE_SOCKS_ENDPOINT: SourceShapeRegistryRow = admitted_row(
     registry_source("baseline-socks-endpoint", "socks5", &["socks5", "socks"])
         .with_transport("none", "none", "udp-associate")
