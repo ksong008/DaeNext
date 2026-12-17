@@ -6,6 +6,7 @@ pub(super) fn standalone_builder_sources() -> Vec<String> {
     let authority = fixture_host(FixtureEndpoint::Authority);
     let mut sources = vec![
         socks5_fixture_url(&primary, fixture_port(1)),
+        format!("mierus://u:p@{primary}?mtu=1400&port=30775&protocol=TCP"),
         http_proxy_fixture_url(&primary, fixture_port(1)),
         https_proxy_fixture_url(&primary, fixture_port(1)),
         shadowsocks_fixture_url("", &primary, fixture_port(1)),

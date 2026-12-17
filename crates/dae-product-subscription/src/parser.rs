@@ -10,10 +10,9 @@ pub struct ParsedNodeLink {
 }
 
 pub fn validate_mieru_node_link(link: &str) -> Result<(), &'static str> {
-    match link.trim().split_once("://").map(|(scheme, _)| scheme) {
-        Some("mierus") if link.starts_with("mierus://") => {
-            dae_outbound_stream::mieru::MieruProfile::parse(link).map(|_| ())
-        }
+    let link = link.trim();
+    match link.split_once("://").map(|(scheme, _)| scheme) {
+        Some("mierus") => dae_outbound_stream::mieru::MieruProfile::parse(link).map(|_| ()),
         Some(scheme)
             if scheme.eq_ignore_ascii_case("mieru") || scheme.eq_ignore_ascii_case("mierus") =>
         {
@@ -64,13 +63,14 @@ pub fn parse_node_link(link: &str, tag: Option<&str>) -> ParsedNodeLink {
 
 fn parse_node_link_with_outbound_parser(link: &str, tag: Option<&str>) -> Option<ParsedNodeLink> {
     let tag = tag.map(decode_node_label);
-    if link.starts_with("mierus://")
-        && let Ok(parsed) = dae_outbound_stream::mieru::MieruProfile::parse(link)
+    let trimmed = link.trim();
+    if trimmed.starts_with("mierus://")
+        && let Ok(parsed) = dae_outbound_stream::mieru::MieruProfile::parse(trimmed)
     {
         let address = parsed.address();
         let display_name = tag
             .or_else(|| {
-                url::Url::parse(link)
+                url::Url::parse(trimmed)
                     .ok()?
                     .fragment()
                     .map(decode_node_label)
@@ -80,8 +80,8 @@ fn parse_node_link_with_outbound_parser(link: &str, tag: Option<&str>) -> Option
             display_name,
             address,
             protocol: "mieru".to_owned(),
-            stable_key: StableNodeKey::from_link(link),
-            normalized_link: None,
+            stable_key: StableNodeKey::from_link(trimmed),
+            normalized_link: (link != trimmed).then(|| trimmed.to_owned()),
         });
     }
     if let Ok(parsed) = dae_outbound_stream::VMessLink::parse(link) {
@@ -192,6 +192,22 @@ fn hex_value(byte: u8) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn imported_mieru_link_preserves_mtu_and_trims_before_storage() {
+        let link = "mierus://u:p@example.org?mtu=1400&multiplexing=MULTIPLEXING_OFF&port=443&profile=default&protocol=TCP#home";
+        let padded = format!("  {link}\r\n");
+        super::validate_mieru_node_link(&padded).unwrap();
+        let parsed = super::parse_node_link(&padded, None);
+        assert_eq!(parsed.protocol, "mieru");
+        assert_eq!(parsed.address, "example.org:443");
+        assert_eq!(parsed.display_name, "home");
+        assert_eq!(parsed.normalized_link.as_deref(), Some(link));
+        assert_eq!(
+            parsed.stable_key,
+            super::parse_node_link(link, None).stable_key
+        );
+    }
+
     use super::*;
 
     #[test]

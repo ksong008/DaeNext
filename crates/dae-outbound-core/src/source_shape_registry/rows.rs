@@ -26,6 +26,7 @@ pub(super) static SOURCE_SHAPE_REGISTRY_ROWS: &[SourceShapeRegistryRow] = &[
     protocol_endpoints::BASELINE_FRAME_STREAM_ENDPOINT,
     protocol_endpoints::BASELINE_CONNECT_ENDPOINT,
     protocol_endpoints::BASELINE_SOCKS_ENDPOINT,
+    protocol_endpoints::BASELINE_MIERU_ENDPOINT,
     protocol_endpoints::CONNECT_UDP_H2_ENDPOINT,
     protocol_endpoints::CONNECT_UDP_H3_ENDPOINT,
     stream_wrappers::STREAM_WRAPPER_WEBSOCKET,

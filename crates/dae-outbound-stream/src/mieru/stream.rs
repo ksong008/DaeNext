@@ -139,7 +139,7 @@ impl Wire {
             .ok_or_else(|| invalid("Mieru receive sequence exhausted"))?;
         let kind = header[0];
         let (size, prefix, suffix, limit) = match kind {
-            OPENED | CLOSE | CLOSED if header[14] == 0 => (
+            OPENED | CLOSE | CLOSED if kind != OPENED || header[14] == 0 => (
                 u16::from_be_bytes([header[15], header[16]]),
                 0,
                 header[17],
@@ -156,6 +156,22 @@ impl Wire {
         let size = usize::from(size);
         if size > limit || (matches!(kind, CLOSE | CLOSED) && size != 0) {
             return Err(invalid("invalid Mieru segment length"));
+        }
+        if matches!(kind, CLOSE | CLOSED) {
+            match header[14] {
+                0 => {}
+                1 => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "Mieru quota exhausted",
+                    ));
+                }
+                status => {
+                    return Err(io::Error::other(format!(
+                        "Mieru peer closed session with status {status}"
+                    )));
+                }
+            }
         }
         Ok(Header {
             kind,
@@ -393,6 +409,36 @@ mod tests {
             )
             .unwrap();
         (bytes, client)
+    }
+
+    #[test]
+    fn close_status_distinguishes_eof_quota_and_unknown_peer_errors() {
+        let (_, mut wire) = server_reply();
+        let mut header = [0; HEADER];
+        header[2..6].copy_from_slice(&((now().unwrap() / 60) as u32).to_be_bytes());
+        header[6..10].copy_from_slice(&wire.id.to_be_bytes());
+        for kind in [CLOSE, CLOSED] {
+            header[0] = kind;
+            for status in [0, 1, 17] {
+                header[10..14].copy_from_slice(&wire.recv_seq.to_be_bytes());
+                header[14] = status;
+                let result = wire.parse_header(&header);
+                match status {
+                    0 => assert!(result.is_ok()),
+                    1 => assert_eq!(
+                        result.err().unwrap().kind(),
+                        io::ErrorKind::PermissionDenied
+                    ),
+                    _ => assert!(result.err().unwrap().to_string().contains("status 17")),
+                }
+            }
+        }
+        header[10..14].copy_from_slice(&wire.recv_seq.to_be_bytes());
+        header[16] = 1;
+        assert_eq!(
+            wire.parse_header(&header).err().unwrap().kind(),
+            io::ErrorKind::InvalidData
+        );
     }
 
     #[test]

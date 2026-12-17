@@ -27,13 +27,17 @@ pub(super) async fn open_basic_native_tcp_tunnel(
             Ok(boxed_native_tcp_tunnel(stream))
         }
         ResidentProxyProtocolPlan::MieruTcp(_) => {
-            let stream = dae_resident_transport::open_mieru_session(
+            use dae_resident_transport::MieruSessionError;
+            let stream = dae_resident_transport::open_mieru_session_staged(
                 &selection.proxy,
                 target,
                 dae_outbound_stream::socks5::Socks5Command::Connect,
             )
             .await
-            .map_err(NativeTcpProbeError::Open)?;
+            .map_err(|error| match error {
+                MieruSessionError::Connect(message) => NativeTcpProbeError::Connect(message),
+                MieruSessionError::Open(message) => NativeTcpProbeError::Open(message),
+            })?;
             Ok(boxed_native_tcp_tunnel(stream))
         }
         ResidentProxyProtocolPlan::HttpProxyTcp {
@@ -89,3 +93,7 @@ pub(super) async fn open_basic_native_tcp_tunnel(
         _ => Err(NativeTcpProbeError::NotAdmitted),
     }
 }
+
+#[cfg(test)]
+#[path = "basic_tcp_tests.rs"]
+mod tests;

@@ -56,6 +56,7 @@ fn source_shape_registry_link_schemes_are_common_import_carriers() {
         "hysteria2",
         "juicity",
         "masque",
+        "mierus",
         "ss",
         "shadowsocks",
         "socks",
