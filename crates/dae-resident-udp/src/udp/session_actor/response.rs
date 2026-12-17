@@ -6,7 +6,7 @@ pub(super) async fn wait_and_record_udp_session_response(
     context: &UdpSessionActorContext,
     executor: &mut Option<Box<UdpSessionExecutor>>,
     upstream: Option<&UdpSessionUpstream>,
-    packet_session: &Value,
+    packet_session: &(impl std::ops::Deref<Target = Value> + Sync),
     last_activity: &mut time::Instant,
 ) -> Result<(), String> {
     let (Some(executor), Some(upstream)) = (executor.as_mut(), upstream) else {
@@ -54,7 +54,7 @@ pub(super) async fn drain_udp_session_responses(
     context: &UdpSessionActorContext,
     executor: &mut UdpSessionExecutor,
     upstream: &UdpSessionUpstream,
-    packet_session: &Value,
+    packet_session: &(impl std::ops::Deref<Target = Value> + Sync),
     last_activity: &mut time::Instant,
 ) -> Result<bool, String> {
     for _ in 0..16 {
@@ -92,7 +92,7 @@ async fn record_response(
     context: &UdpSessionActorContext,
     upstream: &UdpSessionUpstream,
     exchange: (ResidentEventKind, UdpExchangeResult),
-    packet_session: &Value,
+    packet_session: &(impl std::ops::Deref<Target = Value> + Sync),
     last_activity: &mut time::Instant,
 ) {
     let _work = ResidentUdpWorkGuard::new(
@@ -120,7 +120,7 @@ async fn record_response_error(
     context: &UdpSessionActorContext,
     proxy: &ResidentProxyBinding,
     error: &str,
-    packet_session: &Value,
+    packet_session: &(impl std::ops::Deref<Target = Value> + Sync),
     last_activity: &mut time::Instant,
 ) {
     let _work = ResidentUdpWorkGuard::new(
