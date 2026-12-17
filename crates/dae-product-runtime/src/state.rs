@@ -108,7 +108,7 @@ impl RuntimeCleanupState {
     }
 }
 
-fn cleanup_report_error(report: Option<&Value>) -> Option<String> {
+pub fn cleanup_report_error(report: Option<&Value>) -> Option<String> {
     let report = report?;
     if report.get("status").and_then(Value::as_str) == Some("pass") {
         return None;
@@ -188,6 +188,7 @@ fn cleanup_step_failure_detail(step: &Value) -> Value {
         "task_count_panicked",
         "active_tcp_connections_at_shutdown",
         "active_udp_connections_at_shutdown",
+        "active_udp_sessions_at_shutdown",
         "udp_sessions_active_at_shutdown",
         "resource_release",
     ] {
@@ -392,7 +393,7 @@ fn compact_cleanup_status(report: &Value) -> Value {
     Value::Object(selected)
 }
 
-fn cleanup_start_blocker_from_report(report: Option<&Value>) -> Option<String> {
+pub fn cleanup_start_blocker_from_report(report: Option<&Value>) -> Option<String> {
     let report = report?;
     if report.get("status").and_then(Value::as_str) == Some("pass") {
         return None;
@@ -438,6 +439,27 @@ fn cleanup_start_blocker_from_report(report: Option<&Value>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cleanup_preserves_udp_diagnostics_without_blocking_a_clean_restart() {
+        let report = json!({
+            "status": "partial",
+            "loaded_map_cleaned": true,
+            "cleanup_steps": [{
+                "name": "resident", "status": "timed_out",
+                "active_udp_sessions_at_shutdown": 7,
+                "active_udp_connections_at_shutdown": 2,
+                "unrelated": "skip"
+            }]
+        });
+        let error = cleanup_report_error(Some(&report)).unwrap();
+        assert!(error.contains(r#""active_udp_sessions_at_shutdown":7"#));
+        assert!(error.contains(r#""active_udp_connections_at_shutdown":2"#));
+        assert!(!error.contains("unrelated"));
+        assert!(cleanup_start_blocker_from_report(Some(&report)).is_none());
+        assert!(cleanup_start_blocker_from_report(Some(&json!({}))).is_some());
+        assert!(cleanup_report_error(Some(&json!({"status": "pass"}))).is_none());
+    }
 
     #[test]
     fn runtime_state_is_backend_agnostic() {
