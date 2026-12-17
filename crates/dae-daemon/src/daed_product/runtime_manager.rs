@@ -17,6 +17,7 @@ mod traffic;
 pub(super) use dae_product_control::runtime::{
     RuntimeCleanupState, RuntimeTrafficAvailability, RuntimeTrafficCarry, RuntimeTrafficRead,
 };
+use dae_product_control::runtime::{cleanup_report_error, cleanup_start_blocker_from_report};
 use traffic::runtime_traffic_counters;
 type ProductRuntimeState =
     dae_product_control::runtime::ProductRuntimeState<ProductRuntimeInstance>;
@@ -28,9 +29,8 @@ type ProductRuntimeDomain = dae_product_control::runtime::ProductRuntimeDomain<
 
 pub(in crate::daed_product) use apply_state::ProductRuntimeApplySnapshot;
 use cleanup::{
-    cleanup_replacement_before_start, cleanup_report_error, cleanup_runtime_instance_with_reclaim,
-    cleanup_start_blocker_from_report, ensure_cleanup_allows_start_for_inner,
-    spawn_background_cleanup,
+    cleanup_replacement_before_start, cleanup_runtime_instance_with_reclaim,
+    ensure_cleanup_allows_start_for_inner, spawn_background_cleanup,
 };
 use dae_product_control::runtime::RuntimeApplyState;
 use dae_product_control::runtime::runtime_health_seed_snapshots;
