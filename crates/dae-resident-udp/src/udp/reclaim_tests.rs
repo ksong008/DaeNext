@@ -305,7 +305,7 @@ async fn rejected_proxy_responses_and_pending_results_do_not_renew_session() {
             &Mutex::new(()),
             &metrics,
             &reply,
-            &std::sync::LazyLock::new(|| json!({})),
+            &json!({}),
             Ok((ResidentEventKind::UdpPacketFinished, result)),
             &mut last_activity,
         )
@@ -356,51 +356,4 @@ async fn proxy_buffer_idle_deadline_slides_and_reallocation_waits_for_data() {
         .unwrap();
     let (_, received) = executor.wait_response().await.unwrap().unwrap();
     assert_eq!(received.payload_for_test(), payload);
-}
-
-#[test]
-#[ignore = "RSS benchmark requires DAE_SESSION_LOG_MEASURE=off, lifecycle or packet"]
-fn session_log_memory_by_admission() {
-    let mode = std::env::var("DAE_SESSION_LOG_MEASURE").expect("select off, lifecycle or packet");
-    let n = match mode.as_str() {
-        "off" => 0,
-        "lifecycle" => 2,
-        "packet" => 18,
-        _ => panic!("unknown mode"),
-    };
-    let target = "127.0.0.1:5678".parse().unwrap();
-    let binding = proxy(target);
-    let keys: Vec<_> = (0..4096u16)
-        .map(|i| UdpSessionKey::new(&binding, ([127, 0, 0, 1], 10000 + i).into(), target))
-        .collect();
-    let sessions: Vec<_> = keys
-        .iter()
-        .map(|key| std::sync::LazyLock::new(|| key.to_value()))
-        .collect();
-    let rss = || {
-        std::fs::read_to_string("/proc/self/smaps_rollup")
-            .unwrap()
-            .lines()
-            .find(|s| s.starts_with("Rss:"))
-            .unwrap()
-            .split_whitespace()
-            .nth(1)
-            .unwrap()
-            .parse::<usize>()
-            .unwrap()
-    };
-    let before = rss();
-    let started = std::time::Instant::now();
-    for entry in &sessions {
-        for _ in 0..n {
-            std::hint::black_box(serde_json::to_vec(&**entry).unwrap());
-        }
-        assert_eq!(std::sync::LazyLock::get(entry).is_some(), n > 0);
-    }
-    eprintln!(
-        "LOG {mode} time_us={} rss_kib={}",
-        started.elapsed().as_micros(),
-        rss() as i64 - before as i64
-    );
-    std::hint::black_box(sessions);
 }

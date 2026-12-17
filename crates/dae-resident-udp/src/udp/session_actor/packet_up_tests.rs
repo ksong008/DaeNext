@@ -139,6 +139,20 @@ async fn capture_actor_events() -> (impl Drop, std::sync::mpsc::Receiver<serde_j
     (ResetSink { _guard: guard }, receiver)
 }
 
+#[tokio::test]
+async fn session_start_includes_packet_metadata_before_any_packet() {
+    let (_capture, events) = capture_actor_events().await;
+    let mut actor = PacketUpActor::start("127.0.0.1:443".parse().unwrap(), 1024, 1, 0);
+    let key = UdpSessionKey::new(&actor.proxy, PEER.parse().unwrap(), TARGET.parse().unwrap());
+    tokio::task::yield_now().await;
+    let started = events.try_recv().unwrap();
+    assert_eq!(started["event"], "udp_session_started");
+    assert_eq!(started["packetSession"], key.to_value());
+    assert!(started["packetSession"]["sourceContract"].is_object());
+    actor.context.actor_stop.store(true, Ordering::Release);
+    actor.finish().await;
+}
+
 type PeerStream = h3::server::RequestStream<h3_quinn::BidiStream<Bytes>, Bytes>;
 
 fn packet_up_server() -> quinn::Endpoint {

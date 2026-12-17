@@ -187,7 +187,7 @@ async fn run_udp_session_actor(
         Arc::clone(&context.active_sessions),
         Arc::clone(&context.metrics),
     );
-    let packet_session = std::sync::LazyLock::new(|| key.to_value());
+    let packet_session = key.to_value();
     append_event_with_metadata(
         &context.event_file,
         &context.event_lock,
@@ -195,7 +195,7 @@ async fn run_udp_session_actor(
         || {
             json!({
                 "event": ResidentEventKind::UdpSessionStarted.name(),
-                "packetSession": &*packet_session,
+                "packetSession": &packet_session,
             })
         },
     );
@@ -503,7 +503,7 @@ async fn run_udp_session_actor(
                 "reason": stop_reason,
                 "packet_count": packets,
                 "queued_dropped": queued_dropped,
-                "packetSession": &*packet_session,
+                "packetSession": &packet_session,
             })
         },
     );
