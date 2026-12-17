@@ -806,7 +806,8 @@ fn writer_notifies_followers_after_append_and_clear() {
     runtime
         .append("error".to_owned(), "notify-append", BTreeMap::new(), true)
         .unwrap();
-    assert!(updates.has_changed().unwrap());
+    // Appends acknowledge each request before notifying the batch subscribers.
+    wait_until(Duration::from_secs(1), || updates.has_changed().unwrap());
     updates.borrow_and_update();
     runtime.clear().unwrap();
     assert!(updates.has_changed().unwrap());
@@ -841,7 +842,6 @@ fn named_log_writer_threads() -> usize {
         .count()
 }
 
-#[cfg(target_os = "linux")]
 fn wait_until(timeout: Duration, predicate: impl Fn() -> bool) {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
