@@ -54,17 +54,23 @@ jobs:
       - name: Check the Craftls patch and test vendor crates
         run: bash scripts/test_craftls_vendor.sh
 
+  native-ebpf:
+    needs: [workflow-lint]
+    uses: ./.github/workflows/native-ebpf.yml
+    with:
+      source_sha: ${{ github.sha }}
+
   release-gate:
     name: release gate
-    needs: [workflow-lint, craftls-vendor-tests]
+    needs: [workflow-lint, craftls-vendor-tests, native-ebpf]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
-      - name: Require workflow lint and vendor tests
-        if: ${{ needs.workflow-lint.result != 'success' || needs.craftls-vendor-tests.result != 'success' }}
+      - name: Require workflow lint, vendor tests and native eBPF
+        if: ${{ needs.workflow-lint.result != 'success' || needs.craftls-vendor-tests.result != 'success' || needs.native-ebpf.result != 'success' }}
         run: |
-          echo "::error::Workflow lint and Craftls vendor tests must pass"
+          echo "::error::Workflow lint, Craftls vendor tests and native eBPF must pass"
           exit 1
 
       - name: Checkout
