@@ -122,8 +122,7 @@ pub async fn handle_tcp_connection_async_or_handoff(
                 drop(router);
                 Box::pin(handle_proxy_tcp_connection_async(
                     &mut inbound,
-                    peer,
-                    original_dst,
+                    TcpEndpoints { peer, original_dst },
                     selection,
                     Arc::clone(&stop),
                     sniff,

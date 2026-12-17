@@ -238,8 +238,7 @@ fn start_resident_proxy_tcp_handler(
         } else if runtime_dispatch == ResidentTcpRuntimeDispatch::Vless {
             handle_proxy_tcp_connection_async(
                 &mut inbound,
-                peer,
-                original_dst,
+                TcpEndpoints { peer, original_dst },
                 selection,
                 handler_stop,
                 sniff,
