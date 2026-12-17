@@ -122,7 +122,11 @@ impl XhttpXmuxH3Manager {
         &mut self,
         waiter: XhttpXmuxStateWait,
     ) -> XhttpXmuxH3SelectAction {
-        let reusable_len = self.reusable_len();
+        let (reusable_len, selected) =
+            select_available_client(&self.clients, self.concurrency, |client| {
+                self.client_reusable(client)
+                    .then_some(client.usage.as_ref())
+            });
         if reusable_len == 0 {
             return self.reserve_new_or_wait(reusable_len, waiter);
         }
@@ -134,34 +138,11 @@ impl XhttpXmuxH3Manager {
             return self.reserve_opening();
         }
 
-        let candidates = self
-            .clients
-            .iter()
-            .enumerate()
-            .filter_map(|(index, client)| {
-                if self.client_reusable(client)
-                    && (self.concurrency <= 0
-                        || client.usage.open_usage.load(Ordering::Acquire) < self.concurrency)
-                {
-                    Some(index)
-                } else {
-                    None
-                }
-            })
-            .collect::<Vec<_>>();
-
-        if candidates.is_empty() {
+        let Some(index) = selected else {
             return self.reserve_new_or_wait(reusable_len, waiter);
-        }
-
-        let index = candidates[fastrand::usize(..candidates.len())];
+        };
         let client = &mut self.clients[index];
-        if client.left_usage > 0 {
-            client.left_usage -= 1;
-            if client.left_usage == 0 {
-                client.usage.retire_physical();
-            }
-        }
+        client.usage.consume_reuse(&mut client.left_usage);
         let selected = XhttpXmuxH3SelectedClient {
             client: client.client.clone(),
             lease: XhttpXmuxClientLease::open(Arc::clone(&client.usage)),
@@ -279,22 +260,8 @@ impl XhttpXmuxH3Manager {
         }
     }
 
-    fn reusable_len(&self) -> usize {
-        self.clients
-            .iter()
-            .filter(|client| self.client_reusable(client))
-            .count()
-    }
-
     fn client_reusable(&self, client: &XhttpXmuxH3ClientEntry) -> bool {
-        !client.connection.is_finished()
-            && client.usage.accepting_requests.load(Ordering::Acquire)
-            && client.left_usage != 0
-            && client.usage.left_requests.load(Ordering::Acquire) > 0
-            && client
-                .usage
-                .unreusable_at
-                .is_none_or(|deadline| Instant::now() <= deadline)
+        !client.connection.is_finished() && client.usage.reusable(client.left_usage)
     }
 
     fn state_waiter(&self) -> XhttpXmuxStateWait {
