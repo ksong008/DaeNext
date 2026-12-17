@@ -130,6 +130,13 @@ impl<'a> PreparedProductRuntimeStop<'a> {
     }
 
     fn commit_and_wait(self, cleanup_mode: &str) -> Result<Value, String> {
+        // The API may already have handed the runtime to a background stop.
+        // A following SIGTERM must let that worker release the network resources.
+        let pending_epoch = self
+            .inner
+            .cleanup
+            .running
+            .then_some(self.inner.cleanup.epoch);
         let (manager_inner, stopped_runtime, was_running, cleanup_epoch, started, coordinator) =
             self.take_runtime(cleanup_mode);
         let cleanup_report = if was_running {
@@ -144,8 +151,23 @@ impl<'a> PreparedProductRuntimeStop<'a> {
                 inner.cleanup.finish(cleanup_report.clone());
             }
             cleanup_report
+        } else if let Some(epoch) = pending_epoch {
+            if !cleanup::wait_for_cleanup_idle_for_inner(
+                &manager_inner,
+                PRODUCT_RUNTIME_CLEANUP_INTERLOCK_WAIT,
+            ) {
+                return Err(format!(
+                    "timed out waiting for runtime cleanup epoch {epoch}"
+                ));
+            }
+            let inner = manager_inner
+                .lock()
+                .map_err(|_| "product runtime manager lock poisoned after cleanup".to_owned())?;
+            if inner.cleanup.epoch != epoch {
+                return Err(format!("runtime cleanup epoch {epoch} was superseded"));
+            }
+            inner.cleanup.last_report.as_deref().cloned()
         } else {
-            drop(stopped_runtime);
             None
         };
         let report = stop_report(
