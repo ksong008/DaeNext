@@ -328,6 +328,32 @@ pub(crate) fn runtime_signal_stop_waits_for_cleanup_report() {
 }
 
 #[test]
+fn runtime_signal_stop_waits_for_pending_api_cleanup() {
+    let manager = ProductRuntimeManager::new();
+    let inner = std::sync::Arc::clone(manager.inner());
+    inner.lock().unwrap().cleanup.begin(7, "background-stop");
+    let worker = std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            let mut state = inner.lock().unwrap();
+            if state.stop_count > 0 {
+                state.cleanup.finish(Some(json!({"status": "pass"})));
+                return;
+            }
+            drop(state);
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+    });
+    let report = manager.stop_and_wait_for_cleanup("signal-stop").unwrap();
+    worker.join().unwrap();
+    assert_eq!(report["wasRunning"], false);
+    assert_eq!(report["cleanupStarted"], false);
+    assert_eq!(report["cleanupReport"]["status"], "pass");
+    assert_eq!(manager.summary()["cleanup"]["running"], false);
+}
+
+#[test]
 pub(crate) fn product_server_blocks_lifecycle_signals_before_spawning_log_workers() {
     let source = include_str!("../cli_commands/server.rs");
     let block_signals = source
