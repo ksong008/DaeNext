@@ -976,7 +976,7 @@ impl VlessXhttpH2UdpSession {
             let pipeline = self
                 .packet_pipeline
                 .as_mut()
-                .expect("H3 packet-up pipeline");
+                .ok_or("VLESS xHTTP H3 UDP packet-up pipeline is inactive")?;
             let _ = pipeline.poll_ready();
             let data = if let Some(download) = self.download.as_mut() {
                 if pipeline.completion_error().is_some() || !mode.waits_for_readiness() {
@@ -1187,14 +1187,13 @@ impl VlessXhttpH3UdpSession {
         if count == 0 {
             return SmallVec::new();
         }
-        let limit = self
-            .packet_up_post_limit()
-            .expect("active packet-up pipeline");
-        if batch.len() > limit {
-            let error = Err("VLESS xHTTP H3 UDP batch exceeds one POST".to_owned());
-            return std::iter::repeat_n(error, count).collect();
-        }
-        let result = self.inner.send_packet(batch.freeze()).await;
+        let result = match self.packet_up_post_limit() {
+            None => Err("VLESS xHTTP H3 UDP packet-up pipeline is inactive".to_owned()),
+            Some(limit) if batch.len() > limit => {
+                Err("VLESS xHTTP H3 UDP batch exceeds one POST".to_owned())
+            }
+            Some(_) => self.inner.send_packet(batch.freeze()).await,
+        };
         std::iter::repeat_n(result, count).collect()
     }
 

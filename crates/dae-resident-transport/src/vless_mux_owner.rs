@@ -1229,6 +1229,17 @@ async fn build_vless_mux_physical_on_owner(
     capacity: VlessMuxPhysicalCapacityGuard,
 ) -> Result<Arc<VlessMuxPhysicalHandle>, String> {
     let proxy = binding.plan();
+    let logical_stream_limit = if key.xudp {
+        proxy
+            .vless_mux
+            .and_then(|mux| mux.xudp_limit())
+            .ok_or("missing VLESS XUDP mux capacity")?
+    } else {
+        proxy
+            .vless_mux
+            .and_then(|mux| mux.tcp_limit())
+            .unwrap_or(usize::MAX)
+    };
     let remaining = deadline
         .remaining_at(Instant::now())
         .ok_or_else(|| "VLESS mux physical dial deadline elapsed".to_owned())?;
@@ -1276,17 +1287,7 @@ async fn build_vless_mux_physical_on_owner(
         stop: dae_resident_core::ResidentStopSignal::shared(),
         instance_id,
         sender: sender.clone(),
-        logical_stream_limit: if key.xudp {
-            proxy
-                .vless_mux
-                .and_then(|mux| mux.xudp_limit())
-                .expect("validated XUDP mux capacity")
-        } else {
-            proxy
-                .vless_mux
-                .and_then(|mux| mux.tcp_limit())
-                .unwrap_or(usize::MAX)
-        },
+        logical_stream_limit,
         active_logical: AtomicUsize::new(0),
         cumulative_logical: AtomicUsize::new(0),
         accepting: AtomicBool::new(true),

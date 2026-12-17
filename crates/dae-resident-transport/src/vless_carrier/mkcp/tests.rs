@@ -59,7 +59,8 @@ async fn close_option_allows_missing_data_to_arrive_before_termination() {
             .unwrap();
         let mut ack = [0; 21];
         assert_eq!(peer.recv(&mut ack).await.unwrap(), ack.len());
-        assert_eq!((ack[2], read_u32(&ack[17..21])), (ACK, 1));
+        assert_eq!(ack[2], ACK);
+        assert_eq!(&ack[17..21], &1u32.to_be_bytes());
 
         peer.send(&data_frame(conversation, 0, b"abc"))
             .await
