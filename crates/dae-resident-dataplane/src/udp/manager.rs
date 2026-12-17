@@ -128,7 +128,7 @@ impl ResidentUdpGenerationPlan {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Ord, PartialOrd)]
 struct UdpGenerationPinKey {
     peer: SocketAddr,
     original_dst: SocketAddr,
@@ -1016,17 +1016,6 @@ fn refresh_udp_generation_pin_expiry(
 /// by the idle sweep, so evicting them loses the least active routing state.
 /// Active-generation sessions keep refreshing their pin's `expires_at`, so an
 /// eviction only forces the next packet of that tuple to be re-routed.
-fn evict_oldest_udp_generation_pin(pins: &mut HashMap<UdpGenerationPinKey, UdpGenerationPin>) {
-    let Some(oldest) = pins
-        .iter()
-        .min_by_key(|(_, pin)| pin.expires_at)
-        .map(|(key, _)| *key)
-    else {
-        return;
-    };
-    pins.remove(&oldest);
-}
-
 #[cfg(test)]
 fn udp_generation_choice(
     pinned: Option<u64>,
