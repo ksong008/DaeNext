@@ -92,7 +92,7 @@ pub use self::duplex_relay::*;
 mod executor;
 pub use self::executor::*;
 mod vless_handlers;
-pub use self::vless_handlers::handle_proxy_tcp_connection_async;
+pub use self::vless_handlers::{TcpEndpoints, handle_proxy_tcp_connection_async};
 mod proxy_dispatch;
 pub use self::proxy_dispatch::*;
 pub use self::proxy_dispatch::{

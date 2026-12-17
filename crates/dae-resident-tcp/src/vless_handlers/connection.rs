@@ -1,10 +1,16 @@
 use super::*;
 use crate::acquire_vless_mux_logical_stream;
 use std::borrow::Cow;
+
+#[derive(Clone, Copy, Debug)]
+pub struct TcpEndpoints {
+    pub peer: SocketAddr,
+    pub original_dst: SocketAddr,
+}
+
 pub async fn handle_proxy_tcp_connection_async(
     inbound: &mut TokioTcpStream,
-    peer: SocketAddr,
-    original_dst: SocketAddr,
+    endpoints: TcpEndpoints,
     selection: TcpProxySelection,
     stop: SharedResidentStopSignal,
     mut sniff: TcpSniffReport,
@@ -21,8 +27,7 @@ pub async fn handle_proxy_tcp_connection_async(
     {
         return handle_vless_encrypted_carrier(
             inbound,
-            peer,
-            original_dst,
+            endpoints,
             selection,
             stop,
             sniff,
@@ -31,6 +36,7 @@ pub async fn handle_proxy_tcp_connection_async(
         )
         .await;
     }
+    let TcpEndpoints { peer, original_dst } = endpoints;
     if execution.wrapper == ResidentStreamWrapperPlan::Mux {
         return handle_vless_mux_tcp_connection_async(
             inbound,
@@ -226,8 +232,7 @@ pub async fn handle_proxy_tcp_connection_async(
 
 async fn handle_vless_encrypted_carrier(
     inbound: &mut TokioTcpStream,
-    peer: SocketAddr,
-    original_dst: SocketAddr,
+    TcpEndpoints { peer, original_dst }: TcpEndpoints,
     selection: TcpProxySelection,
     stop: SharedResidentStopSignal,
     mut sniff: TcpSniffReport,
