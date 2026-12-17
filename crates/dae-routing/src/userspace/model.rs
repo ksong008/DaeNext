@@ -30,6 +30,28 @@ impl Default for Query {
 }
 
 impl Query {
+    /// Supply the metadata shared by TCP and UDP transparent listeners.
+    pub fn with_flow(
+        mut self,
+        peer: std::net::SocketAddr,
+        process: &[u8; 16],
+        dscp: u8,
+        mac: [u8; 6],
+    ) -> Self {
+        self.source = Some(peer.ip());
+        self.source_port = Some(peer.port());
+        self.ip_version = Some(self.effective_ip_version());
+        self.process_name = Self::process_name_from_bytes(process);
+        self.dscp = Some(dscp);
+        self.mac = Some(mac);
+        self
+    }
+
+    pub fn process_name_from_bytes(raw: &[u8; 16]) -> Option<String> {
+        let end = raw.iter().position(|byte| *byte == 0).unwrap_or(raw.len());
+        (end > 0).then(|| String::from_utf8_lossy(&raw[..end]).into_owned())
+    }
+
     pub fn tcp(dest: IpAddr, dest_port: u16, domain: impl Into<String>) -> Self {
         Self {
             dest,
@@ -170,4 +192,56 @@ pub(super) enum MatchType {
     ProcessName,
     Dscp,
     Fallback,
+}
+
+impl RoutingMatcher {
+    /// Protocol policy decides when to re-evaluate. A kernel-only choice must
+    /// not allocate a domain or report a userspace must rule.
+    pub fn resolve_flow(
+        &self,
+        outbound: u8,
+        mark: u32,
+        fallback_mark: u32,
+        query: Option<Query>,
+    ) -> Result<MatchOutcome, RoutingError> {
+        let mut result = match query {
+            Some(query) => self.match_query_detail(&query)?,
+            None => MatchOutcome {
+                outbound: OutboundIndex(outbound),
+                mark,
+                must: false,
+            },
+        };
+        if result.mark == 0 {
+            result.mark = fallback_mark;
+        }
+        Ok(result)
+    }
+}
+
+#[test]
+fn flow_query_keeps_endpoints_and_process_identity() {
+    for peer in ["192.0.2.1:9000", "[2001:db8::1]:9000"] {
+        let peer: std::net::SocketAddr = peer.parse().unwrap();
+        for query in [
+            Query::tcp(peer.ip(), 443, "host"),
+            Query::udp(peer.ip(), 443, "host"),
+        ] {
+            let q = query.with_flow(peer, b"local\0abcdefghij", 9, [42; 6]);
+            assert_eq!(q.process_name.as_deref(), Some("local"));
+            assert_eq!(q.source, Some(peer.ip()));
+            assert_eq!(q.source_port, Some(9000));
+            assert_eq!(q.dest_port, 443);
+            assert_eq!(
+                q.ip_version,
+                Some(if peer.is_ipv4() {
+                    IP_VERSION_4
+                } else {
+                    IP_VERSION_6
+                })
+            );
+            assert_eq!(q.dscp, Some(9));
+            assert_eq!(q.mac, Some([42; 6]));
+        }
+    }
 }

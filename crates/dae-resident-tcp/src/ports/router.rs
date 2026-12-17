@@ -1,9 +1,7 @@
 #![allow(clippy::too_many_arguments)]
 
-use std::mem::size_of;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::SocketAddr;
 use std::os::fd::OwnedFd;
-use std::slice;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,9 +9,7 @@ use dae_datapath::{
     OUTBOUND_BLOCK, OUTBOUND_CONTROL_PLANE_ROUTING, OUTBOUND_DIRECT, TcpDialMode,
     choose_dial_target, outbound_is_reserved,
 };
-use dae_ebpf_support::{
-    BpfIpBytes, BpfRoutingResult, BpfTuplesKey, RuntimeMapLookupHandle, open_map_fd,
-};
+use dae_ebpf_support::{BpfRoutingResult, RuntimeMapLookupHandle, open_map_fd};
 use dae_resident_core::ResidentHealthResuscitation;
 use dae_resident_plan::{ResidentProxyBinding, effective_so_mark_from_dae};
 use dae_resident_transport::{
@@ -27,9 +23,6 @@ use crate::{
 };
 
 pub const BPF_L4_TCP: u8 = 6;
-pub const ROUTING_L4_TCP: u8 = 1;
-pub const ROUTING_IP_VERSION_4: u8 = 1;
-pub const ROUTING_IP_VERSION_6: u8 = 2;
 pub const TCP_SNIFF_BUFFER_LIMIT: usize = 64 * 1024;
 
 pub struct ResidentTcpRouter {
@@ -245,33 +238,23 @@ impl ResidentTcpRouter {
             sniffed_domain,
             domain_is_real,
         );
-        let mut final_outbound = initial.outbound;
-        let mut final_mark = initial.mark;
-        let mut userspace_route_executed = false;
-        let mut userspace_route_must = false;
-
-        if first_choose.should_reroute || final_outbound == OUTBOUND_CONTROL_PLANE_ROUTING {
-            let outcome = self
-                .routing_matcher
-                .match_query_detail(&Query {
-                    source: Some(peer.ip()),
-                    dest: original_dst.ip(),
-                    source_port: Some(peer.port()),
-                    dest_port: original_dst.port(),
-                    ip_version: Some(routing_ip_version(original_dst.ip())),
-                    l4proto: Some(ROUTING_L4_TCP),
-                    domain: sniffed_domain.to_owned(),
-                    process_name: process_name(&initial.pname),
-                    dscp: Some(initial.dscp),
-                    mac: Some(initial.mac),
-                })
+        let userspace_route_executed =
+            first_choose.should_reroute || initial.outbound == OUTBOUND_CONTROL_PLANE_ROUTING;
+        let outcome =
+            self.routing_matcher
+                .resolve_flow(
+                    initial.outbound,
+                    initial.mark,
+                    self.so_mark_from_dae,
+                    userspace_route_executed.then(|| {
+                        Query::tcp(original_dst.ip(), original_dst.port(), sniffed_domain)
+                            .with_flow(peer, &initial.pname, initial.dscp, initial.mac)
+                    }),
+                )
                 .map_err(|err| format!("resident TCP userspace reroute: {err}"))?;
-            final_outbound = outcome.outbound.value();
-            final_mark = outcome.mark;
-            userspace_route_executed = true;
-            userspace_route_must = outcome.must;
-        }
-
+        let final_outbound = outcome.outbound.value();
+        let final_mark = outcome.mark;
+        let userspace_route_must = outcome.must;
         let second_choose = userspace_route_executed.then(|| {
             choose_dial_target(
                 self.dial_mode,
@@ -281,17 +264,14 @@ impl ResidentTcpRouter {
                 domain_is_real,
             )
         });
-        let final_choose = second_choose.as_ref().unwrap_or(&first_choose);
-        if final_mark == 0 {
-            final_mark = self.so_mark_from_dae;
-        }
+        let final_choose = second_choose.unwrap_or(first_choose);
         let route = TcpRouteSelection {
             initial_outbound: initial.outbound,
             final_outbound,
             final_mark,
             userspace_route_executed,
             userspace_route_must,
-            dial_target: final_choose.dial_target.clone(),
+            dial_target: final_choose.dial_target,
             dial_ip: final_choose.dial_ip,
             log_metadata: TcpRoutingLogMetadata::from_bpf(&initial),
         };
@@ -351,37 +331,15 @@ impl ResidentTcpRouter {
         peer: SocketAddr,
         original_dst: SocketAddr,
     ) -> Result<BpfRoutingResult, String> {
-        let key = BpfTuplesKey {
-            sip: ip_addr_bytes(peer.ip()),
-            dip: ip_addr_bytes(original_dst.ip()),
-            sport: peer.port().to_be(),
-            dport: original_dst.port().to_be(),
-            l4proto: BPF_L4_TCP,
-            padding: [0; 3],
-        };
-        let mut result = BpfRoutingResult::default();
         self.routing_tuple_map_fd
-            .lookup_elem_bytes(bytes_of(&key), bytes_of_mut(&mut result))
+            .lookup_routing_result(peer, original_dst, BPF_L4_TCP)
             .map_err(|err| {
                 format!(
                     "lookup routing_tuples_map id {} for {} -> {} tcp: {err}",
                     self.routing_tuple_map_id, peer, original_dst
                 )
-            })?;
-        Ok(result)
+            })
     }
-}
-
-fn routing_ip_version(addr: IpAddr) -> u8 {
-    match addr {
-        IpAddr::V4(_) => ROUTING_IP_VERSION_4,
-        IpAddr::V6(_) => ROUTING_IP_VERSION_6,
-    }
-}
-
-fn process_name(raw: &[u8; 16]) -> Option<String> {
-    let end = raw.iter().position(|byte| *byte == 0).unwrap_or(raw.len());
-    (end > 0).then(|| String::from_utf8_lossy(&raw[..end]).into_owned())
 }
 
 fn mac_string(raw: &[u8; 6]) -> String {
@@ -389,31 +347,6 @@ fn mac_string(raw: &[u8; 6]) -> String {
         "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
         raw[0], raw[1], raw[2], raw[3], raw[4], raw[5]
     )
-}
-
-fn ipv4_mapped_ip_bytes(addr: Ipv4Addr) -> BpfIpBytes {
-    let mut out = [0_u8; 16];
-    out[10] = 0xff;
-    out[11] = 0xff;
-    out[12..16].copy_from_slice(&addr.octets());
-    BpfIpBytes { u6_addr8: out }
-}
-
-fn ip_addr_bytes(addr: IpAddr) -> BpfIpBytes {
-    match addr {
-        IpAddr::V4(addr) => ipv4_mapped_ip_bytes(addr),
-        IpAddr::V6(addr) => BpfIpBytes {
-            u6_addr8: addr.octets(),
-        },
-    }
-}
-
-fn bytes_of<T>(value: &T) -> &[u8] {
-    unsafe { slice::from_raw_parts((value as *const T).cast::<u8>(), size_of::<T>()) }
-}
-
-fn bytes_of_mut<T>(value: &mut T) -> &mut [u8] {
-    unsafe { slice::from_raw_parts_mut((value as *mut T).cast::<u8>(), size_of::<T>()) }
 }
 
 #[derive(Debug)]
@@ -441,7 +374,7 @@ impl TcpRoutingLogMetadata {
         Self {
             pid: result.pid,
             dscp: result.dscp,
-            pname: process_name(&result.pname).unwrap_or_default(),
+            pname: Query::process_name_from_bytes(&result.pname).unwrap_or_default(),
             mac: mac_string(&result.mac),
         }
     }
