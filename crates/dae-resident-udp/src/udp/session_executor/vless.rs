@@ -307,15 +307,9 @@ impl VlessXudpStreamSession {
 
     fn try_pop_response_payload(&mut self) -> Result<Option<Vec<u8>>, String> {
         if self.shared_mux.is_some() {
-            let Some(head) = self.response_plaintext.first_chunk::<2>() else {
-                return Ok(None);
-            };
-            let length = usize::from(u16::from_be_bytes(*head));
-            if self.response_plaintext.len() < length + 2 {
-                return Ok(None);
-            }
-            self.response_plaintext.drain(..2);
-            return Ok(Some(self.response_plaintext.drain(..length).collect()));
+            return Ok(super::pop_length_prefixed_packet(
+                &mut self.response_plaintext,
+            ));
         }
         let key = match self.key {
             Some(key) => key,
@@ -1057,16 +1051,9 @@ impl VlessXhttpH2UdpSession {
             self.response_plaintext.drain(..header_len);
             self.response_header_seen = true;
         }
-        if self.response_plaintext.len() < 2 {
-            return Ok(None);
-        }
-        let payload_len =
-            u16::from_be_bytes([self.response_plaintext[0], self.response_plaintext[1]]) as usize;
-        if self.response_plaintext.len() < 2 + payload_len {
-            return Ok(None);
-        }
-        self.response_plaintext.drain(..2);
-        Ok(Some(self.response_plaintext.drain(..payload_len).collect()))
+        Ok(super::pop_length_prefixed_packet(
+            &mut self.response_plaintext,
+        ))
     }
 
     fn response_result(&self, payload: Vec<u8>) -> UdpExchangeResult {

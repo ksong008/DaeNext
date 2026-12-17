@@ -139,18 +139,9 @@ impl AnyTlsPacketStreamSession {
     }
 
     fn try_pop_response_payload(&mut self) -> Result<Option<Vec<u8>>, String> {
-        if self.response_plaintext.len() < 2 {
-            return Ok(None);
-        }
-        let payload_len =
-            u16::from_be_bytes([self.response_plaintext[0], self.response_plaintext[1]]) as usize;
-        let packet_len = 2_usize.saturating_add(payload_len);
-        if self.response_plaintext.len() < packet_len {
-            return Ok(None);
-        }
-        let payload = self.response_plaintext[2..packet_len].to_vec();
-        self.response_plaintext.drain(..packet_len);
-        Ok(Some(payload))
+        Ok(super::pop_length_prefixed_packet(
+            &mut self.response_plaintext,
+        ))
     }
 
     fn response_result(&self, payload: Vec<u8>) -> UdpExchangeResult {
