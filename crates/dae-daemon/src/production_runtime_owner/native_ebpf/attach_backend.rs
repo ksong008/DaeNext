@@ -168,6 +168,7 @@ impl NativeEbpfRuntimeState {
             })
             .collect::<Vec<_>>();
         Ok(json!({
+            "reassembled_udp_sk_lookup_attached": self.peer_netns.is_some(),
             "requested_backend": report.requested_backend.as_str(),
             "backend": report.backend.as_str(),
             "backend_switch_used": report.backend_switch_used,

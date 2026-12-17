@@ -35,7 +35,7 @@
     },
     "dae-daemon": {
       "production": 51197,
-      "tests": 24731
+      "tests": 24773
     },
     "dae-outbound": {
       "production": 9255,
@@ -54,8 +54,8 @@
       "tests": 245
     },
     "dae-resident-dataplane": {
-      "production": 34054,
-      "tests": 37900
+      "production": 34062,
+      "tests": 37944
     },
     "dae-resident-transport": {
       "production": 38731,
@@ -87,9 +87,10 @@
     },
     "crates/dae-daemon/src/production_runtime_owner": {
       "production": 17646,
-      "tests": 4207
+      "tests": 4249
     }
   },
+  "mieru_and_udp_fragment_rationale": "2026-12-17. Account for Mieru MTU, peer status, probe stages, source matrix witnesses fragment capability and command-only postflight tests at measured sizes.",
   "dns_audit_regression_rationale": "2026-10-17: account only for new DNS audit regression test lines; production limits unchanged.",
   "dns_send_scheduling_rationale": "2026-10-17: account for owned DNS send operations and per-poll IO sharing in resident UDP, payload ownership transfer in transport, and controlled backpressure/external protocol regressions in dataplane; only measured overages are adjusted, without extra growth allowance.",
   "dns_domain_routing_dispatch_rationale": "2026-10-18: account only for domain-routing expiry, FIFO admission, worker progress, cancellation and queued-commit regression tests; production limits unchanged, no extra growth allowance.",

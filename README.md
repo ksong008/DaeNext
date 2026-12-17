@@ -97,6 +97,8 @@ Current limits:
 - Mieru uses a separate TCP connection for each session. Use a `mierus://`
   link with one TCP port and `MULTIPLEXING_OFF`. Native UDP carriers, custom
   traffic patterns, and full `mieru://` configuration links are unsupported.
+  An optional `mtu` accepts `0` or `1280–1500`. The TCP stream carrier uses
+  the protocol PDU limit regardless of MTU, as in Mieru v3.41.0.
 
 For a Mieru outbound, add a node like this and select it from a routing group.
 
@@ -107,6 +109,27 @@ node {
 ```
 
 Percent-encode reserved characters in the username and password.
+
+### Transparent IPv4 UDP fragments
+
+The native loader attaches `sk_lookup` in the peer namespace for reassembled
+UDP datagrams. With `DAE_NATIVE_EBPF=0`, builds without `native-ebpf`, or
+external tc-only attachment, transparent fragmented UDP is unsupported and
+can be dropped. Inspect `ebpf_backend_capabilities.native_backend_runtime.ipv4_udp_fragments`
+for the startup decision. A planned attachment still requires a successful
+peer attach (`reassembled_udp_sk_lookup_attached`). A native owner using
+tc-command internally can still install the lookup program.
+
+The first fragment must arrive first. Later fragments need the cached route
+within **2 seconds** of the first fragment, subject to LRU eviction. This
+bounds stale mark and port reuse when 16-bit IPv4 IDs wrap. The kernel's
+`ipfrag_time` controls a separate reassembly queue. LAN/WAN drop later
+fragments without a live route. The dae0 reply path passes them through.
+The tproxy counters `fragmentForwardMissTotal`, `fragmentForwardExpiredTotal`,
+`fragmentReplyMissTotal`, `fragmentReplyExpiredTotal` and
+`fragmentUpdateFailureTotal` count these events and failed route writes.
+Upgrade the BPF object and daemon together and restart to recreate the
+expanded per-CPU metrics map.
 
 ## Getting Started
 

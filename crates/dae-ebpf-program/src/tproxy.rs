@@ -42,6 +42,11 @@ const METRIC_REDIRECT_RETURN_LOOKUP_MISS: u32 = 6;
 const METRIC_REDIRECT_RETURN_ABI_MISMATCH: u32 = 7;
 const METRIC_LISTENER_NOT_READY: u32 = 8;
 const METRIC_LISTENER_LOOKUP_MISS: u32 = 9;
+const METRIC_FRAGMENT_FORWARD_MISS: u32 = 10;
+const METRIC_FRAGMENT_FORWARD_EXPIRED: u32 = 11;
+const METRIC_FRAGMENT_REPLY_MISS: u32 = 12;
+const METRIC_FRAGMENT_REPLY_EXPIRED: u32 = 13;
+const METRIC_FRAGMENT_UPDATE_FAILURE: u32 = 14;
 
 // tproxy failure counters live in the per-CPU `tproxy_metrics` map.  They make
 // helper failures observable (sk_assign / skb_store_bytes). Store failures
@@ -87,6 +92,19 @@ fn increment_tproxy_metric(metric: u32) {
             }
             METRIC_LISTENER_NOT_READY => ptr::addr_of_mut!((*metrics).listener_not_ready_total),
             METRIC_LISTENER_LOOKUP_MISS => ptr::addr_of_mut!((*metrics).listener_lookup_miss_total),
+            METRIC_FRAGMENT_FORWARD_MISS => {
+                ptr::addr_of_mut!((*metrics).fragment_forward_miss_total)
+            }
+            METRIC_FRAGMENT_FORWARD_EXPIRED => {
+                ptr::addr_of_mut!((*metrics).fragment_forward_expired_total)
+            }
+            METRIC_FRAGMENT_REPLY_MISS => ptr::addr_of_mut!((*metrics).fragment_reply_miss_total),
+            METRIC_FRAGMENT_REPLY_EXPIRED => {
+                ptr::addr_of_mut!((*metrics).fragment_reply_expired_total)
+            }
+            METRIC_FRAGMENT_UPDATE_FAILURE => {
+                ptr::addr_of_mut!((*metrics).fragment_update_failure_total)
+            }
             _ => return,
         }
     };
@@ -471,8 +489,17 @@ pub fn dae0_ingress(skb: *mut __sk_buff) -> i32 {
     let parsed = unsafe { packet::parse_transport(skb, ETH_HLEN, ptr::addr_of_mut!(info)) };
     let later_fragment = info.ipv4_udp_fragment() && info.ipv4_later_fragment();
     if later_fragment {
-        let route = unsafe { fragments::lookup(skb, &info, fragments::PROXY_REPLY) };
-        if route.is_null() || unsafe { (*route).action } != TC_ACT_REDIRECT {
+        let route = match unsafe { fragments::lookup(skb, &info, fragments::PROXY_REPLY) } {
+            Ok(route) => route,
+            Err(error) => {
+                increment_tproxy_metric(match error {
+                    fragments::RouteError::Miss => METRIC_FRAGMENT_REPLY_MISS,
+                    fragments::RouteError::Expired => METRIC_FRAGMENT_REPLY_EXPIRED,
+                });
+                return TC_ACT_OK;
+            }
+        };
+        if unsafe { (*route).action } != TC_ACT_REDIRECT {
             return TC_ACT_OK;
         }
         unsafe {
@@ -503,6 +530,7 @@ pub fn dae0_ingress(skb: *mut __sk_buff) -> i32 {
             )
         }
     {
+        increment_tproxy_metric(METRIC_FRAGMENT_UPDATE_FAILURE);
         return TC_ACT_SHOT;
     }
     if !valid {
@@ -642,10 +670,16 @@ fn forward_later_fragment(
     info: &ParsedPacket,
     hook: u8,
 ) -> i32 {
-    let route = unsafe { fragments::lookup(skb, info, hook) };
-    if route.is_null() {
-        return TC_ACT_SHOT;
-    }
+    let route = match unsafe { fragments::lookup(skb, info, hook) } {
+        Ok(route) => route,
+        Err(error) => {
+            increment_tproxy_metric(match error {
+                fragments::RouteError::Miss => METRIC_FRAGMENT_FORWARD_MISS,
+                fragments::RouteError::Expired => METRIC_FRAGMENT_FORWARD_EXPIRED,
+            });
+            return TC_ACT_SHOT;
+        }
+    };
     let action = unsafe { (*route).action };
     if action == TC_ACT_REDIRECT {
         if !unsafe { prepare_peer_frame(skb, link_h_len, ptr::addr_of!(*info)) } {
@@ -665,6 +699,7 @@ fn remember_forward_fragment(
     action: i32,
 ) -> i32 {
     if info.ipv4_udp_fragment() && !unsafe { fragments::remember(skb, info, hook, action) } {
+        increment_tproxy_metric(METRIC_FRAGMENT_UPDATE_FAILURE);
         return TC_ACT_SHOT;
     }
     action

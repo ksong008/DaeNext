@@ -132,6 +132,21 @@ fn sum_tproxy_metrics<'a>(
             total.listener_lookup_miss_total = total
                 .listener_lookup_miss_total
                 .saturating_add(value.listener_lookup_miss_total);
+            total.fragment_forward_miss_total = total
+                .fragment_forward_miss_total
+                .saturating_add(value.fragment_forward_miss_total);
+            total.fragment_forward_expired_total = total
+                .fragment_forward_expired_total
+                .saturating_add(value.fragment_forward_expired_total);
+            total.fragment_reply_miss_total = total
+                .fragment_reply_miss_total
+                .saturating_add(value.fragment_reply_miss_total);
+            total.fragment_reply_expired_total = total
+                .fragment_reply_expired_total
+                .saturating_add(value.fragment_reply_expired_total);
+            total.fragment_update_failure_total = total
+                .fragment_update_failure_total
+                .saturating_add(value.fragment_update_failure_total);
             total.redirect_return_abi_mismatch_total = total
                 .redirect_return_abi_mismatch_total
                 .saturating_add(value.redirect_return_abi_mismatch_total);
@@ -155,6 +170,11 @@ mod tproxy_tests {
             redirect_return_abi_mismatch_total: 8,
             listener_not_ready_total: 9,
             listener_lookup_miss_total: 10,
+            fragment_forward_miss_total: 11,
+            fragment_forward_expired_total: 12,
+            fragment_reply_miss_total: 13,
+            fragment_reply_expired_total: 14,
+            fragment_update_failure_total: 15,
         };
         let total = sum_tproxy_metrics([&value, &value]);
         assert_eq!(total.sk_assign_failure_total, 2);
@@ -167,6 +187,11 @@ mod tproxy_tests {
         assert_eq!(total.redirect_return_abi_mismatch_total, 16);
         assert_eq!(total.listener_not_ready_total, 18);
         assert_eq!(total.listener_lookup_miss_total, 20);
+        assert_eq!(total.fragment_forward_miss_total, 22);
+        assert_eq!(total.fragment_forward_expired_total, 24);
+        assert_eq!(total.fragment_reply_miss_total, 26);
+        assert_eq!(total.fragment_reply_expired_total, 28);
+        assert_eq!(total.fragment_update_failure_total, 30);
         let maximum = BpfTproxyMetrics {
             redirect_peer_lookup_miss_total: u64::MAX,
             ..Default::default()

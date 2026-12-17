@@ -122,6 +122,10 @@ pub(crate) fn native_backend_runtime_decision_json(report: &NativeBackendRuntime
         "admission_admitted": report.admission_admitted,
         "native_loader_available": report.native_loader_available,
         "attempt_native_backend": report.attempt_native_backend,
+        "ipv4_udp_fragments": {
+            "status": if report.attempt_native_backend { "sk_lookup_planned" } else { "unsupported" },
+            "reason": if report.attempt_native_backend { None } else { Some("external_tc_does_not_attach_sk_lookup") },
+        },
         "selected_backend": attach_backend_json(report.selected_backend),
         "native_backend_candidate": attach_backend_json(report.native_backend_candidate),
         "command_backend": attach_backend_json(report.command_backend),
