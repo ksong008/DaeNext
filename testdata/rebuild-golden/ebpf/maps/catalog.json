@@ -75,6 +75,15 @@
     },
     {
       "flags": 0,
+      "key_size": 20,
+      "max_entries": 4096,
+      "name": "udp_v4_fragments",
+      "pinning": "PinNone",
+      "type": "LRUHash",
+      "value_size": 24
+    },
+    {
+      "flags": 0,
       "key_size": 4,
       "max_entries": 1024,
       "name": "routing_map",

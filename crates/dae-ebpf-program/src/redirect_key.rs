@@ -25,11 +25,16 @@ pub unsafe fn from_forward_tuple(tuple: *const BpfTuplesKey, key: *mut BpfRedire
 }
 
 #[inline(always)]
-pub unsafe fn from_return_tuple(tuple: *const BpfTuplesKey, key: *mut BpfRedirectKey) {
-    let mut forward = BpfTuplesKey::zeroed();
-    unsafe {
-        packet::reverse_tuples(tuple, ptr::addr_of_mut!(forward));
-        from_forward_tuple(ptr::addr_of!(forward), key);
+pub fn from_return_packet(packet: &packet::ParsedPacket) -> BpfRedirectKey {
+    BpfRedirectKey {
+        sip: packet.dip,
+        dip: packet.sip,
+        sport: packet.dport,
+        dport: packet.sport,
+        l4proto: packet.l4proto,
+        abi_version: REDIRECT_TRACK_ABI_VERSION,
+        padding: [0; 2],
+        generation: param_redirect_generation(),
     }
 }
 
@@ -58,14 +63,15 @@ mod tests {
     #[test]
     fn forward_and_return_tuples_rebuild_the_same_flow_key() {
         let forward = tuple(12345, 443, 6);
-        let mut reverse = BpfTuplesKey::zeroed();
         let mut forward_key = BpfRedirectKey::zeroed();
-        let mut return_key = BpfRedirectKey::zeroed();
-        unsafe {
-            packet::reverse_tuples(&forward, &mut reverse);
-            from_forward_tuple(&forward, &mut forward_key);
-            from_return_tuple(&reverse, &mut return_key);
-        }
+        unsafe { from_forward_tuple(&forward, &mut forward_key) };
+        let mut reply = packet::ParsedPacket::zeroed();
+        reply.sip = forward.dip;
+        reply.dip = forward.sip;
+        reply.sport = forward.dport;
+        reply.dport = forward.sport;
+        reply.l4proto = forward.l4proto;
+        let return_key = from_return_packet(&reply);
         assert_eq!(forward_key.sip.u6_addr8, return_key.sip.u6_addr8);
         assert_eq!(forward_key.dip.u6_addr8, return_key.dip.u6_addr8);
         assert_eq!(forward_key.sport, return_key.sport);

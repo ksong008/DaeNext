@@ -1,6 +1,6 @@
 use core::{ffi::c_void, ptr};
 
-use aya_ebpf::bindings::{__sk_buff, bpf_sock};
+use aya_ebpf::bindings::{__sk_buff, bpf_sk_lookup, bpf_sock};
 
 use crate::abi::{
     BpfRedirectEntry, BpfRedirectKey, BpfTproxyMetrics, BpfTuplesKey, BpfUdpConnState,
@@ -10,12 +10,13 @@ use crate::packet::{
     self, BpfSockTuple, ETH_HLEN, ETH_PROTO_OFFSET, ETH_SRC_OFFSET, IPPROTO_ICMPV6, IPPROTO_TCP,
     IPPROTO_UDP, NDP_REDIRECT, ParsedPacket,
 };
-use crate::{helpers, maps, redirect_key, redirect_vlan, routing, udp_state};
+use crate::{fragments, helpers, maps, redirect_key, redirect_vlan, routing, udp_state};
 
 const TC_ACT_UNSPEC: i32 = -1;
 const TCX_NEXT: i32 = TC_ACT_UNSPEC;
 const TC_ACT_OK: i32 = 0;
 const TC_ACT_SHOT: i32 = 2;
+const TC_ACT_REDIRECT: i32 = 7;
 const BPF_ANY: u64 = 0;
 const BPF_F_INGRESS: u64 = 1;
 const PACKET_HOST: u32 = 0;
@@ -159,7 +160,7 @@ const fn udp_state_unavailable_action_for_policy(policy: u32) -> i32 {
 }
 
 #[inline(always)]
-unsafe fn assign_listener(skb: *mut __sk_buff, l4proto: u32, is_ipv4: u32) -> i32 {
+fn listener_socket(key: u32) -> *mut c_void {
     let ready_key = LISTEN_SOCKET_KEY_READY;
     let ready = unsafe {
         helpers::bpf_map_lookup_elem(
@@ -169,11 +170,26 @@ unsafe fn assign_listener(skb: *mut __sk_buff, l4proto: u32, is_ipv4: u32) -> i3
     };
     if ready.is_null() {
         increment_tproxy_metric(METRIC_LISTENER_NOT_READY);
-        return TC_ACT_SHOT;
+        return ptr::null_mut();
     }
     unsafe {
         let _ = helpers::bpf_sk_release(ready);
     }
+    let sock = unsafe {
+        helpers::bpf_map_lookup_elem(
+            maps::listen_socket_map_ptr(),
+            ptr::addr_of!(key).cast::<c_void>(),
+        )
+    };
+    if sock.is_null() {
+        increment_tproxy_metric(METRIC_LISTENER_LOOKUP_MISS);
+        return ptr::null_mut();
+    }
+    sock
+}
+
+#[inline(always)]
+unsafe fn assign_listener(skb: *mut __sk_buff, l4proto: u32, is_ipv4: u32) -> i32 {
     let key = if l4proto == IPPROTO_TCP as u32 {
         if is_ipv4 != 0 {
             LISTEN_SOCKET_KEY_TCP4
@@ -189,14 +205,8 @@ unsafe fn assign_listener(skb: *mut __sk_buff, l4proto: u32, is_ipv4: u32) -> i3
     } else {
         return TC_ACT_SHOT;
     };
-    let sock = unsafe {
-        helpers::bpf_map_lookup_elem(
-            maps::listen_socket_map_ptr(),
-            ptr::addr_of!(key).cast::<c_void>(),
-        )
-    };
+    let sock = listener_socket(key);
     if sock.is_null() {
-        increment_tproxy_metric(METRIC_LISTENER_LOOKUP_MISS);
         return TC_ACT_SHOT;
     }
     unsafe {
@@ -237,14 +247,10 @@ unsafe fn current_dae_netns_tcp_state(
 }
 
 #[inline(always)]
-unsafe fn prep_redirect_to_control_plane(
+unsafe fn prepare_peer_frame(
     skb: *mut __sk_buff,
     link_h_len: u32,
     info: *const ParsedPacket,
-    key: *const BpfTuplesKey,
-    from_wan: bool,
-    redirect_track_key: *mut BpfRedirectKey,
-    redirect_entry: *mut BpfRedirectEntry,
 ) -> bool {
     let skb_void = skb.cast::<c_void>();
     if link_h_len == 0 {
@@ -282,6 +288,23 @@ unsafe fn prep_redirect_to_control_plane(
     } != 0
     {
         increment_tproxy_metric(METRIC_REDIRECT_PREP_STORE_FAILURE);
+        return false;
+    }
+
+    true
+}
+
+#[inline(always)]
+unsafe fn prep_redirect_to_control_plane(
+    skb: *mut __sk_buff,
+    link_h_len: u32,
+    info: *const ParsedPacket,
+    key: *const BpfTuplesKey,
+    from_wan: bool,
+    redirect_track_key: *mut BpfRedirectKey,
+    redirect_entry: *mut BpfRedirectEntry,
+) -> bool {
+    if !unsafe { prepare_peer_frame(skb, link_h_len, info) } {
         return false;
     }
 
@@ -346,7 +369,12 @@ unsafe fn redirect_to_control_plane(
 #[inline(always)]
 pub fn dae0peer_ingress(skb: *mut __sk_buff) -> i32 {
     let mut info = ParsedPacket::zeroed();
-    if unsafe { packet::parse_transport(skb, ETH_HLEN, ptr::addr_of_mut!(info)) } != 0 {
+    let parsed = unsafe { packet::parse_transport(skb, ETH_HLEN, ptr::addr_of_mut!(info)) };
+    if parsed != 0 {
+        if info.ipv4_udp_fragment() && info.ipv4_later_fragment() {
+            mark_peer_packet(skb);
+            return TC_ACT_OK;
+        }
         return TC_ACT_SHOT;
     }
     let mut tuple = BpfTuplesKey::zeroed();
@@ -374,32 +402,87 @@ pub fn dae0peer_ingress(skb: *mut __sk_buff) -> i32 {
         return TC_ACT_SHOT;
     }
 
-    unsafe {
-        (*skb).mark = TPROXY_MARK;
-        let _ = helpers::bpf_skb_change_type(skb.cast::<c_void>(), PACKET_HOST);
-        let info_ptr = ptr::addr_of!(info);
-        if is_new_tcp(info_ptr) || (*info_ptr).l4proto == IPPROTO_UDP {
-            return assign_listener(skb, (*info_ptr).l4proto as u32, (*info_ptr).is_ipv4 as u32);
-        }
+    mark_peer_packet(skb);
+    if !info.ipv4_udp_fragment() && (is_new_tcp(ptr::addr_of!(info)) || info.l4proto == IPPROTO_UDP)
+    {
+        return unsafe { assign_listener(skb, info.l4proto as u32, info.is_ipv4 as u32) };
     }
     TC_ACT_OK
 }
 
 #[inline(always)]
-pub fn dae0_ingress(skb: *mut __sk_buff) -> i32 {
-    let mut info = ParsedPacket::zeroed();
-    if unsafe { packet::parse_transport(skb, ETH_HLEN, ptr::addr_of_mut!(info)) } != 0 {
-        return TC_ACT_OK;
+fn mark_peer_packet(skb: *mut __sk_buff) {
+    unsafe {
+        (*skb).mark = TPROXY_MARK;
+        let _ = helpers::bpf_skb_change_type(skb.cast::<c_void>(), PACKET_HOST);
+    }
+}
+
+// IPv4 reassembly precedes UDP socket lookup. TC can assign ordinary packets
+// directly, but a fragmented datagram needs a socket only after reassembly.
+#[inline(always)]
+pub fn reassembled_udp_lookup(ctx: *mut bpf_sk_lookup) -> u32 {
+    const AF_INET: u32 = 2;
+    const SK_DROP: u32 = 0;
+    const SK_PASS: u32 = 1;
+    if unsafe { (*ctx).family != AF_INET || (*ctx).protocol != IPPROTO_UDP as u32 } {
+        return SK_PASS;
     }
     let mut tuple = BpfTuplesKey::zeroed();
-    let mut redirect_track_key = BpfRedirectKey::zeroed();
     unsafe {
-        packet::build_tuples(ptr::addr_of!(info), ptr::addr_of_mut!(tuple));
-        redirect_key::from_return_tuple(
-            ptr::addr_of!(tuple),
-            ptr::addr_of_mut!(redirect_track_key),
-        );
+        tuple.sip.u6_addr8[10..12].copy_from_slice(&[0xff, 0xff]);
+        tuple.dip.u6_addr8[10..12].copy_from_slice(&[0xff, 0xff]);
+        tuple.sip.u6_addr8[12..].copy_from_slice(&(*ctx).remote_ip4.to_ne_bytes());
+        tuple.dip.u6_addr8[12..].copy_from_slice(&(*ctx).local_ip4.to_ne_bytes());
+        tuple.sport = (*ctx).remote_port;
+        tuple.dport = ((*ctx).local_port as u16).to_be();
     }
+    tuple.l4proto = IPPROTO_UDP;
+    let mut key = BpfRedirectKey::zeroed();
+    unsafe { redirect_key::from_forward_tuple(ptr::addr_of!(tuple), ptr::addr_of_mut!(key)) };
+    let entry = unsafe {
+        helpers::bpf_map_lookup_elem(
+            maps::redirect_track_map_ptr(IPPROTO_UDP),
+            ptr::addr_of!(key).cast(),
+        )
+    }
+    .cast::<BpfRedirectEntry>();
+    if entry.is_null() || unsafe { (*entry).abi_version } != REDIRECT_TRACK_ABI_VERSION {
+        return SK_PASS;
+    }
+    let sock = listener_socket(LISTEN_SOCKET_KEY_UDP4);
+    if sock.is_null() {
+        return SK_DROP;
+    }
+    unsafe {
+        let assigned = helpers::bpf_sk_assign(ctx.cast(), sock, 0);
+        let _ = helpers::bpf_sk_release(sock);
+        if assigned != 0 {
+            increment_tproxy_metric(METRIC_SK_ASSIGN_FAILURE);
+            return SK_DROP;
+        }
+    }
+    SK_PASS
+}
+
+#[inline(always)]
+pub fn dae0_ingress(skb: *mut __sk_buff) -> i32 {
+    let mut info = ParsedPacket::zeroed();
+    let parsed = unsafe { packet::parse_transport(skb, ETH_HLEN, ptr::addr_of_mut!(info)) };
+    let later_fragment = info.ipv4_udp_fragment() && info.ipv4_later_fragment();
+    if later_fragment {
+        let route = unsafe { fragments::lookup(skb, &info, fragments::PROXY_REPLY) };
+        if route.is_null() || unsafe { (*route).action } != TC_ACT_REDIRECT {
+            return TC_ACT_OK;
+        }
+        unsafe {
+            info.sport = (*route).sport;
+            info.dport = (*route).dport;
+        }
+    } else if parsed != 0 {
+        return TC_ACT_OK;
+    }
+    let redirect_track_key = redirect_key::from_return_packet(&info);
 
     let entry = unsafe {
         helpers::bpf_map_lookup_elem(
@@ -408,15 +491,37 @@ pub fn dae0_ingress(skb: *mut __sk_buff) -> i32 {
         )
     }
     .cast::<BpfRedirectEntry>();
-    if entry.is_null() {
-        increment_tproxy_metric(METRIC_REDIRECT_RETURN_LOOKUP_MISS);
+    let valid = !entry.is_null() && unsafe { (*entry).abi_version } == REDIRECT_TRACK_ABI_VERSION;
+    if info.ipv4_udp_fragment()
+        && !later_fragment
+        && !unsafe {
+            fragments::remember(
+                skb,
+                &info,
+                fragments::PROXY_REPLY,
+                if valid { TC_ACT_REDIRECT } else { TC_ACT_OK },
+            )
+        }
+    {
+        return TC_ACT_SHOT;
+    }
+    if !valid {
+        increment_tproxy_metric(if entry.is_null() {
+            METRIC_REDIRECT_RETURN_LOOKUP_MISS
+        } else {
+            METRIC_REDIRECT_RETURN_ABI_MISMATCH
+        });
         return TC_ACT_OK;
     }
-    if unsafe { (*entry).abi_version } != REDIRECT_TRACK_ABI_VERSION {
-        increment_tproxy_metric(METRIC_REDIRECT_RETURN_ABI_MISMATCH);
-        return TC_ACT_OK;
-    }
+    unsafe { restore_proxy_reply(skb, &info, entry) }
+}
 
+#[inline(always)]
+unsafe fn restore_proxy_reply(
+    skb: *mut __sk_buff,
+    info: &ParsedPacket,
+    entry: *const BpfRedirectEntry,
+) -> i32 {
     unsafe {
         if redirect_entry_requires_l2_restore(entry) {
             if !redirect_vlan::restore(skb, entry, info.h_proto as u16) {
@@ -531,25 +636,69 @@ pub fn wan_ingress(skb: *mut __sk_buff, link_h_len: u32) -> i32 {
 }
 
 #[inline(always)]
+fn forward_later_fragment(
+    skb: *mut __sk_buff,
+    link_h_len: u32,
+    info: &ParsedPacket,
+    hook: u8,
+) -> i32 {
+    let route = unsafe { fragments::lookup(skb, info, hook) };
+    if route.is_null() {
+        return TC_ACT_SHOT;
+    }
+    let action = unsafe { (*route).action };
+    if action == TC_ACT_REDIRECT {
+        if !unsafe { prepare_peer_frame(skb, link_h_len, ptr::addr_of!(*info)) } {
+            return TC_ACT_SHOT;
+        }
+        return unsafe { helpers::bpf_redirect(crate::abi::param_dae0_ifindex(), 0) as i32 };
+    }
+    unsafe { (*skb).mark = (*route).mark };
+    action
+}
+
+#[inline(always)]
+fn remember_forward_fragment(
+    skb: *mut __sk_buff,
+    info: &ParsedPacket,
+    hook: u8,
+    action: i32,
+) -> i32 {
+    if info.ipv4_udp_fragment() && !unsafe { fragments::remember(skb, info, hook, action) } {
+        return TC_ACT_SHOT;
+    }
+    action
+}
+
+#[inline(always)]
 pub fn lan_ingress(skb: *mut __sk_buff, link_h_len: u32) -> i32 {
     let mut info = ParsedPacket::zeroed();
     let ret = unsafe { packet::parse_transport(skb, link_h_len, ptr::addr_of_mut!(info)) };
+    if info.ipv4_udp_fragment() && info.ipv4_later_fragment() {
+        return forward_later_fragment(skb, link_h_len, &info, fragments::LAN_INGRESS);
+    }
     if ret != 0 {
         return chain_next();
     }
+    let action = classify_lan_ingress(skb, link_h_len, &info);
+    remember_forward_fragment(skb, &info, fragments::LAN_INGRESS, action)
+}
+
+#[inline(always)]
+fn classify_lan_ingress(skb: *mut __sk_buff, link_h_len: u32, info: &ParsedPacket) -> i32 {
     if info.l4proto == IPPROTO_ICMPV6 {
         return chain_next();
     }
 
     let mut key = BpfTuplesKey::zeroed();
     unsafe {
-        packet::build_tuples(ptr::addr_of!(info), ptr::addr_of_mut!(key));
+        packet::build_tuples(ptr::from_ref(info), ptr::addr_of_mut!(key));
     }
 
     let mut sock_tuple = core::mem::MaybeUninit::<BpfSockTuple>::uninit();
-    if info.l4proto == IPPROTO_TCP && !is_new_tcp(ptr::addr_of!(info)) {
+    if info.l4proto == IPPROTO_TCP && !is_new_tcp(ptr::from_ref(info)) {
         if let Some(state) = unsafe {
-            current_dae_netns_tcp_state(skb, ptr::addr_of!(info), sock_tuple.as_mut_ptr())
+            current_dae_netns_tcp_state(skb, ptr::from_ref(info), sock_tuple.as_mut_ptr())
         } && state != BPF_TCP_LISTEN
         {
             let mut redirect_track_key = BpfRedirectKey::zeroed();
@@ -558,7 +707,7 @@ pub fn lan_ingress(skb: *mut __sk_buff, link_h_len: u32) -> i32 {
                 redirect_to_control_plane(
                     skb,
                     link_h_len,
-                    ptr::addr_of!(info),
+                    ptr::from_ref(info),
                     ptr::addr_of!(key),
                     false,
                     ptr::addr_of_mut!(redirect_track_key),
@@ -595,7 +744,7 @@ pub fn lan_ingress(skb: *mut __sk_buff, link_h_len: u32) -> i32 {
     let mut params = routing::RouteParams::zeroed();
     routing::route_params_from_packet(
         ptr::addr_of_mut!(params),
-        ptr::addr_of!(info),
+        ptr::from_ref(info),
         false,
         ptr::null(),
     );
@@ -608,7 +757,7 @@ pub fn lan_ingress(skb: *mut __sk_buff, link_h_len: u32) -> i32 {
     let must = ((route_result >> 40) & 1) != 0;
     if !routing::save_routing_result(
         ptr::addr_of!(key),
-        ptr::addr_of!(info),
+        ptr::from_ref(info),
         outbound,
         mark,
         must,
@@ -626,7 +775,7 @@ pub fn lan_ingress(skb: *mut __sk_buff, link_h_len: u32) -> i32 {
     if outbound == routing::ROUTE_OUTBOUND_BLOCK {
         return TC_ACT_SHOT;
     }
-    if !routing::outbound_alive(ptr::addr_of!(info), outbound) && !is_dns_udp(ptr::addr_of!(info)) {
+    if !routing::outbound_alive(ptr::from_ref(info), outbound) && !is_dns_udp(ptr::from_ref(info)) {
         return TC_ACT_SHOT;
     }
 
@@ -636,7 +785,7 @@ pub fn lan_ingress(skb: *mut __sk_buff, link_h_len: u32) -> i32 {
         redirect_to_control_plane(
             skb,
             link_h_len,
-            ptr::addr_of!(info),
+            ptr::from_ref(info),
             ptr::addr_of!(key),
             false,
             ptr::addr_of_mut!(redirect_track_key),
@@ -652,16 +801,25 @@ pub fn wan_egress(skb: *mut __sk_buff, link_h_len: u32) -> i32 {
     }
     let mut info = ParsedPacket::zeroed();
     let ret = unsafe { packet::parse_transport(skb, link_h_len, ptr::addr_of_mut!(info)) };
+    if info.ipv4_udp_fragment() && info.ipv4_later_fragment() {
+        return forward_later_fragment(skb, link_h_len, &info, fragments::WAN_EGRESS);
+    }
     if ret != 0 {
         return chain_next();
     }
+    let action = classify_wan_egress(skb, link_h_len, &info);
+    remember_forward_fragment(skb, &info, fragments::WAN_EGRESS, action)
+}
+
+#[inline(always)]
+fn classify_wan_egress(skb: *mut __sk_buff, link_h_len: u32, info: &ParsedPacket) -> i32 {
     if info.l4proto == IPPROTO_ICMPV6 {
         return chain_next();
     }
 
     let mut key = BpfTuplesKey::zeroed();
     unsafe {
-        packet::build_tuples(ptr::addr_of!(info), ptr::addr_of_mut!(key));
+        packet::build_tuples(ptr::from_ref(info), ptr::addr_of_mut!(key));
     }
 
     let pid_pname = routing::pid_pname_for_packet(skb);
@@ -671,7 +829,7 @@ pub fn wan_egress(skb: *mut __sk_buff, link_h_len: u32) -> i32 {
 
     let outbound: u8;
     let mark: u32;
-    if info.l4proto == IPPROTO_TCP && !is_new_tcp(ptr::addr_of!(info)) {
+    if info.l4proto == IPPROTO_TCP && !is_new_tcp(ptr::from_ref(info)) {
         let routing_result = routing::lookup_routing_result(ptr::addr_of!(key));
         if routing_result.is_null() {
             return chain_next();
@@ -701,7 +859,7 @@ pub fn wan_egress(skb: *mut __sk_buff, link_h_len: u32) -> i32 {
         let mut params = routing::RouteParams::zeroed();
         routing::route_params_from_packet(
             ptr::addr_of_mut!(params),
-            ptr::addr_of!(info),
+            ptr::from_ref(info),
             true,
             pid_pname,
         );
@@ -715,7 +873,7 @@ pub fn wan_egress(skb: *mut __sk_buff, link_h_len: u32) -> i32 {
         if (outbound != routing::ROUTE_OUTBOUND_DIRECT || mark != 0 || must)
             && !routing::save_routing_result(
                 ptr::addr_of!(key),
-                ptr::addr_of!(info),
+                ptr::from_ref(info),
                 outbound,
                 mark,
                 must,
@@ -735,7 +893,7 @@ pub fn wan_egress(skb: *mut __sk_buff, link_h_len: u32) -> i32 {
     if outbound == routing::ROUTE_OUTBOUND_BLOCK {
         return TC_ACT_SHOT;
     }
-    if !routing::outbound_alive(ptr::addr_of!(info), outbound) && !is_dns_udp(ptr::addr_of!(info)) {
+    if !routing::outbound_alive(ptr::from_ref(info), outbound) && !is_dns_udp(ptr::from_ref(info)) {
         return TC_ACT_SHOT;
     }
 
@@ -745,7 +903,7 @@ pub fn wan_egress(skb: *mut __sk_buff, link_h_len: u32) -> i32 {
         redirect_to_control_plane(
             skb,
             link_h_len,
-            ptr::addr_of!(info),
+            ptr::from_ref(info),
             ptr::addr_of!(key),
             true,
             ptr::addr_of_mut!(redirect_track_key),
