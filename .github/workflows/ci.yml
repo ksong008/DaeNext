@@ -180,9 +180,10 @@ jobs:
           DAE_VERSION: ${{ steps.identity.outputs.dae_version }}
         run: |
           python3 scripts/architecture/check_release_features.py --product-only --package dae-cli
-          cargo build --locked --release -p dae-cli --bin dae
+          binary="$(bash scripts/build_release.sh dae)"
+          echo "DAE_BINARY=$binary" >>"$GITHUB_ENV"
 
       - name: Smoke release binary
         run: |
-          ./target/release/dae export outline >/tmp/dae-config-outline.json
+          "$DAE_BINARY" export outline >/tmp/dae-config-outline.json
           test -s /tmp/dae-config-outline.json

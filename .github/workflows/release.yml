@@ -203,14 +203,15 @@ jobs:
           DAE_VERSION: ${{ steps.release.outputs.dae_version }}
         run: |
           python3 scripts/architecture/check_release_features.py --product-only --package dae-cli
-          cargo build --locked --release -p dae-cli --bin dae
+          binary="$(bash scripts/build_release.sh dae)"
+          echo "DAE_BINARY=$binary" >>"$GITHUB_ENV"
 
       - name: Create shared artifacts
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p shared
-          ./target/release/dae export outline >shared/dae-config-outline.json
+          "$DAE_BINARY" export outline >shared/dae-config-outline.json
           test -s shared/dae-config-outline.json
           git archive --format=tar.gz \
             --prefix="DaeNext-${{ inputs.tag }}-source/" \
@@ -247,15 +248,10 @@ jobs:
             rustflags: ""
           - target_key: linux-riscv64
             release_name: linux-riscv64
-            rust_target: riscv64gc-unknown-linux-gnu
-            install_rust_target: "true"
-            build_std: "false"
-            cargo_target_env: RISCV64GC_UNKNOWN_LINUX_GNU
+            rust_target: riscv64gc-unknown-linux-musl
+            install_rust_target: "false"
+            build_std: "true"
             cross_packages: gcc-riscv64-linux-gnu g++-riscv64-linux-gnu
-            linker: riscv64-linux-gnu-gcc
-            cc: riscv64-linux-gnu-gcc
-            cxx: riscv64-linux-gnu-g++
-            ar: riscv64-linux-gnu-ar
             rustflags: ""
           - target_key: linux-aarch64
             release_name: linux-arm64
@@ -307,27 +303,17 @@ jobs:
             rustflags: -C target-cpu=x86-64-v3
           - target_key: linux-mips64
             release_name: linux-mips64
-            rust_target: mips64-unknown-linux-gnuabi64
+            rust_target: mips64-unknown-linux-muslabi64
             install_rust_target: "false"
             build_std: "true"
-            cargo_target_env: MIPS64_UNKNOWN_LINUX_GNUABI64
             cross_packages: gcc-mips64-linux-gnuabi64 g++-mips64-linux-gnuabi64
-            linker: mips64-linux-gnuabi64-gcc
-            cc: mips64-linux-gnuabi64-gcc
-            cxx: mips64-linux-gnuabi64-g++
-            ar: mips64-linux-gnuabi64-ar
             rustflags: ""
           - target_key: linux-mips64le
             release_name: linux-mips64le
-            rust_target: mips64el-unknown-linux-gnuabi64
+            rust_target: mips64el-unknown-linux-muslabi64
             install_rust_target: "false"
             build_std: "true"
-            cargo_target_env: MIPS64EL_UNKNOWN_LINUX_GNUABI64
             cross_packages: gcc-mips64el-linux-gnuabi64 g++-mips64el-linux-gnuabi64
-            linker: mips64el-linux-gnuabi64-gcc
-            cc: mips64el-linux-gnuabi64-gcc
-            cxx: mips64el-linux-gnuabi64-g++
-            ar: mips64el-linux-gnuabi64-ar
             rustflags: ""
     env:
       RUSTFLAGS: ${{ matrix.rustflags }}
@@ -383,6 +369,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential \
             clang \
+            libclang-dev \
             cmake \
             libarchive-tools \
             libelf-dev \
@@ -401,6 +388,11 @@ jobs:
         run: |
           set -euo pipefail
           rust_target="${{ matrix.rust_target }}"
+          if [[ "$rust_target" == *-linux-musl* ]]; then
+            cargo install bindgen-cli --version 0.72.1 --locked
+            bash scripts/prepare_musl_pie.sh "$rust_target" >>"$GITHUB_ENV"
+            exit 0
+          fi
           cargo_target_env="${{ matrix.cargo_target_env }}"
           linker="${{ matrix.linker }}"
           cc="${{ matrix.cc }}"
@@ -435,19 +427,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          build_args=(build --locked --release -p dae-cli --bin dae)
-          binary_dir="target/release"
-          if [ -n "${RUST_TARGET:-}" ]; then
-            build_args+=(--target "${RUST_TARGET}")
-            binary_dir="target/${RUST_TARGET}/release"
-          fi
           if [ "$BUILD_STD" = "true" ]; then
-            RUSTC_BOOTSTRAP=1 cargo "+${DAE_RUST_BUILD_STD_TOOLCHAIN}" -Z build-std=std,panic_abort "${build_args[@]}"
-          else
-            cargo "${build_args[@]}"
+            export RUSTUP_TOOLCHAIN="$DAE_RUST_BUILD_STD_TOOLCHAIN"
+            export RUST_BUILD_STD=std,panic_abort
           fi
-          test -x "${binary_dir}/dae"
-          echo "binary_path=${binary_dir}/dae" >>"${GITHUB_OUTPUT}"
+          binary="$(bash scripts/build_release.sh dae)"
+          echo "binary_path=$binary" >>"$GITHUB_OUTPUT"
 
       - name: Package release artifacts
         shell: bash
