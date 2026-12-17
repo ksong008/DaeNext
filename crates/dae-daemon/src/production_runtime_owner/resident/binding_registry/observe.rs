@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(feature = "native-ebpf")]
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn active_postflight(registry: &ResidentDatapathBindingRegistry) -> Value {
@@ -22,6 +23,25 @@ fn postflight(registry: &ResidentDatapathBindingRegistry, expected_present: bool
         });
     }
 
+    observe_bindings(registry, expected_present)
+}
+
+#[cfg(not(feature = "native-ebpf"))]
+fn observe_bindings(registry: &ResidentDatapathBindingRegistry, expected_present: bool) -> Value {
+    json!({
+        "schemaVersion": 1,
+        "status": "fail",
+        "generation": registry.generation,
+        "expectedState": expected_state(expected_present),
+        "reason": "cannot verify native bindings without the native-ebpf feature",
+        "bindingCount": registry.tc.len() + registry.cgroup.len(),
+        "failedCount": registry.tc.len() + registry.cgroup.len(),
+        "checks": [],
+    })
+}
+
+#[cfg(feature = "native-ebpf")]
+fn observe_bindings(registry: &ResidentDatapathBindingRegistry, expected_present: bool) -> Value {
     let owned_tc_ids = registry
         .tc
         .iter()
@@ -66,6 +86,7 @@ fn postflight(registry: &ResidentDatapathBindingRegistry, expected_present: bool
     })
 }
 
+#[cfg(feature = "native-ebpf")]
 fn observe_tcx_binding(
     binding: &ResidentTcBinding,
     owned_ids: &BTreeSet<u32>,
@@ -155,6 +176,7 @@ fn observe_tcx_binding(
     })
 }
 
+#[cfg(feature = "native-ebpf")]
 fn observe_tc_netlink_binding(binding: &ResidentTcBinding, expected_present: bool) -> Value {
     let target = tc_target(binding);
     let priority = if binding.priority == 0 {
@@ -176,6 +198,7 @@ fn observe_tc_netlink_binding(binding: &ResidentTcBinding, expected_present: boo
     tc_netlink_observation(binding, expected_present, ifindex, observed)
 }
 
+#[cfg(any(feature = "native-ebpf", test))]
 pub(super) fn tc_netlink_observation(
     binding: &ResidentTcBinding,
     expected_present: bool,
@@ -206,6 +229,7 @@ pub(super) fn tc_netlink_observation(
     })
 }
 
+#[cfg(feature = "native-ebpf")]
 fn observe_cgroup_binding(
     binding: &ResidentCgroupBinding,
     expected_present: bool,
@@ -267,6 +291,7 @@ fn observe_cgroup_binding(
     })
 }
 
+#[cfg(feature = "native-ebpf")]
 fn tc_target(binding: &ResidentTcBinding) -> dae_ebpf_support::TcAttachTarget {
     match &binding.netns {
         Some(netns) => dae_ebpf_support::TcAttachTarget::netns(
@@ -280,6 +305,7 @@ fn tc_target(binding: &ResidentTcBinding) -> dae_ebpf_support::TcAttachTarget {
     }
 }
 
+#[cfg(any(feature = "native-ebpf", test))]
 pub(super) fn tcx_requested_order_matches(
     binding: &ResidentTcBinding,
     position: usize,
@@ -292,6 +318,7 @@ pub(super) fn tcx_requested_order_matches(
     }
 }
 
+#[cfg(any(feature = "native-ebpf", test))]
 pub(super) fn tcx_anchor_matches(
     binding: &ResidentTcBinding,
     position: usize,
@@ -313,6 +340,7 @@ pub(super) fn tcx_anchor_matches(
     }
 }
 
+#[cfg(any(feature = "native-ebpf", test))]
 pub(super) fn tc_identity_matches_binding(
     filter: Option<&(u32, String)>,
     binding: &ResidentTcBinding,
@@ -320,6 +348,7 @@ pub(super) fn tc_identity_matches_binding(
     filter.is_some_and(|(id, tag)| *id == binding.program_id && tag == &binding.program_tag)
 }
 
+#[cfg(any(feature = "native-ebpf", test))]
 pub(super) fn ordered_subsequence(expected: &[u32], observed: &[u32]) -> bool {
     let mut expected = expected.iter();
     let mut next = expected.next();
@@ -331,6 +360,7 @@ pub(super) fn ordered_subsequence(expected: &[u32], observed: &[u32]) -> bool {
     next.is_none()
 }
 
+#[cfg(feature = "native-ebpf")]
 fn observation_error_value(
     backend: &str,
     role: &str,

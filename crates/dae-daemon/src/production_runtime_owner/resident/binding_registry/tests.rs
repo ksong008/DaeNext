@@ -20,6 +20,18 @@ fn tc_binding(order: &str) -> ResidentTcBinding {
     }
 }
 
+#[cfg(not(feature = "native-ebpf"))]
+#[test]
+fn command_only_postflight_skips_empty_registry_and_fails_on_unverifiable_bindings() {
+    let mut registry = ResidentDatapathBindingRegistry::empty(1);
+    assert_eq!(registry.active_postflight()["skipped"], true);
+    registry.tc.push(tc_binding("first"));
+    for report in [registry.active_postflight(), registry.cleanup_postflight()] {
+        assert_eq!(report["status"], "fail");
+        assert_eq!(report["failedCount"], 1);
+    }
+}
+
 #[test]
 fn registry_parses_exact_tc_and_cgroup_identity_from_attach_reports() {
     let steps = vec![
