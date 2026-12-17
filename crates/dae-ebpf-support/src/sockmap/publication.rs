@@ -128,7 +128,11 @@ pub(super) struct ListenerPublication {
 }
 impl ListenerPublication {
     pub(super) fn stage(map: OwnedFd, fds: [i32; 4]) -> io::Result<Self> {
-        let lock = writer_lock()?;
+        Self::stage_with_lock(map, fds, Some(writer_lock()?))
+    }
+
+    // Only unshared, anonymous smoke-test maps can omit the global writer lock.
+    fn stage_with_lock(map: OwnedFd, fds: [i32; 4], lock: Option<File>) -> io::Result<Self> {
         let mut sockets = Vec::new();
         let mut cookies = [0; 4];
         for (index, fd) in fds.into_iter().enumerate() {
@@ -149,7 +153,7 @@ impl ListenerPublication {
         Ok(Self {
             transaction,
             _sockets: sockets,
-            lock: Some(lock),
+            lock,
         })
     }
     pub(super) fn publish(&mut self) -> io::Result<ListenerPublicationOutcome> {
@@ -221,6 +225,8 @@ fn validate_socket(fd: i32, tcp: bool) -> io::Result<u64> {
     }
     socket_option(fd, libc::SO_COOKIE)
 }
+
+pub(super) mod smoke;
 
 #[cfg(test)]
 mod tests;

@@ -13,6 +13,25 @@ fn reload_owner_benchmark_records_bounded_metrics() {
             .unwrap()
     );
     assert_eq!(report["iterations"].as_u64().unwrap(), 2);
+    let iterations = report["iteration_reports"].as_array().unwrap();
+    assert_eq!(iterations.len(), 2);
+    let mut successes = 0;
+    for iteration in iterations {
+        if iteration["passed"] == true {
+            successes += 1;
+            assert!(iteration["smoke_error"].is_null());
+            assert_eq!(iteration["listener_reuse_sequence_smoke_passed"], true);
+            assert_eq!(iteration["current_preserved_on_failure"], true);
+        } else {
+            assert!(iteration["smoke_error"].is_string());
+        }
+    }
+    assert_eq!(report["pass_count"], successes);
+    assert_eq!(report["fail_count"], 2 - successes);
+    assert_eq!(
+        report["reload_owner_handoff_benchmark_recorded"],
+        successes == 2
+    );
     assert!(report["total_elapsed_ns"].as_u64().unwrap() > 0);
     assert!(
         report["bounded_benchmark_executable_now"]

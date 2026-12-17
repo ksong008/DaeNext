@@ -65,12 +65,12 @@ pub fn run_product_run_report(options: &RunOptions, version: &str) -> Result<Val
     let production_dataplane =
         production_dataplane_harness_report(&options.root, &production_dataplane_harness_options)?;
 
-    let listener_smoke_passed = !options.listener_smoke
-        || listener["tcp_udp_loopback_listener_smoke_passed"]
+    let listener_smoke_passed = options.listener_smoke
+        && listener["tcp_udp_loopback_listener_smoke_passed"]
             .as_bool()
             .unwrap_or(false);
-    let reload_smoke_passed = !options.reload_smoke
-        || reload["non_production_daemon_reload_owner_transfer_smoke_passed"]
+    let reload_smoke_passed = options.reload_smoke
+        && reload["non_production_daemon_reload_owner_transfer_smoke_passed"]
             .as_bool()
             .unwrap_or(false);
     let production_dataplane_harness_executed =

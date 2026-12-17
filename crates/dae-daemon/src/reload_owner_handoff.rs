@@ -70,23 +70,7 @@ pub fn reload_owner_handoff_smoke_report(root: &Path) -> Result<Value, String> {
     })?;
     let scoped_resource_created = paths.scoped_resource_file.exists();
 
-    let handoff = dae_ebpf_support::run_listen_socket_map_fd_smoke();
-    let (handoff_passed, handoff_value, handoff_error) = match handoff {
-        Ok(smoke) => (
-            true,
-            Some(json!({
-                "map_type": smoke.map_type,
-                "key_size": smoke.key_size,
-                "value_size": smoke.value_size,
-                "max_entries": smoke.max_entries,
-                "keys_updated": smoke.keys_updated,
-                "tcp_listener_fd_recorded": smoke.tcp_listener_fd >= 0,
-                "udp_socket_fd_recorded": smoke.udp_socket_fd >= 0
-            })),
-            None,
-        ),
-        Err(err) => (false, None, Some(err.to_string())),
-    };
+    let (handoff, result) = dae_ebpf_support::ListenerHandoffSmoke::run();
 
     if paths.scoped_resource_file.exists() {
         fs::remove_file(&paths.scoped_resource_file).map_err(|err| {
@@ -97,11 +81,57 @@ pub fn reload_owner_handoff_smoke_report(root: &Path) -> Result<Value, String> {
         })?;
     }
     let scoped_resource_removed = !paths.scoped_resource_file.exists();
-    let smoke_passed = handoff_passed && scoped_resource_created && scoped_resource_removed;
+    let smoke_passed = result.is_ok()
+        && handoff.published.is_some()
+        && handoff.preserved_on_failure
+        && handoff.swapped
+        && handoff.old_owner_closed
+        && handoff.listeners_reused
+        && scoped_resource_created
+        && scoped_resource_removed;
+    let ipv4_only = handoff.ipv6_loopback_errno.is_some();
+    let mut reload_sequence = Vec::new();
+    let mut restore_sequence = Vec::new();
+    if handoff.published.is_some() {
+        reload_sequence.extend([
+            "write-listen-socket-map-key-0-tcp4-fd",
+            if ipv4_only {
+                "write-listen-socket-map-key-1-tcp4-fallback-fd"
+            } else {
+                "write-listen-socket-map-key-1-tcp6-fd"
+            },
+            "write-listen-socket-map-key-2-udp4-fd",
+            if ipv4_only {
+                "write-listen-socket-map-key-3-udp4-fallback-fd"
+            } else {
+                "write-listen-socket-map-key-3-udp6-fd"
+            },
+            "verify-listen-socket-map-key-4-ready",
+        ]);
+    }
+    if handoff.preserved_on_failure {
+        restore_sequence.extend([
+            "reject-conflicting-listener",
+            "verify-original-socket-cookies",
+        ]);
+    }
+    if handoff.swapped {
+        reload_sequence.push("current-swap-to-new-owner");
+    }
+    if handoff.old_owner_closed {
+        reload_sequence.push("old-owner-close");
+    }
+    if handoff.listeners_reused {
+        reload_sequence.push("verify-listener-cookies-after-close");
+    }
+    if scoped_resource_removed {
+        reload_sequence.push("flush-reload-scoped-resources");
+    }
     let elapsed_ns = started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
 
     let mut report = json!({
         "name": "non-production-daemon-reload-owner-handoff-smoke",
+        "evidence_scope": "private-loopback-sockmap",
         "root": path_string(&paths.root),
         "run_dir": path_string(&paths.run_dir),
         "state_file": path_string(&paths.state_file),
@@ -109,46 +139,26 @@ pub fn reload_owner_handoff_smoke_report(root: &Path) -> Result<Value, String> {
         "scoped_resource_file": path_string(&paths.scoped_resource_file),
         "state_file_written": true,
         "log_file_written": true,
-        "reload_sequence": [
-            "old-owner-eject-bpf-object",
-            "new-owner-build-with-ejected-bpf-object",
-            "new-owner-inject-bpf-object",
-            "write-listen-socket-map-key-0-tcp-fd",
-            "write-listen-socket-map-key-1-udp-fd",
-            "current-swap-to-new-owner",
-            "ready-after-map-handoff",
-            "old-owner-close",
-            "flush-reload-scoped-resources",
-            "reuse-listener-with-new-owner",
-            "reload-callback-recorded"
-        ],
-        "restore_sequence": [
-            "old-owner-eject-bpf-object",
-            "new-owner-build-failed-before-current-swap",
-            "return-bpf-object-to-old-owner",
-            "restart-old-listener-owner-if-needed",
-            "close-new-owner-partial-resources",
-            "current-remains-old-owner",
-            "reload-error-recorded"
-        ],
-        "current_owner_before": "old-owner",
-        "current_owner_after": if smoke_passed { "new-owner" } else { "old-owner" },
+        "reload_sequence": reload_sequence,
+        "restore_sequence": restore_sequence,
+        "current_owner_before": if handoff.published.is_some() { "old-owner" } else { "unavailable" },
+        "current_owner_after": if handoff.swapped { "new-owner" } else if handoff.published.is_some() { "old-owner" } else { "unavailable" },
         "scoped_resource_created": scoped_resource_created,
         "scoped_resource_removed": scoped_resource_removed,
         "elapsed_ns": elapsed_ns,
         "ns_per_reload_owner_handoff_sequence": elapsed_ns,
         "reload_owner_handoff_harness_available": true,
         "non_production_daemon_reload_owner_transfer_smoke_passed": smoke_passed,
-        "reload_current_swap_smoke_passed": smoke_passed,
-        "old_owner_close_smoke_passed": smoke_passed,
+        "reload_current_swap_smoke_passed": handoff.swapped,
+        "old_owner_close_smoke_passed": handoff.old_owner_closed,
         "reload_scoped_cleanup_smoke_passed": scoped_resource_removed,
-        "listener_reuse_sequence_smoke_passed": smoke_passed,
-        "listen_socket_map_key_handoff_smoke_passed": handoff_passed,
+        "listener_reuse_sequence_smoke_passed": handoff.listeners_reused,
+        "listen_socket_map_key_handoff_smoke_passed": handoff.published.is_some(),
         "restore_blocker_recorded": true,
         "restore_blocker": {
             "recorded": true,
             "blocker": "restore stays non-production until the same owner handoff is proven against production tc/netns attach and matched production daemon benchmark",
-            "current_preserved_on_failure": true
+            "current_preserved_on_failure": handoff.preserved_on_failure
         },
         "production_listener_bound": false,
         "production_tc_attach_smoke_passed": false,
@@ -160,10 +170,22 @@ pub fn reload_owner_handoff_smoke_report(root: &Path) -> Result<Value, String> {
         "host_mutation_allowed": false,
         "final_state_admission_allowed": false
     });
-    if let Some(value) = handoff_value {
-        report["reload_owner_handoff"] = value;
+    if let Some(smoke) = handoff.published {
+        report["reload_owner_handoff"] = json!({
+            "loopback_mode": if ipv4_only { "ipv4-only" } else { "dual-stack" },
+            "ipv6_loopback_errno": handoff.ipv6_loopback_errno,
+            "map_type": smoke.map_type,
+            "key_size": smoke.key_size,
+            "value_size": smoke.value_size,
+            "max_entries": smoke.max_entries,
+            "keys_updated": smoke.keys_updated,
+            "ready_key": dae_ebpf_support::LISTEN_SOCKET_KEY_READY,
+            "tcp_listener_fd_recorded": smoke.tcp_listener_fd >= 0,
+            "udp_socket_fd_recorded": smoke.udp_socket_fd >= 0,
+        });
     }
-    if let Some(err) = handoff_error {
+    if let Err(err) = result {
+        report["smoke_errno"] = json!(err.raw_os_error());
         report["smoke_error"] = json!(format!(
             "temporary daemon reload owner handoff smoke failed in current environment: {err}"
         ));
