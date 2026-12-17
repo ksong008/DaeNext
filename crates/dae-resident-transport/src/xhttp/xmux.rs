@@ -13,6 +13,32 @@ use std::time::{Duration, Instant};
 #[cfg(test)]
 use crate::RESIDENT_RUNTIME_RESOURCE_DRAIN_GRACE;
 
+// A saturated connection still counts towards the pool limit. Sample only
+// available connections, without allocating a candidate list under the lock.
+fn select_available_client<T>(
+    clients: &[T],
+    concurrency: i32,
+    reusable: impl Fn(&T) -> Option<&XhttpXmuxUsage>,
+) -> (usize, Option<usize>) {
+    let mut selected = None;
+    let mut live = 0;
+    let mut available = 0;
+    for (index, client) in clients.iter().enumerate() {
+        let Some(usage) = reusable(client) else {
+            continue;
+        };
+        live += 1;
+        if concurrency > 0 && usage.open_usage.load(Ordering::Acquire) >= concurrency {
+            continue;
+        }
+        available += 1;
+        if available == 1 || fastrand::usize(..available) == 0 {
+            selected = Some(index);
+        }
+    }
+    (live, selected)
+}
+
 mod h2_manager;
 use self::h2_manager::XhttpH2GenerationManagers;
 pub(super) use self::h2_manager::select_xhttp_h2_xmux_client;
@@ -354,6 +380,24 @@ impl XhttpXmuxRequestHandle {
 }
 
 impl XhttpXmuxUsage {
+    fn reusable(&self, left_usage: i32) -> bool {
+        self.accepting_requests.load(Ordering::Acquire)
+            && left_usage != 0
+            && self.left_requests.load(Ordering::Acquire) > 0
+            && self
+                .unreusable_at
+                .is_none_or(|deadline| Instant::now() <= deadline)
+    }
+
+    fn consume_reuse(&self, left_usage: &mut i32) {
+        if *left_usage > 0 {
+            *left_usage -= 1;
+            if *left_usage == 0 {
+                self.retire_physical();
+            }
+        }
+    }
+
     fn retire_physical(&self) {
         if self.accepting_requests.swap(false, Ordering::AcqRel) {
             self.state_signal.notify();
@@ -494,6 +538,26 @@ mod tests {
         assert!(owner.owner.closing.load(Ordering::Acquire));
         assert_eq!(retry.h2.clients + retry.h3.clients, 0);
         assert!(cleanup_lock(&owner.owner.shutdown).is_none());
+    }
+
+    #[test]
+    fn selection_counts_busy_clients_and_excludes_retired_ones() {
+        let clients = [
+            xmux_usage(1, None),
+            xmux_usage(1, None),
+            xmux_usage(1, None),
+        ];
+        clients[0].open_usage.store(1, Ordering::Release);
+        clients[1].retire_physical();
+        let select =
+            || select_available_client(&clients, 1, |c| c.reusable(1).then_some(c.as_ref()));
+        assert_eq!(select(), (2, Some(2)));
+        clients[2].open_usage.store(1, Ordering::Release);
+        assert_eq!(select(), (2, None));
+        let mut left = 1;
+        clients[2].consume_reuse(&mut left);
+        assert_eq!(left, 0);
+        assert_eq!(select(), (1, None));
     }
 
     fn xmux_usage(left_requests: i32, unreusable_at: Option<Instant>) -> Arc<XhttpXmuxUsage> {
