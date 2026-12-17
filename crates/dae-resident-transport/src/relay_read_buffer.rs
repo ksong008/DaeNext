@@ -9,6 +9,7 @@ use tokio::time::{self, Sleep};
 use dae_resident_core::PooledBuffer;
 
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+const GROWN_IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[cfg(test)]
 mod tests;
@@ -25,10 +26,14 @@ impl RelayIdleTimer {
     }
 
     pub(crate) fn elapsed(&mut self, cx: &mut Context<'_>) -> bool {
+        self.elapsed_after(cx, IDLE_TIMEOUT)
+    }
+
+    fn elapsed_after(&mut self, cx: &mut Context<'_>, timeout: Duration) -> bool {
         use std::future::Future;
 
         if !self.waiting {
-            let deadline = time::Instant::now() + IDLE_TIMEOUT;
+            let deadline = time::Instant::now() + timeout;
             match self.timer.as_mut() {
                 Some(timer) => timer.as_mut().reset(deadline),
                 None => self.timer = Some(Box::pin(time::sleep_until(deadline))),
@@ -48,6 +53,7 @@ pub struct RelayReadBuffer {
     initial_size: usize,
     size: usize,
     idle: RelayIdleTimer,
+    filled_once: bool,
     end: Option<io::Result<()>>,
 }
 
@@ -59,14 +65,18 @@ impl RelayReadBuffer {
             initial_size,
             size: initial_size,
             idle: RelayIdleTimer::default(),
+            filled_once: false,
             end: None,
         }
     }
 
     pub fn grow_after_write(&mut self, written: usize, limit: usize) {
-        if written == self.size && written < limit && self.end.is_none() {
+        // Avoid growing for a single full record or short burst.
+        let filled = written == self.size && written < limit && self.end.is_none();
+        if filled && self.filled_once {
             self.size = limit;
         }
+        self.filled_once = filled;
     }
 
     pub fn bytes(&self, count: usize) -> &[u8] {
@@ -166,7 +176,12 @@ impl RelayReadBuffer {
             self.release();
             return;
         }
-        if self.idle.elapsed(cx) {
+        let timeout = if self.size > self.initial_size {
+            GROWN_IDLE_TIMEOUT
+        } else {
+            IDLE_TIMEOUT
+        };
+        if self.idle.elapsed_after(cx, timeout) {
             self.release();
         }
     }
@@ -174,6 +189,7 @@ impl RelayReadBuffer {
     fn release(&mut self) {
         self.bytes = PooledBuffer::default();
         self.size = self.initial_size;
+        self.filled_once = false;
         self.idle.reset();
     }
 }

@@ -1,7 +1,7 @@
 use super::*;
 
 #[tokio::test]
-async fn emits_available_bytes_then_grows_only_after_a_full_batch() {
+async fn emits_available_bytes_then_grows_after_two_full_batches() {
     let (mut writer, mut reader) = tokio::io::duplex(64 * 1024);
     let mut buffer = TlsDownloadBuffer::new(64 * 1024);
 
@@ -14,8 +14,10 @@ async fn emits_available_bytes_then_grows_only_after_a_full_batch() {
     assert_eq!(buffer.read(&mut reader).await.unwrap(), &[42; 16 * 1024]);
     buffer.grow_after_write(16 * 1024);
 
+    assert_eq!(buffer.read(&mut reader).await.unwrap(), &[42; 16 * 1024]);
+    buffer.grow_after_write(16 * 1024);
     writer.shutdown().await.unwrap();
-    assert_eq!(buffer.read(&mut reader).await.unwrap(), &[42; 48 * 1024]);
+    assert_eq!(buffer.read(&mut reader).await.unwrap(), &[42; 32 * 1024]);
     assert!(buffer.read(&mut reader).await.unwrap().is_empty());
 }
 

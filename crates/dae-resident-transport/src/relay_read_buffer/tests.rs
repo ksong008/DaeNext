@@ -14,6 +14,11 @@ async fn a_pending_read_releases_the_grown_buffer_and_resumes_in_order() {
     let read = buffer.read_available(&mut reader).await.unwrap();
     assert_eq!(read, INITIAL);
     buffer.grow_after_write(read, LIMIT);
+    assert_eq!(buffer.size, INITIAL);
+    writer.write_all(&[1; INITIAL]).await.unwrap();
+    let read = buffer.read_available(&mut reader).await.unwrap();
+    buffer.grow_after_write(read, LIMIT);
+    assert_eq!(buffer.size, LIMIT);
     writer.write_all(&[2; LIMIT]).await.unwrap();
     assert_eq!(buffer.read_available(&mut reader).await.unwrap(), LIMIT);
 
@@ -24,7 +29,7 @@ async fn a_pending_read_releases_the_grown_buffer_and_resumes_in_order() {
             Poll::Ready(())
         })
         .await;
-        time::advance(IDLE_TIMEOUT).await;
+        time::advance(GROWN_IDLE_TIMEOUT).await;
         poll_fn(|cx| {
             assert!(pending.as_mut().poll(cx).is_pending());
             Poll::Ready(())
