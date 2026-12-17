@@ -32,8 +32,9 @@ impl MieruUdpSession {
         payload: &[u8],
     ) -> Result<UdpExchangeResult, String> {
         let wire = frame(target, payload)?;
-        if self.stream.is_none() {
-            self.stream = Some(
+        let stream = match &mut self.stream {
+            Some(stream) => stream,
+            slot @ None => slot.insert(
                 dae_resident_transport::open_mieru_session(
                     binding,
                     "0.0.0.0:0",
@@ -41,14 +42,9 @@ impl MieruUdpSession {
                 )
                 .await?
                 .into(),
-            );
-        }
-        write_async_tls_plain_all(
-            self.stream.as_mut().unwrap(),
-            &wire,
-            "write Mieru UDP packet",
-        )
-        .await?;
+            ),
+        };
+        write_async_tls_plain_all(stream, &wire, "write Mieru UDP packet").await?;
         if let Some(response) = self.poll_response().await? {
             return Ok(response);
         }

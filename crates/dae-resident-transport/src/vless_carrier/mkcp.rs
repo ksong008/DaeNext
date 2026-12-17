@@ -154,6 +154,10 @@ impl Session {
                 break;
             }
             let (frame, rest) = input.split_at(len);
+            let [_, field, sequence, ..] = frame.as_chunks::<4>().0 else {
+                break;
+            };
+            let number = u32::from_be_bytes(*sequence);
             input = rest;
             accepted = true;
             // Xray sets the close option while it still has data to send.
@@ -161,18 +165,17 @@ impl Session {
             self.peer_terminated |= command == TERMINATE;
             match command {
                 DATA => {
-                    let number = read_u32(&frame[8..12]);
                     if number.wrapping_sub(self.receive_next) < WINDOW && len > 18 {
                         self.received
                             .entry(number)
                             .or_insert_with(|| frame[18..].to_vec());
                     }
                     if self.received.contains_key(&number) || before(number, self.receive_next) {
-                        self.ack(socket, number, read_u32(&frame[4..8])).await?;
+                        self.ack(socket, number, u32::from_be_bytes(*field)).await?;
                     }
                 }
                 ACK => {
-                    let window = read_u32(&frame[4..8]);
+                    let window = u32::from_be_bytes(*field);
                     if before(self.remote_window, window) {
                         self.remote_window = window;
                     }
@@ -180,19 +183,15 @@ impl Session {
                     for number in numbers {
                         self.pending.remove(&u32::from_be_bytes(*number));
                     }
-                    self.acknowledge(read_u32(&frame[8..12]));
+                    self.acknowledge(number);
                 }
                 _ => {
-                    self.acknowledge(read_u32(&frame[8..12]));
+                    self.acknowledge(number);
                 }
             }
         }
         Ok(accepted)
     }
-}
-
-fn read_u32(bytes: &[u8]) -> u32 {
-    u32::from_be_bytes(bytes.try_into().expect("mKCP integer field width"))
 }
 
 fn before(first: u32, second: u32) -> bool {
@@ -235,8 +234,8 @@ async fn drive(socket: UdpSocket, conversation: u16, io: DuplexStream) -> io::Re
         let next_chunk = session
             .received
             .get(&session.receive_next)
-            .map(|chunk| &chunk[session.write_offset..]);
-        if session.peer_terminated && next_chunk.is_none() {
+            .map_or(&[][..], |chunk| &chunk[session.write_offset..]);
+        if session.peer_terminated && next_chunk.is_empty() {
             session.control(&socket, TERMINATE).await?;
             return writer.shutdown().await;
         }
@@ -258,13 +257,13 @@ async fn drive(socket: UdpSocket, conversation: u16, io: DuplexStream) -> io::Re
                 session.pending.insert(number, Pending { payload: uplink[..len].to_vec(), started: now, last_sent: now });
                 session.send_next = number.wrapping_add(1);
             }
-            result = writer.write(next_chunk.unwrap_or_default()), if next_chunk.is_some() => {
+            result = writer.write(next_chunk), if !next_chunk.is_empty() => {
                 let written = result?;
                 if written == 0 {
                     return Err(io::ErrorKind::WriteZero.into());
                 }
                 session.write_offset += written;
-                if written == next_chunk.unwrap().len() {
+                if written == next_chunk.len() {
                     let number = session.receive_next;
                     session.received.remove(&number);
                     session.receive_next = number.wrapping_add(1);

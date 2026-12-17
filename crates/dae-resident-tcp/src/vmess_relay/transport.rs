@@ -61,7 +61,7 @@ pub async fn relay_tcp_over_vmess_stream_async(
                     buffer
                         .storage_mut()
                         .try_into()
-                        .expect("VMess relay buffer size"),
+                        .map_err(|_| "invalid VMess relay buffer size")?,
                     read,
                 )
                 .map_err(|err| format!("encode {label} upload chunk: {err}"))?;
@@ -186,7 +186,7 @@ pub async fn relay_tcp_over_vmess_websocket_stream_async(
                         Err(err) => return Err(format!("read inbound TCP for {label} upload: {err}")),
                     };
                     let wire_len = upload_codec
-                        .seal_chunk_in_place(buffer.storage_mut().try_into().expect("VMess relay buffer size"), read)
+                        .seal_chunk_in_place(buffer.storage_mut().try_into().map_err(|_| "invalid VMess relay buffer size")?, read)
                         .map_err(|err| format!("encode {label} upload chunk: {err}"))?;
                     write_websocket_binary_frame_in_place_to_async_stream(
                         &mut proxy_write,
