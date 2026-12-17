@@ -11,6 +11,8 @@ pub mod abi;
 #[cfg(feature = "tproxy-program")]
 pub mod cgroup;
 #[cfg(feature = "tproxy-program")]
+mod fragments;
+#[cfg(feature = "tproxy-program")]
 pub mod helpers;
 #[cfg(feature = "tproxy-program")]
 pub mod maps;

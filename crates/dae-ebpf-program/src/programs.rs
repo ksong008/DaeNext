@@ -1,4 +1,4 @@
-use aya_ebpf::bindings::{__sk_buff, bpf_sock, bpf_sock_addr};
+use aya_ebpf::bindings::{__sk_buff, bpf_sk_lookup, bpf_sock, bpf_sock_addr};
 
 #[unsafe(no_mangle)]
 #[unsafe(link_section = "classifier/lan_ingress_l2")]
@@ -58,6 +58,12 @@ pub extern "C" fn tproxy_dae0peer_ingress(ctx: *mut __sk_buff) -> i32 {
 #[unsafe(link_section = "classifier/dae0_ingress")]
 pub extern "C" fn tproxy_dae0_ingress(ctx: *mut __sk_buff) -> i32 {
     crate::tproxy::dae0_ingress(ctx)
+}
+
+#[unsafe(no_mangle)]
+#[unsafe(link_section = "sk_lookup")]
+pub extern "C" fn tproxy_udp_reassembled(ctx: *mut bpf_sk_lookup) -> u32 {
+    crate::tproxy::reassembled_udp_lookup(ctx)
 }
 
 #[unsafe(no_mangle)]

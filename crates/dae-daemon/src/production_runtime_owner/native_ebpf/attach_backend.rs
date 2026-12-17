@@ -122,6 +122,15 @@ impl NativeEbpfRuntimeState {
             None
         };
         self.ensure_loaded(param_object)?;
+        if let Some(peer_netns) = peer_netns
+            && self.peer_netns.is_none()
+        {
+            dae_ebpf_support::attach_reassembled_udp_lookup(
+                self.loaded.as_mut().expect("native owner is loaded"),
+                &peer_netns,
+            )?;
+            self.peer_netns = Some(peer_netns);
+        }
         let recovery_root =
             if spec.target.netns.is_none() && spec.target.iface != PRODUCTION_HOST_IFACE {
                 self.pin_root.as_deref()
@@ -136,9 +145,6 @@ impl NativeEbpfRuntimeState {
             backend,
             recovery_root,
         )?;
-        if let Some(peer_netns) = peer_netns {
-            self.peer_netns = Some(peer_netns);
-        }
         let tcx_program_order = report
             .tcx_program_order
             .iter()

@@ -52,6 +52,8 @@ pub struct ParsedPacket {
     pub is_ipv4: u8,
     pub vlan_metadata: u8,
     pub vlan_tci: [u16; VLAN_MAX_DEPTH as usize],
+    pub ipv4_id: u16,
+    pub ipv4_fragment: u16,
 }
 
 impl ParsedPacket {
@@ -71,7 +73,19 @@ impl ParsedPacket {
             is_ipv4: 0,
             vlan_metadata: 0,
             vlan_tci: [0; VLAN_MAX_DEPTH as usize],
+            ipv4_id: 0,
+            ipv4_fragment: 0,
         }
+    }
+
+    #[inline(always)]
+    pub fn ipv4_udp_fragment(&self) -> bool {
+        self.l4proto == IPPROTO_UDP && self.ipv4_fragment != 0
+    }
+
+    #[inline(always)]
+    pub fn ipv4_later_fragment(&self) -> bool {
+        self.ipv4_fragment & 0x1fff != 0
     }
 }
 
@@ -328,6 +342,8 @@ unsafe fn parse_ipv4(skb: *mut __sk_buff, network_offset: u32, out: *mut ParsedP
     }
     unsafe {
         (*out).is_ipv4 = 1;
+        (*out).ipv4_id = read_be_u16(&ip, 4);
+        (*out).ipv4_fragment = read_be_u16(&ip, 6) & 0x3fff;
         (*out).l4proto = ip[9];
         (*out).dscp = (ip[1] & 0xfc) >> 2;
         (*out).sip.u6_addr8[10] = 0xff;
@@ -343,7 +359,7 @@ unsafe fn parse_ipv4(skb: *mut __sk_buff, network_offset: u32, out: *mut ParsedP
             ip.as_ptr().add(IPV4_DADDR_OFFSET),
         );
     }
-    if read_be_u16(&ip, 6) & 0x1fff != 0 {
+    if unsafe { (*out).ipv4_later_fragment() } {
         return 1;
     }
     unsafe { parse_l4(skb, network_offset + ihl, out) }

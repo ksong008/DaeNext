@@ -129,6 +129,16 @@ static REDIRECT_UDP: RawMap = RawMap::new(
     PIN_NONE,
 );
 
+#[map(name = "udp_v4_fragments")]
+static UDP_V4_FRAGMENTS: RawMap = RawMap::new(
+    BPF_MAP_TYPE_LRU_HASH,
+    size_of::<crate::fragments::FragmentKey>(),
+    size_of::<crate::fragments::FragmentRoute>(),
+    4096,
+    0,
+    PIN_NONE,
+);
+
 #[map(name = "routing_tuples_map")]
 static ROUTING_TUPLES_MAP: RawMap = RawMap::new(
     BPF_MAP_TYPE_LRU_HASH,
@@ -244,6 +254,11 @@ pub(crate) fn redirect_track_map_ptr(l4proto: u8) -> *mut c_void {
     } else {
         map_ptr(&REDIRECT_TRACK)
     }
+}
+
+#[inline(always)]
+pub(crate) fn udp_v4_fragments_map_ptr() -> *mut c_void {
+    map_ptr(&UDP_V4_FRAGMENTS)
 }
 
 #[inline(always)]

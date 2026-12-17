@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use aya::maps::{Map, MapData, MapType, RingBuf};
 use aya::programs::{
     CgroupAttachMode, CgroupSock, CgroupSockAddr, LinkOrder, Program, ProgramError, ProgramId,
-    SchedClassifier, TcAttach, TcAttachType,
+    SchedClassifier, SkLookup, TcAttach, TcAttachType,
     links::FdLink,
     tc::{self, NlOptions, SchedClassifierLinkId},
 };
@@ -74,3 +74,23 @@ mod redirect_pressure_tests;
 
 #[cfg(test)]
 mod udp_timer_capacity_tests;
+
+pub fn attach_reassembled_udp_lookup(
+    loaded: &mut AyaUserspaceLoadedObject,
+    netns: &fs::File,
+) -> Result<(), String> {
+    let name = "tproxy_udp_reassembled";
+    let program: &mut SkLookup = loaded
+        .ebpf
+        .program_mut(name)
+        .ok_or_else(|| format!("native eBPF program {name} is missing"))?
+        .try_into()
+        .map_err(|error| format!("native eBPF program {name} type: {error}"))?;
+    program
+        .load()
+        .map_err(|error| format!("load native UDP socket lookup: {error:?}"))?;
+    program
+        .attach(netns)
+        .map_err(|error| format!("attach native UDP socket lookup to proxy namespace: {error}"))?;
+    Ok(())
+}
