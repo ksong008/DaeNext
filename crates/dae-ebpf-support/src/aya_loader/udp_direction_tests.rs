@@ -257,3 +257,75 @@ fn ordinary_inbound_collision_cannot_replace_existing_client_ownership() {
         assert_eq!(direction(&loaded, &key), 0);
     }
 }
+
+#[test]
+fn udp_datapath_cost_by_direction_and_rule_depth() {
+    if std::env::var_os("DAE_MEASURE_UDP_PATHS").is_none() {
+        return;
+    }
+    for name in ["tproxy_lan_ingress_l2", "tproxy_wan_egress_l2"] {
+        for ipv6 in [false, true] {
+            for outbound in [0, 2] {
+                for depth in [1u32, 16] {
+                    let mut loaded =
+                        loaded_with_timeout(Some(5_000_000_000)).expect("native object");
+                    load(&mut loaded, name);
+                    let route = map_fd(&loaded, "routing_map");
+                    for index in 0..depth {
+                        let rule = if index + 1 == depth {
+                            BpfMatchSet {
+                                kind: crate::MATCH_TYPE_FALLBACK,
+                                outbound,
+                                ..Default::default()
+                            }
+                        } else {
+                            BpfMatchSet {
+                                kind: dae_ebpf_abi::MATCH_TYPE_PORT,
+                                outbound: 1,
+                                ..Default::default()
+                            }
+                        };
+                        update_map_elem_bytes(route, &index.to_ne_bytes(), bytes(&rule)).unwrap();
+                    }
+                    let program: &SchedClassifier =
+                        loaded.ebpf.program(name).unwrap().try_into().unwrap();
+                    let (mut data, _, _) = flow(ipv6);
+                    let mut context = [0u32; 12];
+                    context[10] = 1;
+                    let port = if ipv6 { 54 } else { 34 };
+                    let mut samples = Vec::new();
+                    for index in 0..256u16 {
+                        data[port..port + 2].copy_from_slice(&(2000 + index).to_be_bytes());
+                        let result = program
+                            .test_run(TestRunOptions {
+                                data_in: Some(&data),
+                                ctx_in: Some(bytes(&context)),
+                                ..Default::default()
+                            })
+                            .unwrap();
+                        samples.push(result.duration.as_nanos());
+                    }
+                    samples.sort_unstable();
+                    let result = program
+                        .test_run(TestRunOptions {
+                            data_in: Some(&data),
+                            ctx_in: Some(bytes(&context)),
+                            repeat: 4096,
+                            ..Default::default()
+                        })
+                        .unwrap();
+                    let metrics = read_aya_udp_state_metrics(&loaded).unwrap();
+                    assert_eq!(metrics.timer_start_failure_total, 0);
+                    eprintln!(
+                        "PATH {name} ipv6={ipv6} outbound={outbound} depth={depth} action={} new_ns={} repeat_ns={} created={} refreshed={}",
+                        result.return_value,
+                        samples[128],
+                        result.duration.as_nanos(),
+                        metrics.state_created_total,
+                        metrics.state_refresh_total
+                    );
+                }
+            }
+        }
+    }
+}
