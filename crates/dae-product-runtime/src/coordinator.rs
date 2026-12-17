@@ -335,34 +335,31 @@ mod tests {
             .begin_apply(RuntimeApplyIntent::ApiReload)
             .unwrap();
         let (waiting_tx, waiting_rx) = mpsc::channel();
+        let (resume_tx, resume_rx) = mpsc::channel();
         let waiting_coordinator = Arc::clone(&coordinator);
         let waiting = thread::spawn(move || {
-            waiting_tx.send(()).unwrap();
-            match waiting_coordinator.begin_apply(RuntimeApplyIntent::LocalControlReload) {
-                Ok(permit) => {
-                    permit.finish("succeeded");
-                    Ok(())
-                }
-                Err(err) => Err(err),
-            }
+            // The first check is before admission. The second is inside the
+            // contended gate, after begin_apply_until captured the stop epoch.
+            let checked = std::cell::Cell::new(false);
+            waiting_coordinator
+                .begin_apply_until(RuntimeApplyIntent::LocalControlReload, || {
+                    if checked.replace(true) {
+                        waiting_tx.send(()).unwrap();
+                        resume_rx.recv_timeout(APPLY_GATE_WAIT_TIMEOUT).unwrap();
+                    }
+                    None
+                })
+                .map(|permit| permit.finish("succeeded"))
         });
-        waiting_rx.recv().unwrap();
-        let stop_coordinator = Arc::clone(&coordinator);
-        let stop = thread::spawn(move || {
-            let permit = stop_coordinator.begin_stop()?;
-            permit.finish("stopped");
-            Ok::<(), String>(())
-        });
-        while coordinator.stop_epoch.load(Ordering::Acquire) == 0 {
-            thread::yield_now();
-        }
+        waiting_rx.recv_timeout(APPLY_GATE_WAIT_TIMEOUT).unwrap();
         first.finish("succeeded");
-
+        coordinator.begin_stop().unwrap().finish("stopped");
+        // The waiter must reject the changed epoch even after stop_pending clears.
+        resume_tx.send(()).unwrap();
         assert_eq!(
             waiting.join().unwrap().unwrap_err(),
             "runtime apply intent was superseded by stop"
         );
-        stop.join().unwrap().unwrap();
         assert_eq!(coordinator.summary()["lastResult"], json!("stopped"));
     }
 
