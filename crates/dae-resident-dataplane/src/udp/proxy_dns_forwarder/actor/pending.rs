@@ -49,15 +49,12 @@ pub(super) fn cancel_abandoned_proxy_dns_udp_requests(
     deadlines: &mut BinaryHeap<Reverse<PendingProxyDnsDeadline>>,
     id_allocator: &mut DnsRequestIdAllocator,
 ) {
-    let abandoned = pending
-        .iter()
-        .filter_map(|(id, request)| request.response.is_closed().then_some(*id))
-        .collect::<Vec<_>>();
-    for id in abandoned {
-        let Some(mut request) = pending.remove(&id) else {
-            continue;
-        };
-        id_allocator.release(id);
+    // One pass, with no temporary list or second lookup by request ID.
+    pending.retain(|id, request| {
+        if !request.response.is_closed() {
+            return true;
+        }
+        id_allocator.release(*id);
         if request
             .context
             .ensure(ProxyDnsRequestStage::Cleanup)
@@ -67,7 +64,8 @@ pub(super) fn cancel_abandoned_proxy_dns_udp_requests(
         } else {
             request.bytes.mark_abandoned();
         }
-    }
+        false
+    });
     compact_proxy_dns_udp_deadlines(deadlines, pending);
 }
 

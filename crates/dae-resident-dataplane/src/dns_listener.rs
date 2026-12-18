@@ -401,11 +401,13 @@ async fn run_resident_dns_udp_bind_listener_async(
                     }
                     Err(tokio::sync::TryAcquireError::Closed) => break,
                 };
+                let dns_resources = generation.dns_resources.clone();
                 let dns = Arc::clone(&generation.dns);
                 let metrics = Arc::clone(&generation.metrics);
                 let flow_stop = generation.drain_control.flow_stop_handle();
                 drop(generation);
                 let job = ResidentDnsUdpBindJob {
+                    dns_resources,
                     peer,
                     dns,
                     metrics,
