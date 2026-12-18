@@ -55,6 +55,7 @@ impl RawMap {
 
 #[repr(C)]
 pub struct BtfMapDef<K, V, const TYPE: usize, const MAX_ENTRIES: usize> {
+    pub map_flags: *const [i32; BPF_F_NO_PREALLOC as usize],
     pub r#type: *const [i32; TYPE],
     pub key: *const K,
     pub value: *const V,
@@ -69,6 +70,7 @@ unsafe impl<K, V, const TYPE: usize, const MAX_ENTRIES: usize> Sync
 impl<K, V, const TYPE: usize, const MAX_ENTRIES: usize> BtfMapDef<K, V, TYPE, MAX_ENTRIES> {
     pub const fn new() -> Self {
         Self {
+            map_flags: ptr::null(),
             r#type: ptr::null(),
             key: ptr::null(),
             value: ptr::null(),
@@ -114,20 +116,18 @@ static REDIRECT_TRACK: RawMap = RawMap::new(
     BPF_MAP_TYPE_LRU_HASH,
     size_of::<BpfRedirectKey>(),
     size_of::<BpfRedirectEntry>(),
-    65_536,
+    MAX_DST_MAPPING_NUM,
     0,
     PIN_NONE,
 );
 
-#[map(name = "redirect_udp")]
-static REDIRECT_UDP: RawMap = RawMap::new(
-    BPF_MAP_TYPE_LRU_HASH,
-    size_of::<BpfRedirectKey>(),
-    size_of::<BpfRedirectEntry>(),
-    65_536,
-    0,
-    PIN_NONE,
-);
+#[btf_map(name = "redirect_udp")]
+static REDIRECT_UDP: BtfMapDef<
+    BpfRedirectKey,
+    crate::abi::BpfUdpRedirect,
+    { BPF_MAP_TYPE_HASH as usize },
+    { MAX_DST_MAPPING_NUM as usize },
+> = BtfMapDef::new();
 
 #[map(name = "udp_v4_fragments")]
 static UDP_V4_FRAGMENTS: RawMap = RawMap::new(
@@ -226,7 +226,7 @@ static UDP_CONN_STATE_MAP: BtfMapDef<
     BpfTuplesKey,
     BpfUdpConnState,
     { BPF_MAP_TYPE_HASH as usize },
-    { MAX_DST_MAPPING_NUM as usize },
+    { 2 * MAX_DST_MAPPING_NUM as usize },
 > = BtfMapDef::new();
 
 #[inline(always)]
@@ -250,7 +250,7 @@ pub(crate) fn listen_socket_map_ptr() -> *mut c_void {
 pub(crate) fn redirect_track_map_ptr(l4proto: u8) -> *mut c_void {
     // Separate budgets prevent TCP churn from evicting UDP redirect state.
     if l4proto == 17 {
-        map_ptr(&REDIRECT_UDP)
+        btf_map_ptr(&REDIRECT_UDP)
     } else {
         map_ptr(&REDIRECT_TRACK)
     }

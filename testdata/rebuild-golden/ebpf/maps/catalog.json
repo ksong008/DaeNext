@@ -58,20 +58,20 @@
     {
       "flags": 0,
       "key_size": 48,
-      "max_entries": 65536,
+      "max_entries": 131072,
       "name": "redirect_track",
       "pinning": "PinNone",
       "type": "LRUHash",
       "value_size": 24
     },
     {
-      "flags": 0,
+      "flags": 1,
       "key_size": 48,
-      "max_entries": 65536,
+      "max_entries": 131072,
       "name": "redirect_udp",
       "pinning": "PinNone",
-      "type": "LRUHash",
-      "value_size": 24
+      "type": "Hash",
+      "value_size": 56
     },
     {
       "flags": 0,
@@ -110,9 +110,9 @@
       "value_size": 120
     },
     {
-      "flags": 0,
+      "flags": 1,
       "key_size": 40,
-      "max_entries": 131072,
+      "max_entries": 262144,
       "name": "udp_conn_state_map",
       "pinning": "PinNone",
       "type": "Hash",

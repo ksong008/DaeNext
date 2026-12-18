@@ -23,9 +23,17 @@ fn real_native_bpf_objects_define_the_lpm_inner_abi() {
         assert_eq!(map.max_entries(), expected.max_entries);
         assert_eq!(map.map_flags(), expected.flags);
     }
-    for name in ["listen_socket_map", "tproxy_metrics", "udp_state_metrics"] {
+    for name in [
+        "listen_socket_map",
+        "tproxy_metrics",
+        "udp_state_metrics",
+        "udp_conn_state_map",
+        "redirect_track",
+        "redirect_udp",
+    ] {
         let map = &object.maps[name];
         let expected = catalog(name);
+        assert_eq!(map.map_flags(), expected.flags, "{name}");
         assert_eq!(map.key_size(), expected.key_size, "{name}");
         assert_eq!(map.value_size(), expected.value_size, "{name}");
         assert_eq!(map.max_entries(), expected.max_entries, "{name}");

@@ -321,3 +321,27 @@ fn udp_datapath_cost_by_direction_and_rule_depth() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires kernel BPF access and DAE_TEST_NATIVE_BPF_OBJECT"]
+fn active_udp_state_survives_repeated_expiry_then_reclaims_after_idle() {
+    use std::time::{Duration, Instant};
+    let mut loaded = loaded_with_timeout(Some(200_000_000));
+    let name = "tproxy_lan_ingress_l2";
+    load(&mut loaded, name);
+    let (data, _, key) = flow(false);
+    let fd = map_fd(&loaded, "udp_conn_state_map");
+    for _ in 0..14 {
+        run(&loaded, name, &data, 0);
+        assert_eq!(direction(&loaded, &key), 0);
+        std::thread::sleep(Duration::from_millis(45));
+    }
+    let m = read_aya_udp_state_metrics(&loaded).unwrap();
+    assert_eq!((m.state_created_total, m.state_refresh_total), (1, 13));
+    assert_eq!(m.timer_start_failure_total, 0);
+    let by = Instant::now() + Duration::from_secs(2);
+    while crate::count_map_entries_by_fd(fd).unwrap() != 0 {
+        assert!(Instant::now() < by);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}

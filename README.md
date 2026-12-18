@@ -110,6 +110,36 @@ node {
 
 Percent-encode reserved characters in the username and password.
 
+### TCP and UDP tracking capacity
+
+Automatic TCP and UDP admission responds to resource pressure at runtime.
+Aya sets map limits when it loads the BPF object. The runtime profile supplies
+the defaults and `RESIDENT_EBPF_MAP_PROFILE` can select a different map profile.
+The native eBPF object allocates UDP direction and reply entries on demand
+up to these fixed limits.
+A proxied session can use two direction records, one for the client and one
+for the upstream socket. Direct traffic also draws from this budget. Each
+table has its own limit and timer. Forward and return traffic refresh
+the reply mapping. A downstream packet can therefore keep the mapping alive
+after the original direction state has expired.
+
+TCP and UDP each get the full redirect limit in separate maps. The TCP
+LRU reserves memory at load time and can evict older TCP mappings under
+pressure. UDP traffic cannot evict a TCP redirect mapping.
+
+| Profile | Redirect limit per protocol | UDP direction limit | UDP direction idle | UDP reply idle |
+| --- | ---: | ---: | ---: | ---: |
+| Low memory | 16,384 | 32,768 | 60 s | 120 s |
+| Balanced | 65,536 | 131,072 | 120 s | 120 s |
+| High performance | 131,072 | 262,144 | 300 s | 300 s |
+
+Full UDP tables preserve existing entries. If the kernel cannot allocate a
+new reply entry or arm its timer, the redirect fails closed and increments
+`redirectTrackUpdateFailureTotal`. Dynamic allocation reduces idle memory
+use but adds work when opening a new flow. Keep enough kernel memory for
+both maps and their timers at peak load. Upgrade the daemon and BPF object
+together. The UDP reply value and the allocation flags have changed.
+
 ### Transparent IPv4 UDP fragments
 
 The native loader attaches `sk_lookup` in the peer namespace for reassembled
@@ -298,6 +328,11 @@ retain incomplete messages. UDP queued work and downstream packet rates also
 participate in allocator activity checks. Runtime workers acknowledge cache flush
 epochs without waiting for their peers; missing acknowledgments produce a bounded
 partial result.
+
+In automatic mode, the low-memory, balanced and high-performance profiles
+start with TCP connection targets of 512, 4,096 and 8,192. The corresponding
+UDP session soft watermarks are 256, 1,024 and 2,048. These also size the
+UDP reply socket cache. The runtime can admit sessions above the watermark.
 
 Automatic TCP admission grows with demand and available file descriptors. It
 pauses new TCP flows when host `MemAvailable` or a visible cgroup ancestor's

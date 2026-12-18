@@ -6,34 +6,29 @@ pub enum RuntimeMapProfile {
     HighPerformance,
 }
 
-// Each protocol keeps the previous shared pool's full capacity. This preserves
-// single-protocol headroom while isolating churn; budget memory for both maps.
-const LOW_MEMORY_CAPACITIES: [(&str, u32); 6] = [
-    ("cookie_pid_map", 8_192),
-    ("domain_routing_map", 8_192),
-    ("redirect_track", 8_192),
-    ("redirect_udp", 8_192),
-    ("routing_tuples_map", 16_384),
-    ("udp_conn_state_map", 16_384),
-];
+// Per-protocol limits are equal. TCP uses a preallocated LRU and UDP
+// owns a separate, timer-backed hash. A proxied UDP session can consume
+// both a client tuple and a distinct upstream tuple in the direction map.
+const fn capacities(
+    cookies: u32,
+    domains: u32,
+    redirects: u32,
+    routing_tuples: u32,
+) -> [(&'static str, u32); 6] {
+    [
+        ("cookie_pid_map", cookies),
+        ("domain_routing_map", domains),
+        ("redirect_track", redirects),
+        ("redirect_udp", redirects),
+        ("routing_tuples_map", routing_tuples),
+        ("udp_conn_state_map", 2 * redirects),
+    ]
+}
 
-const BALANCED_CAPACITIES: [(&str, u32); 6] = [
-    ("cookie_pid_map", 32_768),
-    ("domain_routing_map", 32_768),
-    ("redirect_track", 32_768),
-    ("redirect_udp", 32_768),
-    ("routing_tuples_map", 65_536),
-    ("udp_conn_state_map", 65_536),
-];
-
-const HIGH_PERFORMANCE_CAPACITIES: [(&str, u32); 6] = [
-    ("cookie_pid_map", 65_536),
-    ("domain_routing_map", 65_536),
-    ("redirect_track", 65_536),
-    ("redirect_udp", 65_536),
-    ("routing_tuples_map", 131_072),
-    ("udp_conn_state_map", 131_072),
-];
+const LOW_MEMORY_CAPACITIES: [(&str, u32); 6] = capacities(8_192, 8_192, 16_384, 16_384);
+// Socket owners from both generations can overlap while UDP drains.
+const BALANCED_CAPACITIES: [(&str, u32); 6] = capacities(49_152, 32_768, 65_536, 65_536);
+const HIGH_PERFORMANCE_CAPACITIES: [(&str, u32); 6] = capacities(65_536, 65_536, 131_072, 131_072);
 
 const LOW_MEMORY_UDP_STATE_IDLE_TIMEOUT_NS: u64 = 60_000_000_000;
 const BALANCED_UDP_STATE_IDLE_TIMEOUT_NS: u64 = 120_000_000_000;
