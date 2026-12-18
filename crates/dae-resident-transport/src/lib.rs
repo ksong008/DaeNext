@@ -30,6 +30,7 @@ mod h2_stream;
 mod hysteria2_failure;
 mod hysteria2_owner;
 mod hysteria2_port_hopping;
+mod id_quarantine;
 mod juicity_owner;
 mod logical_stream;
 mod meek_transport_owner;
