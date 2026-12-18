@@ -1,3 +1,7 @@
+use crate::transport_request::{
+    http_transport_host, http_transport_path, validate_http_transport_request_head,
+    validate_meek_request_head,
+};
 use std::io::{Cursor, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr};
 
