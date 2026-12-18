@@ -123,6 +123,7 @@ pub(super) fn shutdown_resident_runtime_owner(
     let udp_payload_admission = owner.udp_payload_admission.snapshot();
     let udp_payload_released = udp_payload_admission["currentBytes"].as_u64() == Some(0);
     let hysteria2_owners = owner
+        .transport_owners
         .hysteria2_owner_registry
         .as_ref()
         .map(Hysteria2OwnerRegistryHandle::metrics_snapshot)
@@ -137,6 +138,7 @@ pub(super) fn shutdown_resident_runtime_owner(
             && hysteria2_owners["registryOwnershipReleased"].as_bool() == Some(true)
             && hysteria2_owners["shutdownTimedOut"].as_bool() == Some(false));
     let tuic_owners = owner
+        .transport_owners
         .tuic_owner_registry
         .as_ref()
         .map(TuicOwnerRegistryHandle::metrics_snapshot)
@@ -151,6 +153,7 @@ pub(super) fn shutdown_resident_runtime_owner(
             && tuic_owners["registryOwnershipReleased"].as_bool() == Some(true)
             && tuic_owners["shutdownTimedOut"].as_bool() == Some(false));
     let juicity_owners = owner
+        .transport_owners
         .juicity_owner_registry
         .as_ref()
         .map(JuicityOwnerRegistryHandle::metrics_snapshot)
@@ -164,6 +167,7 @@ pub(super) fn shutdown_resident_runtime_owner(
             && juicity_owners["registryOwnershipReleased"].as_bool() == Some(true)
             && juicity_owners["shutdownTimedOut"].as_bool() == Some(false));
     let anytls_owners = owner
+        .transport_owners
         .anytls_owner_registry
         .as_ref()
         .map(AnyTlsOwnerRegistryHandle::metrics_snapshot)
@@ -180,6 +184,7 @@ pub(super) fn shutdown_resident_runtime_owner(
             && anytls_owners["activeBuilds"].as_u64() == Some(0)
             && anytls_owners["shutdownTimedOut"].as_bool() == Some(false));
     let h2_carrier_owners = owner
+        .transport_owners
         .h2_carrier_generation_owner
         .as_ref()
         .map(H2CarrierGenerationOwnerHandle::metrics_snapshot)
@@ -195,6 +200,7 @@ pub(super) fn shutdown_resident_runtime_owner(
             && h2_carrier_owners["ownerStateBytesLowerBound"].as_u64() == Some(0)
             && h2_carrier_owners["shutdownTimedOut"].as_bool() == Some(false));
     let meek_transport_owners = owner
+        .transport_owners
         .meek_transport_generation_owner
         .as_ref()
         .map(MeekTransportGenerationOwnerHandle::metrics_snapshot)
@@ -210,6 +216,7 @@ pub(super) fn shutdown_resident_runtime_owner(
             && meek_transport_owners["ownerStateBytesLowerBound"].as_u64() == Some(0)
             && meek_transport_owners["shutdownTimedOut"].as_bool() == Some(false));
     let vless_mux_owners = owner
+        .transport_owners
         .vless_mux_generation_owner
         .as_ref()
         .map(VlessMuxGenerationOwnerHandle::metrics_snapshot)

@@ -14,6 +14,7 @@ pub(super) struct UdpGenerationPins {
 }
 
 impl UdpGenerationPins {
+    #[cfg(test)]
     pub(super) fn get(&self, key: &UdpGenerationPinKey) -> Option<&UdpGenerationPin> {
         self.entries.get(key)
     }

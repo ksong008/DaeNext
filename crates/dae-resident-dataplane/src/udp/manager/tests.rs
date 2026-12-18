@@ -2327,3 +2327,35 @@ fn test_udp_proxy(handler: ResidentProxyProtocolPlan) -> ResidentProxyPlan {
     proxy.materialize_execution();
     proxy
 }
+
+impl ResidentUdpGenerationRuntime {
+    // Feed an already admitted packet through the same hit and recheck paths
+    // as the socket loop, without creating a second generation coordinator.
+    fn handle_packet(
+        &mut self,
+        packet: UdpOriginalDstPacket,
+        now: Instant,
+        active: u64,
+        pins: &mut UdpGenerationPins,
+        file: &Path,
+        lock: &Arc<Mutex<()>>,
+    ) {
+        let key = packet.original_dst.map(|original_dst| UdpGenerationPinKey {
+            peer: packet.peer,
+            original_dst,
+        });
+        let (packet, requires_sni) = match key
+            .and_then(|k| pins.get_mut(&k))
+            .filter(|p| p.generation == self.generation_id && p.expires_at > now)
+        {
+            Some(mut pin) => {
+                match self.dispatch_pinned(packet, now, active, &mut pin, file, lock) {
+                    Ok(()) => return,
+                    Err(recheck) => recheck,
+                }
+            }
+            None => (packet, false),
+        };
+        self.bind_packet(requires_sni, packet, now, active, pins, file, lock);
+    }
+}

@@ -61,6 +61,12 @@ impl<T> ActiveGenerationSlot<T> {
         (publication, generation)
     }
 
+    /// Validate a snapshot acquired with load_versioned without re-locking
+    /// the generation while processing a batch. New flows still need admission.
+    pub fn is_current_publication(&self, epoch: PublicationEpoch) -> bool {
+        self.inner.publication.load(Ordering::Acquire) == epoch.get()
+    }
+
     pub fn subscribe_publication(&self) -> tokio::sync::watch::Receiver<PublicationEpoch> {
         self.inner.publication_signal.subscribe()
     }
@@ -117,7 +123,10 @@ mod tests {
         let mut publication = slot.subscribe_publication();
         assert_eq!(*publication.borrow_and_update(), PublicationEpoch::INITIAL);
 
+        let (epoch, _) = slot.load_versioned();
+        assert!(slot.is_current_publication(epoch));
         let previous = slot.publish_unchecked(Arc::new(String::from("second")));
+        assert!(!slot.is_current_publication(epoch));
 
         tokio::time::timeout(Duration::from_secs(1), publication.changed())
             .await

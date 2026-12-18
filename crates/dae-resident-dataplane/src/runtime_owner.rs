@@ -71,6 +71,20 @@ impl dae_resident_runtime::ResidentRuntimeAllocatorHooks for ResidentAllocatorRu
     }
 }
 
+// Workload tasks drain before the multiplexed connections. The XMux
+// join handle remains separate because it has an earlier shutdown deadline.
+#[derive(Default)]
+struct TransportOwners {
+    hysteria2_owner_registry: Option<Hysteria2OwnerRegistryHandle>,
+    tuic_owner_registry: Option<TuicOwnerRegistryHandle>,
+    juicity_owner_registry: Option<JuicityOwnerRegistryHandle>,
+    anytls_owner_registry: Option<AnyTlsOwnerRegistryHandle>,
+    h2_carrier_generation_owner: Option<H2CarrierGenerationOwnerHandle>,
+    meek_transport_generation_owner: Option<MeekTransportGenerationOwnerHandle>,
+    vless_mux_generation_owner: Option<VlessMuxGenerationOwnerHandle>,
+    xhttp_xmux_generation_owner: Option<tcp::XhttpXmuxGenerationOwnerHandle>,
+}
+
 pub(crate) struct ResidentRuntimeOwner {
     workload_stop: SharedResidentStopSignal,
     transport_stop: SharedResidentStopSignal,
@@ -88,14 +102,7 @@ pub(crate) struct ResidentRuntimeOwner {
     resource_config: ResidentRuntimeResourceConfig,
     event_writer: ResidentEventWriterRuntime,
     cleanup_inventory: ResidentRuntimeCleanupInventory,
-    hysteria2_owner_registry: Option<Hysteria2OwnerRegistryHandle>,
-    tuic_owner_registry: Option<TuicOwnerRegistryHandle>,
-    juicity_owner_registry: Option<JuicityOwnerRegistryHandle>,
-    anytls_owner_registry: Option<AnyTlsOwnerRegistryHandle>,
-    h2_carrier_generation_owner: Option<H2CarrierGenerationOwnerHandle>,
-    meek_transport_generation_owner: Option<MeekTransportGenerationOwnerHandle>,
-    vless_mux_generation_owner: Option<VlessMuxGenerationOwnerHandle>,
-    xhttp_xmux_generation_owner: Option<tcp::XhttpXmuxGenerationOwnerHandle>,
+    transport_owners: TransportOwners,
     xhttp_xmux_owner_task: Option<ResidentAsyncRuntimeTask>,
 }
 
@@ -181,14 +188,7 @@ impl ResidentRuntimeOwner {
             resource_config,
             event_writer,
             cleanup_inventory: ResidentRuntimeCleanupInventory::default(),
-            hysteria2_owner_registry: None,
-            tuic_owner_registry: None,
-            juicity_owner_registry: None,
-            anytls_owner_registry: None,
-            h2_carrier_generation_owner: None,
-            meek_transport_generation_owner: None,
-            vless_mux_generation_owner: None,
-            xhttp_xmux_generation_owner: None,
+            transport_owners: TransportOwners::default(),
             xhttp_xmux_owner_task: None,
         })
     }
@@ -201,27 +201,27 @@ impl ResidentRuntimeOwner {
         let runtime = self.data_plane_handle();
         let stop = self.transport_stop_handle();
         let worker_threads = self.data_plane_worker_threads();
-        if specs.hysteria2 && self.hysteria2_owner_registry.is_none() {
+        if specs.hysteria2 && self.transport_owners.hysteria2_owner_registry.is_none() {
             let (registry, task) =
                 start_hysteria2_owner_registry_on(&runtime, generation, Arc::clone(&stop));
             self.install_hysteria2_owner_registry_task(registry, task);
         }
-        if specs.tuic && self.tuic_owner_registry.is_none() {
+        if specs.tuic && self.transport_owners.tuic_owner_registry.is_none() {
             let (registry, task) =
                 start_tuic_owner_registry_on(&runtime, generation, Arc::clone(&stop));
             self.install_tuic_owner_registry_task(registry, task);
         }
-        if specs.juicity && self.juicity_owner_registry.is_none() {
+        if specs.juicity && self.transport_owners.juicity_owner_registry.is_none() {
             let (registry, task) =
                 start_juicity_owner_registry_on(&runtime, generation, Arc::clone(&stop));
             self.install_juicity_owner_registry_task(registry, task);
         }
-        if specs.anytls && self.anytls_owner_registry.is_none() {
+        if specs.anytls && self.transport_owners.anytls_owner_registry.is_none() {
             let (registry, task) =
                 start_anytls_owner_registry_on(&runtime, generation, Arc::clone(&stop));
             self.install_anytls_owner_registry_task(registry, task);
         }
-        if specs.h2_carrier && self.h2_carrier_generation_owner.is_none() {
+        if specs.h2_carrier && self.transport_owners.h2_carrier_generation_owner.is_none() {
             let (owner, task) = start_h2_carrier_generation_owner_on(
                 &runtime,
                 generation,
@@ -230,7 +230,12 @@ impl ResidentRuntimeOwner {
             )?;
             self.install_h2_carrier_generation_owner_task(owner, task);
         }
-        if specs.meek && self.meek_transport_generation_owner.is_none() {
+        if specs.meek
+            && self
+                .transport_owners
+                .meek_transport_generation_owner
+                .is_none()
+        {
             let (owner, task) = start_meek_transport_generation_owner_on(
                 &runtime,
                 generation,
@@ -239,7 +244,7 @@ impl ResidentRuntimeOwner {
             )?;
             self.install_meek_transport_generation_owner_task(owner, task);
         }
-        if specs.vless_mux && self.vless_mux_generation_owner.is_none() {
+        if specs.vless_mux && self.transport_owners.vless_mux_generation_owner.is_none() {
             let (owner, task) = start_vless_mux_generation_owner_on(
                 &runtime,
                 generation,
@@ -248,7 +253,7 @@ impl ResidentRuntimeOwner {
             )?;
             self.install_vless_mux_generation_owner_task(owner, task);
         }
-        if specs.xhttp_xmux && self.xhttp_xmux_generation_owner.is_none() {
+        if specs.xhttp_xmux && self.transport_owners.xhttp_xmux_generation_owner.is_none() {
             let (owner, task) =
                 tcp::start_xhttp_xmux_generation_owner_on(&runtime, generation, worker_threads)?;
             self.install_xhttp_xmux_generation_owner_task(owner, task);
@@ -273,12 +278,12 @@ impl ResidentRuntimeOwner {
         handle: Hysteria2OwnerRegistryHandle,
         task: tokio::task::JoinHandle<()>,
     ) {
-        self.hysteria2_owner_registry = Some(handle);
+        self.transport_owners.hysteria2_owner_registry = Some(handle);
         self.register_transport_task("hysteria2-owner-registry", "protocol-transport-owner", task);
     }
 
     pub(crate) fn hysteria2_owner_registry(&self) -> Option<Hysteria2OwnerRegistryHandle> {
-        self.hysteria2_owner_registry.clone()
+        self.transport_owners.hysteria2_owner_registry.clone()
     }
 
     pub(crate) fn install_tuic_owner_registry_task(
@@ -286,12 +291,12 @@ impl ResidentRuntimeOwner {
         handle: TuicOwnerRegistryHandle,
         task: tokio::task::JoinHandle<()>,
     ) {
-        self.tuic_owner_registry = Some(handle);
+        self.transport_owners.tuic_owner_registry = Some(handle);
         self.register_transport_task("tuic-owner-registry", "protocol-transport-owner", task);
     }
 
     pub(crate) fn tuic_owner_registry(&self) -> Option<TuicOwnerRegistryHandle> {
-        self.tuic_owner_registry.clone()
+        self.transport_owners.tuic_owner_registry.clone()
     }
 
     pub(crate) fn install_juicity_owner_registry_task(
@@ -299,12 +304,12 @@ impl ResidentRuntimeOwner {
         handle: JuicityOwnerRegistryHandle,
         task: tokio::task::JoinHandle<()>,
     ) {
-        self.juicity_owner_registry = Some(handle);
+        self.transport_owners.juicity_owner_registry = Some(handle);
         self.register_transport_task("juicity-owner-registry", "protocol-transport-owner", task);
     }
 
     pub(crate) fn juicity_owner_registry(&self) -> Option<JuicityOwnerRegistryHandle> {
-        self.juicity_owner_registry.clone()
+        self.transport_owners.juicity_owner_registry.clone()
     }
 
     pub(crate) fn install_anytls_owner_registry_task(
@@ -312,12 +317,12 @@ impl ResidentRuntimeOwner {
         handle: AnyTlsOwnerRegistryHandle,
         task: tokio::task::JoinHandle<()>,
     ) {
-        self.anytls_owner_registry = Some(handle);
+        self.transport_owners.anytls_owner_registry = Some(handle);
         self.register_transport_task("anytls-owner-registry", "protocol-transport-owner", task);
     }
 
     pub(crate) fn anytls_owner_registry(&self) -> Option<AnyTlsOwnerRegistryHandle> {
-        self.anytls_owner_registry.clone()
+        self.transport_owners.anytls_owner_registry.clone()
     }
 
     pub(crate) fn install_h2_carrier_generation_owner_task(
@@ -325,7 +330,7 @@ impl ResidentRuntimeOwner {
         handle: H2CarrierGenerationOwnerHandle,
         task: tokio::task::JoinHandle<()>,
     ) {
-        self.h2_carrier_generation_owner = Some(handle);
+        self.transport_owners.h2_carrier_generation_owner = Some(handle);
         self.register_transport_task("h2-carrier-owner", "protocol-transport-owner", task);
     }
 
@@ -334,7 +339,7 @@ impl ResidentRuntimeOwner {
         handle: MeekTransportGenerationOwnerHandle,
         task: tokio::task::JoinHandle<()>,
     ) {
-        self.meek_transport_generation_owner = Some(handle);
+        self.transport_owners.meek_transport_generation_owner = Some(handle);
         self.register_transport_task("meek-transport-owner", "protocol-transport-owner", task);
     }
 
@@ -343,7 +348,7 @@ impl ResidentRuntimeOwner {
         handle: VlessMuxGenerationOwnerHandle,
         task: tokio::task::JoinHandle<()>,
     ) {
-        self.vless_mux_generation_owner = Some(handle);
+        self.transport_owners.vless_mux_generation_owner = Some(handle);
         self.register_transport_task("vless-mux-owner", "protocol-transport-owner", task);
     }
 
@@ -352,7 +357,7 @@ impl ResidentRuntimeOwner {
         handle: tcp::XhttpXmuxGenerationOwnerHandle,
         task: tokio::task::JoinHandle<()>,
     ) {
-        self.xhttp_xmux_generation_owner = Some(handle);
+        self.transport_owners.xhttp_xmux_generation_owner = Some(handle);
         self.xhttp_xmux_owner_task = Some(registered_resident_async_runtime_task(
             "xhttp-xmux-owner",
             "protocol-transport-owner",
@@ -364,7 +369,7 @@ impl ResidentRuntimeOwner {
     pub(crate) fn shutdown_xhttp_xmux_generation_owner(
         &mut self,
     ) -> Option<tcp::XhttpXmuxClearReport> {
-        let handle = self.xhttp_xmux_generation_owner.take()?;
+        let handle = self.transport_owners.xhttp_xmux_generation_owner.take()?;
         let mut report =
             tcp::stop_xhttp_xmux_generation_owner(&handle, RESIDENT_RUNTIME_RESOURCE_DRAIN_GRACE);
         if let Some(task) = self.xhttp_xmux_owner_task.take() {
@@ -430,14 +435,17 @@ impl ResidentRuntimeOwner {
             resources: Arc::new(resources),
             udp_payload_admission: self.udp_payload_admission.clone(),
             event_writer: self.event_writer.read_handle(),
-            hysteria2_owner_registry: self.hysteria2_owner_registry.clone(),
-            tuic_owner_registry: self.tuic_owner_registry.clone(),
-            juicity_owner_registry: self.juicity_owner_registry.clone(),
-            anytls_owner_registry: self.anytls_owner_registry.clone(),
-            h2_carrier_generation_owner: self.h2_carrier_generation_owner.clone(),
-            meek_transport_generation_owner: self.meek_transport_generation_owner.clone(),
-            vless_mux_generation_owner: self.vless_mux_generation_owner.clone(),
-            xhttp_xmux_generation_owner: self.xhttp_xmux_generation_owner.clone(),
+            hysteria2_owner_registry: self.transport_owners.hysteria2_owner_registry.clone(),
+            tuic_owner_registry: self.transport_owners.tuic_owner_registry.clone(),
+            juicity_owner_registry: self.transport_owners.juicity_owner_registry.clone(),
+            anytls_owner_registry: self.transport_owners.anytls_owner_registry.clone(),
+            h2_carrier_generation_owner: self.transport_owners.h2_carrier_generation_owner.clone(),
+            meek_transport_generation_owner: self
+                .transport_owners
+                .meek_transport_generation_owner
+                .clone(),
+            vless_mux_generation_owner: self.transport_owners.vless_mux_generation_owner.clone(),
+            xhttp_xmux_generation_owner: self.transport_owners.xhttp_xmux_generation_owner.clone(),
         }
     }
 
@@ -467,10 +475,10 @@ impl ResidentRuntimeOwner {
             manual_probe_index: Arc::clone(manual_probe_index),
             reload_generation: self.reload_generation,
             resource_config: resource_config.clone(),
-            hysteria2_owner_registry: self.hysteria2_owner_registry.clone(),
-            tuic_owner_registry: self.tuic_owner_registry.clone(),
-            juicity_owner_registry: self.juicity_owner_registry.clone(),
-            anytls_owner_registry: self.anytls_owner_registry.clone(),
+            hysteria2_owner_registry: self.transport_owners.hysteria2_owner_registry.clone(),
+            tuic_owner_registry: self.transport_owners.tuic_owner_registry.clone(),
+            juicity_owner_registry: self.transport_owners.juicity_owner_registry.clone(),
+            anytls_owner_registry: self.transport_owners.anytls_owner_registry.clone(),
         }
     }
 
@@ -624,14 +632,14 @@ impl ResidentRuntimeOwner {
             "eventLog": "product-log-sink",
             "eventFileStatus": "disabled",
             "eventWriter": self.event_writer.metrics_snapshot(),
-            "hysteria2Owners": self.hysteria2_owner_registry.as_ref().map(Hysteria2OwnerRegistryHandle::metrics_snapshot),
-            "tuicOwners": self.tuic_owner_registry.as_ref().map(TuicOwnerRegistryHandle::metrics_snapshot),
-            "juicityOwners": self.juicity_owner_registry.as_ref().map(JuicityOwnerRegistryHandle::metrics_snapshot),
-            "anytlsOwners": self.anytls_owner_registry.as_ref().map(AnyTlsOwnerRegistryHandle::metrics_snapshot),
-            "h2CarrierOwners": self.h2_carrier_generation_owner.as_ref().map(H2CarrierGenerationOwnerHandle::metrics_snapshot),
-            "meekTransportOwners": self.meek_transport_generation_owner.as_ref().map(MeekTransportGenerationOwnerHandle::metrics_snapshot),
-            "vlessMuxOwners": self.vless_mux_generation_owner.as_ref().map(VlessMuxGenerationOwnerHandle::metrics_snapshot),
-            "xhttpXmuxOwner": self.xhttp_xmux_generation_owner.as_ref().map(tcp::XhttpXmuxGenerationOwnerHandle::metrics_snapshot),
+            "hysteria2Owners": self.transport_owners.hysteria2_owner_registry.as_ref().map(Hysteria2OwnerRegistryHandle::metrics_snapshot),
+            "tuicOwners": self.transport_owners.tuic_owner_registry.as_ref().map(TuicOwnerRegistryHandle::metrics_snapshot),
+            "juicityOwners": self.transport_owners.juicity_owner_registry.as_ref().map(JuicityOwnerRegistryHandle::metrics_snapshot),
+            "anytlsOwners": self.transport_owners.anytls_owner_registry.as_ref().map(AnyTlsOwnerRegistryHandle::metrics_snapshot),
+            "h2CarrierOwners": self.transport_owners.h2_carrier_generation_owner.as_ref().map(H2CarrierGenerationOwnerHandle::metrics_snapshot),
+            "meekTransportOwners": self.transport_owners.meek_transport_generation_owner.as_ref().map(MeekTransportGenerationOwnerHandle::metrics_snapshot),
+            "vlessMuxOwners": self.transport_owners.vless_mux_generation_owner.as_ref().map(VlessMuxGenerationOwnerHandle::metrics_snapshot),
+            "xhttpXmuxOwner": self.transport_owners.xhttp_xmux_generation_owner.as_ref().map(tcp::XhttpXmuxGenerationOwnerHandle::metrics_snapshot),
             "tasks": self.tasks.iter().map(|task| {
                 json!({
                     "name": task.name,
@@ -735,14 +743,14 @@ impl ResidentRuntimeOwner {
             "eventLog": "product-log-sink",
             "eventFileStatus": "disabled",
             "eventWriter": self.event_writer.metrics_snapshot(),
-            "hysteria2Owners": self.hysteria2_owner_registry.as_ref().map(Hysteria2OwnerRegistryHandle::metrics_snapshot),
-            "tuicOwners": self.tuic_owner_registry.as_ref().map(TuicOwnerRegistryHandle::metrics_snapshot),
-            "juicityOwners": self.juicity_owner_registry.as_ref().map(JuicityOwnerRegistryHandle::metrics_snapshot),
-            "anytlsOwners": self.anytls_owner_registry.as_ref().map(AnyTlsOwnerRegistryHandle::metrics_snapshot),
-            "h2CarrierOwners": self.h2_carrier_generation_owner.as_ref().map(H2CarrierGenerationOwnerHandle::metrics_snapshot),
-            "meekTransportOwners": self.meek_transport_generation_owner.as_ref().map(MeekTransportGenerationOwnerHandle::metrics_snapshot),
-            "vlessMuxOwners": self.vless_mux_generation_owner.as_ref().map(VlessMuxGenerationOwnerHandle::metrics_snapshot),
-            "xhttpXmuxOwner": self.xhttp_xmux_generation_owner.as_ref().map(tcp::XhttpXmuxGenerationOwnerHandle::metrics_snapshot),
+            "hysteria2Owners": self.transport_owners.hysteria2_owner_registry.as_ref().map(Hysteria2OwnerRegistryHandle::metrics_snapshot),
+            "tuicOwners": self.transport_owners.tuic_owner_registry.as_ref().map(TuicOwnerRegistryHandle::metrics_snapshot),
+            "juicityOwners": self.transport_owners.juicity_owner_registry.as_ref().map(JuicityOwnerRegistryHandle::metrics_snapshot),
+            "anytlsOwners": self.transport_owners.anytls_owner_registry.as_ref().map(AnyTlsOwnerRegistryHandle::metrics_snapshot),
+            "h2CarrierOwners": self.transport_owners.h2_carrier_generation_owner.as_ref().map(H2CarrierGenerationOwnerHandle::metrics_snapshot),
+            "meekTransportOwners": self.transport_owners.meek_transport_generation_owner.as_ref().map(MeekTransportGenerationOwnerHandle::metrics_snapshot),
+            "vlessMuxOwners": self.transport_owners.vless_mux_generation_owner.as_ref().map(VlessMuxGenerationOwnerHandle::metrics_snapshot),
+            "xhttpXmuxOwner": self.transport_owners.xhttp_xmux_generation_owner.as_ref().map(tcp::XhttpXmuxGenerationOwnerHandle::metrics_snapshot),
         })
     }
 
