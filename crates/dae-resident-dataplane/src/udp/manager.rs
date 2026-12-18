@@ -239,8 +239,38 @@ impl ResidentUdpGenerationRuntime {
         }
     }
 
-    fn handle_packet(
+    fn dispatch_pinned(
+        &self,
+        packet: UdpOriginalDstPacket,
+        now: Instant,
+        active: u64,
+        pin: &mut UdpGenerationPin,
+        event_file: &Path,
+        event_lock: &Arc<Mutex<()>>,
+    ) -> Result<(), (UdpOriginalDstPacket, bool)> {
+        let Some(route) = pin.route_for_payload(&packet.payload) else {
+            return Err((packet, pin.requires_sni));
+        };
+        route.dispatch(
+            packet,
+            event_file,
+            event_lock,
+            self.dns_runtime.as_ref().map(|runtime| &runtime.handle),
+            &self.session_shard_handle,
+            self.runtime_config.runtime_shards,
+        );
+        let timeout = route.idle_timeout(
+            self.runtime_config.session_idle_timeout,
+            self.runtime_config.proxy_session_idle_timeout,
+        );
+        refresh_udp_generation_pin_expiry(pin, now, timeout, active);
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn bind_packet(
         &mut self,
+        mut requires_sni: bool,
         packet: UdpOriginalDstPacket,
         now: Instant,
         active_generation: u64,
@@ -252,29 +282,6 @@ impl ResidentUdpGenerationRuntime {
             peer: packet.peer,
             original_dst,
         });
-        let mut requires_sni = false;
-        if let Some(mut pin) = key
-            .and_then(|key| pins.get_mut(&key))
-            .filter(|pin| pin.generation == self.generation_id && pin.expires_at > now)
-        {
-            if let Some(route) = pin.route_for_payload(&packet.payload) {
-                route.dispatch(
-                    packet,
-                    event_file,
-                    event_lock,
-                    self.dns_runtime.as_ref().map(|runtime| &runtime.handle),
-                    &self.session_shard_handle,
-                    self.runtime_config.runtime_shards,
-                );
-                let idle_timeout = route.idle_timeout(
-                    self.runtime_config.session_idle_timeout,
-                    self.runtime_config.proxy_session_idle_timeout,
-                );
-                refresh_udp_generation_pin_expiry(&mut pin, now, idle_timeout, active_generation);
-                return;
-            }
-            requires_sni = pin.requires_sni;
-        }
         let (Some(router), Some(dns)) = (self.router.as_deref(), self.dns_runtime.as_ref()) else {
             return;
         };
@@ -676,7 +683,7 @@ pub(super) async fn run_resident_udp_session_manager_async(
             ) => {
                 match batch {
                     Ok(batch) => {
-                        let active = active_generation.load();
+                        let (mut epoch, mut active) = active_generation.load_versioned();
                         active.metrics.record_udp_ingress_batch(UdpIngressMetricObservation {
                             packets: ingress_packets.len(),
                             truncated: batch.truncated,
@@ -697,54 +704,66 @@ pub(super) async fn run_resident_udp_session_manager_async(
                                 || json!({"event": "udp_recvmmsg_fallback", "reason": reason}),
                             );
                         }
-                        drop(active);
                         let batch_now = Instant::now();
                         for mut packet in ingress_packets.drain(..) {
-                            let active = active_generation.load();
+                            if !active_generation.is_current_publication(epoch) {
+                                (epoch, active) = active_generation.load_versioned();
+                            }
                             let now = batch_now;
                             let pin_key = packet.original_dst.map(|original_dst| UdpGenerationPinKey {
                                 peer: packet.peer,
                                 original_dst,
                             });
-                            let pinned_generation = pin_key.and_then(|key| {
-                                pins.get(&key)
-                                    .filter(|pin| pin.expires_at > now)
-                                    .filter(|pin| udp_generation_pin_is_eligible(pin, active.id.get()))
-                                    .map(|pin| pin.generation)
-                            });
-                            if let Some(generation_id) = pinned_generation {
-                                if generation_id == active.id.get() {
-                                    generations.entry(generation_id).or_insert_with(|| {
-                                        ResidentUdpGenerationRuntime::start(
-                                            active.as_ref(),
-                                            &event_file,
-                                            &event_lock,
-                                            &active_sessions,
-                                            &session_admission,
-                                            &maintenance_notify,
-                                        )
-                                    });
-                                } else if !generations.contains_key(&generation_id) {
-                                    active.metrics.udp_generation_pin_unavailable();
-                                    continue;
+                            let mut recheck = None;
+                            {
+                                let pinned = pin_key.and_then(|key| {
+                                    pins.get_mut(&key)
+                                        .filter(|pin| pin.expires_at > now)
+                                        .filter(|pin| udp_generation_pin_is_eligible(pin, active.id.get()))
+                                });
+                                if let Some(mut pin) = pinned {
+                                    let generation_id = pin.generation;
+                                    if generation_id == active.id.get() {
+                                        generations.entry(generation_id).or_insert_with(|| {
+                                            ResidentUdpGenerationRuntime::start(
+                                                active.as_ref(),
+                                                &event_file,
+                                                &event_lock,
+                                                &active_sessions,
+                                                &session_admission,
+                                                &maintenance_notify,
+                                            )
+                                        });
+                                    } else if !generations.contains_key(&generation_id) {
+                                        active.metrics.udp_generation_pin_unavailable();
+                                        continue;
+                                    }
+                                    let generation = generations
+                                        .get_mut(&generation_id)
+                                        .expect("eligible UDP generation runtime is installed");
+                                    if generation.drain_control.udp_stop_is_requested() {
+                                        active.metrics.udp_generation_admission_rejected();
+                                        continue;
+                                    }
+                                    if admit_udp_payload(
+                                        &mut packet.payload,
+                                        &generation.runtime_config.payload_admission,
+                                    )
+                                    .is_err()
+                                    {
+                                        continue;
+                                    }
+                                    match generation.dispatch_pinned(
+                                        packet, now, active.id.get(), &mut pin, &event_file, &event_lock,
+                                    ) {
+                                        Ok(()) => continue,
+                                        Err((returned, requires_sni)) => { packet = returned; recheck = Some((generation, requires_sni)); },
+                                    }
                                 }
-                                let generation = generations
-                                    .get_mut(&generation_id)
-                                    .expect("eligible UDP generation runtime is installed");
-                                if generation.drain_control.udp_stop_is_requested() {
-                                    active.metrics.udp_generation_admission_rejected();
-                                    continue;
-                                }
-                                if admit_udp_payload(
-                                    &mut packet.payload,
-                                    &generation.runtime_config.payload_admission,
-                                )
-                                .is_err()
-                                {
-                                    continue;
-                                }
-                                generation.handle_packet(
-                                    packet, now, active.id.get(), &mut pins, &event_file, &event_lock,
+                            }
+                            if let Some((generation, requires_sni)) = recheck {
+                                generation.bind_packet(
+                                    requires_sni, packet, now, active.id.get(), &mut pins, &event_file, &event_lock,
                                 );
                                 continue;
                             }
@@ -779,8 +798,8 @@ pub(super) async fn run_resident_udp_session_manager_async(
                             {
                                 continue;
                             }
-                            generation.handle_packet(
-                                packet, now, active.id.get(), &mut pins, &event_file, &event_lock,
+                            generation.bind_packet(
+                                false, packet, now, active.id.get(), &mut pins, &event_file, &event_lock,
                             );
                         }
                         if batch.budget_hit {
