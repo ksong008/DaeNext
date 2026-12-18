@@ -386,8 +386,7 @@ impl Drop for TuicLogicalLeaseReservation {
 
 struct TuicAssociationState {
     sessions: HashMap<u16, TuicAssociationQueue>,
-    quarantine: HashMap<u16, Instant>,
-    next_quarantine_expiry: Option<Instant>,
+    quarantine: crate::id_quarantine::IdQuarantine<u16>,
     next_id: u16,
 }
 
@@ -435,8 +434,7 @@ impl TuicAssociationManager {
         Self {
             state: Mutex::new(TuicAssociationState {
                 sessions: HashMap::new(),
-                quarantine: HashMap::new(),
-                next_quarantine_expiry: None,
+                quarantine: Default::default(),
                 next_id: fastrand::u16(1..=u16::MAX),
             }),
             resources,
@@ -609,50 +607,23 @@ impl TuicAssociationManager {
         association_id: u16,
         now: Instant,
     ) {
-        while !state.quarantine.contains_key(&association_id)
-            && state.quarantine.len() >= self.resources.association_quarantine_limit()
-        {
-            let oldest = state
-                .quarantine
-                .iter()
-                .min_by_key(|(_, expires_at)| **expires_at)
-                .map(|(association_id, _)| *association_id);
-            let Some(oldest) = oldest else {
-                break;
-            };
-            state.quarantine.remove(&oldest);
-            self.metrics.quarantine_released(1);
-        }
-        let expires_at = now
+        let expiry = now
             .checked_add(self.resources.association_quarantine_ttl())
             .unwrap_or(now);
-        if state
-            .quarantine
-            .insert(association_id, expires_at)
-            .is_none()
-        {
+        if state.quarantine.insert(
+            association_id,
+            expiry,
+            self.resources.association_quarantine_limit(),
+        ) {
             self.metrics.quarantine_added();
         }
-        // Replacement/eviction may leave an early gate, never a late gate.
-        state.next_quarantine_expiry = Some(
-            state
-                .next_quarantine_expiry
-                .map_or(expires_at, |old| old.min(expires_at)),
-        );
     }
 
     fn purge_quarantine(&self, state: &mut TuicAssociationState, now: Instant) {
-        if state
-            .next_quarantine_expiry
-            .is_some_and(|expiry| expiry > now)
-        {
-            return;
+        let released = state.quarantine.expire(now);
+        if released != 0 {
+            self.metrics.quarantine_released(released);
         }
-        let before = state.quarantine.len();
-        state.quarantine.retain(|_, expires_at| *expires_at > now);
-        state.next_quarantine_expiry = state.quarantine.values().copied().min();
-        self.metrics
-            .quarantine_released(before.saturating_sub(state.quarantine.len()));
     }
 
     fn active_associations(&self) -> usize {
@@ -680,7 +651,6 @@ impl TuicAssociationManager {
             let quarantine = state.quarantine.len();
             state.sessions.clear();
             state.quarantine.clear();
-            state.next_quarantine_expiry = None;
             (sessions, quarantine)
         };
         subtract_count(&self.metrics.active_udp_associations, sessions);
@@ -1856,7 +1826,7 @@ mod tests {
         let mut state = manager.state.lock().unwrap();
         let now = Instant::now();
         manager.insert_quarantine(&mut state, 7, now);
-        let first = state.next_quarantine_expiry.unwrap();
+        let first = state.quarantine.next_expiry().unwrap();
         manager.insert_quarantine(&mut state, 7, now + std::time::Duration::from_secs(1));
         manager.insert_quarantine(&mut state, 8, now);
         manager.purge_quarantine(&mut state, first - std::time::Duration::from_nanos(1));
@@ -1870,10 +1840,10 @@ mod tests {
                 .load(Ordering::Relaxed),
             1
         );
-        let last = state.next_quarantine_expiry.unwrap();
+        let last = state.quarantine.next_expiry().unwrap();
         manager.purge_quarantine(&mut state, last);
-        assert!(state.quarantine.is_empty());
-        assert!(state.next_quarantine_expiry.is_none());
+        assert_eq!(state.quarantine.len(), 0);
+        assert!(state.quarantine.next_expiry().is_none());
         assert_eq!(
             metrics
                 .active_association_quarantine
@@ -1888,8 +1858,7 @@ mod tests {
     fn association_allocator_skips_active_and_quarantined_ids() {
         let mut state = TuicAssociationState {
             sessions: HashMap::new(),
-            quarantine: HashMap::new(),
-            next_quarantine_expiry: None,
+            quarantine: Default::default(),
             next_id: 7,
         };
         let (sender, _receiver) = mpsc::channel(1);
@@ -1900,7 +1869,7 @@ mod tests {
                 queued_bytes: Arc::new(AtomicUsize::new(0)),
             },
         );
-        state.quarantine.insert(8, Instant::now());
+        state.quarantine.insert(8, Instant::now(), 1);
         assert_eq!(allocate_association_id(&mut state).unwrap(), 9);
     }
 
