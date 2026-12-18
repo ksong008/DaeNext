@@ -1,6 +1,43 @@
 use super::*;
 
 impl ResidentUdpSessionShardHandle {
+    // Keep retirement behind any already accepted data on the same shard.
+    // A full channel falls back to the existing idle / generation shutdown.
+    pub(in super::super) fn retire_expired_route(
+        &self,
+        tuple: UdpGenerationPinKey,
+        route: &ResidentUdpPinnedRoute,
+    ) {
+        let (shard, message) = match route {
+            ResidentUdpPinnedRoute::Proxy {
+                session_key,
+                force_proxy_packet,
+                ..
+            } => {
+                // Forced DNS has multiple request lanes and its own short TTL.
+                if *force_proxy_packet && resident_udp_dns_fast_path_applies(tuple.original_dst) {
+                    return;
+                }
+                (
+                    stable_udp_shard_index(session_key, self.senders.len()),
+                    ResidentUdpShardPacket::RetireProxy(session_key.clone()),
+                )
+            }
+            ResidentUdpPinnedRoute::Direct { route, .. } => {
+                let key =
+                    UdpDirectSessionKey::new(tuple.peer, tuple.original_dst, route.final_mark);
+                (
+                    stable_udp_shard_index(&key, self.senders.len()),
+                    ResidentUdpShardPacket::RetireDirect(key),
+                )
+            }
+            ResidentUdpPinnedRoute::Block { .. } | ResidentUdpPinnedRoute::ResidentDns => return,
+        };
+        if let Some(sender) = self.senders.get(shard) {
+            let _ = sender.try_send(message);
+        }
+    }
+
     pub(in super::super) fn try_dispatch_proxy(
         &self,
         key: UdpSessionKey,
@@ -66,6 +103,7 @@ impl ResidentUdpSessionShardHandle {
 
     fn record_dispatch_rejected(&self, packet: ResidentUdpShardPacket, reason: &str) {
         match packet {
+            ResidentUdpShardPacket::RetireProxy(_) | ResidentUdpShardPacket::RetireDirect(_) => {}
             ResidentUdpShardPacket::Proxy(packet) => append_event_with_metadata(
                 &self.event_file,
                 &self.event_lock,

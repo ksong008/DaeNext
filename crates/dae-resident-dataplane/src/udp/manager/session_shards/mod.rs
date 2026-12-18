@@ -33,6 +33,8 @@ struct ResidentUdpDirectShardPacket {
 }
 
 enum ResidentUdpShardPacket {
+    RetireProxy(UdpSessionKey),
+    RetireDirect(UdpDirectSessionKey),
     Proxy(ResidentUdpProxyShardPacket),
     Direct(ResidentUdpDirectShardPacket),
 }
