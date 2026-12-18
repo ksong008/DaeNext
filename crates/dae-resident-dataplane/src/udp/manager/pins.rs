@@ -5,15 +5,36 @@ use std::ops::{Deref, DerefMut};
 type Expiry = (Instant, UdpGenerationPinKey);
 type ExpiryIndex = BTreeSet<Expiry>;
 
-#[derive(Default)]
 pub(super) struct UdpGenerationPins {
+    limit: usize,
     entries: HashMap<UdpGenerationPinKey, UdpGenerationPin>,
     next_expiry: Option<Instant>,
     // Build only on the first eviction. Uncongested refreshes stay O(1).
     pressure: Option<ExpiryIndex>,
 }
 
+#[cfg(test)]
+impl Default for UdpGenerationPins {
+    fn default() -> Self {
+        Self::for_profile("low-memory")
+    }
+}
+
 impl UdpGenerationPins {
+    pub(super) fn for_profile(profile: &str) -> Self {
+        let limit = match profile {
+            "high-performance" => 32_768,
+            "balanced" => 16_384,
+            _ => UDP_GENERATION_PIN_MAX_ENTRIES,
+        };
+        Self {
+            limit,
+            entries: HashMap::new(),
+            next_expiry: None,
+            pressure: None,
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn get(&self, key: &UdpGenerationPinKey) -> Option<&UdpGenerationPin> {
         self.entries.get(key)
@@ -32,8 +53,7 @@ impl UdpGenerationPins {
     }
 
     pub(super) fn insert(&mut self, key: UdpGenerationPinKey, pin: UdpGenerationPin) {
-        if self.entries.len() >= UDP_GENERATION_PIN_MAX_ENTRIES && !self.entries.contains_key(&key)
-        {
+        if self.entries.len() >= self.limit && !self.entries.contains_key(&key) {
             let index = self.pressure.get_or_insert_with(|| {
                 self.entries
                     .iter()
@@ -85,8 +105,12 @@ impl UdpGenerationPins {
             next_expiry = Some(next_expiry.map_or(pin.expires_at, |t| t.min(pin.expires_at)));
             true
         });
-        if self.entries.len() < UDP_GENERATION_PIN_MAX_ENTRIES / 2 {
+        if self.entries.len() < self.limit / 2 {
             self.pressure = None;
+        }
+        // A burst must not retain a large table of inline proxy routes forever.
+        if self.entries.is_empty() && self.entries.capacity() > UDP_GENERATION_PIN_MAX_ENTRIES {
+            self.entries = HashMap::new();
         }
         self.next_expiry = next_expiry;
     }
@@ -144,6 +168,33 @@ mod tests {
             peer: SocketAddr::from(([127, 0, 0, 1], id)),
             original_dst: SocketAddr::from(([192, 0, 2, 1], 53)),
         }
+    }
+
+    #[test]
+    fn balanced_keeps_a_full_reload_working_set_then_releases_the_table() {
+        let mut pins = UdpGenerationPins::for_profile("balanced");
+        let deadline = Instant::now() + Duration::from_secs(60);
+        for id in 0..12_240 {
+            pins.insert(
+                key(id),
+                UdpGenerationPin {
+                    requires_sni: false,
+                    recheck_quic: false,
+                    generation: 1,
+                    expires_at: deadline,
+                    route: None,
+                },
+            );
+        }
+        assert!(pins.pressure.is_none());
+        for id in 0..12_240 {
+            let mut pin = pins.get_mut(&key(id)).unwrap();
+            refresh_udp_generation_pin_expiry(&mut pin, deadline, Duration::from_secs(60), 2);
+            assert_eq!(pin.expires_at, deadline);
+        }
+        pins.retain(|_, pin| pin.expires_at > deadline);
+        assert_eq!(pins.entries.capacity(), 0);
+        assert!(pins.next_expiry().is_none());
     }
 
     #[test]

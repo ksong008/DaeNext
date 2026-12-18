@@ -89,6 +89,12 @@ pub(super) async fn run_resident_udp_session_shard(
                 };
                 for index in 0..SHARD_DISPATCH_BATCH_LIMIT {
                     match packet {
+                        ResidentUdpShardPacket::RetireProxy(key) => {
+                            retire_proxy_session(&key, &mut proxy_sessions, &mut retired_sessions);
+                        }
+                        ResidentUdpShardPacket::RetireDirect(key) => {
+                            retire_direct_session(&key, &mut direct_sessions, &mut retired_sessions);
+                        }
                         ResidentUdpShardPacket::Proxy(packet) => handle_proxy_shard_packet(
                             packet,
                             &context,

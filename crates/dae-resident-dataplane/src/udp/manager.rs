@@ -70,14 +70,9 @@ const UDP_ROUTE_REASON_QUEUED: &str = "queued packet for resident UDP session";
 #[cfg(test)]
 const UDP_ROUTE_REASON_DNS_FAST_PATH: &str = "handled resident DNS packet without UDP session";
 
-/// Upper bound on `UdpGenerationPin` entries in the manager loop.
-///
-/// Pins are reclaimed by the event/deadline-driven idle sweep
-/// (`retire_idle_udp_generations`), so under high tuple churn the map would
-/// otherwise grow with `churn_rate * idle_timeout`. The cap follows the same
-/// order of magnitude as the UDP sniffers' `UDP_PACKET_SNIFFER_MAX_ENTRIES`
-/// (1024); evicting the pin whose expiry is closest only costs one re-route
-/// for the next packet of that tuple, never a session teardown.
+// Keep the original cap for low-memory devices. Larger profiles must retain
+// active tuples through publication, otherwise a cyclic working set larger
+// than the cache can evict every old route before it is reused.
 const UDP_GENERATION_PIN_MAX_ENTRIES: usize = 4096;
 
 #[derive(Clone)]
@@ -622,7 +617,7 @@ pub(super) async fn run_resident_udp_session_manager_async(
     let ingress_drain_budget = initial_config.ingress_drain_budget;
     let mut ingress_packets = Vec::with_capacity(ingress_drain_budget.min(32));
     let mut generations = HashMap::<u64, ResidentUdpGenerationRuntime>::new();
-    let mut pins = UdpGenerationPins::default();
+    let mut pins = UdpGenerationPins::for_profile(initial_config.profile);
     let mut retired_shutdowns = JoinSet::new();
     let mut retired_component_shutdowns = JoinSet::new();
     let mut retired_shutdown_count = 0_u64;
@@ -718,7 +713,13 @@ pub(super) async fn run_resident_udp_session_manager_async(
                             {
                                 let pinned = pin_key.and_then(|key| {
                                     pins.get_mut(&key)
-                                        .filter(|pin| pin.expires_at > now)
+                                        .filter(|pin| {
+                                            if pin.expires_at > now {
+                                                return true;
+                                            }
+                                            retire_expired_udp_route(key, pin, active.id.get(), &generations);
+                                            false
+                                        })
                                         .filter(|pin| udp_generation_pin_is_eligible(pin, active.id.get()))
                                 });
                                 if let Some(mut pin) = pinned {
@@ -1048,6 +1049,24 @@ fn udp_generation_choice(
     }
 }
 
+// Never retire an active-generation session here. Its downstream traffic
+// can extend the actor lifetime independently of its routing cache entry.
+fn retire_expired_udp_route(
+    key: UdpGenerationPinKey,
+    pin: &UdpGenerationPin,
+    active_id: u64,
+    generations: &HashMap<u64, ResidentUdpGenerationRuntime>,
+) {
+    if pin.generation != active_id
+        && let Some(route) = pin.route.as_ref()
+        && let Some(old) = generations.get(&pin.generation)
+        && old.drain_control.stop_is_requested()
+        && !old.drain_control.udp_stop_is_requested()
+    {
+        old.session_shard_handle.retire_expired_route(key, route);
+    }
+}
+
 fn retire_idle_udp_generations(
     active_generation: &ActiveGenerationSlot<ResidentDataplaneGeneration>,
     pins: &mut UdpGenerationPins,
@@ -1063,7 +1082,11 @@ fn retire_idle_udp_generations(
         runtime.dispatch_expired_sniffers(now, active_id, pins, event_file, event_lock);
     }
     pins.retain(|key, pin| {
-        if pin.expires_at <= now || !udp_generation_pin_is_eligible(pin, active_id) {
+        if pin.expires_at <= now {
+            retire_expired_udp_route(*key, pin, active_id, generations);
+            return false;
+        }
+        if !udp_generation_pin_is_eligible(pin, active_id) {
             return false;
         }
         let runtime = generations.get(&pin.generation);
