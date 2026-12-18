@@ -3,7 +3,7 @@ use std::collections::{HashMap, VecDeque};
 use std::os::fd::AsRawFd;
 use std::sync::{
     Weak,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use std::time::Duration;
 
@@ -31,7 +31,7 @@ pub use self::id_allocator::DnsRequestIdAllocator;
 #[derive(Clone)]
 pub struct ResidentDnsUdpMultiplexHandle {
     sender: tokio::sync::mpsc::Sender<UdpMultiplexRequest>,
-    cancellation_notify: Arc<tokio::sync::Notify>,
+    cancellations: Arc<UdpCancellations>,
     metrics: Arc<ResidentDataplaneMetrics>,
     payload_admission: ResidentUdpPayloadAdmission,
     _lifecycle: Arc<ResidentDnsUdpActorLifecycle>,
@@ -152,21 +152,53 @@ impl UdpMultiplexActorConfig {
 }
 
 struct UdpMultiplexRequest {
+    ticket: Arc<AtomicU64>,
     payload: Vec<u8>,
     deadline: time::Instant,
     _payload_admission: ResidentUdpPayloadPermit,
     response: tokio::sync::oneshot::Sender<Result<Vec<u8>, ResidentDnsTransportError>>,
 }
 
-struct UdpMultiplexCancellationGuard {
-    notify: Arc<tokio::sync::Notify>,
+// The upstream ID is assigned by the actor, after enqueue. A drop before
+// publication prevents admission. A later drop can target the exact generation.
+const CANCELLED: u64 = u64::MAX;
+
+struct UdpCancellations {
+    notify: tokio::sync::Notify,
+    queue: std::sync::Mutex<Vec<u64>>,
+    limit: usize,
+}
+
+impl UdpCancellations {
+    fn push(&self, ticket: u64) {
+        let mut queue = self.queue.lock().unwrap_or_else(|err| err.into_inner());
+        if queue.len() < self.limit {
+            queue.push(ticket);
+        } else if queue.len() == self.limit {
+            // One extra entry marks overflow. The actor then sweeps closed
+            // receivers once, even if multiple cancellation wakes coalesce.
+            queue.push(CANCELLED);
+        }
+        drop(queue);
+        self.notify.notify_one();
+    }
+}
+
+struct UdpMultiplexCancellationGuard<'a> {
+    cancellations: &'a UdpCancellations,
+    ticket: Arc<AtomicU64>,
+    response: tokio::sync::oneshot::Receiver<Result<Vec<u8>, ResidentDnsTransportError>>,
     armed: bool,
 }
 
-impl Drop for UdpMultiplexCancellationGuard {
+impl Drop for UdpMultiplexCancellationGuard<'_> {
     fn drop(&mut self) {
         if self.armed {
-            self.notify.notify_one();
+            self.response.close();
+            let ticket = self.ticket.swap(CANCELLED, Ordering::AcqRel);
+            if ticket != 0 {
+                self.cancellations.push(ticket);
+            }
         }
     }
 }
@@ -232,8 +264,12 @@ fn start_udp_multiplex_actor(
 ) -> ResidentDnsUdpActorRegistration<ResidentDnsUdpMultiplexHandle> {
     let config = UdpMultiplexActorConfig::new(runtime, Arc::clone(&metrics));
     let (sender, receiver) = tokio::sync::mpsc::channel(config.queue_capacity);
-    let cancellation_notify = Arc::new(tokio::sync::Notify::new());
-    let actor_cancellation_notify = Arc::clone(&cancellation_notify);
+    let cancellations = Arc::new(UdpCancellations {
+        notify: tokio::sync::Notify::new(),
+        queue: std::sync::Mutex::new(Vec::new()),
+        limit: config.inflight_window,
+    });
+    let actor_cancellations = Arc::clone(&cancellations);
     let (lifecycle, stop_receiver) = ResidentDnsUdpActorLifecycle::new();
     let completion = ResidentDnsUdpActorCompletion::new();
     metrics.dns_udp_actor_opened();
@@ -248,7 +284,7 @@ fn start_udp_multiplex_actor(
             socket,
             receiver,
             stop_receiver,
-            actor_cancellation_notify,
+            actor_cancellations,
             config,
         )
         .await;
@@ -258,7 +294,7 @@ fn start_udp_multiplex_actor(
     ResidentDnsUdpActorRegistration {
         handle: ResidentDnsUdpMultiplexHandle {
             sender,
-            cancellation_notify,
+            cancellations,
             metrics,
             payload_admission: runtime.payload_admission.clone(),
             _lifecycle: Arc::clone(&lifecycle),
@@ -326,9 +362,11 @@ impl ResidentDnsUdpMultiplexHandle {
             },
         )?;
         let attempt_deadline = request_deadline.min(time::Instant::now() + self.attempt_timeout);
+        let ticket = Arc::new(AtomicU64::new(0));
         let queued = time::timeout_at(
             attempt_deadline,
             self.sender.send(UdpMultiplexRequest {
+                ticket: Arc::clone(&ticket),
                 payload: payload.to_vec(),
                 deadline: attempt_deadline,
                 _payload_admission: payload_admission,
@@ -351,10 +389,12 @@ impl ResidentDnsUdpMultiplexHandle {
             }
         }
         let mut cancellation = UdpMultiplexCancellationGuard {
-            notify: Arc::clone(&self.cancellation_notify),
+            cancellations: &self.cancellations,
+            ticket,
+            response: response_rx,
             armed: true,
         };
-        let result = time::timeout_at(attempt_deadline, response_rx).await;
+        let result = time::timeout_at(attempt_deadline, &mut cancellation.response).await;
         if result.is_ok() {
             cancellation.armed = false;
         }
