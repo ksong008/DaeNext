@@ -148,7 +148,7 @@ async fn response_buffer_does_not_truncate_legal_udp_datagrams() {
         ..DatagramRelay::default()
     };
 
-    for payload_len in [1_400, 4_096, 65_507] {
+    for payload_len in [1_400, 4_096, 65_507, 17] {
         let payload = vec![payload_len as u8; payload_len];
         upstream.send_to(&payload, relay_addr).await.unwrap();
         let response = time::timeout(
@@ -159,8 +159,9 @@ async fn response_buffer_does_not_truncate_legal_udp_datagrams() {
         .unwrap()
         .unwrap();
         assert_eq!(response, payload);
+        assert_eq!(relay.response_buf.len(), payload_len);
     }
-    assert_eq!(relay.response_buf.len(), UDP_DATAGRAM_RESPONSE_CAPACITY);
+    assert!(relay.response_buf.capacity() >= UDP_DATAGRAM_RESPONSE_CAPACITY);
     assert!(!relay.response_buffer_reclaimed);
 }
 
@@ -186,7 +187,7 @@ async fn zero_length_response_remains_a_valid_datagram() {
     .unwrap()
     .unwrap();
     assert!(response.is_empty());
-    assert_eq!(relay.response_buf.len(), UDP_DATAGRAM_RESPONSE_CAPACITY);
+    assert!(relay.response_buf.capacity() >= UDP_DATAGRAM_RESPONSE_CAPACITY);
     assert!(!relay.response_buffer_reclaimed);
 }
 
@@ -280,7 +281,7 @@ async fn reclaimed_response_buffer_stays_released_until_socket_is_readable() {
     .unwrap()
     .unwrap();
     assert_eq!(response, b"cold-response");
-    assert_eq!(relay.response_buf.len(), UDP_DATAGRAM_RESPONSE_CAPACITY);
+    assert!(relay.response_buf.capacity() >= UDP_DATAGRAM_RESPONSE_CAPACITY);
     assert!(!relay.response_buffer_reclaimed);
 }
 

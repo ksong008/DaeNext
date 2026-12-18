@@ -142,6 +142,7 @@ pub(in crate::udp) struct Shadowsocks2022DatagramSession {
     password: String,
     packet_nonce_len: usize,
     codec: Option<Ss2022UdpCodec>,
+    request: Vec<u8>,
     response_identity: ProtocolIdentityCache<8>,
     pub(super) relay: DatagramRelay,
     runtime_metrics: Option<Arc<ResidentDataplaneMetrics>>,
@@ -158,6 +159,7 @@ impl Shadowsocks2022DatagramSession {
             password,
             packet_nonce_len,
             codec: None,
+            request: Vec::new(),
             response_identity: ProtocolIdentityCache::default(),
             relay: DatagramRelay::default(),
             runtime_metrics: None,
@@ -258,8 +260,8 @@ impl Shadowsocks2022DatagramSession {
                 .fill(&mut packet_nonce[..self.packet_nonce_len])
                 .map_err(|error| format!("generate Shadowsocks UDP wire randomness: {error}"))?;
         }
-        let request = codec
-            .encode_client_wire(
+        codec
+            .encode_client_wire_into(
                 &shadowsocks_udp_target(original_dst),
                 payload,
                 ss2022_udp_unix_timestamp_now(),
@@ -268,10 +270,11 @@ impl Shadowsocks2022DatagramSession {
                 } else {
                     None
                 },
+                &mut self.request,
             )
             .map_err(|err| format!("encode Shadowsocks 2022 UDP packet: {err}"))?;
         self.relay
-            .send(binding, &request, "Shadowsocks 2022")
+            .send(binding, &self.request, "Shadowsocks 2022")
             .await?;
         if self.relay.batch.is_some() {
             return Ok(self.pending_response_result());

@@ -178,3 +178,17 @@ fn packet_up_interval_gates_only_the_next_post_start() {
             pipeline.finish().await.unwrap();
         });
 }
+
+#[test]
+fn paced_actor_can_wait_for_minimum_without_resampling_a_range() {
+    let mut pipeline = XhttpPacketUpPipeline::for_test(1);
+    pipeline.min_post_interval_ms = (30, 100);
+    assert!(pipeline.earliest_post_start().is_none());
+    let start = time::Instant::now();
+    pipeline.last_post_started = Some(start);
+    let expected = start + Duration::from_millis(30);
+    assert_eq!(pipeline.earliest_post_start(), Some(expected));
+    assert_eq!(pipeline.earliest_post_start(), Some(expected));
+    pipeline.min_post_interval_ms = (0, 100);
+    assert!(pipeline.earliest_post_start().is_none());
+}

@@ -97,7 +97,7 @@ async fn udp_associate_reuses_existing_control_and_relay() {
     session.exchange(&binding, target, b"first").await.unwrap();
     assert_eq!(session.relay.batch_limit, 16);
     assert_eq!(session.relay.batch.as_ref().unwrap().len(), 1);
-    let mut executor = UdpSessionExecutor::Socks5(session);
+    let mut executor = UdpSessionExecutor::Socks5(Box::new(session));
     let results = executor.flush_datagram_batch(0).await;
     assert_eq!(results.len(), 1);
     assert!(results[0].is_ok());

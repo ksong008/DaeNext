@@ -305,7 +305,7 @@ async fn rejected_proxy_responses_and_pending_results_do_not_renew_session() {
             &Mutex::new(()),
             &metrics,
             &reply,
-            &json!({}),
+            &UdpSessionKey::new(&binding, target, target),
             Ok((ResidentEventKind::UdpPacketFinished, result)),
             &mut last_activity,
         )

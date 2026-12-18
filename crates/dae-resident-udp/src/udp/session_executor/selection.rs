@@ -81,11 +81,11 @@ impl UdpSessionExecutor {
                     salt_len,
                 },
                 ResidentUdpExecutorFactory::ShadowsocksAead,
-            ) => Self::ShadowsocksAead(ShadowsocksAeadDatagramSession::new(
+            ) => Self::ShadowsocksAead(Box::new(ShadowsocksAeadDatagramSession::new(
                 cipher.clone(),
                 password.clone(),
                 *salt_len,
-            )),
+            ))),
             (
                 ResidentProxyProtocolPlan::Shadowsocks2022Tcp {
                     cipher,
@@ -94,27 +94,27 @@ impl UdpSessionExecutor {
                     ..
                 },
                 ResidentUdpExecutorFactory::Shadowsocks2022,
-            ) => Self::Shadowsocks2022(Shadowsocks2022DatagramSession::new(
+            ) => Self::Shadowsocks2022(Box::new(Shadowsocks2022DatagramSession::new(
                 cipher.clone(),
                 password.clone(),
                 *packet_nonce_len,
-            )),
+            ))),
             (
                 ResidentProxyProtocolPlan::Socks5Tcp { .. },
                 ResidentUdpExecutorFactory::Socks5Associate,
-            ) => Self::Socks5(Socks5UdpAssociateSession::default()),
+            ) => Self::Socks5(Box::default()),
             (
                 ResidentProxyProtocolPlan::MieruTcp(_),
                 ResidentUdpExecutorFactory::MieruPacketStream,
-            ) => Self::Mieru(MieruUdpSession::default()),
+            ) => Self::Mieru(Box::default()),
             (
                 ResidentProxyProtocolPlan::VlessVisionTcpTls { .. },
                 ResidentUdpExecutorFactory::VlessVisionXudp,
-            ) => Self::VlessVision(VlessXudpStreamSession::default()),
+            ) => Self::VlessVision(Box::default()),
             (
                 ResidentProxyProtocolPlan::VlessMuxTcpTls { .. },
                 ResidentUdpExecutorFactory::VlessMuxXudp,
-            ) => Self::VlessVision(VlessXudpStreamSession::without_vision()),
+            ) => Self::VlessVision(Box::new(VlessXudpStreamSession::without_vision())),
             (
                 ResidentProxyProtocolPlan::VlessVisionTcpTls { .. }
                 | ResidentProxyProtocolPlan::VlessMuxTcpTls { .. },
@@ -137,32 +137,30 @@ impl UdpSessionExecutor {
             (
                 ResidentProxyProtocolPlan::AnyTlsTcpTls { .. },
                 ResidentUdpExecutorFactory::AnyTlsPacketStream,
-            ) => Self::AnyTls(AnyTlsPacketStreamSession::new(
+            ) => Self::AnyTls(Box::new(AnyTlsPacketStreamSession::new(
                 binding.clone(),
                 anytls_owner_registry,
-            )),
+            ))),
             (
                 ResidentProxyProtocolPlan::Hysteria2QuicTcp { .. },
                 ResidentUdpExecutorFactory::Hysteria2Datagram,
-            ) => Self::Hysteria2(Hysteria2QuicDatagramSession::new(
+            ) => Self::Hysteria2(Box::new(Hysteria2QuicDatagramSession::new(
                 binding.clone(),
                 owner_registry,
-            )),
+            ))),
             (
                 ResidentProxyProtocolPlan::TuicQuicTcp { udp_relay_mode, .. },
                 ResidentUdpExecutorFactory::TuicPacket(factory_mode),
-            ) if *udp_relay_mode == factory_mode => Self::Tuic(TuicQuicPacketSession::new(
-                binding.clone(),
-                tuic_owner_registry,
-                *udp_relay_mode,
+            ) if *udp_relay_mode == factory_mode => Self::Tuic(Box::new(
+                TuicQuicPacketSession::new(binding.clone(), tuic_owner_registry, *udp_relay_mode),
             )),
             (
                 ResidentProxyProtocolPlan::JuicityQuicTcp { .. },
                 ResidentUdpExecutorFactory::JuicityStreamPacket,
-            ) => Self::Juicity(JuicityQuicStreamPacketSession::new(
+            ) => Self::Juicity(Box::new(JuicityQuicStreamPacketSession::new(
                 binding.clone(),
                 juicity_owner_registry,
-            )),
+            ))),
             (_, ResidentUdpExecutorFactory::PolicyClosed(reason)) => {
                 Self::fail_closed(reason.reason())
             }
@@ -197,13 +195,13 @@ impl UdpSessionExecutor {
             ResidentStreamPacketTransport::GrpcTls => VlessStandardUdpOverStreamSession::grpc_tls(),
             ResidentStreamPacketTransport::H2Tls => VlessStandardUdpOverStreamSession::h2_tls(),
             ResidentStreamPacketTransport::XhttpH1 | ResidentStreamPacketTransport::XhttpH2 => {
-                return Self::VlessXhttpH2(VlessXhttpH2UdpSession::default());
+                return Self::VlessXhttpH2(Box::default());
             }
             ResidentStreamPacketTransport::XhttpH3 => {
-                return Self::VlessXhttpH3(VlessXhttpH3UdpSession::default());
+                return Self::VlessXhttpH3(Box::default());
             }
         };
-        Self::VlessStandard(session)
+        Self::VlessStandard(Box::new(session))
     }
 
     fn new_trojan(password: &str, transport: ResidentStreamPacketTransport) -> Self {
@@ -222,7 +220,7 @@ impl UdpSessionExecutor {
             }
             _ => return Self::fail_closed("materialized Trojan UDP transport is invalid"),
         };
-        Self::Trojan(session)
+        Self::Trojan(Box::new(session))
     }
 
     fn new_vmess(
@@ -260,7 +258,7 @@ impl UdpSessionExecutor {
             }
             _ => return Self::fail_closed("materialized VMess UDP transport is invalid"),
         };
-        Self::VmessAead(session)
+        Self::VmessAead(Box::new(session))
     }
 
     fn fail_closed(reason: &str) -> Self {

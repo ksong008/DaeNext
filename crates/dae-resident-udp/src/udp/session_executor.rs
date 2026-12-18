@@ -1,17 +1,17 @@
 use super::*;
 
 /// Consume one complete length-prefixed packet, retaining a partial next frame.
-fn pop_length_prefixed_packet(buffer: &mut Vec<u8>) -> Option<Vec<u8>> {
+fn pop_length_prefixed_packet(buffer: &mut bytes::BytesMut) -> Option<Vec<u8>> {
     let len = usize::from(u16::from_be_bytes(*buffer.first_chunk::<2>()?));
     let end = 2 + len;
     let payload = buffer.get(2..end)?.to_vec();
-    buffer.drain(..end);
+    bytes::Buf::advance(buffer, end);
     Some(payload)
 }
 
 #[test]
 fn length_packets_preserve_partial_headers_and_following_frames() {
-    let mut buf = vec![0];
+    let mut buf = bytes::BytesMut::from(&[0][..]);
     assert_eq!(pop_length_prefixed_packet(&mut buf), None);
     buf.extend([3, 10, 20]);
     assert_eq!(pop_length_prefixed_packet(&mut buf), None);
@@ -19,7 +19,7 @@ fn length_packets_preserve_partial_headers_and_following_frames() {
     assert_eq!(pop_length_prefixed_packet(&mut buf), Some(vec![10, 20, 30]));
     assert_eq!(pop_length_prefixed_packet(&mut buf), Some(vec![]));
     assert_eq!(pop_length_prefixed_packet(&mut buf), Some(vec![40]));
-    assert_eq!(buf, [1]);
+    assert_eq!(&buf[..], &[1]);
 }
 
 mod identity_cache;
@@ -31,20 +31,20 @@ use crate::plan::{ResidentUdpExecutionAgreement, ResidentUdpExecutionDisposition
 #[allow(private_interfaces)]
 pub enum UdpSessionExecutor {
     Dns,
-    ShadowsocksAead(ShadowsocksAeadDatagramSession),
-    Shadowsocks2022(Shadowsocks2022DatagramSession),
-    Socks5(Socks5UdpAssociateSession),
-    Mieru(MieruUdpSession),
-    VlessStandard(VlessStandardUdpOverStreamSession),
-    VlessVision(VlessXudpStreamSession),
-    VlessXhttpH2(VlessXhttpH2UdpSession),
-    VlessXhttpH3(VlessXhttpH3UdpSession),
-    Trojan(TrojanUdpStreamSession),
-    VmessAead(VmessAeadUdpOverTcpSession),
-    AnyTls(AnyTlsPacketStreamSession),
-    Hysteria2(Hysteria2QuicDatagramSession),
-    Tuic(TuicQuicPacketSession),
-    Juicity(JuicityQuicStreamPacketSession),
+    ShadowsocksAead(Box<ShadowsocksAeadDatagramSession>),
+    Shadowsocks2022(Box<Shadowsocks2022DatagramSession>),
+    Socks5(Box<Socks5UdpAssociateSession>),
+    Mieru(Box<MieruUdpSession>),
+    VlessStandard(Box<VlessStandardUdpOverStreamSession>),
+    VlessVision(Box<VlessXudpStreamSession>),
+    VlessXhttpH2(Box<VlessXhttpH2UdpSession>),
+    VlessXhttpH3(Box<VlessXhttpH3UdpSession>),
+    Trojan(Box<TrojanUdpStreamSession>),
+    VmessAead(Box<VmessAeadUdpOverTcpSession>),
+    AnyTls(Box<AnyTlsPacketStreamSession>),
+    Hysteria2(Box<Hysteria2QuicDatagramSession>),
+    Tuic(Box<TuicQuicPacketSession>),
+    Juicity(Box<JuicityQuicStreamPacketSession>),
     FailClosed { reason: String },
 }
 

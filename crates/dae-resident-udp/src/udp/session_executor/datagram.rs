@@ -136,12 +136,14 @@ impl DatagramRelay {
         let Some(socket) = self.socket.as_ref() else {
             return Ok(None);
         };
-        if self.response_buf.len() < UDP_DATAGRAM_RESPONSE_CAPACITY {
-            self.response_buf.resize(UDP_DATAGRAM_RESPONSE_CAPACITY, 0);
-        }
+        // Tokio initializes only the received bytes. Keep room for a full
+        // datagram without touching 64 KiB of pages for every small flow.
+        self.response_buf.clear();
+        self.response_buf
+            .reserve_exact(UDP_DATAGRAM_RESPONSE_CAPACITY);
         self.response_buffer_reclaimed = false;
         self.response_buffer_last_used = Some(time::Instant::now());
-        match socket.try_recv_from(&mut self.response_buf) {
+        match socket.try_recv_buf_from(&mut self.response_buf) {
             Ok((read, from)) => {
                 if from != self.remote_candidates[self.selected_index] {
                     return Ok(None);
@@ -174,14 +176,14 @@ impl DatagramRelay {
                 .await
                 .map_err(|err| format!("await {label} UDP response readiness: {err}"))?;
         }
-        if self.response_buf.len() < UDP_DATAGRAM_RESPONSE_CAPACITY {
-            self.response_buf.resize(UDP_DATAGRAM_RESPONSE_CAPACITY, 0);
-        }
         self.response_buffer_last_used
             .get_or_insert_with(time::Instant::now);
         loop {
+            self.response_buf.clear();
+            self.response_buf
+                .reserve_exact(UDP_DATAGRAM_RESPONSE_CAPACITY);
             let (read, from) = socket
-                .recv_from(&mut self.response_buf)
+                .recv_buf_from(&mut self.response_buf)
                 .await
                 .map_err(|err| format!("receive {label} UDP datagram: {err}"))?;
             self.response_buffer_last_used = Some(time::Instant::now());

@@ -160,29 +160,30 @@ impl UdpSessionKey {
                 original_destination: self.original_destination,
                 packet_semantics: self.packet_semantics,
                 wire_identity: self.wire_identity,
-                session_hash: session_hash(
-                    &self.graph_identity_hash,
-                    &self.outbound,
-                    self.peer,
-                    self.original_destination,
-                    self.packet_semantics,
-                ),
+                session_hash: if let Some(lane) = self.dispatch_lane {
+                    session_lane_hash(
+                        &self.graph_identity_hash,
+                        &self.outbound,
+                        self.peer,
+                        self.original_destination,
+                        self.packet_semantics,
+                        lane,
+                    )
+                } else {
+                    session_hash(
+                        &self.graph_identity_hash,
+                        &self.outbound,
+                        self.peer,
+                        self.original_destination,
+                        self.packet_semantics,
+                    )
+                },
             },
             None,
         );
         if let Some(dispatch_lane) = self.dispatch_lane {
-            let lane_hash = session_lane_hash(
-                &self.graph_identity_hash,
-                &self.outbound,
-                self.peer,
-                self.original_destination,
-                self.packet_semantics,
-                dispatch_lane,
-            );
             value["dispatchLane"] = json!(dispatch_lane);
-            value["sessionHash"] = json!(&lane_hash);
             value["sessionIdentity"]["dispatchLane"] = json!(dispatch_lane);
-            value["sessionIdentity"]["sessionHash"] = json!(lane_hash);
         }
         value
     }

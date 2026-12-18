@@ -63,14 +63,29 @@ impl Ss2022UdpCodec {
         timestamp: u64,
         packet_nonce: Option<&[u8]>,
     ) -> Result<Vec<u8>, OutboundError> {
+        let mut out = Vec::new();
+        self.encode_client_wire_into(target, payload, timestamp, packet_nonce, &mut out)?;
+        Ok(out)
+    }
+
+    pub fn encode_client_wire_into(
+        &mut self,
+        target: &Socks5Address,
+        payload: &[u8],
+        timestamp: u64,
+        packet_nonce: Option<&[u8]>,
+        out: &mut Vec<u8>,
+    ) -> Result<(), OutboundError> {
         if self.conf.packet_cipher {
-            return self
-                .encode_client_packet(&target.authority(), payload, timestamp, packet_nonce)
-                .map(|packet| packet.wire);
+            *out = self
+                .encode_client_packet(&target.authority(), payload, timestamp, packet_nonce)?
+                .wire;
+            return Ok(());
         }
         let packet_id = self.next_packet_id;
         self.next_packet_id += 1;
         encode_separate_client_wire(
+            out,
             &self.psk_list,
             &self.client_header_cipher,
             self.client_payload_cipher.as_ref().ok_or_else(|| {

@@ -10,7 +10,7 @@ pub(in crate::udp) struct VlessStandardUdpOverStreamSession {
     underlay: Option<VlessStandardUdpUnderlay>,
     seq: u64,
     response_header_seen: bool,
-    response_plaintext: Vec<u8>,
+    response_plaintext: bytes::BytesMut,
     fixed_target: UdpSessionFixedTarget,
     hysteria_owner: Option<Hysteria2OwnerRegistryHandle>,
 }
@@ -54,7 +54,7 @@ impl VlessStandardUdpOverStreamSession {
             underlay: None,
             seq: 0,
             response_header_seen: false,
-            response_plaintext: Vec::new(),
+            response_plaintext: bytes::BytesMut::new(),
             fixed_target: UdpSessionFixedTarget::default(),
             hysteria_owner: None,
         }
@@ -200,7 +200,7 @@ impl VlessStandardUdpOverStreamSession {
             if self.response_plaintext.len() < header_len {
                 return Ok(None);
             }
-            self.response_plaintext.drain(..header_len);
+            bytes::Buf::advance(&mut self.response_plaintext, header_len);
             self.response_header_seen = true;
         }
         Ok(super::pop_length_prefixed_packet(

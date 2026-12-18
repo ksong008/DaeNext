@@ -23,7 +23,7 @@ async fn h3_packet_up_late_failure_leaves_buffered_reply_readable() {
             upload_http_version: Some(ResidentXhttpHttpVersion::H3),
             packet_up_actor: true,
             response_header_seen: true,
-            response_plaintext: b"\0\x04pong".to_vec(),
+            response_plaintext: b"\0\x04pong".as_slice().into(),
             ..Default::default()
         },
     };
@@ -50,7 +50,7 @@ async fn h3_packet_up_failed_flush_preserves_previous_reply() {
             upload_http_version: Some(ResidentXhttpHttpVersion::H3),
             packet_up_actor: true,
             response_header_seen: true,
-            response_plaintext: b"\0\x04pong".to_vec(),
+            response_plaintext: b"\0\x04pong".as_slice().into(),
             packet_up_batch: Some((BytesMut::from(&b"\0\x01a\0\x01b"[..]), 2)),
             ..Default::default()
         },

@@ -17,6 +17,13 @@ impl UdpSessionExecutor {
         }
     }
 
+    pub(in crate::udp) fn earliest_post_start(&self) -> Option<time::Instant> {
+        match self {
+            Self::VlessXhttpH3(session) => session.earliest_post_start(),
+            _ => None,
+        }
+    }
+
     pub(in crate::udp) fn packet_up_post_limit(&self) -> Option<usize> {
         match self {
             Self::VlessXhttpH3(session) => session.packet_up_post_limit(),
