@@ -56,6 +56,17 @@ fn every_nested_chain_selector_has_exact_disposition_and_ownership() {
             vmess_fixture_url("", &primary, fixture_port(10), "tcp", "", "", ""),
         ),
         (
+            "vmess-tcp-http-header",
+            vmess_tcp_http_header_fixture_url(
+                &primary,
+                fixture_port(10),
+                &authority,
+                "/vmess-header",
+                "",
+                "",
+            ),
+        ),
+        (
             "vmess-websocket",
             vmess_fixture_url("", &primary, fixture_port(10), "ws", &authority, "/ws", ""),
         ),
@@ -77,7 +88,17 @@ fn every_nested_chain_selector_has_exact_disposition_and_ownership() {
 }
 
 fn assert_chain_case(label: &str, child: String, parent_stream: bool) {
-    let parent = socks5_fixture_url(&fixture_host(FixtureEndpoint::Secondary), fixture_port(9));
+    let host = fixture_host(FixtureEndpoint::Secondary);
+    for (kind, parent) in [
+        ("socks5", socks5_fixture_url(&host, fixture_port(9))),
+        ("http", http_proxy_fixture_url(&host, fixture_port(9))),
+    ] {
+        let case = format!("{kind} -> {label}");
+        assert_parent_child_case(&case, &parent, &child, parent_stream);
+    }
+}
+
+fn assert_parent_child_case(label: &str, parent: &str, child: &str, parent_stream: bool) {
     let source = format!("{parent} -> {child}");
     let proxy = build(&source).unwrap_or_else(|error| panic!("build {label} chain: {error}"));
     let shape = materialized_source_shape(&proxy, &source);
