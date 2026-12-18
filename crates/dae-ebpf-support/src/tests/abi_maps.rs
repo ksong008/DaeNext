@@ -216,9 +216,14 @@ pub(super) fn runtime_map_profiles_are_ordered_and_cover_only_catalogued_maps() 
         assert!(balanced_capacity <= high_capacity);
         assert_eq!(high_capacity, catalog_capacity);
     }
-    for (profile, per_protocol) in [(low, 8192), (balanced, 32768), (high, 65536)] {
-        assert_eq!(profile_capacity(profile, "redirect_track"), per_protocol);
-        assert_eq!(profile_capacity(profile, "redirect_udp"), per_protocol);
+    assert_eq!(profile_capacity(balanced, "cookie_pid_map"), 49_152);
+    for (profile, redirects) in [(low, 16_384), (balanced, 65_536), (high, 131_072)] {
+        assert_eq!(profile_capacity(profile, "redirect_track"), redirects);
+        assert_eq!(profile_capacity(profile, "redirect_udp"), redirects);
+        assert_eq!(
+            profile_capacity(profile, "udp_conn_state_map"),
+            2 * redirects
+        );
     }
     assert!(
         RuntimeMapProfile::LowMemory.udp_state_idle_timeout_ns()

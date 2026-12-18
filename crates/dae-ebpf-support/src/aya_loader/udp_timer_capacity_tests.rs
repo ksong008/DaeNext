@@ -31,7 +31,7 @@ fn low_memory_udp_state_preserves_entries_until_ttl_and_recovers_full_capacity()
         .find(|map| map.name == "udp_conn_state_map")
         .unwrap()
         .max_entries;
-    assert_eq!(capacity, 16384);
+    assert_eq!(capacity, 32768);
     let program: &SchedClassifier = loaded.ebpf.program(name).unwrap().try_into().unwrap();
     let mut context = [0_u32; 12];
     context[10] = 1;

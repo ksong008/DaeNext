@@ -183,6 +183,9 @@ pub fn lookup_routing_result(key: *const BpfTuplesKey) -> *mut BpfRoutingResult 
 #[inline(always)]
 pub fn pid_pname_for_packet(skb: *mut __sk_buff) -> *mut BpfPidPname {
     let cookie = unsafe { helpers::bpf_get_socket_cookie(skb.cast::<c_void>()) };
+    if cookie == 0 {
+        return ptr::null_mut();
+    }
     unsafe {
         helpers::bpf_map_lookup_elem(
             maps::cookie_pid_map_ptr(),
@@ -563,6 +566,7 @@ pub fn save_routing_result(
     mark: u32,
     must: bool,
     pid_pname: *const BpfPidPname,
+    existing_udp: bool,
 ) -> bool {
     let mut result = BpfRoutingResult {
         mark,
@@ -582,6 +586,14 @@ pub fn save_routing_result(
                 ptr::addr_of!((*pid_pname).pname).cast::<i8>(),
             );
             result.pid = (*pid_pname).pid;
+        }
+        // Evaluate the policy on every packet. Only skip republishing a
+        // complete, identical handoff. The LRU lookup also keeps it hot.
+        if existing_udp {
+            let previous = lookup_routing_result(key);
+            if !previous.is_null() && *previous == result {
+                return true;
+            }
         }
         helpers::bpf_map_update_elem(
             maps::routing_tuples_map_ptr(),
