@@ -44,13 +44,13 @@ struct ResidentDnsTcpPendingRequest {
     token: u64,
     original_id: u16,
     generation: u64,
-    request: Vec<u8>,
+    request: bytes::Bytes,
     deadline: time::Instant,
     response: tokio::sync::oneshot::Sender<Result<Vec<u8>, ProxyDnsRequestError>>,
 }
 
 struct ResidentDnsTcpWrite {
-    payload: Vec<u8>,
+    payload: bytes::Bytes,
 }
 
 enum ResidentDnsTcpRead {
@@ -490,6 +490,8 @@ fn admit_resident_dns_tcp_request(
         )));
         return;
     }
+    // Both the writer and reply validator need the rewritten wire image.
+    let payload = bytes::Bytes::from(payload);
     if let Err(error) = writes.try_send(ResidentDnsTcpWrite {
         payload: payload.clone(),
     }) {

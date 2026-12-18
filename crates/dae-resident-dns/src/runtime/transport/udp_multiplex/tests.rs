@@ -206,6 +206,7 @@ async fn udp_multiplex_batches_only_requests_already_ready_in_its_bounded_queue(
         handle
             .sender
             .try_send(UdpMultiplexRequest {
+                ticket: Arc::new(AtomicU64::new(0)),
                 payload,
                 deadline: time::Instant::now() + Duration::from_secs(2),
                 _payload_admission: permit,
@@ -307,6 +308,7 @@ async fn udp_multiplex_queue_saturation_fails_with_a_bounded_wait_and_counter() 
     handle
         .sender
         .send(UdpMultiplexRequest {
+            ticket: Arc::new(AtomicU64::new(0)),
             payload: second_query,
             deadline: time::Instant::now() + attempt_timeout,
             _payload_admission: second_admission,
@@ -399,4 +401,101 @@ fn large_dns_response_for_query(query: &[u8]) -> Vec<u8> {
     response.extend_from_slice(&(FIXTURE_RDATA_LEN as u16).to_be_bytes());
     response.resize(response.len() + FIXTURE_RDATA_LEN, 0x5a);
     response
+}
+
+#[test]
+fn indexed_cancel_ignores_reused_ids_and_overflow_only_releases_closed_receivers() {
+    let mut allocator = DnsRequestIdAllocator::default();
+    let mut pending = HashMap::new();
+    let metrics = test_metrics();
+    let mut add = |generation| {
+        let id = allocator.allocate(4).unwrap();
+        let (response, receiver) = tokio::sync::oneshot::channel();
+        pending.insert(
+            id,
+            PendingUdpRequest {
+                upstream_id: id,
+                original_id: 1,
+                generation,
+                deadline: time::Instant::now() + test_attempt_timeout(),
+                questions: Vec::new(),
+                response,
+            },
+        );
+        metrics.dns_udp_pending_added();
+        (id, receiver)
+    };
+    let (first, a) = add(2);
+    let (next, b) = add(3);
+    let (live, _c) = add(4);
+    drop((a, b));
+    let stale = (1u64 << 16) | u64::from(first);
+    let current = (3u64 << 16) | u64::from(next);
+    actor::cancel_abandoned_udp_requests(
+        &[stale, current, current],
+        &mut pending,
+        &mut allocator,
+        &metrics,
+    );
+    assert!(allocator.is_occupied(first));
+    assert!(allocator.is_quarantined(next));
+    assert_eq!(metrics.snapshot()["dnsUdpPendingCurrent"], 2);
+    let queue = UdpCancellations {
+        notify: tokio::sync::Notify::new(),
+        queue: std::sync::Mutex::new(Vec::new()),
+        limit: 1,
+    };
+    for _ in 0..32 {
+        queue.push(stale);
+    }
+    let batch = queue.queue.lock().unwrap();
+    assert_eq!(batch.len(), 2);
+    actor::cancel_abandoned_udp_requests(&batch, &mut pending, &mut allocator, &metrics);
+    assert!(allocator.is_quarantined(first));
+    assert!(allocator.is_occupied(live));
+    assert_eq!(metrics.snapshot()["dnsUdpPendingCurrent"], 1);
+}
+
+#[tokio::test]
+async fn cancellation_behind_a_live_request_reopens_one_slot() {
+    let socket = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let mut cfg = ResidentDnsUdpRuntimeConfig::standalone();
+    cfg.inflight_window = 2;
+    cfg.attempt_timeout = Duration::from_secs(5);
+    let metrics = test_metrics();
+    let handle = open_udp_multiplex_handle_with_config(
+        socket.local_addr().unwrap(),
+        0,
+        &cfg,
+        Arc::clone(&metrics),
+    )
+    .await
+    .unwrap();
+    let send = |id| {
+        let h = handle.clone();
+        let q = build_dns_query_packet(id, "cancel.example", DNS_QTYPE_A).unwrap();
+        tokio::spawn(async move { h.exchange_once(&q).await })
+    };
+    time::timeout(Duration::from_secs(2), async {
+        let mut buf = [0u8; 1024];
+        let first = send(1);
+        let (n, peer) = socket.recv_from(&mut buf).await.unwrap();
+        let valid = dns_a_response_for_query(&buf[..n], [192, 0, 2, 1]);
+        let second = send(2);
+        socket.recv_from(&mut buf).await.unwrap();
+        second.abort();
+        assert!(second.await.unwrap_err().is_cancelled());
+        let third = send(3);
+        let (n, _) = socket.recv_from(&mut buf).await.unwrap();
+        let last = dns_a_response_for_query(&buf[..n], [192, 0, 2, 3]);
+        socket.send_to(&last, peer).await.unwrap();
+        socket.send_to(&valid, peer).await.unwrap();
+        assert_eq!(dns_packet_id(&first.await.unwrap().unwrap()).unwrap(), 1);
+        assert_eq!(dns_packet_id(&third.await.unwrap().unwrap()).unwrap(), 3);
+        assert_eq!(metrics.snapshot()["dnsUdpPendingCurrent"], 0);
+    })
+    .await
+    .expect("indexed cancellation blocked behind the live head");
 }

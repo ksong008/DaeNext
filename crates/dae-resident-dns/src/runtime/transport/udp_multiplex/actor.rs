@@ -5,13 +5,14 @@ pub async fn run_udp_multiplex_actor(
     socket: tokio::net::UdpSocket,
     mut receiver: tokio::sync::mpsc::Receiver<UdpMultiplexRequest>,
     mut stop: tokio::sync::oneshot::Receiver<()>,
-    cancellation_notify: Arc<tokio::sync::Notify>,
+    cancellations: Arc<UdpCancellations>,
     config: UdpMultiplexActorConfig,
 ) -> bool {
     let mut pending = HashMap::<u16, PendingUdpRequest>::new();
     let mut id_allocator = DnsRequestIdAllocator::new(config.attempt_timeout);
     let mut deadlines = VecDeque::<PendingUdpDeadline>::new();
     let mut next_generation = 1_u64;
+    let mut cancelled = Vec::new();
     let mut buf = vec![0_u8; DNS_RESPONSE_READ_LIMIT];
     let mut fatal = false;
     let mut idle_deadline = config
@@ -104,13 +105,13 @@ pub async fn run_udp_multiplex_actor(
                     .idle_timeout
                     .map(|timeout| time::Instant::now() + timeout);
             }
-
-            _ = cancellation_notify.notified() => {
-                cancel_abandoned_udp_requests(
-                    &mut pending,
-                    &mut id_allocator,
-                    &config.metrics,
-                );
+            _ = cancellations.notify.notified() => {
+                {
+                    let mut queue = cancellations.queue.lock().unwrap_or_else(|err| err.into_inner());
+                    std::mem::swap(&mut cancelled, &mut *queue);
+                }
+                cancel_abandoned_udp_requests(&cancelled, &mut pending, &mut id_allocator, &config.metrics);
+                cancelled.clear();
                 idle_deadline = config
                     .idle_timeout
                     .map(|timeout| time::Instant::now() + timeout);
@@ -164,6 +165,20 @@ async fn handle_udp_multiplex_requests(
     let ready_limit = config
         .send_batch_limit
         .min(config.inflight_window.saturating_sub(pending.len()).max(1));
+    // An isolated datagram needs neither a request Vec nor a prepared Vec.
+    if ready_limit == 1 || receiver.is_empty() || cfg!(feature = "test-scalar-udp-send") {
+        if let Some(request) = prepare_udp_multiplex_request(
+            pending,
+            id_allocator,
+            deadlines,
+            next_generation,
+            request,
+            config,
+        ) {
+            send_prepared_udp_request(target, socket, pending, id_allocator, request, config).await;
+        }
+        return;
+    }
     let mut requests = Vec::with_capacity(ready_limit);
     requests.push(request);
     if !cfg!(feature = "test-scalar-udp-send") {
@@ -232,6 +247,9 @@ fn prepare_udp_multiplex_request(
     mut request: UdpMultiplexRequest,
     config: &UdpMultiplexActorConfig,
 ) -> Option<PreparedUdpMultiplexRequest> {
+    if request.response.is_closed() {
+        return None;
+    }
     if pending.len() >= config.pending_capacity {
         config.metrics.dns_udp_pending_rejected();
         let _ = request
@@ -277,7 +295,21 @@ fn prepare_udp_multiplex_request(
         .deadline
         .min(time::Instant::now() + config.attempt_timeout);
     let generation = *next_generation;
-    *next_generation = (*next_generation).wrapping_add(1).max(1);
+    // Keep 16 bits for the DNS wire ID. Reserve 0 and all-ones as sentinels.
+    *next_generation = if generation >= (u64::MAX >> 16) - 1 {
+        1
+    } else {
+        generation + 1
+    };
+    let ticket = (generation << 16) | u64::from(upstream_id);
+    if request
+        .ticket
+        .compare_exchange(0, ticket, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        id_allocator.release(upstream_id);
+        return None;
+    }
     pending.insert(
         upstream_id,
         PendingUdpRequest {
@@ -437,12 +469,26 @@ pub fn expire_pending_udp_requests(
     }
 }
 
-fn cancel_abandoned_udp_requests(
+pub(super) fn cancel_abandoned_udp_requests(
+    cancelled: &[u64],
     pending: &mut HashMap<u16, PendingUdpRequest>,
     id_allocator: &mut DnsRequestIdAllocator,
     metrics: &ResidentDataplaneMetrics,
 ) {
     let before = pending.len();
+    if cancelled.last() != Some(&CANCELLED) {
+        for &ticket in cancelled {
+            let id = ticket as u16;
+            if pending.get(&id).is_some_and(|request| {
+                request.generation == ticket >> 16 && request.response.is_closed()
+            }) {
+                pending.remove(&id);
+                id_allocator.release(id);
+            }
+        }
+        metrics.dns_udp_pending_removed(before - pending.len());
+        return;
+    }
     pending.retain(|id, request| {
         if !request.response.is_closed() {
             return true;
