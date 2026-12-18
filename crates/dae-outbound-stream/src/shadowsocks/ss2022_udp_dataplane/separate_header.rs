@@ -12,7 +12,9 @@ pub(super) fn encode_separate_header_client_packet(
     timestamp: u64,
 ) -> Result<Ss2022UdpEncodedPacket, OutboundError> {
     let target = Socks5Address::parse(target)?;
-    let out = encode_separate_client_wire(
+    let mut out = Vec::new();
+    encode_separate_client_wire(
+        &mut out,
         psk_list,
         header_cipher,
         payload_cipher,
@@ -42,6 +44,7 @@ pub(super) fn encode_separate_header_client_packet(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn encode_separate_client_wire(
+    out: &mut Vec<u8>,
     psk_list: &[Vec<u8>],
     header_cipher: &Ss2022AesBlockCipher,
     payload_cipher: &Ss2022SeparatePayloadCipher,
@@ -50,17 +53,19 @@ pub(super) fn encode_separate_client_wire(
     target: &Socks5Address,
     payload: &[u8],
     timestamp: u64,
-) -> Result<Vec<u8>, OutboundError> {
+) -> Result<(), OutboundError> {
     let header = separate_header(session_id, packet_id);
     let encrypted_header = header_cipher.encrypt_block(&header)?;
     let identities = encode_udp_identity_headers(psk_list, &header)?;
-    let message = encode_client_message_to(target, payload, timestamp)?;
-    let sealed = payload_cipher.encrypt(&header[4..16], &message)?;
-    let mut out = Vec::with_capacity(encrypted_header.len() + identities.len() + sealed.len());
+    out.clear();
+    out.reserve(
+        encrypted_header.len() + identities.len() + 11 + target.encoded_len() + payload.len() + 16,
+    );
     out.extend_from_slice(&encrypted_header);
     out.extend_from_slice(&identities);
-    out.extend_from_slice(&sealed);
-    Ok(out)
+    let offset = out.len();
+    append_client_message(out, target, payload, timestamp)?;
+    payload_cipher.seal_in_place(&header[4..16], out, offset)
 }
 
 // SS2022 UDP packet encoding mirrors the wire fields explicitly.

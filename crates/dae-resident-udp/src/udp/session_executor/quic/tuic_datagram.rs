@@ -45,7 +45,7 @@ pub(super) async fn send_tuic_udp_payload(
     connection: &quinn::Connection,
     association_id: u16,
     packet_id: u16,
-    target: &str,
+    target: &TuicUdpTarget,
     payload: &[u8],
     packet_ids: &mut QuicUdpPacketIdAllocator,
     resources: QuicUdpDatagramResourceProfile,
@@ -80,7 +80,7 @@ where
         sender,
         packet.association_id(),
         packet.packet_id(),
-        target,
+        &TuicUdpTarget::new(target.to_owned()).map_err(|e| e.to_string())?,
         packet.payload(),
         packet_ids,
         resources,
@@ -93,7 +93,7 @@ async fn send_tuic_udp_payload_with<S>(
     sender: &mut S,
     association_id: u16,
     packet_id: u16,
-    target: &str,
+    target: &TuicUdpTarget,
     payload: &[u8],
     packet_ids: &mut QuicUdpPacketIdAllocator,
     resources: QuicUdpDatagramResourceProfile,
@@ -101,34 +101,16 @@ async fn send_tuic_udp_payload_with<S>(
 where
     S: TuicUdpDatagramSender,
 {
-    // A TUIC header is at most 269 bytes. Small packets need no extra
-    // address parse; near the MTU compute the exact wire size before copying.
+    let wire_len = target.wire_len(payload).map_err(|e| e.to_string())?;
     let mut initial_max_wire_size = sender.max_datagram_size();
-    let known_oversize = match initial_max_wire_size {
-        Some(limit)
-            if payload
-                .len()
-                .saturating_add(dae_outbound_quic::tuic::TUIC_MAX_UDP_HEADER_LENGTH)
-                > limit =>
-        {
-            dae_outbound_quic::tuic::tuic_udp_payload_wire_len(target, payload)
-                .map_err(|err| format!("size complete TUIC UDP datagram: {err}"))?
-                > limit
-        }
-        _ => false,
-    };
+    let known_oversize = initial_max_wire_size.is_some_and(|limit| wire_len > limit);
     if known_oversize {
+        // Recheck PMTU before allocating a fragment lease.
         initial_max_wire_size = sender.max_datagram_size();
     }
-    // Recheck only on the oversized path: a recovering PMTU may already
-    // permit the original packet. A send-time TooLarge still falls through.
-    if !known_oversize
-        || initial_max_wire_size.is_some_and(|limit| {
-            dae_outbound_quic::tuic::tuic_udp_payload_wire_len(target, payload)
-                .is_ok_and(|len| len <= limit)
-        })
-    {
-        let whole = encode_tuic_udp_payload(association_id, packet_id, 1, 0, Some(target), payload)
+    if !known_oversize || initial_max_wire_size.is_some_and(|limit| wire_len <= limit) {
+        let whole = target
+            .encode(association_id, packet_id, payload)
             .map_err(|err| format!("encode complete TUIC UDP datagram: {err}"))?;
         match sender.send_datagram(Bytes::from(whole)).await {
             Ok(()) => {
@@ -146,7 +128,7 @@ where
         }
     }
 
-    let packet = TuicUdpPacket::new(association_id, packet_id, target, payload)
+    let packet = TuicUdpPacket::new(association_id, packet_id, target.as_str(), payload)
         .map_err(|err| format!("build oversized TUIC UDP packet: {err}"))?;
 
     let mut max_wire_size = sender.max_datagram_size().ok_or_else(|| {

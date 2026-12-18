@@ -35,7 +35,7 @@ pub(in crate::udp) struct VlessXudpStreamSession {
     response_header_seen: bool,
     tls_underlay: Option<&'static str>,
     response_unpadder: Option<VisionUnpadder>,
-    response_plaintext: Vec<u8>,
+    response_plaintext: bytes::BytesMut,
     response_xudp_payload: Vec<u8>,
     response_read_buffer: Vec<u8>,
     fixed_target: UdpSessionFixedTarget,
@@ -336,7 +336,7 @@ impl VlessXudpStreamSession {
                 if self.response_plaintext.len() < header_len {
                     return Ok(None);
                 }
-                self.response_plaintext.drain(..header_len);
+                bytes::Buf::advance(&mut self.response_plaintext, header_len);
                 self.response_header_seen = true;
                 continue;
             }
@@ -345,7 +345,8 @@ impl VlessXudpStreamSession {
             }
             if self.plain_mux {
                 self.response_xudp_payload
-                    .append(&mut self.response_plaintext);
+                    .extend_from_slice(&self.response_plaintext);
+                self.response_plaintext.clear();
             } else {
                 let unpadder = self
                     .response_unpadder
@@ -606,7 +607,7 @@ pub(in crate::udp) struct VlessXhttpH2UdpSession {
     session_id: Option<String>,
     seq: u64,
     response_header_seen: bool,
-    response_plaintext: Vec<u8>,
+    response_plaintext: bytes::BytesMut,
     response_read_buffer: Vec<u8>,
     upload_underlay: Option<&'static str>,
     upload_http_version: Option<ResidentXhttpHttpVersion>,
@@ -1053,7 +1054,7 @@ impl VlessXhttpH2UdpSession {
             if self.response_plaintext.len() < header_len {
                 return Ok(None);
             }
-            self.response_plaintext.drain(..header_len);
+            bytes::Buf::advance(&mut self.response_plaintext, header_len);
             self.response_header_seen = true;
         }
         Ok(super::pop_length_prefixed_packet(
@@ -1168,6 +1169,10 @@ impl VlessXhttpH3UdpSession {
         self.inner.packet_up_actor = true;
     }
 
+    pub(super) fn earliest_post_start(&self) -> Option<time::Instant> {
+        self.inner.packet_pipeline.as_ref()?.earliest_post_start()
+    }
+
     pub(super) fn packet_up_post_limit(&self) -> Option<usize> {
         self.inner
             .packet_pipeline
@@ -1272,7 +1277,7 @@ mod fixed_target_tests {
         wire.extend_from_slice(&[0xff, 0, 1, 0, 0]);
         let mut session = VlessXudpStreamSession {
             key: Some(key),
-            response_plaintext: wire,
+            response_plaintext: wire.as_slice().into(),
             ..Default::default()
         };
         let error = session.try_pop_response_payload().unwrap_err();

@@ -149,7 +149,83 @@ pub fn encode_tuic_udp_payload(
 ) -> Result<Vec<u8>, OutboundError> {
     validate_udp_packet_fields(fragment_count, fragment_id, target, payload)?;
     let address = address_for_optional_target(target)?;
-    let mut out = Vec::with_capacity(10 + address.encoded_len() + payload.len());
+    Ok(write_packet(
+        assoc_id,
+        packet_id,
+        fragment_count,
+        fragment_id,
+        payload,
+        address.encoded_len(),
+        |out| address.write_to(out),
+    ))
+}
+
+/// Validated destination shared by complete datagrams in one association.
+#[derive(Debug)]
+pub struct TuicUdpTarget {
+    target: String,
+    address: Vec<u8>,
+}
+
+impl TuicUdpTarget {
+    pub fn new(target: String) -> Result<Self, OutboundError> {
+        let addr = build_address(&target)?;
+        let mut address = Vec::with_capacity(addr.encoded_len());
+        addr.write_to(&mut address);
+        Ok(Self { target, address })
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.target
+    }
+
+    pub fn wire_len(&self, payload: &[u8]) -> Result<usize, OutboundError> {
+        validate_udp_packet_fields(1, 0, Some(&self.target), payload)?;
+        Ok(10 + self.address.len() + payload.len())
+    }
+
+    pub fn encode(
+        &self,
+        assoc_id: u16,
+        packet_id: u16,
+        payload: &[u8],
+    ) -> Result<Vec<u8>, OutboundError> {
+        validate_udp_packet_fields(1, 0, Some(&self.target), payload)?;
+        Ok(write_packet(
+            assoc_id,
+            packet_id,
+            1,
+            0,
+            payload,
+            self.address.len(),
+            |out| out.extend_from_slice(&self.address),
+        ))
+    }
+}
+
+#[test]
+fn cached_target_matches_canonical_packet_across_packet_ids() {
+    for target in ["192.0.2.1:443", "[2001:db8::2]:53", "example.org:80"] {
+        let cached = TuicUdpTarget::new(target.into()).unwrap();
+        for id in [0, 1, u16::MAX] {
+            let wire = encode_tuic_udp_payload(42, id, 1, 0, Some(target), b"test").unwrap();
+            assert_eq!(cached.encode(42, id, b"test").unwrap(), wire);
+            assert_eq!(cached.wire_len(b"test").unwrap(), wire.len());
+        }
+        assert!(cached.encode(1, 0, b"").is_err());
+    }
+}
+
+fn write_packet(
+    assoc_id: u16,
+    packet_id: u16,
+    fragment_count: u8,
+    fragment_id: u8,
+    payload: &[u8],
+    address_len: usize,
+    write_address: impl FnOnce(&mut Vec<u8>),
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(10 + address_len + payload.len());
     out.push(TUIC_VERSION5);
     out.push(TUIC_PACKET_TYPE);
     out.extend_from_slice(&assoc_id.to_be_bytes());
@@ -157,9 +233,9 @@ pub fn encode_tuic_udp_payload(
     out.push(fragment_count);
     out.push(fragment_id);
     out.extend_from_slice(&(payload.len() as u16).to_be_bytes());
-    address.write_to(&mut out);
+    write_address(&mut out);
     out.extend_from_slice(payload);
-    Ok(out)
+    out
 }
 
 pub fn decode_tuic_udp_packet(input: &[u8]) -> Result<TuicUdpPacket, OutboundError> {

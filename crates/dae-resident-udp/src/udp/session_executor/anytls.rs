@@ -6,7 +6,7 @@ pub(in crate::udp) struct AnyTlsPacketStreamSession {
     logical: Option<UdpSharedIo<AnyTlsLogicalStreamLease>>,
     owner_deadline: Option<dae_runtime_control::AbsoluteDeadline>,
     tls_underlay: Option<&'static str>,
-    response_plaintext: Vec<u8>,
+    response_plaintext: bytes::BytesMut,
     fixed_target: UdpSessionFixedTarget,
 }
 
@@ -21,7 +21,7 @@ impl AnyTlsPacketStreamSession {
             logical: None,
             owner_deadline: None,
             tls_underlay: None,
-            response_plaintext: Vec::new(),
+            response_plaintext: bytes::BytesMut::new(),
             fixed_target: UdpSessionFixedTarget::default(),
         }
     }

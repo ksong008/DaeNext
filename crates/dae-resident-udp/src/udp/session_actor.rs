@@ -187,7 +187,6 @@ async fn run_udp_session_actor(
         Arc::clone(&context.active_sessions),
         Arc::clone(&context.metrics),
     );
-    let packet_session = key.to_value();
     append_event_with_metadata(
         &context.event_file,
         &context.event_lock,
@@ -195,7 +194,7 @@ async fn run_udp_session_actor(
         || {
             json!({
                 "event": ResidentEventKind::UdpSessionStarted.name(),
-                "packetSession": &packet_session,
+                "packetSession": key.to_value(),
             })
         },
     );
@@ -203,7 +202,7 @@ async fn run_udp_session_actor(
     let mut packets = 0_u64;
     let dequeued_dropped = AtomicUsize::new(0);
     let mut stop_reason = "queue-closed".to_owned();
-    let mut executor: Option<Box<UdpSessionExecutor>> = None;
+    let mut executor: Option<UdpSessionExecutor> = None;
     let mut upstream = None;
     let idle_timeout = key.idle_timeout(context.proxy_session_idle_timeout);
     let mut last_activity = time::Instant::now();
@@ -237,6 +236,16 @@ async fn run_udp_session_actor(
             }
             armed_response_buffer_deadline = response_buffer_deadline;
         }
+        // Keep reads live while a paced POST cannot start. Gathering the
+        // batch after the wait includes packets arriving in this interval.
+        // Longer custom delays stay under the existing send timeout.
+        let next_post = executor
+            .as_ref()
+            .and_then(UdpSessionExecutor::earliest_post_start)
+            .filter(|deadline| {
+                let remaining = deadline.saturating_duration_since(time::Instant::now());
+                !remaining.is_zero() && remaining <= Duration::from_millis(50)
+            });
         tokio::select! {
             biased;
             _ = stop_listener.cancelled() => {
@@ -244,6 +253,9 @@ async fn run_udp_session_actor(
                 break;
             }
             maybe_managed = async {
+                if let Some(deadline) = next_post {
+                    time::sleep_until(deadline).await;
+                }
                 match next_packet.take() {
                     Some(packet) => Some(packet),
                     None => receiver.recv().await,
@@ -277,7 +289,7 @@ async fn run_udp_session_actor(
                     };
                     selected_executor.set_runtime_metrics(Arc::clone(&context.metrics));
                     selected_executor.use_actor_packet_up();
-                    executor = Some(Box::new(selected_executor));
+                    executor = Some(selected_executor);
                     upstream = Some(UdpSessionUpstream {
                         proxy: managed.proxy.clone(),
                         availability: managed
@@ -393,7 +405,7 @@ async fn run_udp_session_actor(
                         &context.event_lock,
                         &context.metrics,
                         &context.udp_reply,
-                        &packet_session,
+                        &key,
                         exchange,
                         &mut last_activity,
                     ) => {
@@ -424,7 +436,6 @@ async fn run_udp_session_actor(
                                 &context,
                                 executor,
                                 upstream,
-                                &packet_session,
                                 &mut last_activity,
                             ).await?;
                             if !drained {
@@ -455,7 +466,6 @@ async fn run_udp_session_actor(
                 &context,
                 &mut executor,
                 upstream.as_ref(),
-                &packet_session,
                 &mut last_activity,
             ), if executor.is_some() && upstream.is_some() => {
                 if let Err(err) = response {
@@ -503,7 +513,7 @@ async fn run_udp_session_actor(
                 "reason": stop_reason,
                 "packet_count": packets,
                 "queued_dropped": queued_dropped,
-                "packetSession": &packet_session,
+                "packetSession": key.to_value(),
             })
         },
     );
@@ -566,14 +576,9 @@ mod layout_tests {
     use super::*;
 
     #[test]
-    fn boxed_udp_executor_keeps_the_actor_state_pointer_sized() {
-        assert_eq!(
-            std::mem::size_of::<Option<Box<UdpSessionExecutor>>>(),
-            std::mem::size_of::<usize>()
-        );
+    fn executor_state_does_not_inline_the_largest_transport() {
         assert!(
-            std::mem::size_of::<Option<Box<UdpSessionExecutor>>>()
-                < std::mem::size_of::<Option<UdpSessionExecutor>>()
+            std::mem::size_of::<Option<UdpSessionExecutor>>() <= 4 * std::mem::size_of::<usize>()
         );
     }
 }

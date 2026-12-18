@@ -51,6 +51,24 @@ impl Ss2022SeparatePayloadCipher {
         }
     }
 
+    pub(super) fn seal_in_place(
+        &self,
+        nonce: &[u8],
+        wire: &mut Vec<u8>,
+        offset: usize,
+    ) -> Result<(), OutboundError> {
+        use aes_gcm::aead::AeadInPlace;
+        let nonce = aes_gcm::Nonce::from_slice(nonce);
+        let message = &mut wire[offset..];
+        let tag = match self {
+            Self::Aes128(cipher) => cipher.encrypt_in_place_detached(nonce, &[], message),
+            Self::Aes256(cipher) => cipher.encrypt_in_place_detached(nonce, &[], message),
+        }
+        .map_err(|_| OutboundError::BadShadowsocks("SS2022 UDP encrypt failed".to_owned()))?;
+        wire.extend_from_slice(&tag);
+        Ok(())
+    }
+
     pub(super) fn encrypt(&self, nonce: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, OutboundError> {
         match self {
             Self::Aes128(cipher) => cipher

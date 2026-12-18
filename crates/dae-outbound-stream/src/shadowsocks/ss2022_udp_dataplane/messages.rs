@@ -13,12 +13,22 @@ pub(super) fn encode_client_message_to(
     timestamp: u64,
 ) -> Result<Vec<u8>, OutboundError> {
     let mut message = Vec::with_capacity(11 + target.encoded_len() + payload.len());
+    append_client_message(&mut message, target, payload, timestamp)?;
+    Ok(message)
+}
+
+pub(super) fn append_client_message(
+    message: &mut Vec<u8>,
+    target: &Socks5Address,
+    payload: &[u8],
+    timestamp: u64,
+) -> Result<(), OutboundError> {
     message.push(HEADER_TYPE_CLIENT_PACKET);
     message.extend_from_slice(&timestamp.to_be_bytes());
     message.extend_from_slice(&0_u16.to_be_bytes());
-    target.write_to(&mut message)?;
+    target.write_to(message)?;
     message.extend_from_slice(payload);
-    Ok(message)
+    Ok(())
 }
 
 pub(super) fn encode_server_message(

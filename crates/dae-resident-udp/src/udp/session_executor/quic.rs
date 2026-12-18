@@ -1,4 +1,5 @@
 use super::*;
+use dae_outbound_quic::tuic::wire::TuicUdpTarget;
 
 use dae_resident_core::QuicUdpDatagramResourceProfile;
 
@@ -315,7 +316,7 @@ pub(in crate::udp) struct TuicQuicPacketSession {
     resources: QuicUdpDatagramResourceProfile,
     fixed_target: UdpSessionFixedTarget,
     udp_relay_mode: TuicUdpRelayMode,
-    wire_target: String,
+    wire_target: Option<Arc<TuicUdpTarget>>,
     pub(super) execution_stage: &'static str,
 }
 
@@ -341,7 +342,7 @@ impl TuicQuicPacketSession {
             resources,
             fixed_target: UdpSessionFixedTarget::default(),
             udp_relay_mode,
-            wire_target: String::new(),
+            wire_target: None,
             execution_stage: "idle",
         }
     }
@@ -364,7 +365,7 @@ impl TuicQuicPacketSession {
             resources,
             fixed_target: UdpSessionFixedTarget::default(),
             udp_relay_mode: TuicUdpRelayMode::Native,
-            wire_target: String::new(),
+            wire_target: None,
             execution_stage: "idle",
         }
     }
@@ -384,7 +385,10 @@ impl TuicQuicPacketSession {
         };
         let connection = association.connection().clone();
         let assoc_id = self.assoc_id;
-        let target = self.wire_target.clone();
+        let target = self
+            .wire_target
+            .clone()
+            .ok_or_else(|| "missing TUIC UDP target".to_owned())?;
         let ids = Arc::clone(&self.packet_ids);
         let resources = self.resources;
         let mode = self.udp_relay_mode;
@@ -415,7 +419,7 @@ impl TuicQuicPacketSession {
                             &connection,
                             assoc_id,
                             0,
-                            &target,
+                            target.as_str(),
                             &payload,
                             deadline,
                         )
@@ -439,8 +443,10 @@ impl TuicQuicPacketSession {
     ) -> Result<UdpExchangeResult, String> {
         self.fixed_target
             .bind(original_dst, "TUIC UDP association")?;
-        if self.wire_target.is_empty() {
-            self.wire_target = original_dst.to_string();
+        if self.wire_target.is_none() {
+            self.wire_target = Some(Arc::new(
+                TuicUdpTarget::new(original_dst.to_string()).map_err(|e| e.to_string())?,
+            ));
         }
         let deadline = self.owner_deadline.take().unwrap_or_else(|| {
             dae_runtime_control::AbsoluteDeadline::from_now(
@@ -466,7 +472,9 @@ impl TuicQuicPacketSession {
                     connection,
                     self.assoc_id,
                     packet_id,
-                    &self.wire_target,
+                    self.wire_target
+                        .as_deref()
+                        .ok_or_else(|| "missing TUIC UDP target".to_owned())?,
                     payload,
                     &mut *self.packet_ids.lock().await,
                     self.resources,
@@ -478,7 +486,10 @@ impl TuicQuicPacketSession {
                     connection,
                     self.assoc_id,
                     packet_id,
-                    &self.wire_target,
+                    self.wire_target
+                        .as_deref()
+                        .ok_or_else(|| "missing TUIC UDP target".to_owned())?
+                        .as_str(),
                     payload,
                     deadline,
                 )
@@ -687,7 +698,7 @@ impl TuicQuicPacketSession {
         self.fragment_sources.clear();
         self.packet_ids.lock().await.clear();
         self.fixed_target.clear();
-        self.wire_target.clear();
+        self.wire_target = None;
     }
 }
 

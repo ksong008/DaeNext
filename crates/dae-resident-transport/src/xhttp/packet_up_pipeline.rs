@@ -164,6 +164,14 @@ impl XhttpPacketUpPipeline {
         Ok(())
     }
 
+    /// Earliest legal start of a new POST. Sampling and final enforcement
+    /// stay in prepare(), including random intervals and multi-POST writes.
+    pub fn earliest_post_start(&self) -> Option<time::Instant> {
+        let minimum = u64::try_from(self.min_post_interval_ms.0).ok()?;
+        let last = self.last_post_started?;
+        (minimum != 0).then(|| last + Duration::from_millis(minimum))
+    }
+
     async fn wait_post_interval(&mut self) {
         let Some(last_started) = self.last_post_started else {
             return;

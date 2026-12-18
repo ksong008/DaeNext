@@ -30,7 +30,7 @@ pub(super) async fn record_udp_exchange_result(
     event_lock: &Mutex<()>,
     metrics: &ResidentDataplaneMetrics,
     udp_reply: &UdpReplyHandle,
-    packet_session: &Value,
+    packet_session: &UdpSessionKey,
     exchange: Result<(ResidentEventKind, UdpExchangeResult), String>,
     last_activity: &mut time::Instant,
 ) -> bool {
@@ -60,7 +60,7 @@ pub(super) async fn record_udp_session_response_result(
     event_lock: &Mutex<()>,
     metrics: &ResidentDataplaneMetrics,
     udp_reply: &UdpReplyHandle,
-    packet_session: &Value,
+    packet_session: &UdpSessionKey,
     exchange: Result<(ResidentEventKind, UdpExchangeResult), String>,
     last_activity: &mut time::Instant,
 ) -> bool {
@@ -93,7 +93,7 @@ async fn record_udp_session_exchange_result(
     event_lock: &Mutex<()>,
     metrics: &ResidentDataplaneMetrics,
     udp_reply: &UdpReplyHandle,
-    packet_session: &Value,
+    packet_session: &UdpSessionKey,
     exchange: Result<(ResidentEventKind, UdpExchangeResult), String>,
     last_activity: &mut time::Instant,
 ) -> bool {
@@ -240,7 +240,7 @@ fn udp_exchange_base_event(
     handler: &'static str,
     network: &'static str,
     include_sniffed: bool,
-    packet_session: &Value,
+    packet_session: &UdpSessionKey,
 ) -> Value {
     let mut map = serde_json::Map::with_capacity(18);
     map.insert("event".to_owned(), Value::String(event.to_owned()));
@@ -284,7 +284,7 @@ fn udp_exchange_base_event(
     );
     map.insert("handler".to_owned(), Value::String(handler.to_owned()));
     map.insert("graphId".to_owned(), Value::String(proxy.graph_id.clone()));
-    map.insert("packetSession".to_owned(), packet_session.clone());
+    map.insert("packetSession".to_owned(), packet_session.to_value());
     Value::Object(map)
 }
 
