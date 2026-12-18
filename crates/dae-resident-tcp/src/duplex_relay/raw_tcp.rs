@@ -16,7 +16,7 @@ struct RawTcpRelayDirection {
     filled: usize,
     written: usize,
     delivered_bytes: usize,
-    grow_on_next_read: bool,
+    full_reads: u8,
     source_closed: bool,
     sink_shutdown: bool,
 }
@@ -28,6 +28,26 @@ struct RawTcpDirectionPoll {
 }
 
 impl RawTcpRelayDirection {
+    fn prepare_read(&mut self, limit: usize) {
+        let size = if self.buffer.is_empty() {
+            self.buffer_last_used = Some(time::Instant::now());
+            RAW_TCP_RELAY_INITIAL_BUFFER_SIZE
+        } else {
+            self.buffer.len().saturating_mul(2)
+        };
+        self.buffer.resize(size.min(limit), 0);
+        self.full_reads = 0;
+    }
+
+    fn record_read(&mut self, read: usize) {
+        self.filled = read;
+        self.full_reads = if read == self.buffer.len() {
+            self.full_reads.saturating_add(1)
+        } else {
+            0
+        };
+    }
+
     fn record_write(&mut self, written: usize) {
         self.delivered_bytes += written;
         self.written += written;
@@ -41,8 +61,12 @@ impl RawTcpRelayDirection {
         if self.filled != 0 || self.buffer.capacity() == 0 {
             return None;
         }
-        self.buffer_last_used
-            .map(|used| used + RAW_TCP_BUFFER_IDLE_TIMEOUT)
+        let idle = if self.buffer.len() > RAW_TCP_RELAY_INITIAL_BUFFER_SIZE {
+            std::time::Duration::from_secs(5)
+        } else {
+            RAW_TCP_BUFFER_IDLE_TIMEOUT
+        };
+        self.buffer_last_used.map(|used| used + idle)
     }
 
     fn reclaim_if_idle(&mut self, now: time::Instant) {
@@ -52,7 +76,7 @@ impl RawTcpRelayDirection {
         {
             self.buffer = Vec::new();
             self.buffer_last_used = None;
-            self.grow_on_next_read = false;
+            self.full_reads = 0;
         }
     }
 
@@ -87,7 +111,8 @@ impl RawTcpRelayDirection {
         }
 
         if self.filled == 0 && !self.source_closed {
-            if self.buffer.is_empty() {
+            // Avoid allocating the next tier when the burst has already drained.
+            if self.buffer.is_empty() || (self.full_reads >= 2 && self.buffer.len() < buffer_size) {
                 match source.poll_read_ready(cx) {
                     Poll::Pending => {
                         return if state.progressed {
@@ -101,13 +126,7 @@ impl RawTcpRelayDirection {
                     }
                     Poll::Ready(Ok(_)) => {}
                 }
-                self.buffer_last_used = Some(time::Instant::now());
-                self.buffer
-                    .resize(buffer_size.min(RAW_TCP_RELAY_INITIAL_BUFFER_SIZE), 0);
-            } else if self.grow_on_next_read && self.buffer.len() < buffer_size {
-                let next_size = self.buffer.len().saturating_mul(2).min(buffer_size);
-                self.buffer.resize(next_size.max(self.buffer.len()), 0);
-                self.grow_on_next_read = false;
+                self.prepare_read(buffer_size);
             }
             let mut read_buffer = ReadBuf::new(&mut self.buffer);
             match Pin::new(&mut *source).poll_read(cx, &mut read_buffer) {
@@ -117,8 +136,7 @@ impl RawTcpRelayDirection {
                     if read == 0 {
                         self.source_closed = true;
                     } else {
-                        self.filled = read;
-                        self.grow_on_next_read = read == self.buffer.len();
+                        self.record_read(read);
                     }
                 }
                 Poll::Ready(Err(error)) if is_graceful_stream_close_error(&error) => {
@@ -394,6 +412,36 @@ mod reclaim_tests {
             received.len() as u64
         );
         assert_eq!(metrics.traffic_counters().download_total, 0);
+    }
+
+    #[test]
+    fn short_read_breaks_growth_and_only_drained_large_buffers_expire_early() {
+        let mut direction = RawTcpRelayDirection::default();
+        let initial = RAW_TCP_RELAY_INITIAL_BUFFER_SIZE;
+        direction.prepare_read(4 * initial);
+        let started = direction.buffer_last_used.unwrap();
+        for n in [initial, 1, initial] {
+            direction.record_read(n);
+            direction.record_write(n);
+            assert!(direction.full_reads < 2);
+        }
+        let later = started + Duration::from_secs(6);
+        direction.reclaim_if_idle(later);
+        assert_eq!(direction.buffer.len(), initial);
+        direction.record_read(initial);
+        direction.record_write(initial);
+        assert_eq!(direction.full_reads, 2);
+        direction.prepare_read(2 * initial);
+        assert_eq!(direction.buffer.len(), 2 * initial);
+        direction.record_read(9);
+        direction.record_write(8);
+        direction.reclaim_if_idle(later);
+        assert_eq!(direction.buffer.len(), 2 * initial);
+        direction.record_write(1);
+        direction.reclaim_if_idle(later);
+        assert_eq!(direction.buffer.capacity(), 0);
+        direction.prepare_read(8192);
+        assert_eq!(direction.buffer.len(), 8192);
     }
 
     #[tokio::test]

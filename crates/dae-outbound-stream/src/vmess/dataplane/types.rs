@@ -268,15 +268,7 @@ pub struct VMessAeadMeekPollingRequest {
     pub meek_session_id_validated: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct VMessHttpTransportRequestHead {
-    pub method: String,
-    pub request_uri: String,
-    pub host: String,
-    pub path: String,
-    pub request_head_len: usize,
-    pub transport_enabled: bool,
-}
+pub use crate::transport_request::HttpTransportRequestHead as VMessHttpTransportRequestHead;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VMessAeadRequestPacket {

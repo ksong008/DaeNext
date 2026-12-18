@@ -219,15 +219,7 @@ pub struct VlessMeekPollingRequest {
     pub meek_session_id_validated: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct VlessHttpTransportRequestHead {
-    pub method: String,
-    pub request_uri: String,
-    pub host: String,
-    pub path: String,
-    pub request_head_len: usize,
-    pub transport_enabled: bool,
-}
+pub use crate::transport_request::HttpTransportRequestHead as VlessHttpTransportRequestHead;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VlessXHttpPacketRequest {

@@ -35,67 +35,14 @@ pub(crate) async fn relay_tcp_over_resident_tls_plain_with_limit(
     let (client_read, client_write) = tokio::io::split(&mut *client);
     let upload_progress = progress.clone();
     let upload_limit = tls_relay_buffer_limit();
-    let upload = async move {
-        let mut inbound_read = inbound_read;
-        let mut client_write = client_write;
-        let mut buffer = dae_resident_transport::RelayReadBuffer::new(TLS_RELAY_INITIAL_BYTES);
-        let mut pending_flush_bytes = 0_usize;
-        let mut pending_flush_deadline = None;
-        loop {
-            tokio::select! {
-                read = buffer.read(&mut inbound_read) => {
-                    let read = match read {
-                        Ok(0) => {
-                            flush_tls_plain_write_half(
-                                &mut client_write,
-                                &mut pending_flush_bytes,
-                                &mut pending_flush_deadline,
-                            ).await?;
-                            let _ = client_write.shutdown().await;
-                            return Ok(());
-                        }
-                        Ok(read) => read,
-                        Err(err) if is_graceful_stream_close_error(&err) => {
-                            flush_tls_plain_write_half(
-                                &mut client_write,
-                                &mut pending_flush_bytes,
-                                &mut pending_flush_deadline,
-                            ).await?;
-                            let _ = client_write.shutdown().await;
-                            return Ok(());
-                        }
-                        Err(err) => return Err(format!("read inbound TCP for proxy TLS relay: {err}")),
-                    };
-                    client_write
-                        .write_all(buffer.bytes(read))
-                        .await
-                        .map_err(|err| format!("write client payload to proxy TLS: {err}"))?;
-                    buffer.grow_after_write(read, upload_limit);
-                    note_pending_tls_plain_flush(
-                        &mut pending_flush_bytes,
-                        &mut pending_flush_deadline,
-                        read,
-                    );
-                    if pending_flush_bytes >= TLS_PLAIN_RELAY_FLUSH_BYTES {
-                        flush_tls_plain_write_half(
-                            &mut client_write,
-                            &mut pending_flush_bytes,
-                            &mut pending_flush_deadline,
-                        ).await?;
-                    }
-                    upload_progress.record_upload(read);
-                    metrics.add_upload(read);
-                }
-                _ = time::sleep_until(tls_plain_flush_deadline(pending_flush_deadline)), if pending_flush_deadline.is_some() => {
-                    flush_tls_plain_write_half(
-                        &mut client_write,
-                        &mut pending_flush_bytes,
-                        &mut pending_flush_deadline,
-                    ).await?;
-                }
-            }
-        }
-    };
+    let upload = upload_tls_plain(
+        inbound_read,
+        client_write,
+        upload_progress,
+        metrics,
+        upload_limit,
+        "read inbound TCP for proxy TLS relay",
+    );
     let download_progress = progress.clone();
     let download = async move {
         let mut inbound_write = inbound_write;
@@ -142,6 +89,75 @@ pub(crate) async fn relay_tcp_over_resident_tls_plain_with_limit(
         None,
     )
     .await
+}
+
+pub(crate) async fn upload_tls_plain(
+    inbound_read: impl AsyncRead + Unpin,
+    client_write: impl AsyncWrite + Unpin,
+    upload_progress: crate::duplex_relay::ResidentDuplexProgress,
+    metrics: &ResidentDataplaneMetrics,
+    upload_limit: usize,
+    read_context: &'static str,
+) -> Result<(), String> {
+    let mut inbound_read = inbound_read;
+    let mut client_write = client_write;
+    let mut buffer = dae_resident_transport::RelayReadBuffer::new(TLS_RELAY_INITIAL_BYTES);
+    let mut pending_flush_bytes = 0_usize;
+    let mut pending_flush_deadline = None;
+    loop {
+        tokio::select! {
+            read = buffer.read(&mut inbound_read) => {
+                let read = match read {
+                    Ok(0) => {
+                        flush_tls_plain_write_half(
+                            &mut client_write,
+                            &mut pending_flush_bytes,
+                            &mut pending_flush_deadline,
+                        ).await?;
+                        let _ = client_write.shutdown().await;
+                        return Ok(());
+                    }
+                    Ok(read) => read,
+                    Err(err) if is_graceful_stream_close_error(&err) => {
+                        flush_tls_plain_write_half(
+                            &mut client_write,
+                            &mut pending_flush_bytes,
+                            &mut pending_flush_deadline,
+                        ).await?;
+                        let _ = client_write.shutdown().await;
+                        return Ok(());
+                    }
+                    Err(err) => return Err(format!("{read_context}: {err}")),
+                };
+                client_write
+                    .write_all(buffer.bytes(read))
+                    .await
+                    .map_err(|err| format!("write client payload to proxy TLS: {err}"))?;
+                buffer.grow_after_write(read, upload_limit);
+                note_pending_tls_plain_flush(
+                    &mut pending_flush_bytes,
+                    &mut pending_flush_deadline,
+                    read,
+                );
+                if pending_flush_bytes >= TLS_PLAIN_RELAY_FLUSH_BYTES {
+                    flush_tls_plain_write_half(
+                        &mut client_write,
+                        &mut pending_flush_bytes,
+                        &mut pending_flush_deadline,
+                    ).await?;
+                }
+                upload_progress.record_upload(read);
+                metrics.add_upload(read);
+            }
+            _ = time::sleep_until(tls_plain_flush_deadline(pending_flush_deadline)), if pending_flush_deadline.is_some() => {
+                flush_tls_plain_write_half(
+                    &mut client_write,
+                    &mut pending_flush_bytes,
+                    &mut pending_flush_deadline,
+                ).await?;
+            }
+        }
+    }
 }
 
 pub async fn flush_tls_plain_write_half<W>(
