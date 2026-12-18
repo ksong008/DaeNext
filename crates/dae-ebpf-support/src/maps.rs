@@ -203,7 +203,7 @@ const MAP_CATALOG: [MapSpec; 15] = [
         name: "udp_conn_state_map",
         map_type: "Hash",
         key_size: 40,
-        value_size: 24,
+        value_size: core::mem::size_of::<dae_ebpf_abi::BpfUdpConnState>() as u32,
         max_entries: 262144,
         flags: 1,
         pinning: "PinNone",

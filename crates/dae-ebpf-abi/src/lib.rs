@@ -194,7 +194,7 @@ pub struct bpf_timer {
 pub type BpfTimerOpaque = bpf_timer;
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct bpf_spin_lock {
     pub val: u32,
 }
@@ -215,9 +215,9 @@ pub struct BpfUdpRedirect {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct BpfUdpConnState {
     pub is_wan_ingress_direction: u8,
-    pub timer_armed: u8,
-    pub padding: [u8; 2],
-    pub last_seen_tick: u32,
+    pub padding: [u8; 3],
+    pub lock: bpf_spin_lock,
+    pub last_seen_ns: u64,
     pub timer: bpf_timer,
 }
 
@@ -225,9 +225,9 @@ impl BpfUdpConnState {
     pub const fn new(is_wan_ingress_direction: bool) -> Self {
         Self {
             is_wan_ingress_direction: is_wan_ingress_direction as u8,
-            timer_armed: 0,
-            padding: [0; 2],
-            last_seen_tick: 0,
+            padding: [0; 3],
+            lock: bpf_spin_lock { val: 0 },
+            last_seen_ns: 0,
             timer: bpf_timer { __opaque: [0; 2] },
         }
     }
@@ -462,9 +462,10 @@ mod tests {
         assert_eq!(size_of::<BpfUdpRedirect>(), 56);
         assert_eq!(offset_of!(BpfUdpRedirect, entry), 0);
         assert_eq!(offset_of!(BpfUdpRedirect, timer), 40);
-        assert_eq!(size_of::<BpfUdpConnState>(), 24);
-        assert_eq!(offset_of!(BpfUdpConnState, timer), 8);
-        assert_eq!(offset_of!(BpfUdpConnState, last_seen_tick), 4);
+        assert_eq!(size_of::<BpfUdpConnState>(), 32);
+        assert_eq!(offset_of!(BpfUdpConnState, timer), 16);
+        assert_eq!(offset_of!(BpfUdpConnState, lock), 4);
+        assert_eq!(offset_of!(BpfUdpConnState, last_seen_ns), 8);
         assert_eq!(offset_of!(BpfUdpConnState, is_wan_ingress_direction), 0);
         assert_eq!(size_of::<BpfTproxyMetrics>(), 120);
         assert_eq!(align_of::<BpfTproxyMetrics>(), 8);

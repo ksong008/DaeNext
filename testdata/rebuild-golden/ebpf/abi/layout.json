@@ -353,10 +353,10 @@
         },
         {
           "field": "timer",
-          "offset": 8
+          "offset": 16
         }
       ],
-      "size": 24
+      "size": 32
     },
     {
       "align": 8,

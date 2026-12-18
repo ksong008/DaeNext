@@ -371,3 +371,145 @@ fn udp_handoff_republishes_after_policy_change_and_eviction() {
         }
     }
 }
+
+fn udp_proxy() -> AyaUserspaceLoadedObject {
+    let mut loaded = loaded_with_profile(None, Some(crate::RuntimeMapProfile::LowMemory));
+    for name in ["tproxy_lan_ingress_l2", "tproxy_dae0_ingress"] {
+        load(&mut loaded, name);
+    }
+    let route = BpfMatchSet {
+        kind: crate::MATCH_TYPE_FALLBACK,
+        outbound: 2,
+        ..Default::default()
+    };
+    update_map_elem_bytes(
+        map_fd(&loaded, "routing_map"),
+        &0u32.to_ne_bytes(),
+        bytes(&route),
+    )
+    .unwrap();
+    loaded
+}
+
+#[test]
+#[ignore = "requires kernel BPF access and DAE_TEST_NATIVE_BPF_OBJECT"]
+fn concurrent_udp_redirect_creation_preserves_every_forward_and_reply() {
+    use std::sync::Barrier;
+    for ipv6 in [false, true] {
+        let loaded = udp_proxy();
+        let forward: &SchedClassifier = loaded
+            .ebpf
+            .program("tproxy_lan_ingress_l2")
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let reply: &SchedClassifier = loaded
+            .ebpf
+            .program("tproxy_dae0_ingress")
+            .unwrap()
+            .try_into()
+            .unwrap();
+        const FLOWS: u16 = 2048;
+        let barrier = Barrier::new(4);
+        let failures = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..4)
+                .map(|_| {
+                    let barrier = &barrier;
+                    scope.spawn(move || {
+                        let (mut a, mut b) = packet(ipv6, 17);
+                        let off = if ipv6 { 54 } else { 34 };
+                        let mut context = [0u32; 12];
+                        context[10] = 1;
+                        let mut failed = 0;
+                        for i in 0..FLOWS {
+                            let sport = (1234 + i).to_be_bytes();
+                            a[off..off + 2].copy_from_slice(&sport);
+                            b[off + 2..off + 4].copy_from_slice(&sport);
+                            // Synchronize each new tuple, not just worker startup.
+                            barrier.wait();
+                            for (program, data) in [(forward, &a), (reply, &b)] {
+                                let result = program.test_run(TestRunOptions {
+                                    data_in: Some(data),
+                                    ctx_in: Some(bytes(&context)),
+                                    ..Default::default()
+                                });
+                                if !matches!(result, Ok(run) if run.return_value == 7) {
+                                    failed += 1;
+                                }
+                            }
+                        }
+                        failed
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap())
+                .sum::<usize>()
+        });
+        let metrics = read_aya_tproxy_metrics(&loaded).unwrap();
+        let state = read_aya_udp_state_metrics(&loaded).unwrap();
+        eprintln!("ipv6={ipv6} failures={failures} redirect={metrics:?} direction={state:?}");
+        assert_eq!(failures, 0);
+        assert_eq!(metrics.redirect_track_update_failure_total, 0);
+        assert_eq!(metrics.redirect_return_lookup_miss_total, 0);
+        assert_eq!(state.state_created_total, u64::from(FLOWS));
+        assert_eq!(
+            state.timer_init_failure_total
+                + state.timer_callback_failure_total
+                + state.timer_start_failure_total,
+            0
+        );
+        assert_eq!(
+            crate::count_map_entries_by_fd(map_fd(&loaded, "redirect_udp")).unwrap(),
+            u64::from(FLOWS)
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires kernel BPF access and DAE_TEST_NATIVE_BPF_OBJECT"]
+fn visible_udp_redirect_can_be_initialized_from_either_direction() {
+    use crate::runtime_maps::lookup_map_elem_bytes;
+    use dae_ebpf_abi::BpfUdpRedirect;
+    for ipv6 in [false, true] {
+        let loaded = udp_proxy();
+        let (a, b, t) = super::udp_direction_tests::flow(ipv6);
+        let key = crate::BpfRedirectKey {
+            sip: t.sip,
+            dip: t.dip,
+            sport: t.sport,
+            dport: t.dport,
+            l4proto: 17,
+            abi_version: crate::REDIRECT_TRACK_ABI_VERSION,
+            padding: [0; 2],
+            generation: (99u64 << 32) | 1,
+        };
+        let fd = map_fd(&loaded, "redirect_udp");
+        assert_eq!(run(&loaded, "tproxy_lan_ingress_l2", &a), 7);
+        let mut value = vec![0u8; size_of::<BpfUdpRedirect>()];
+        lookup_map_elem_bytes(fd, bytes(&key), &mut value).unwrap();
+        // The entry prefix is fully initialized by the forward path.
+        let entry = unsafe {
+            value
+                .as_ptr()
+                .cast::<crate::BpfRedirectEntry>()
+                .read_unaligned()
+        };
+        // Recreate the exact NOEXIST snapshot before the inserting CPU can arm it.
+        for (name, data) in [("tproxy_dae0_ingress", &b), ("tproxy_lan_ingress_l2", &a)] {
+            let initial = BpfUdpRedirect {
+                entry,
+                ..Default::default()
+            };
+            update_map_elem_bytes(fd, bytes(&key), bytes(&initial)).unwrap();
+            assert_eq!(run(&loaded, name, data), 7, "{name}");
+            lookup_map_elem_bytes(fd, bytes(&key), &mut value).unwrap();
+            let start = std::mem::offset_of!(BpfUdpRedirect, last_seen_ns);
+            let stamp = u64::from_ne_bytes(value[start..start + 8].try_into().unwrap());
+            assert_ne!(stamp, 0);
+            assert_ne!(stamp, u64::MAX);
+            assert_eq!(run(&loaded, "tproxy_dae0_ingress", &b), 7);
+        }
+    }
+}
