@@ -442,15 +442,15 @@ fn cancel_abandoned_udp_requests(
     id_allocator: &mut DnsRequestIdAllocator,
     metrics: &ResidentDataplaneMetrics,
 ) {
-    let cancelled = pending
-        .iter()
-        .filter_map(|(id, request)| request.response.is_closed().then_some(*id))
-        .collect::<Vec<_>>();
-    for id in &cancelled {
-        pending.remove(id);
+    let before = pending.len();
+    pending.retain(|id, request| {
+        if !request.response.is_closed() {
+            return true;
+        }
         id_allocator.release(*id);
-    }
-    metrics.dns_udp_pending_removed(cancelled.len());
+        false
+    });
+    metrics.dns_udp_pending_removed(before - pending.len());
 }
 
 fn fail_pending_udp_requests(
