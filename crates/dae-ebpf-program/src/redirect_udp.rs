@@ -1,13 +1,13 @@
 //! UDP replies can keep a proxy session alive beyond its direction timer.
-//! Only the inserting CPU initializes the timer. Never replace a timed value.
+//! First observers cooperate to arm the timer without replacing a timed value.
 use crate::abi::{
     BpfRedirectEntry, BpfRedirectKey, BpfUdpRedirect, param_udp_state_idle_timeout_ns,
 };
+use crate::udp_timer::{self, Touch};
 use crate::{helpers, maps, packet::IPPROTO_UDP};
 use core::{ffi::c_void, ptr};
 
 const BPF_NOEXIST: u64 = 1;
-const CLOCK_MONOTONIC: u64 = 1;
 
 #[inline(always)]
 fn timeout_ns() -> u64 {
@@ -15,53 +15,35 @@ fn timeout_ns() -> u64 {
     param_udp_state_idle_timeout_ns().max(120_000_000_000)
 }
 
+// Both directions may encounter the NOEXIST snapshot before its creator
+// starts the timer. Never publish a reply snapshot until a start succeeds.
 #[inline(always)]
-fn now() -> u64 {
-    #[cfg(target_arch = "bpf")]
+unsafe fn access(
+    key: *const BpfRedirectKey,
+    value: *mut BpfUdpRedirect,
+    update: impl Fn() + Copy,
+) -> bool {
     unsafe {
-        aya_ebpf::helpers::bpf_ktime_get_ns()
-    }
-    #[cfg(not(target_arch = "bpf"))]
-    {
-        1
-    }
-}
-
-#[inline(always)]
-unsafe fn lock(value: *mut BpfUdpRedirect) {
-    #[cfg(target_arch = "bpf")]
-    unsafe {
-        aya_ebpf::helpers::bpf_spin_lock(ptr::addr_of_mut!((*value).lock).cast());
-    }
-    #[cfg(not(target_arch = "bpf"))]
-    let _ = value;
-}
-
-#[inline(always)]
-unsafe fn unlock(value: *mut BpfUdpRedirect) {
-    #[cfg(target_arch = "bpf")]
-    unsafe {
-        aya_ebpf::helpers::bpf_spin_unlock(ptr::addr_of_mut!((*value).lock).cast());
-    }
-    #[cfg(not(target_arch = "bpf"))]
-    let _ = value;
-}
-
-// Keep the MAC, VLAN and interface snapshot coherent across a path change.
-// Zero denotes an initializing or retiring entry. A packet cannot revive it
-// between the expiry decision and the deletion.
-#[inline(always)]
-unsafe fn refresh(value: *mut BpfUdpRedirect, entry: *const BpfRedirectEntry) -> bool {
-    unsafe {
-        let time = now();
-        lock(value);
-        let live = (*value).last_seen_ns != 0;
-        if live {
-            (*value).last_seen_ns = time.max((*value).last_seen_ns);
-            (*value).entry = *entry;
+        let lock = ptr::addr_of_mut!((*value).lock);
+        let stamp = ptr::addr_of_mut!((*value).last_seen_ns);
+        match udp_timer::touch(lock, stamp, false, update) {
+            Touch::Live => return true,
+            Touch::Retiring => return false,
+            Touch::Pending => {}
         }
-        unlock(value);
-        live
+        let map = maps::redirect_track_map_ptr(IPPROTO_UDP);
+        let armed = udp_timer::arm(
+            ptr::addr_of_mut!((*value).timer),
+            map,
+            expire as *const c_void,
+            timeout_ns(),
+        )
+        .is_ok();
+        if !armed && udp_timer::abandon(lock, stamp) {
+            let _ = helpers::bpf_map_delete_elem(map, key.cast());
+            return false;
+        }
+        udp_timer::touch(lock, stamp, armed, update) == Touch::Live
     }
 }
 
@@ -71,18 +53,7 @@ pub unsafe fn reply(key: *const BpfRedirectKey, out: *mut BpfRedirectEntry) -> b
         let value =
             helpers::bpf_map_lookup_elem(maps::redirect_track_map_ptr(IPPROTO_UDP), key.cast())
                 .cast::<BpfUdpRedirect>();
-        if value.is_null() {
-            return false;
-        }
-        let time = now();
-        lock(value);
-        let live = (*value).last_seen_ns != 0;
-        if live {
-            (*value).last_seen_ns = time.max((*value).last_seen_ns);
-            *out = (*value).entry;
-        }
-        unlock(value);
-        live
+        !value.is_null() && access(key, value, || *out = (*value).entry)
     }
 }
 
@@ -94,45 +65,29 @@ pub unsafe fn store(
 ) -> bool {
     unsafe {
         let map = maps::redirect_track_map_ptr(IPPROTO_UDP);
-        // New direction is a hint. A downstream-only reply mapping may
-        // still exist. NOEXIST below protects its timer and we refresh the
-        // winning entry on collision.
-        if !new_direction {
-            let value = helpers::bpf_map_lookup_elem(map, key.cast()).cast::<BpfUdpRedirect>();
-            if !value.is_null() {
-                return refresh(value, entry);
+        let mut value = if new_direction {
+            ptr::null_mut()
+        } else {
+            helpers::bpf_map_lookup_elem(map, key.cast()).cast::<BpfUdpRedirect>()
+        };
+        if value.is_null() {
+            let initial = BpfUdpRedirect {
+                entry: *entry,
+                ..Default::default()
+            };
+            // A concurrent creator or a still-live downstream mapping wins.
+            let _ = helpers::bpf_map_update_elem(
+                map,
+                key.cast(),
+                ptr::addr_of!(initial).cast(),
+                BPF_NOEXIST,
+            );
+            value = helpers::bpf_map_lookup_elem(map, key.cast()).cast();
+            if value.is_null() {
+                return false;
             }
         }
-        let initial = BpfUdpRedirect {
-            entry: *entry,
-            ..Default::default()
-        };
-        let inserted = helpers::bpf_map_update_elem(
-            map,
-            key.cast(),
-            ptr::addr_of!(initial).cast(),
-            BPF_NOEXIST,
-        ) == 0;
-        let value = helpers::bpf_map_lookup_elem(map, key.cast()).cast::<BpfUdpRedirect>();
-        if value.is_null() {
-            return false;
-        }
-        if !inserted {
-            return refresh(value, entry);
-        }
-        let timer = ptr::addr_of_mut!((*value).timer).cast();
-        if helpers::bpf_timer_init(timer, map, CLOCK_MONOTONIC) != 0
-            || helpers::bpf_timer_set_callback(timer, expire as *const c_void) != 0
-            || helpers::bpf_timer_start(timer, timeout_ns(), 0) != 0
-        {
-            let _ = helpers::bpf_map_delete_elem(map, key.cast());
-            return false;
-        }
-        let time = now();
-        lock(value);
-        (*value).last_seen_ns = time;
-        unlock(value);
-        true
+        access(key, value, || (*value).entry = *entry)
     }
 }
 
@@ -143,20 +98,15 @@ extern "C" fn expire(
     value: *mut BpfUdpRedirect,
 ) -> i32 {
     unsafe {
-        let time = now();
-        let ttl = timeout_ns();
-        lock(value);
-        let remaining = ttl.saturating_sub(time.saturating_sub((*value).last_seen_ns));
-        if remaining == 0 {
-            (*value).last_seen_ns = 0;
-        }
-        unlock(value);
-        if remaining != 0 {
-            let timer = ptr::addr_of_mut!((*value).timer).cast();
-            if helpers::bpf_timer_start(timer, remaining, 0) == 0 {
-                return 0;
-            }
-            crate::tproxy::redirect_update_failed();
+        match udp_timer::expire(
+            ptr::addr_of_mut!((*value).lock),
+            ptr::addr_of_mut!((*value).last_seen_ns),
+            ptr::addr_of_mut!((*value).timer),
+            timeout_ns(),
+        ) {
+            Ok(false) => return 0,
+            Ok(true) => {}
+            Err(()) => crate::tproxy::redirect_update_failed(),
         }
         let _ = helpers::bpf_map_delete_elem(maps::redirect_track_map_ptr(IPPROTO_UDP), key.cast());
     }

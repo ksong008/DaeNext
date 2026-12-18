@@ -34,6 +34,8 @@ pub mod tproxy;
 pub mod trace;
 #[cfg(feature = "tproxy-program")]
 pub mod udp_state;
+#[cfg(feature = "tproxy-program")]
+mod udp_timer;
 
 #[cfg(target_arch = "bpf")]
 #[panic_handler]

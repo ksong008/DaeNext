@@ -116,7 +116,7 @@
       "name": "udp_conn_state_map",
       "pinning": "PinNone",
       "type": "Hash",
-      "value_size": 24
+      "value_size": 32
     },
     {
       "flags": 0,

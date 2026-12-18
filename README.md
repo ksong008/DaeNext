@@ -137,7 +137,11 @@ new reply entry or arm its timer, the redirect fails closed and increments
 `redirectTrackUpdateFailureTotal`. Dynamic allocation reduces idle memory
 use but adds work when opening a new flow. Keep enough kernel memory for
 both maps and their timers at peak load. Upgrade the daemon and BPF object
-together. The UDP reply value and the allocation flags have changed.
+together. UDP direction values now use 32 bytes per allocated entry,
+including a spin lock and nanosecond timestamp. Both direction and reply
+maps allow the first observer to finish timer setup. The timer marks an
+idle entry as retiring under the same lock used for activity updates.
+Packets arriving after that decision cannot revive the entry during deletion.
 
 ### Transparent IPv4 UDP fragments
 
