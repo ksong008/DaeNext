@@ -26,6 +26,7 @@ use super::super::{
 };
 use super::*;
 
+mod binding;
 mod dns_dispatcher;
 mod dns_fast_path;
 mod dns_runtime;
@@ -33,10 +34,12 @@ mod ingress;
 mod pinned_route;
 mod pins;
 use self::pins::UdpGenerationPins;
+mod route_events;
 mod router;
 mod session_shards;
 mod shutdown_evidence;
 mod sniff;
+
 use self::dns_dispatcher::{ResidentDnsFastPathDispatcher, ResidentDnsFastPathHandle};
 use self::dns_fast_path::{
     minimal_resident_dns_routing_result, resident_udp_dns_fast_path_applies,
@@ -53,6 +56,12 @@ use self::session_shards::{
 };
 use self::shutdown_evidence::*;
 use self::sniff::{UdpSniffDecision, UdpSniffReady, UdpSnifferTable, udp_sniff_reroute_decision};
+use binding::{bind_manager_packet, dispatch_sniffed_packets};
+#[cfg(test)]
+use route_events::udp_route_chosen_event_without_packet_session;
+use route_events::{
+    append_udp_route_selection_failed, udp_direct_route_chosen_event, udp_route_chosen_event,
+};
 
 const UDP_ROUTE_CHOSEN_EVENT: &str = "udp_route_chosen";
 const UDP_ROUTE_KIND_PROXY: &str = "proxy";
@@ -1134,351 +1143,6 @@ fn udp_session_manager_event(event: &'static str, report: &Value) -> Value {
         object.insert("event".to_owned(), json!(event));
     }
     value
-}
-
-fn bind_manager_packet(
-    packet: UdpOriginalDstPacket,
-    router: &ResidentUdpRouter,
-    event_file: &Path,
-    event_lock: &Arc<Mutex<()>>,
-    sniffers: &mut UdpSnifferTable,
-    dns_fast_path: &ResidentDnsFastPathHandle,
-    session_shards: &ResidentUdpSessionShardHandle,
-    forced_dns_session_lanes: usize,
-    now: Instant,
-    expired: &mut Vec<(UdpGenerationPinKey, UdpSniffReady)>,
-    requires_sni: &mut bool,
-) -> (Option<ResidentUdpPinnedRoute>, bool) {
-    let Some(original_dst) = packet.original_dst else {
-        append_event_with_metadata(
-            event_file,
-            event_lock,
-            ResidentEventMetadata::new(ResidentEventKind::UdpPacketSkipped),
-            || json!({"event": "udp_packet_skipped", "reason": "missing original destination", "peer": resident_socket_addr_display(packet.peer)}),
-        );
-        return (None, false);
-    };
-    let initial = match router.lookup_routing_result(packet.peer, original_dst) {
-        Ok(initial) => initial,
-        Err(err) => {
-            if resident_udp_dns_fast_path_can_bypass_missing_tuple(original_dst, &packet.payload) {
-                minimal_resident_dns_routing_result()
-            } else {
-                append_udp_route_selection_failed(
-                    event_file,
-                    event_lock,
-                    packet.peer,
-                    original_dst,
-                    None,
-                    err,
-                );
-                return (None, false);
-            }
-        }
-    };
-    let peer = packet.peer;
-    let ready = match udp_sniff_reroute_decision(
-        packet,
-        router,
-        original_dst,
-        initial,
-        sniffers,
-        now,
-        expired,
-        *requires_sni,
-    ) {
-        UdpSniffDecision::Ready(ready) => ready,
-        // A pending ClientHello owns the route decision until it resolves or
-        // expires. Clear any provisional route from an earlier non-QUIC packet.
-        UdpSniffDecision::Pending => return (None, false),
-        UdpSniffDecision::CapacityRejected => {
-            *requires_sni = true;
-            append_udp_route_selection_failed(
-                event_file,
-                event_lock,
-                peer,
-                original_dst,
-                Some(initial.dscp),
-                "resident UDP QUIC sniffing capacity exhausted before SNI could be resolved"
-                    .to_owned(),
-            );
-            return (None, false);
-        }
-    };
-    *requires_sni |= ready.requires_sni && ready.sniffed_domain.is_empty();
-    let recheck_quic = ready.recheck_quic;
-    let route = dispatch_sniffed_packets(
-        ready,
-        router,
-        event_file,
-        event_lock,
-        dns_fast_path,
-        session_shards,
-        forced_dns_session_lanes,
-    );
-    (route, recheck_quic)
-}
-
-fn dispatch_sniffed_packets(
-    ready: UdpSniffReady,
-    router: &ResidentUdpRouter,
-    event_file: &Path,
-    event_lock: &Arc<Mutex<()>>,
-    dns_fast_path: &ResidentDnsFastPathHandle,
-    session_shards: &ResidentUdpSessionShardHandle,
-    forced_dns_session_lanes: usize,
-) -> Option<ResidentUdpPinnedRoute> {
-    let sniffed_domain = if ready.sniffed_domain.is_empty() {
-        None
-    } else {
-        Some(Arc::<str>::from(ready.sniffed_domain))
-    };
-    let first = ready.packets.first()?;
-    let first_original_dst = first.original_dst?;
-    if ready.requires_sni && sniffed_domain.is_none() {
-        append_udp_route_selection_failed(
-            event_file,
-            event_lock,
-            first.peer,
-            first_original_dst,
-            Some(ready.initial.dscp),
-            "resident UDP QUIC ClientHello remained incomplete and its SNI can change the route"
-                .to_owned(),
-        );
-        return None;
-    }
-    let selection = match router.select_from_routing_result_with_domain(
-        first.peer,
-        first_original_dst,
-        ready.initial,
-        sniffed_domain.as_deref().unwrap_or_default(),
-    ) {
-        Ok(selection) => selection,
-        Err(err) => {
-            append_udp_route_selection_failed(
-                event_file,
-                event_lock,
-                first.peer,
-                first_original_dst,
-                Some(ready.initial.dscp),
-                err,
-            );
-            return None;
-        }
-    };
-    let route = match selection {
-        ResidentUdpSelection::ResidentDns => ResidentUdpPinnedRoute::ResidentDns,
-        ResidentUdpSelection::Proxy(selection) => {
-            let graph_identity_hash = graph_identity_hash(selection.proxy.plan());
-            let session_key = UdpSessionKey::new_with_graph_identity_hash(
-                selection.proxy.plan(),
-                &graph_identity_hash,
-                first.peer,
-                first_original_dst,
-            );
-            ResidentUdpPinnedRoute::Proxy {
-                proxy: selection.proxy,
-                session_key,
-                selected_network_type: selection.selected_network_type,
-                force_proxy_packet: selection.force_proxy_packet,
-                route: selection.route,
-                data_udp_availability: selection.data_udp_availability,
-                sniffed_domain,
-                dscp: ready.initial.dscp,
-            }
-        }
-        ResidentUdpSelection::Direct(selection) => ResidentUdpPinnedRoute::Direct {
-            route: selection.route,
-            sniffed_domain,
-            dscp: ready.initial.dscp,
-        },
-        ResidentUdpSelection::Block(route) => ResidentUdpPinnedRoute::Block {
-            route,
-            sniffed_domain,
-            dscp: ready.initial.dscp,
-        },
-    };
-    for packet in ready.packets {
-        route.dispatch(
-            packet,
-            event_file,
-            event_lock,
-            Some(dns_fast_path),
-            session_shards,
-            forced_dns_session_lanes,
-        );
-    }
-    Some(route)
-}
-
-fn append_udp_route_selection_failed(
-    event_file: &Path,
-    event_lock: &Arc<Mutex<()>>,
-    peer: SocketAddr,
-    original_dst: SocketAddr,
-    dscp: Option<u8>,
-    err: String,
-) {
-    append_event_with_metadata(
-        event_file,
-        event_lock,
-        ResidentEventMetadata::new(ResidentEventKind::UdpExchangeFailed),
-        || {
-            let mut event = json!({
-                "event": "udp_exchange_failed",
-                "peer": resident_socket_addr_display(peer),
-                "original_dst": resident_socket_addr_display(original_dst),
-                "error": err,
-                "network": resident_udp_network_name(original_dst),
-            });
-            if let Some(dscp) = dscp {
-                event["dscp"] = json!(dscp);
-            }
-            event
-        },
-    );
-}
-
-fn udp_route_chosen_event(
-    peer: SocketAddr,
-    original_dst: SocketAddr,
-    route: &ResidentUdpRouteSelection,
-    proxy: Option<&ResidentProxyPlan>,
-    packet_session: Option<&UdpSessionKey>,
-    sniffed_domain: &str,
-    dscp: u8,
-    task_queued: bool,
-    reason: &str,
-) -> serde_json::Value {
-    let outbound_kind = if proxy.is_some() {
-        UDP_ROUTE_KIND_PROXY
-    } else {
-        UDP_ROUTE_KIND_BLOCK
-    };
-    let outbound = proxy
-        .map(|proxy| proxy.group_name.as_str())
-        .unwrap_or(UDP_ROUTE_KIND_BLOCK);
-    let policy = proxy
-        .map(|proxy| proxy.group_policy.as_str())
-        .unwrap_or(UDP_ROUTE_POLICY_FIXED);
-    let dialer = proxy
-        .map(|proxy| proxy.node_tag.as_str())
-        .unwrap_or(UDP_ROUTE_DIALER_BLOCK);
-    let mut event = json!({
-        "event": UDP_ROUTE_CHOSEN_EVENT,
-        "outbound_kind": outbound_kind,
-        "peer": resident_socket_addr_display(peer),
-        "original_dst": resident_socket_addr_display(original_dst),
-        "direct_target": resident_socket_addr_display(original_dst),
-        "initial_outbound": route.initial_outbound,
-        "final_outbound": route.final_outbound,
-        "final_mark": route.final_mark,
-        "userspace_route_executed": route.userspace_route_executed,
-        "userspace_route_must": route.userspace_route_must,
-        "sniffed_domain": sniffed_domain,
-        "network": resident_udp_network_name(original_dst),
-        "outbound": outbound,
-        "policy": policy,
-        "dialer": dialer,
-        "ip": resident_socket_addr_display(original_dst),
-        "task_queued": task_queued,
-        "reason": reason,
-        "dscp": dscp,
-    });
-    if let Some(proxy) = proxy
-        && let Some(map) = event.as_object_mut()
-    {
-        map.insert(
-            "proxy_group".to_owned(),
-            serde_json::Value::String(proxy.group_name.clone()),
-        );
-        map.insert(
-            "group_policy".to_owned(),
-            serde_json::Value::String(proxy.group_policy.clone()),
-        );
-        map.insert(
-            "node_tag".to_owned(),
-            serde_json::Value::String(proxy.node_tag.clone()),
-        );
-        map.insert(
-            "protocol".to_owned(),
-            serde_json::Value::String(proxy.protocol.to_owned()),
-        );
-        map.insert(
-            "handler".to_owned(),
-            serde_json::Value::String(resident_udp_proxy_handler_name(proxy).to_owned()),
-        );
-        map.insert(
-            "graphId".to_owned(),
-            serde_json::Value::String(proxy.graph_id.clone()),
-        );
-        let packet_session = packet_session
-            .map(UdpSessionKey::to_value)
-            .unwrap_or_else(|| UdpSessionKey::new(proxy, peer, original_dst).to_value());
-        map.insert("packetSession".to_owned(), packet_session);
-    }
-    event
-}
-
-fn udp_direct_route_chosen_event(
-    peer: SocketAddr,
-    original_dst: SocketAddr,
-    route: &ResidentUdpRouteSelection,
-    key: &UdpDirectSessionKey,
-    sniffed_domain: &str,
-    dscp: u8,
-    task_queued: bool,
-    reason: &str,
-) -> serde_json::Value {
-    json!({
-        "event": UDP_ROUTE_CHOSEN_EVENT,
-        "outbound_kind": UDP_ROUTE_KIND_DIRECT,
-        "peer": resident_socket_addr_display(peer),
-        "original_dst": resident_socket_addr_display(original_dst),
-        "direct_target": resident_socket_addr_display(original_dst),
-        "initial_outbound": route.initial_outbound,
-        "final_outbound": route.final_outbound,
-        "final_mark": route.final_mark,
-        "userspace_route_executed": route.userspace_route_executed,
-        "userspace_route_must": route.userspace_route_must,
-        "sniffed_domain": sniffed_domain,
-        "network": resident_udp_network_name(original_dst),
-        "outbound": UDP_ROUTE_KIND_DIRECT,
-        "policy": UDP_ROUTE_POLICY_FIXED,
-        "dialer": UDP_ROUTE_DIALER_DIRECT,
-        "ip": resident_socket_addr_display(original_dst),
-        "task_queued": task_queued,
-        "reason": reason,
-        "dscp": dscp,
-        "packetSession": key.to_value(),
-    })
-}
-
-#[cfg(test)]
-fn udp_route_chosen_event_without_packet_session(
-    peer: SocketAddr,
-    original_dst: SocketAddr,
-    route: &ResidentUdpRouteSelection,
-    proxy: &ResidentProxyPlan,
-    sniffed_domain: &str,
-    dscp: u8,
-    reason: &str,
-) -> serde_json::Value {
-    let mut event = udp_route_chosen_event(
-        peer,
-        original_dst,
-        route,
-        Some(proxy),
-        None,
-        sniffed_domain,
-        dscp,
-        false,
-        reason,
-    );
-    if let Some(map) = event.as_object_mut() {
-        map.remove("packetSession");
-    }
-    event
 }
 
 #[cfg(test)]
