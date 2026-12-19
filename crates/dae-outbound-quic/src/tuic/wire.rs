@@ -289,18 +289,22 @@ pub fn fragment_tuic_udp_packet(
     packet_id: u16,
     max_wire_size: usize,
 ) -> Result<Vec<TuicUdpPacket>, OutboundError> {
-    if packet.fragment_count != 1 || packet.fragment_id != 0 || packet.target.is_none() {
+    let (1, 0, Some(target)) = (
+        packet.fragment_count,
+        packet.fragment_id,
+        packet.target.as_ref(),
+    ) else {
         return Err(bad_wire(
             "only a complete TUIC UDP packet can be fragmented",
         ));
-    }
-    if packet.encoded_len()? <= max_wire_size {
+    };
+    let wire_len = packet.encoded_len()?;
+    if wire_len <= max_wire_size {
         return Err(bad_wire(format!(
             "TUIC UDP packet fits max wire size {max_wire_size} without fragmentation"
         )));
     }
-    let first_header_len = packet
-        .encoded_len()?
+    let first_header_len = wire_len
         .checked_sub(packet.payload.len())
         .ok_or_else(|| bad_wire("TUIC UDP header length underflow"))?;
     let max_fragment_payload = max_wire_size.checked_sub(first_header_len).ok_or_else(|| {
@@ -329,13 +333,7 @@ pub fn fragment_tuic_udp_packet(
             packet_id,
             fragment_count,
             fragment_id as u8,
-            (fragment_id == 0).then(|| {
-                packet
-                    .target
-                    .as_ref()
-                    .expect("complete TUIC packet target was checked")
-                    .clone()
-            }),
+            (fragment_id == 0).then(|| target.clone()),
             payload.to_vec(),
         )?);
     }

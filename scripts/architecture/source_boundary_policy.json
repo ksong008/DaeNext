@@ -71,7 +71,7 @@
     },
     "dae-resident-dns": {
       "production": 20904,
-      "tests": 5237
+      "tests": 5155
     }
   },
   "counting": "production means non-test-named Rust LOC, including inline tests, comments and blanks; overlapping subtrees are not summed",
@@ -120,6 +120,5 @@
   "udp_sniff_timeout_rationale": "Measured source growth for deadline-based UDP sniffing, route-aware SNI requirements, reclaim before overload admission, and regressions for incremental QUIC reassembly and per-flow resource limits.",
   "udp_reachability_rationale": "Measured source growth for reply-based UDP availability, upload completion metrics, and their regression coverage.",
   "vision_xudp_retry_rationale": "Measured coverage for the first datagram on a newly opened Vision XUDP carrier.",
-  "resident_runtime_regression_rationale": "Measured cleanup diagnostics, node admission, UDP pin expiry and session handling, DNS cache eviction and index recovery tests, TLS download coverage, and daemon shutdown and listener handoff regressions.",
-  "dns_indexed_cancel_rationale": "2026-12-19. The two new UDP cancellation tests cover ID reuse, queue overflow and releasing a slot behind a live request. Sharing loopback setup reduces the net increase to 82 test lines."
+  "resident_runtime_regression_rationale": "Measured cleanup diagnostics, node admission, UDP pin expiry and session handling, DNS cache eviction and index recovery tests, TLS download coverage, and daemon shutdown and listener handoff regressions."
 }

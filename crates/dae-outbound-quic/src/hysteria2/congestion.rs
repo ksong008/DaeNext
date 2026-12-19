@@ -485,6 +485,8 @@ fn bad_congestion(message: impl Into<String>) -> OutboundError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use Hysteria2EffectiveCongestionController::{Bbr, Brutal};
+    use Hysteria2ServerBandwidthResponse::{Auto, Known, Unlimited};
 
     #[test]
     fn bandwidth_parser_accepts_dae_units_and_raw_bytes_per_second() {
@@ -503,37 +505,17 @@ mod tests {
                 .unwrap();
         assert_eq!(runtime.requested_rx(), 200_000);
 
-        runtime.apply_server_response(false, 60_000);
-        let known = runtime.negotiation();
-        assert_eq!(
-            known.server_response,
-            Hysteria2ServerBandwidthResponse::Known
-        );
-        assert_eq!(known.effective_tx, 60_000);
-        assert_eq!(
-            known.controller,
-            Hysteria2EffectiveCongestionController::Brutal
-        );
-
-        runtime.apply_server_response(false, 0);
-        let unlimited = runtime.negotiation();
-        assert_eq!(
-            unlimited.server_response,
-            Hysteria2ServerBandwidthResponse::Unlimited
-        );
-        assert_eq!(unlimited.effective_tx, 100_000);
-
-        runtime.apply_server_response(true, 80_000);
-        let automatic = runtime.negotiation();
-        assert_eq!(
-            automatic.server_response,
-            Hysteria2ServerBandwidthResponse::Auto
-        );
-        assert_eq!(automatic.effective_tx, 0);
-        assert_eq!(
-            automatic.controller,
-            Hysteria2EffectiveCongestionController::Bbr
-        );
+        for (auto, bandwidth, response, tx, controller) in [
+            (false, 60_000, Known, 60_000, Brutal),
+            (false, 0, Unlimited, 100_000, Brutal),
+            (true, 80_000, Auto, 0, Bbr),
+        ] {
+            runtime.apply_server_response(auto, bandwidth);
+            let negotiated = runtime.negotiation();
+            assert_eq!(negotiated.server_response, response);
+            assert_eq!(negotiated.effective_tx, tx);
+            assert_eq!(negotiated.controller, controller);
+        }
     }
 
     #[test]
@@ -544,10 +526,7 @@ mod tests {
         max_rx_only.apply_server_response(false, 50_000);
         assert_eq!(max_rx_only.requested_rx(), 200_000);
         assert_eq!(max_rx_only.negotiation().effective_tx, 0);
-        assert_eq!(
-            max_rx_only.negotiation().controller,
-            Hysteria2EffectiveCongestionController::Bbr
-        );
+        assert_eq!(max_rx_only.negotiation().controller, Bbr);
 
         let max_tx_only = Hysteria2CongestionRuntime::new(
             Hysteria2CongestionConfig {
@@ -561,10 +540,7 @@ mod tests {
         max_tx_only.apply_server_response(false, 0);
         assert_eq!(max_tx_only.requested_rx(), 0);
         assert_eq!(max_tx_only.negotiation().effective_tx, 100_000);
-        assert_eq!(
-            max_tx_only.negotiation().controller,
-            Hysteria2EffectiveCongestionController::Brutal
-        );
+        assert_eq!(max_tx_only.negotiation().controller, Brutal);
     }
 
     #[test]
