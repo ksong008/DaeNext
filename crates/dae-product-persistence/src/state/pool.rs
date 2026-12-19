@@ -48,7 +48,11 @@ struct CachedConnection {
     data_version: i64,
 }
 
-static POOL: OnceLock<Mutex<VecDeque<CachedConnection>>> = OnceLock::new();
+fn pool() -> io::Result<std::sync::MutexGuard<'static, VecDeque<CachedConnection>>> {
+    static POOL: Mutex<VecDeque<CachedConnection>> = Mutex::new(VecDeque::new());
+    POOL.lock()
+        .map_err(|_| io::Error::other("state connection pool poisoned"))
+}
 
 /// The generation is the physical database/WAL identity plus SQLite's own
 /// external-commit counter. Changed or replaced files always take the full
@@ -58,11 +62,8 @@ pub(super) fn with_initialized_connection<T>(
     action: impl FnOnce(&mut Connection) -> io::Result<T>,
 ) -> io::Result<T> {
     let path = std::path::absolute(path)?;
-    let pool = POOL.get_or_init(|| Mutex::new(VecDeque::new()));
     let cached = {
-        let mut pool = pool
-            .lock()
-            .map_err(|_| io::Error::other("state connection pool poisoned"))?;
+        let mut pool = pool()?;
         pool.iter()
             .position(|entry| entry.path == path)
             .and_then(|index| pool.remove(index))
@@ -72,33 +73,26 @@ pub(super) fn with_initialized_connection<T>(
         entry.validated == current
             && sqlite_data_version(&entry.connection).ok() == Some(entry.data_version)
     });
-    let inspected = if !reusable && path.exists() {
+    let schema_current = if !reusable && path.exists() {
         match open_state_connection_read_only(&path)
             .and_then(|conn| inspect_state_connection_read_only(&conn, false))
         {
-            Ok(snapshot) => Some(snapshot),
+            Ok(snapshot) => !snapshot.migration_required,
             Err(error) => {
                 // Keep an existing WAL handle alive on rejection; closing it can
                 // checkpoint/delete sidecars before a newer schema is rejected.
                 if let Some(entry) = cached {
-                    pool.lock()
-                        .map_err(|_| io::Error::other("state connection pool poisoned"))?
-                        .push_back(entry);
+                    pool()?.push_back(entry);
                 }
                 return Err(error);
             }
         }
     } else {
-        None
+        false
     };
     let mut connection = match cached {
         Some(entry) if reusable => entry.connection,
-        Some(entry)
-            if same_database_file(&entry.validated, &current)
-                && inspected
-                    .as_ref()
-                    .is_some_and(|snapshot| !snapshot.migration_required) =>
-        {
+        Some(entry) if schema_current && same_database_file(&entry.validated, &current) => {
             entry
                 .connection
                 .execute_batch("PRAGMA shrink_memory;")
@@ -123,14 +117,8 @@ pub(super) fn with_initialized_connection<T>(
     // checkout verifies the changed generation with an independent readonly handle.
     if result.is_ok() && connection.is_autocommit() {
         let retired = {
-            let mut pool = pool
-                .lock()
-                .map_err(|_| io::Error::other("state connection pool poisoned"))?;
-            let retired = if pool.len() >= 16 {
-                pool.pop_front()
-            } else {
-                None
-            };
+            let mut pool = pool()?;
+            let retired = (pool.len() >= 16).then(|| pool.pop_front()).flatten();
             if pool.iter().filter(|entry| entry.path == path).count() < 2 {
                 pool.push_back(CachedConnection {
                     path,
