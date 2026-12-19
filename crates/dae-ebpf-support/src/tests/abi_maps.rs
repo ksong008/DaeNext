@@ -128,7 +128,7 @@ pub(super) fn bpf_abi_layout_matches_golden_fixture() {
         offset_of!(BpfRoutingResult, outbound),
     );
     assert_layout::<BpfTuplesKey>(&fixture, "bpfTuplesKey", 40, 2);
-    assert_layout::<BpfUdpConnState>(&fixture, "bpfUdpConnState", 32, 8);
+    assert_layout::<BpfUdpConnState>(&fixture, "bpfUdpConnState", 40, 8);
     assert_offset(
         &fixture,
         "bpfUdpConnState",

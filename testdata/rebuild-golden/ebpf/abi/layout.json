@@ -354,9 +354,13 @@
         {
           "field": "timer",
           "offset": 16
+        },
+        {
+          "field": "cached_route",
+          "offset": 32
         }
       ],
-      "size": 32
+      "size": 40
     },
     {
       "align": 8,

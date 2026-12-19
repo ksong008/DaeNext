@@ -177,7 +177,7 @@ const MAP_CATALOG: [MapSpec; 15] = [
         map_type: "Array",
         key_size: 4,
         value_size: 24,
-        max_entries: 1024,
+        max_entries: dae_ebpf_abi::ROUTING_POLICY_SLOT + 1,
         flags: 0,
         pinning: "PinNone",
     },

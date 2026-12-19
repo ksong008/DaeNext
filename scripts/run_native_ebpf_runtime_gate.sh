@@ -130,9 +130,9 @@ run_listener_lifecycle_test resident-listener-failure 1 \
   dae-daemon native-ebpf startup_listener_kernel_tests --ignored
 run_listener_lifecycle_test udp-timer-capacity 1 \
   dae-ebpf-support aya-loader udp_timer_capacity_tests --ignored
-run_listener_lifecycle_test udp-direction 6 \
+run_listener_lifecycle_test udp-direction 8 \
   dae-ebpf-support aya-loader udp_direction_tests --ignored --skip udp_datapath_cost_by_direction_and_rule_depth
-run_listener_lifecycle_test redirect-pressure 7 \
+run_listener_lifecycle_test redirect-pressure 9 \
   dae-ebpf-support aya-loader redirect_pressure_tests --ignored
 run_listener_lifecycle_test reload-owner 1 \
   dae-daemon native-ebpf kernel_bounded_reload_owner_handoff --ignored

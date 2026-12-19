@@ -57,21 +57,33 @@ fn increment_udp_state_metric(metric: u32) {
 unsafe fn refresh_state_timer(
     key: *const BpfTuplesKey,
     state: *mut BpfUdpConnState,
+    inserted: bool,
+    time: u64,
 ) -> *mut BpfUdpConnState {
     unsafe {
         let lock = ptr::addr_of_mut!((*state).lock);
         let stamp = ptr::addr_of_mut!((*state).last_seen_ns);
-        match udp_timer::touch(lock, stamp, false, || {}) {
-            Touch::Live => return state,
-            Touch::Retiring => return ptr::null_mut(),
-            Touch::Pending => {}
+        let idle = crate::abi::param_udp_state_idle_timeout_ns();
+        // Only a published timestamp may bypass the lock. The timer includes
+        // the skipped interval, so it cannot retire a recently seen flow.
+        if !inserted && udp_timer::recent(stamp.read_volatile(), time, idle) {
+            return state;
+        }
+        // A successful NOEXIST insertion starts pending. A concurrent
+        // observer may still finish first. Publication rechecks under lock.
+        if !inserted {
+            match udp_timer::touch(lock, stamp, time, false, || {}) {
+                Touch::Live => return state,
+                Touch::Retiring => return ptr::null_mut(),
+                Touch::Pending => {}
+            }
         }
         let map = maps::udp_conn_state_map_ptr();
         let result = udp_timer::arm(
             ptr::addr_of_mut!((*state).timer),
             map,
             refresh_udp_conn_state_timer_cb as *const c_void,
-            crate::abi::param_udp_state_idle_timeout_ns(),
+            udp_timer::deadline_ns(idle),
         );
         if let Err(error) = result {
             increment_udp_state_metric(match error {
@@ -84,11 +96,45 @@ unsafe fn refresh_state_timer(
                 return ptr::null_mut();
             }
         }
-        if udp_timer::touch(lock, stamp, result.is_ok(), || {}) == Touch::Live {
+        if udp_timer::touch(lock, stamp, time, result.is_ok(), || {}) == Touch::Live {
             state
         } else {
             ptr::null_mut()
         }
+    }
+}
+
+// Only the winner of both NOEXIST insertions can lend its first wakeup.
+// The direction and redirect hashes are private to this object. A downstream
+// mapping can survive direction expiry, so lending on a collision is unsafe.
+#[inline(always)]
+pub(super) unsafe fn share_first_wakeup(state: *mut BpfUdpConnState) -> bool {
+    unsafe {
+        udp_timer::locked(ptr::addr_of_mut!((*state).lock), || {
+            if (*state).reply_wakeup != BpfUdpConnState::WAKEUP_OPEN
+                || matches!(
+                    (*state).last_seen_ns,
+                    udp_timer::PENDING | udp_timer::RETIRING
+                )
+            {
+                return false;
+            }
+            (*state).reply_wakeup = BpfUdpConnState::WAKEUP_SHARED;
+            true
+        })
+    }
+}
+
+// Even an early callback closes registration. After this point an
+// inserter must arm its own timer, regardless of remaining direction TTL.
+#[inline(always)]
+unsafe fn take_first_wakeup(state: *mut BpfUdpConnState) -> bool {
+    unsafe {
+        udp_timer::locked(ptr::addr_of_mut!((*state).lock), || {
+            let shared = (*state).reply_wakeup == BpfUdpConnState::WAKEUP_SHARED;
+            (*state).reply_wakeup = BpfUdpConnState::WAKEUP_CLOSED;
+            shared
+        })
     }
 }
 
@@ -99,11 +145,14 @@ extern "C" fn refresh_udp_conn_state_timer_cb(
     state: *mut BpfUdpConnState,
 ) -> i32 {
     unsafe {
+        if take_first_wakeup(state) {
+            crate::redirect_udp::first_wakeup(key);
+        }
         match udp_timer::expire(
             ptr::addr_of_mut!((*state).lock),
             ptr::addr_of_mut!((*state).last_seen_ns),
-            ptr::addr_of_mut!((*state).timer),
-            crate::abi::param_udp_state_idle_timeout_ns(),
+            udp_timer::deadline_ns(crate::abi::param_udp_state_idle_timeout_ns()),
+            |left| helpers::bpf_timer_start(ptr::addr_of_mut!((*state).timer).cast(), left, 0) == 0,
         ) {
             Ok(false) => return 0,
             Ok(true) => {}
@@ -115,9 +164,10 @@ extern "C" fn refresh_udp_conn_state_timer_cb(
 }
 
 #[inline(always)]
-pub unsafe fn refresh_udp_conn_state(
+pub(super) unsafe fn refresh_udp_conn_state(
     key: *mut BpfTuplesKey,
     is_wan_ingress_direction: bool,
+    time: u64,
 ) -> (*mut BpfUdpConnState, bool) {
     let state = unsafe {
         helpers::bpf_map_lookup_elem(maps::udp_conn_state_map_ptr(), key.cast::<c_void>())
@@ -125,7 +175,10 @@ pub unsafe fn refresh_udp_conn_state(
     .cast::<BpfUdpConnState>();
     if !state.is_null() {
         increment_udp_state_metric(METRIC_STATE_REFRESH);
-        return (unsafe { refresh_state_timer(key, state) }, false);
+        return (
+            unsafe { refresh_state_timer(key, state, false, time) },
+            false,
+        );
     }
 
     unsafe {
@@ -142,7 +195,7 @@ pub unsafe fn refresh_udp_conn_state(
                     .cast::<BpfUdpConnState>();
             if !raced_state.is_null() {
                 increment_udp_state_metric(METRIC_STATE_REFRESH);
-                return (refresh_state_timer(key, raced_state), false);
+                return (refresh_state_timer(key, raced_state, false, time), false);
             }
             increment_udp_state_metric(METRIC_INSERT_FAILURE);
             return (ptr::null_mut(), false);
@@ -159,7 +212,7 @@ pub unsafe fn refresh_udp_conn_state(
         return (ptr::null_mut(), false);
     }
 
-    (unsafe { refresh_state_timer(key, state) }, true)
+    (unsafe { refresh_state_timer(key, state, true, time) }, true)
 }
 
 pub fn refresh_reversed_udp_state(info: *const ParsedPacket, from_wan: bool) -> bool {
@@ -168,8 +221,50 @@ pub fn refresh_reversed_udp_state(info: *const ParsedPacket, from_wan: bool) -> 
     unsafe {
         packet::build_tuples(info, ptr::addr_of_mut!(key));
         packet::reverse_tuples(ptr::addr_of!(key), ptr::addr_of_mut!(reversed_key));
-        !refresh_udp_conn_state(ptr::addr_of_mut!(reversed_key), from_wan)
+        !refresh_udp_conn_state(ptr::addr_of_mut!(reversed_key), from_wan, udp_timer::now())
             .0
             .is_null()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_wakeup_has_one_owner_in_both_registration_orders() {
+        unsafe {
+            let mut state = BpfUdpConnState::new(false);
+            assert!(!share_first_wakeup(&mut state));
+            state.last_seen_ns = 100;
+            assert!(share_first_wakeup(&mut state));
+            assert!(!share_first_wakeup(&mut state));
+            assert!(take_first_wakeup(&mut state));
+            assert!(!take_first_wakeup(&mut state));
+            assert!(!share_first_wakeup(&mut state));
+
+            let mut early = BpfUdpConnState::new(false);
+            assert!(!take_first_wakeup(&mut early));
+            early.last_seen_ns = 200;
+            assert!(!share_first_wakeup(&mut early));
+
+            let mut expired = BpfUdpConnState::new(false);
+            expired.last_seen_ns = udp_timer::RETIRING;
+            assert!(!share_first_wakeup(&mut expired));
+        }
+    }
+
+    #[test]
+    fn delayed_inserter_preserves_the_observers_direction_deadline() {
+        let key = BpfTuplesKey::zeroed();
+        let mut state = BpfUdpConnState::new(false);
+        let ptr = ptr::addr_of_mut!(state);
+        unsafe {
+            assert_eq!(refresh_state_timer(&key, ptr, false, 200), ptr);
+            assert_eq!(refresh_state_timer(&key, ptr, true, 100), ptr);
+            assert_eq!(state.last_seen_ns, 200);
+            state.last_seen_ns = udp_timer::RETIRING;
+            assert!(refresh_state_timer(&key, &mut state, true, 300).is_null());
+        }
     }
 }

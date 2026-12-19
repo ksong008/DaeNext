@@ -1,7 +1,7 @@
 use std::os::fd::AsRawFd;
 
 use dae_datapath::{active_tcp_routing_fallback_value, active_tcp_routing_map_contract};
-use dae_ebpf_support::{RuntimeMapInfo, map_ids, map_info, open_map_fd, update_map_elem_bytes};
+use dae_ebpf_support::{RuntimeMapInfo, ValidatedRuntimeMapHandle, map_ids, map_info, open_map_fd};
 use serde_json::{Value, json};
 
 pub(in crate::production_runtime_owner) fn update_routing_map(
@@ -9,7 +9,7 @@ pub(in crate::production_runtime_owner) fn update_routing_map(
     so_mark: u32,
 ) -> Result<(Value, u32), String> {
     let contract = active_tcp_routing_map_contract(so_mark);
-    let (fd, info, new_map_ids) = open_unique_new_map(
+    let (fd, _, new_map_ids) = open_unique_new_map(
         before_map_ids,
         contract.map_name,
         contract.key_size,
@@ -17,8 +17,7 @@ pub(in crate::production_runtime_owner) fn update_routing_map(
     )
     .map_err(|err| err.to_string())?;
     update_routing_map_fd(
-        fd.as_raw_fd(),
-        info,
+        ValidatedRuntimeMapHandle::from_owned_fd(fd).map_err(|err| err.to_string())?,
         new_map_ids,
         so_mark,
         "new_attached_map",
@@ -29,25 +28,18 @@ pub(in crate::production_runtime_owner) fn update_existing_routing_map(
     map_id: u32,
     so_mark: u32,
 ) -> Result<(Value, u32), String> {
-    let fd = open_map_fd(map_id).map_err(|err| err.to_string())?;
-    let info = map_info(fd.as_raw_fd()).map_err(|err| err.to_string())?;
-    update_routing_map_fd(
-        fd.as_raw_fd(),
-        info,
-        Vec::new(),
-        so_mark,
-        "native_loaded_map",
-    )
+    let map = ValidatedRuntimeMapHandle::open_by_id(map_id).map_err(|err| err.to_string())?;
+    update_routing_map_fd(map, Vec::new(), so_mark, "native_loaded_map")
 }
 
 fn update_routing_map_fd(
-    map_fd: i32,
-    info: RuntimeMapInfo,
+    map: ValidatedRuntimeMapHandle,
     new_map_ids: Vec<u32>,
     so_mark: u32,
     source: &str,
 ) -> Result<(Value, u32), String> {
     let contract = active_tcp_routing_map_contract(so_mark);
+    let info = map.info();
     if info.name != contract.map_name
         || info.key_size != contract.key_size
         || info.value_size != contract.value_size
@@ -59,11 +51,15 @@ fn update_routing_map_fd(
     }
     let key = contract.key.to_ne_bytes();
     let value = active_tcp_routing_fallback_value(&contract);
-    update_map_elem_bytes(map_fd, &key, &value).map_err(|err| err.to_string())?;
+    let policy = dae_ebpf_support::routing_maps::RoutingPolicyUpdate::begin(&map)
+        .map_err(|err| err.to_string())?;
+    map.update_elem_bytes(&key, &value)
+        .map_err(|err| err.to_string())?;
+    policy.publish().map_err(|err| err.to_string())?;
     Ok((
         json!({
             "status": "pass",
-            "map": map_json(&info),
+            "map": map_json(info),
             "new_map_ids": new_map_ids,
             "source": source,
             "key": contract.key,

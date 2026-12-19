@@ -194,3 +194,29 @@ fn cached_domain_rules_preserve_or_and_negation_in_the_routing_callback() {
         assert_eq!(lookup_count(), 1);
     }
 }
+
+#[test]
+fn only_evaluated_wan_process_rules_block_caching_even_on_miss() {
+    let mut process = BpfMatchSet {
+        kind: MATCH_TYPE_PROCESS_NAME,
+        outbound: 7,
+        ..Default::default()
+    };
+    process.value[0] = b'a';
+    FIXTURE.with(|fixture| fixture.borrow_mut().rules = vec![process]);
+    for (wan, first, sensitive, matched) in [
+        (0, b'a', false, false),
+        (1, b'a', true, true),
+        (1, b'b', true, false),
+    ] {
+        let mut params = RouteParams::zeroed();
+        params.is_wan = wan;
+        params.pname[0] = first;
+        let mut ctx = context(&params);
+        assert_eq!(
+            route_loop_cb(0, ptr::addr_of_mut!(ctx).cast()),
+            i64::from(matched)
+        );
+        assert_eq!(ctx.state & ROUTE_PACKET_DEPENDENT != 0, sensitive);
+    }
+}

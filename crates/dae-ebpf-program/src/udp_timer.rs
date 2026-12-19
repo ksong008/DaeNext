@@ -6,14 +6,20 @@ use crate::{
 };
 use core::ffi::c_void;
 
-const PENDING: u64 = 0;
-const RETIRING: u64 = u64::MAX;
+pub(super) const PENDING: u64 = 0;
+pub(super) const RETIRING: u64 = u64::MAX;
 
 #[inline(always)]
-fn now() -> u64 {
+pub(super) fn now() -> u64 {
     #[cfg(target_arch = "bpf")]
     unsafe {
-        aya_ebpf::helpers::bpf_ktime_get_ns().max(1)
+        // Both helpers use CLOCK_MONOTONIC. Only long idle windows have
+        // slack for the scheduler tick used by the coarse clock.
+        if coalescing(crate::abi::param_udp_state_idle_timeout_ns()) {
+            aya_ebpf::helpers::bpf_ktime_get_coarse_ns().max(1)
+        } else {
+            aya_ebpf::helpers::bpf_ktime_get_ns().max(1)
+        }
     }
     #[cfg(not(target_arch = "bpf"))]
     {
@@ -21,9 +27,33 @@ fn now() -> u64 {
     }
 }
 
+// Coalesce writes for busy flows. Give the deadline the same slack so
+// that a skipped refresh can never shorten the configured idle interval.
+// Short test and diagnostic timeouts retain their exact semantics.
+const REFRESH_NS: u64 = 1_000_000_000;
+
+#[inline(always)]
+fn coalescing(idle: u64) -> bool {
+    idle >= 5 * REFRESH_NS
+}
+
+#[inline(always)]
+pub(super) fn deadline_ns(idle: u64) -> u64 {
+    if coalescing(idle) {
+        idle.saturating_add(REFRESH_NS)
+    } else {
+        idle
+    }
+}
+
+#[inline(always)]
+pub(super) fn recent(last: u64, time: u64, idle: u64) -> bool {
+    coalescing(idle) && last != PENDING && last != RETIRING && time.wrapping_sub(last) < REFRESH_NS
+}
+
 // No BPF helper calls (including clock reads) inside the critical section.
 #[inline(always)]
-unsafe fn locked<T>(lock: *mut bpf_spin_lock, f: impl FnOnce() -> T) -> T {
+pub(super) unsafe fn locked<T>(lock: *mut bpf_spin_lock, f: impl FnOnce() -> T) -> T {
     #[cfg(target_arch = "bpf")]
     unsafe {
         aya_ebpf::helpers::bpf_spin_lock(lock.cast());
@@ -52,7 +82,11 @@ unsafe fn record(stamp: *mut u64, time: u64, armed: bool, update: impl FnOnce())
             RETIRING => Touch::Retiring,
             PENDING if !armed => Touch::Pending,
             last => {
-                *stamp = time.max(last);
+                // A racing observer may have recorded the same tick already.
+                // Metadata can still change independently of the clock.
+                if time > last {
+                    *stamp = time;
+                }
                 update();
                 Touch::Live
             }
@@ -60,16 +94,16 @@ unsafe fn record(stamp: *mut u64, time: u64, armed: bool, update: impl FnOnce())
     }
 }
 
-// Only publish a nonzero timestamp after a successful start. Delayed
+// Only publish after a successful start or delegation to a live timer. Delayed
 // observers cannot roll back a newer timestamp or revive a retiring value.
 #[inline(always)]
 pub unsafe fn touch(
     lock: *mut bpf_spin_lock,
     stamp: *mut u64,
+    time: u64,
     armed: bool,
     update: impl FnOnce(),
 ) -> Touch {
-    let time = now();
     unsafe { locked(lock, || record(stamp, time, armed, update)) }
 }
 
@@ -147,8 +181,8 @@ unsafe fn remaining(stamp: *mut u64, time: u64, ttl: u64) -> u64 {
 pub unsafe fn expire(
     lock: *mut bpf_spin_lock,
     stamp: *mut u64,
-    timer: *mut bpf_timer,
     ttl: u64,
+    reschedule: impl FnOnce(u64) -> bool,
 ) -> Result<bool, ()> {
     let time = now();
     unsafe {
@@ -162,7 +196,7 @@ pub unsafe fn expire(
         if left == 0 {
             return Ok(true);
         }
-        if helpers::bpf_timer_start(timer.cast(), left, 0) == 0 {
+        if reschedule(left) {
             return Ok(false);
         }
         let delete = locked(lock, || {
@@ -181,6 +215,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn recent_window_only_skips_live_refreshes_and_preserves_idle_time() {
+        let idle = 60 * REFRESH_NS;
+        let last = 10 * REFRESH_NS;
+        assert!(!recent(PENDING, 1, idle));
+        assert!(!recent(RETIRING, 1, idle));
+        assert!(!recent(last, last - 1, idle));
+        assert!(recent(last, last, idle));
+        assert!(recent(last, last + REFRESH_NS - 1, idle));
+        assert!(!recent(last, last + REFRESH_NS, idle));
+        assert!(!recent(last, last, REFRESH_NS));
+        assert_eq!(deadline_ns(REFRESH_NS), REFRESH_NS);
+        let mut stamp = last;
+        unsafe {
+            assert_eq!(
+                remaining(&mut stamp, last + REFRESH_NS - 1, deadline_ns(idle)),
+                idle + 1
+            );
+            assert_eq!(
+                remaining(&mut stamp, last + REFRESH_NS + idle, deadline_ns(idle)),
+                0
+            );
+        }
+    }
+
+    #[test]
     fn refresh_and_expiry_linearize_in_both_orders() {
         let mut stamp = 100;
         unsafe {
@@ -196,22 +255,44 @@ mod tests {
     }
 
     #[test]
+    fn reschedule_failure_claims_deletion_once_even_before_publication() {
+        let mut lock = bpf_spin_lock::default();
+        for mut stamp in [PENDING, 1] {
+            unsafe {
+                assert_eq!(
+                    expire(&mut lock, &mut stamp, 120, |left| {
+                        assert_eq!(left, 120);
+                        false
+                    }),
+                    Err(())
+                );
+                assert_eq!(stamp, RETIRING);
+                assert_eq!(expire(&mut lock, &mut stamp, 120, |_| panic!()), Ok(false));
+                assert_eq!(
+                    touch(&mut lock, &mut stamp, 1, true, || panic!()),
+                    Touch::Retiring
+                );
+            }
+        }
+    }
+
+    #[test]
     fn initializer_cannot_discard_a_published_timer_or_revive_a_failed_one() {
         let mut stamp = PENDING;
         let mut lock = bpf_spin_lock::default();
         unsafe {
             assert_eq!(remaining(&mut stamp, 1000, 10), 10);
             assert_eq!(
-                touch(&mut lock, &mut stamp, false, || panic!()),
+                touch(&mut lock, &mut stamp, 1, false, || panic!()),
                 Touch::Pending
             );
-            assert_eq!(touch(&mut lock, &mut stamp, true, || {}), Touch::Live);
+            assert_eq!(touch(&mut lock, &mut stamp, 1, true, || {}), Touch::Live);
             assert!(!abandon(&mut lock, &mut stamp));
             stamp = PENDING;
             assert!(abandon(&mut lock, &mut stamp));
             assert!(!abandon(&mut lock, &mut stamp));
             assert_eq!(
-                touch(&mut lock, &mut stamp, true, || panic!()),
+                touch(&mut lock, &mut stamp, 1, true, || panic!()),
                 Touch::Retiring
             );
         }
