@@ -13,38 +13,4 @@ impl ProductRuntimeManager {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn event_identity_changes_for_apply_phases_and_terminal_outcomes() {
-        let runtime = ProductRuntimeManager::new();
-        let idle = runtime.runtime_event_identity();
-        let permit = runtime
-            .begin_apply(RuntimeApplyIntent::ApiReload)
-            .expect("begin apply");
-        let admitted = runtime.runtime_event_identity();
-        assert_ne!(admitted, idle);
-
-        permit.set_phase("preflight");
-        let preflight = runtime.runtime_event_identity();
-        assert_ne!(preflight, admitted);
-
-        permit.finish_coalesced();
-        let coalesced = runtime.runtime_event_identity();
-        assert_ne!(coalesced, preflight);
-        assert_eq!(coalesced.coordinator_last_result(), Some("coalesced"));
-    }
-
-    #[test]
-    fn event_identity_changes_when_a_process_transition_is_published() {
-        let runtime = ProductRuntimeManager::new();
-        let initial = runtime.runtime_event_identity();
-        runtime.publish_process_transition(Some(json!({
-            "state": "pending-process-transition",
-            "active": {"workers": 1},
-            "desired": {"workers": 2},
-        })));
-        assert_ne!(runtime.runtime_event_identity(), initial);
-    }
-}
+mod tests;

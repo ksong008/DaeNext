@@ -1,0 +1,120 @@
+use super::*;
+
+#[tokio::test]
+async fn reply_socket_cache_evicts_idle_entries_without_capacity_pressure() {
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    socket.set_nonblocking(true).unwrap();
+    let socket = Arc::new(tokio::net::UdpSocket::from_std(socket).unwrap());
+    let original_dst: SocketAddr = "127.0.0.1:53".parse().unwrap();
+    let mut cache = UdpReplySocketCache::new(4);
+    cache.insert(original_dst, socket);
+    assert_eq!(cache.len(), 1);
+    assert_eq!(
+        cache.evict_idle(time::Instant::now(), Duration::from_secs(30)),
+        0
+    );
+    assert_eq!(
+        cache.evict_idle(
+            time::Instant::now() + Duration::from_secs(31),
+            Duration::from_secs(30),
+        ),
+        1
+    );
+    assert_eq!(cache.len(), 0);
+}
+
+#[cfg(not(feature = "test-scalar-udp-send"))]
+#[tokio::test]
+async fn reply_batch_sends_ready_datagrams_in_one_syscall() {
+    let receiver = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let peer = receiver.local_addr().unwrap();
+    let sender = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    sender.set_nonblocking(true).unwrap();
+    let sender = Arc::new(tokio::net::UdpSocket::from_std(sender).unwrap());
+    let original_dst: SocketAddr = "127.0.0.1:53".parse().unwrap();
+    let mut cache = UdpReplySocketCache::new(4);
+    cache.insert(original_dst, sender);
+    let admission = ResidentUdpPayloadAdmission::new(1, 1024);
+    let requests = [b"first".to_vec(), b"second".to_vec()]
+        .into_iter()
+        .map(|payload| UdpReplyRequest {
+            work: ResidentUdpWorkGuard::new(
+                Arc::new(ResidentDataplaneMetrics::default()),
+                ResidentUdpWorkStage::Reply,
+            ),
+            original_dst,
+            peer,
+            _payload_admission: admission.try_acquire(payload.len()).unwrap(),
+            payload,
+            deadline: time::Instant::now() + Duration::from_secs(1),
+            response: None,
+            download_bytes_on_success: 0,
+        })
+        .collect::<Vec<_>>();
+    let metrics = ResidentDataplaneMetrics::default();
+
+    let results = send_udp_reply_batch(&mut cache, &metrics, &requests).await;
+    assert!(results.into_iter().all(|result| result.is_ok()));
+    let mut received = Vec::new();
+    for _ in 0..2 {
+        let mut buf = [0_u8; 16];
+        let read = receiver.recv(&mut buf).await.unwrap();
+        received.push(buf[..read].to_vec());
+    }
+    assert_eq!(received, vec![b"first".to_vec(), b"second".to_vec()]);
+    let snapshot = metrics.snapshot();
+    assert_eq!(snapshot["udpReplySyscalls"], 1);
+    assert_eq!(snapshot["udpReplyDatagrams"], 2);
+    assert_eq!(snapshot["udpReplyBatches"], 1);
+    assert_eq!(snapshot["udpReplyBatchMax"], 2);
+}
+
+#[tokio::test]
+async fn expired_reply_does_not_discard_a_ready_datagram_from_the_same_socket() {
+    let receiver = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let peer = receiver.local_addr().unwrap();
+    let sender = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    sender.set_nonblocking(true).unwrap();
+    let sender = Arc::new(tokio::net::UdpSocket::from_std(sender).unwrap());
+    let original_dst: SocketAddr = "127.0.0.1:53".parse().unwrap();
+    let mut cache = UdpReplySocketCache::new(4);
+    cache.insert(original_dst, sender);
+    let admission = ResidentUdpPayloadAdmission::new(2, 1024);
+    let now = time::Instant::now();
+    let requests = vec![
+        UdpReplyRequest {
+            work: ResidentUdpWorkGuard::new(
+                Arc::new(ResidentDataplaneMetrics::default()),
+                ResidentUdpWorkStage::Reply,
+            ),
+            original_dst,
+            peer,
+            _payload_admission: admission.try_acquire(7).unwrap(),
+            payload: b"expired".to_vec(),
+            deadline: now - Duration::from_millis(1),
+            response: None,
+            download_bytes_on_success: 0,
+        },
+        UdpReplyRequest {
+            work: ResidentUdpWorkGuard::new(
+                Arc::new(ResidentDataplaneMetrics::default()),
+                ResidentUdpWorkStage::Reply,
+            ),
+            original_dst,
+            peer,
+            _payload_admission: admission.try_acquire(5).unwrap(),
+            payload: b"ready".to_vec(),
+            deadline: now + Duration::from_secs(1),
+            response: None,
+            download_bytes_on_success: 0,
+        },
+    ];
+    let metrics = ResidentDataplaneMetrics::default();
+
+    let results = send_udp_reply_batch(&mut cache, &metrics, &requests).await;
+    assert!(matches!(results[0], Err(UdpReplyError::ResponseTimedOut)));
+    assert!(results[1].is_ok());
+    let mut received = [0_u8; 16];
+    let read = receiver.recv(&mut received).await.unwrap();
+    assert_eq!(&received[..read], b"ready");
+}

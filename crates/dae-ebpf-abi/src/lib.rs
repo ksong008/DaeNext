@@ -412,60 +412,7 @@ pub const UDP_STATE_IDLE_TIMEOUT_NS_DEFAULT: u64 = 300_000_000_000;
 pub const REDIRECT_TRACK_ABI_VERSION: u8 = 3;
 
 #[cfg(test)]
-mod lpm_contract_tests {
-    use super::*;
-    use core::mem::{align_of, offset_of, size_of};
-
-    #[test]
-    fn lpm_key_layout_is_stable() {
-        assert_eq!(size_of::<BpfLpmKey>(), 20);
-        assert_eq!(align_of::<BpfLpmKey>(), 4);
-        assert_eq!(offset_of!(BpfLpmKey, prefix_len), 0);
-        assert_eq!(offset_of!(BpfLpmKey, data), 4);
-    }
-
-    #[test]
-    fn lpm_key_constructors_preserve_kernel_lookup_bytes() {
-        let ipv4 = BpfLpmKey::from_ipv4_mapped(24, [192, 0, 2, 1]);
-        assert_eq!(ipv4.prefix_len, 120);
-        assert_eq!(
-            ipv4.octets(),
-            [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 192, 0, 2, 1]
-        );
-
-        let ipv6_address = [0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
-        let ipv6 = BpfLpmKey::from_ipv6(64, ipv6_address);
-        assert_eq!(ipv6.prefix_len, 64);
-        assert_eq!(ipv6.octets(), ipv6_address);
-
-        let mac = BpfLpmKey::from_mac([0x02, 0, 0, 0, 0, 1]);
-        assert_eq!(mac.prefix_len, BPF_LPM_FULL_PREFIX_BITS);
-        assert_eq!(
-            mac.octets(),
-            [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 1]
-        );
-    }
-
-    #[test]
-    fn routing_match_kinds_remain_wire_stable() {
-        assert_eq!(
-            [
-                MATCH_TYPE_DOMAIN_SET,
-                MATCH_TYPE_IP_SET,
-                MATCH_TYPE_SOURCE_IP_SET,
-                MATCH_TYPE_PORT,
-                MATCH_TYPE_SOURCE_PORT,
-                MATCH_TYPE_L4_PROTO,
-                MATCH_TYPE_IP_VERSION,
-                MATCH_TYPE_MAC,
-                MATCH_TYPE_PROCESS_NAME,
-                MATCH_TYPE_DSCP,
-                MATCH_TYPE_FALLBACK,
-            ],
-            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-        );
-    }
-}
+mod lpm_contract_tests;
 pub const LINK_HDR_LEN_NONE: u32 = 0;
 pub const LINK_HDR_LEN_ETHERNET: u32 = 14;
 
@@ -479,63 +426,4 @@ unsafe impl aya::Pod for BpfUdpStateMetrics {}
 unsafe impl aya::Pod for BpfTproxyMetrics {}
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use core::mem::{align_of, offset_of, size_of};
-
-    #[test]
-    fn shared_abi_layout_is_stable() {
-        assert_eq!(size_of::<BpfDaeParam>(), 48);
-        assert_eq!(align_of::<BpfDaeParam>(), 8);
-        assert_eq!(offset_of!(BpfDaeParam, tproxy_port_protect), 23);
-        assert_eq!(offset_of!(BpfDaeParam, abi_version), 32);
-        assert_eq!(size_of::<BpfMatchSet>(), 24);
-        assert_eq!(size_of::<BpfRedirectEntry>(), 24);
-        assert_eq!(size_of::<BpfTcpRedirect>(), 32);
-        assert_eq!(offset_of!(BpfTcpRedirect, entry), 0);
-        assert_eq!(size_of::<BpfTcpOwner>(), 36);
-        assert_eq!(offset_of!(BpfTcpOwner, lock), 32);
-        assert_eq!(size_of::<BpfRedirectKey>(), 48);
-        assert_eq!(size_of::<BpfRoutingResult>(), 36);
-        assert_eq!(size_of::<BpfTuplesKey>(), 40);
-        assert_eq!(
-            core::any::type_name::<BpfTimerOpaque>(),
-            "dae_ebpf_abi::bpf_timer"
-        );
-        assert_eq!(size_of::<BpfTimerOpaque>(), 16);
-        assert_eq!(align_of::<BpfTimerOpaque>(), 8);
-        assert_eq!(size_of::<BpfUdpRedirect>(), 56);
-        assert_eq!(offset_of!(BpfUdpRedirect, entry), 0);
-        assert_eq!(offset_of!(BpfUdpRedirect, timer), 40);
-        assert_eq!(size_of::<BpfUdpConnState>(), 40);
-        assert_eq!(offset_of!(BpfUdpConnState, timer), 16);
-        assert_eq!(offset_of!(BpfUdpConnState, cached_route), 32);
-        assert_eq!(offset_of!(BpfUdpConnState, reply_wakeup), 1);
-        assert_eq!(offset_of!(BpfUdpConnState, domain_rule), 2);
-        assert_eq!(offset_of!(BpfUdpConnState, lock), 4);
-        assert_eq!(offset_of!(BpfUdpConnState, last_seen_ns), 8);
-        assert_eq!(offset_of!(BpfUdpConnState, is_wan_ingress_direction), 0);
-        assert_eq!(size_of::<BpfTproxyMetrics>(), 120);
-        assert_eq!(align_of::<BpfTproxyMetrics>(), 8);
-        assert_eq!(
-            core::mem::offset_of!(BpfTproxyMetrics, redirect_track_update_failure_total),
-            24
-        );
-        assert_eq!(
-            core::mem::offset_of!(BpfTproxyMetrics, redirect_peer_lookup_miss_total),
-            32
-        );
-        assert_eq!(
-            core::mem::offset_of!(BpfTproxyMetrics, redirect_peer_abi_mismatch_total),
-            40
-        );
-        assert_eq!(
-            core::mem::offset_of!(BpfTproxyMetrics, redirect_return_lookup_miss_total),
-            48
-        );
-        assert_eq!(
-            core::mem::offset_of!(BpfTproxyMetrics, redirect_return_abi_mismatch_total),
-            56
-        );
-    }
-}
+mod tests;

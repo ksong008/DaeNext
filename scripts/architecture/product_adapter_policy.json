@@ -10,6 +10,7 @@
     "cli_commands.rs",
     "common_helpers.rs",
     "geodata",
+    "geodata.rs",
     "http_server",
     "http_server.rs",
     "latency",
@@ -35,6 +36,7 @@
     "runtime_reload.rs",
     "service_metadata.rs",
     "sse_runtime",
+    "sse_runtime.rs",
     "tests",
     "tests.rs"
   ],
@@ -47,6 +49,7 @@
       "cli_commands",
       "cli_commands.rs",
       "geodata",
+      "geodata.rs",
       "latency",
       "latency.rs",
       "nodes_subscriptions_groups",
@@ -76,7 +79,8 @@
       "logs.rs",
       "product_net.rs",
       "service_metadata.rs",
-      "sse_runtime"
+      "sse_runtime",
+      "sse_runtime.rs"
     ],
     "tests": [
       "tests",
@@ -105,7 +109,8 @@
     "cli_commands": 1450,
     "cli_commands.rs": 30,
     "common_helpers.rs": 45,
-    "geodata": 1450,
+    "geodata": 1320,
+    "geodata.rs": 130,
     "http_server": 550,
     "http_server.rs": 550,
     "latency": 1750,
@@ -130,7 +135,8 @@
     "runtime_reconcile.rs": 25,
     "runtime_reload.rs": 550,
     "service_metadata.rs": 400,
-    "sse_runtime": 1400
+    "sse_runtime": 1070,
+    "sse_runtime.rs": 330
   },
   "total_production_line_limit": 20550,
   "baseline_correction_rationale": "2026-11-01: unchanged 17027e43 log adapters contain 3753 lines after the prior Rust 1.98 formatting/lint migration; correct the stale 3750 quota by the exact 3-line overage. This listener change adds no log adapter source or growth allowance.",

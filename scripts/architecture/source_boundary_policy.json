@@ -2,76 +2,76 @@
   "version": 1,
   "packages": {
     "dae-product-control": {
-      "production": 7350,
-      "tests": 530
+      "production": 7006,
+      "tests": 874
     },
     "dae-product-core": {
-      "production": 1228,
-      "tests": 0
+      "production": 1190,
+      "tests": 38
     },
     "dae-product-identity": {
       "production": 301,
       "tests": 0
     },
     "dae-product-geodata": {
-      "production": 3609,
-      "tests": 0
+      "production": 3464,
+      "tests": 145
     },
     "dae-product-http": {
-      "production": 3387,
-      "tests": 83
+      "production": 2843,
+      "tests": 627
     },
     "dae-product-persistence": {
-      "production": 2376,
-      "tests": 311
+      "production": 2346,
+      "tests": 341
     },
     "dae-product-runtime": {
-      "production": 6881,
-      "tests": 310
+      "production": 6232,
+      "tests": 959
     },
     "dae-product-subscription": {
-      "production": 7800,
-      "tests": 35
+      "production": 6575,
+      "tests": 1260
     },
     "dae-daemon": {
-      "production": 51197,
-      "tests": 24773
+      "production": 48402,
+      "tests": 27568
     },
     "dae-outbound": {
-      "production": 9255,
-      "tests": 13709
+      "production": 9186,
+      "tests": 13778
     },
     "dae-outbound-core": {
-      "production": 14473,
-      "tests": 172
+      "production": 14089,
+      "tests": 556
     },
     "dae-outbound-quic": {
-      "production": 6406,
-      "tests": 1197
+      "production": 6352,
+      "tests": 1251
     },
     "dae-outbound-stream": {
-      "production": 26408,
-      "tests": 245
+      "production": 24175,
+      "tests": 2478
     },
     "dae-resident-dataplane": {
-      "production": 34062,
-      "tests": 37944
+      "production": 30751,
+      "tests": 41255
     },
     "dae-resident-transport": {
-      "production": 38731,
-      "tests": 12433
+      "production": 34964,
+      "tests": 16200
     },
     "dae-resident-tcp": {
-      "production": 14295,
-      "tests": 917
+      "production": 12841,
+      "tests": 2371
     },
     "dae-resident-udp": {
-      "production": 14716,
-      "tests": 3318
+      "production": 12722,
+      "tests": 5312
     },
     "dae-resident-dns": {
-      "production": 20904,
-      "tests": 5155
+      "production": 18957,
+      "tests": 7102
     }
   },
   "counting": "production means non-test-named Rust LOC, including inline tests, comments and blanks; overlapping subtrees are not summed",
@@ -82,12 +82,12 @@
   "rationale": "Freeze reviewed baseline with at most 5% growth; preserve stricter existing limits; never rebase automatically in CI.",
   "subtrees": {
     "crates/dae-daemon/src/daed_product": {
-      "production": 20550,
-      "tests": 18524
+      "production": 19978,
+      "tests": 19096
     },
     "crates/dae-daemon/src/production_runtime_owner": {
-      "production": 17646,
-      "tests": 4249
+      "production": 16589,
+      "tests": 5306
     }
   },
   "mieru_and_udp_fragment_rationale": "2026-12-17. Account for Mieru MTU, peer status, probe stages, source matrix witnesses fragment capability and command-only postflight tests at measured sizes.",
@@ -120,5 +120,6 @@
   "udp_sniff_timeout_rationale": "Measured source growth for deadline-based UDP sniffing, route-aware SNI requirements, reclaim before overload admission, and regressions for incremental QUIC reassembly and per-flow resource limits.",
   "udp_reachability_rationale": "Measured source growth for reply-based UDP availability, upload completion metrics, and their regression coverage.",
   "vision_xudp_retry_rationale": "Measured coverage for the first datagram on a newly opened Vision XUDP carrier.",
-  "resident_runtime_regression_rationale": "Measured cleanup diagnostics, node admission, UDP pin expiry and session handling, DNS cache eviction and index recovery tests, TLS download coverage, and daemon shutdown and listener handoff regressions."
+  "resident_runtime_regression_rationale": "Measured cleanup diagnostics, node admission, UDP pin expiry and session handling, DNS cache eviction and index recovery tests, TLS download coverage, and daemon shutdown and listener handoff regressions.",
+  "test_layout_rationale": "2026-12-20. Transfer measured lines from inline tests to external unit tests within each existing combined limit. Keep the same counting rules and independent subtree checks."
 }

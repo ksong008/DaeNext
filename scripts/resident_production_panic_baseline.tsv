@@ -6,7 +6,7 @@ crates/dae-resident-runtime/src/executor.rs	3	InternalInvariant	Runtime access p
 crates/dae-resident-dataplane/src/runtime/matrix/source_materialization.rs	2	InternalInvariant	Registry-classified rows have reconciliation and materialization witnesses.
 crates/dae-resident-dataplane/src/runtime/runtime.rs	1	InternalInvariant	Prepared shutdown owns its workload control.
 crates/dae-resident-dataplane/src/runtime_owner/manual_probe_execution.rs	1	InternalInvariant	Manual probe runtime remains owned until shutdown.
-crates/dae-resident-dataplane/src/transport/mod.rs	2	InternalInvariant	Validated resource profiles use nonzero QUIC limits.
+crates/dae-resident-dataplane/src/transport.rs	2	InternalInvariant	Validated resource profiles use nonzero QUIC limits.
 crates/dae-resident-dataplane/src/udp/manager/router.rs	1	InternalInvariant	Plan validation installs the default outbound group.
 crates/dae-resident-model/src/executable_graph.rs	4	InternalInvariant	Static identity namespaces and digest widths are fixed.
 crates/dae-resident-model/src/model.rs	1	InternalInvariant	Validated proxy plans contain their selected binding.
