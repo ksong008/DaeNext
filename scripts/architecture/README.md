@@ -46,6 +46,18 @@ and blank lines. Package and subtree limits overlap and are checked separately,
 never added together. Reviewed baselines are fixed; CI does not refresh them
 automatically. This source count is not evidence about selected release features.
 
+Keep tests of private state in a child module declared with `#[cfg(test)]`
+and `mod tests;`. Rust resolves `src/foo/tests.rs` for `src/foo.rs` without a
+`#[path]` attribute. Use `#[path]` when the module layout requires a different
+location. Child modules can access private items through `super`.
+
+Place public API scenarios in the crate's `tests/` directory. Cargo builds each
+target as a separate crate, so the library's `cfg(test)` helpers are unavailable.
+Group related scenarios under `tests/<target>/main.rs` to share a test binary.
+Add the target to `scripts/release_gate.sh` with `--test <target>` so it runs
+alongside the library suites. The dependency checker treats these files as dev
+sources. The source line budgets cover `src/` only.
+
 `check_release_features.py` checks the default `dae-daemon` normal/build graph
 independently of workspace tests and benchmarks. It compares complete feature
 tokens and package identities, rejects support features and forbidden providers,
