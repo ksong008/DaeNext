@@ -27,6 +27,16 @@ fn discard_vmess_first_write(session: &mut VMessAeadTcpClientSessionStart) {
     drop(std::mem::take(&mut session.first_write));
 }
 
+fn vmess_initial_stats(bytes: usize, metrics: &ResidentDataplaneMetrics) -> DirectTcpRelayStats {
+    if bytes != 0 {
+        metrics.add_upload(bytes);
+    }
+    DirectTcpRelayStats {
+        client_to_direct: bytes,
+        ..Default::default()
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn handle_vmess_proxy_tcp_connection_async(
     inbound: &mut TokioTcpStream,
@@ -52,11 +62,7 @@ pub async fn handle_vmess_proxy_tcp_connection_async(
         .await
         .map_err(|err| format!("write VMess AEAD TCP initial request: {err}"))?;
     discard_vmess_first_write(&mut session);
-    let mut initial_stats = DirectTcpRelayStats::default();
-    if initial_payload_len != 0 {
-        initial_stats.client_to_direct += initial_payload_len;
-        metrics.add_upload(initial_payload_len);
-    }
+    let initial_stats = vmess_initial_stats(initial_payload_len, metrics);
 
     relay_tcp_over_vmess_aead_async(
         inbound,
@@ -121,11 +127,7 @@ pub async fn handle_vmess_tls_proxy_tcp_connection_async(
         )
         .await?;
     discard_vmess_first_write(&mut session);
-    let mut initial_stats = DirectTcpRelayStats::default();
-    if initial_payload_len != 0 {
-        initial_stats.client_to_direct += initial_payload_len;
-        metrics.add_upload(initial_payload_len);
-    }
+    let initial_stats = vmess_initial_stats(initial_payload_len, metrics);
 
     relay_tcp_over_vmess_tls_aead_async(
         inbound,
@@ -209,11 +211,7 @@ pub async fn handle_vmess_websocket_proxy_tcp_connection_async(
     )
     .await?;
     discard_vmess_first_write(&mut session);
-    let mut initial_stats = DirectTcpRelayStats::default();
-    if initial_payload_len != 0 {
-        initial_stats.client_to_direct += initial_payload_len;
-        metrics.add_upload(initial_payload_len);
-    }
+    let initial_stats = vmess_initial_stats(initial_payload_len, metrics);
 
     relay_tcp_over_vmess_websocket_aead_async(
         inbound,
@@ -281,11 +279,7 @@ pub async fn handle_vmess_httpupgrade_proxy_tcp_connection_async(
         .await
         .map_err(|err| format!("write VMess HTTP Upgrade request: {err}"))?;
     discard_vmess_first_write(&mut session);
-    let mut initial_stats = DirectTcpRelayStats::default();
-    if initial_payload_len != 0 {
-        initial_stats.client_to_direct += initial_payload_len;
-        metrics.add_upload(initial_payload_len);
-    }
+    let initial_stats = vmess_initial_stats(initial_payload_len, metrics);
 
     relay_tcp_over_vmess_aead_async(
         inbound,
@@ -357,11 +351,7 @@ pub async fn handle_vmess_websocket_tls_proxy_tcp_connection_async(
     )
     .await?;
     discard_vmess_first_write(&mut session);
-    let mut initial_stats = DirectTcpRelayStats::default();
-    if initial_payload_len != 0 {
-        initial_stats.client_to_direct += initial_payload_len;
-        metrics.add_upload(initial_payload_len);
-    }
+    let initial_stats = vmess_initial_stats(initial_payload_len, metrics);
 
     relay_tcp_over_vmess_websocket_tls_aead_async(
         inbound,
@@ -446,11 +436,7 @@ pub async fn handle_vmess_httpupgrade_tls_proxy_tcp_connection_async(
         .write_plain_all(&session.first_write, "write VMess TLS HTTP Upgrade request")
         .await?;
     discard_vmess_first_write(&mut session);
-    let mut initial_stats = DirectTcpRelayStats::default();
-    if initial_payload_len != 0 {
-        initial_stats.client_to_direct += initial_payload_len;
-        metrics.add_upload(initial_payload_len);
-    }
+    let initial_stats = vmess_initial_stats(initial_payload_len, metrics);
 
     relay_tcp_over_vmess_tls_aead_async(
         inbound,
@@ -534,11 +520,7 @@ pub async fn handle_vmess_grpc_proxy_tcp_connection_async(
         .security
         .is_tls_stream()
         .then(|| carrier_lease.tls_underlay());
-    let mut initial_stats = DirectTcpRelayStats::default();
-    if initial_payload_len != 0 {
-        initial_stats.client_to_direct += initial_payload_len;
-        metrics.add_upload(initial_payload_len);
-    }
+    let initial_stats = vmess_initial_stats(initial_payload_len, metrics);
 
     let result = relay_tcp_over_vmess_grpc_h2(
         inbound,
@@ -622,11 +604,7 @@ pub async fn handle_vmess_h2_proxy_tcp_connection_async(
         open_h2_body_stream(&selection.proxy, &session.first_write, "VMess H2").await?;
     discard_vmess_first_write(&mut session);
     let tls_underlay = carrier_lease.tls_underlay();
-    let mut initial_stats = DirectTcpRelayStats::default();
-    if initial_payload_len != 0 {
-        initial_stats.client_to_direct += initial_payload_len;
-        metrics.add_upload(initial_payload_len);
-    }
+    let initial_stats = vmess_initial_stats(initial_payload_len, metrics);
 
     let result = relay_tcp_over_vmess_h2_body(
         inbound,

@@ -45,6 +45,7 @@ enum TuicAddress<'a> {
     V4(Ipv4Addr, u16),
     V6(Ipv6Addr, u16),
     Domain(&'a str, u16),
+    Encoded(&'a [u8]),
     None,
 }
 
@@ -97,15 +98,8 @@ pub fn build_packet_frame(
     target: &str,
     payload: &[u8],
 ) -> Result<Vec<u8>, OutboundError> {
-    let target = (frag_id == 0).then(|| target.to_owned());
-    encode_tuic_udp_packet(&TuicUdpPacket::from_parts(
-        assoc_id,
-        packet_id,
-        frag_total,
-        frag_id,
-        target,
-        payload.to_vec(),
-    )?)
+    let address = (frag_id == 0).then_some(target);
+    encode_tuic_udp_payload(assoc_id, packet_id, frag_total, frag_id, address, payload)
 }
 
 pub fn build_connect_frame(target: &str) -> Result<Vec<u8>, OutboundError> {
@@ -155,8 +149,7 @@ pub fn encode_tuic_udp_payload(
         fragment_count,
         fragment_id,
         payload,
-        address.encoded_len(),
-        |out| address.write_to(out),
+        address,
     ))
 }
 
@@ -197,8 +190,7 @@ impl TuicUdpTarget {
             1,
             0,
             payload,
-            self.address.len(),
-            |out| out.extend_from_slice(&self.address),
+            TuicAddress::Encoded(&self.address),
         ))
     }
 }
@@ -222,10 +214,9 @@ fn write_packet(
     fragment_count: u8,
     fragment_id: u8,
     payload: &[u8],
-    address_len: usize,
-    write_address: impl FnOnce(&mut Vec<u8>),
+    address: TuicAddress<'_>,
 ) -> Vec<u8> {
-    let mut out = Vec::with_capacity(10 + address_len + payload.len());
+    let mut out = Vec::with_capacity(10 + address.encoded_len() + payload.len());
     out.push(TUIC_VERSION5);
     out.push(TUIC_PACKET_TYPE);
     out.extend_from_slice(&assoc_id.to_be_bytes());
@@ -233,7 +224,7 @@ fn write_packet(
     out.push(fragment_count);
     out.push(fragment_id);
     out.extend_from_slice(&(payload.len() as u16).to_be_bytes());
-    write_address(&mut out);
+    address.write_to(&mut out);
     out.extend_from_slice(payload);
     out
 }
@@ -475,6 +466,7 @@ impl TuicAddress<'_> {
     fn encoded_len(&self) -> usize {
         match self {
             Self::None => 1,
+            Self::Encoded(bytes) => bytes.len(),
             Self::V4(..) => 7,
             Self::V6(..) => 19,
             Self::Domain(host, _) => 4 + host.len(),
@@ -484,6 +476,7 @@ impl TuicAddress<'_> {
     fn write_to(&self, out: &mut Vec<u8>) {
         let port = match self {
             Self::None => return out.push(ATYP_NONE),
+            Self::Encoded(bytes) => return out.extend_from_slice(bytes),
             Self::V4(ip, port) => {
                 out.push(ATYP_IPV4);
                 out.extend_from_slice(&ip.octets());
@@ -703,11 +696,6 @@ mod tests {
                         .skip(1)
                         .all(|fragment| fragment.target().is_none())
                 );
-                assert!(
-                    fragments.iter().all(|fragment| {
-                        encode_tuic_udp_packet(fragment).unwrap().len() <= 1_200
-                    })
-                );
                 let reassembled = fragments
                     .iter()
                     .flat_map(|fragment| fragment.payload().iter().copied())
@@ -715,6 +703,17 @@ mod tests {
                 assert_eq!(reassembled, payload);
                 for fragment in fragments {
                     let encoded = encode_tuic_udp_packet(&fragment).unwrap();
+                    assert!(encoded.len() <= 1_200);
+                    let frame = build_packet_frame(
+                        9,
+                        17,
+                        fragment.fragment_count(),
+                        fragment.fragment_id(),
+                        target,
+                        fragment.payload(),
+                    )
+                    .unwrap();
+                    assert_eq!(frame, encoded);
                     assert_eq!(decode_tuic_udp_packet(&encoded).unwrap(), fragment);
                 }
             }

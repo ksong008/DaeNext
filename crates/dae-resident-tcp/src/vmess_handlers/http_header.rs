@@ -101,11 +101,7 @@ where
         .await
         .map_err(|error| format!("write VMess TCP HTTP header initial request: {error}"))?;
     discard_vmess_first_write(&mut session);
-    let mut initial_stats = DirectTcpRelayStats::default();
-    if initial_payload_len != 0 {
-        initial_stats.client_to_direct += initial_payload_len;
-        metrics.add_upload(initial_payload_len);
-    }
+    let initial_stats = vmess_initial_stats(initial_payload_len, metrics);
     let result = relay_tcp_over_vmess_aead_async(
         inbound,
         &mut proxy,

@@ -5,69 +5,19 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
+#[derive(Default)]
 pub struct XhttpH2GenerationManagers {
     managers: Mutex<HashMap<XhttpXmuxKey, XhttpXmuxManagerHandle<XhttpXmuxH2Manager>>>,
 }
 
 impl XhttpH2GenerationManagers {
-    pub fn new() -> Self {
-        Self {
-            managers: Mutex::new(HashMap::new()),
-        }
-    }
-
     pub fn metrics_snapshot(&self) -> Value {
-        let Ok(managers) = self.managers.lock() else {
-            return json!({
-                "managers": Value::Null,
-                "clients": Value::Null,
-                "reusableClients": Value::Null,
-                "retiringClients": Value::Null,
-                "opening": Value::Null,
-                "leases": Value::Null,
-                "lockedManagers": 1,
-            });
-        };
-        let mut clients = 0_usize;
-        let mut reusable_clients = 0_usize;
-        let mut retiring_clients = 0_usize;
-        let mut opening = 0_usize;
-        let mut leases = 0_usize;
-        let mut locked_managers = 0_usize;
-        for manager in managers.values() {
-            opening = opening.saturating_add(manager.lifecycle.opening());
-            match manager.manager.try_lock() {
-                Ok(state) => {
-                    clients = clients.saturating_add(state.clients.len());
-                    for client in &state.clients {
-                        if state.client_reusable(client) {
-                            reusable_clients = reusable_clients.saturating_add(1);
-                        } else {
-                            retiring_clients = retiring_clients.saturating_add(1);
-                        }
-                    }
-                    leases = state.clients.iter().fold(leases, |leases, client| {
-                        leases.saturating_add(
-                            client
-                                .usage
-                                .open_usage
-                                .load(std::sync::atomic::Ordering::Acquire)
-                                .max(0) as usize,
-                        )
-                    });
-                }
-                Err(_) => locked_managers = locked_managers.saturating_add(1),
-            }
-        }
-        json!({
-            "managers": managers.len(),
-            "clients": clients,
-            "reusableClients": reusable_clients,
-            "retiringClients": retiring_clients,
-            "opening": opening,
-            "leases": leases,
-            "lockedManagers": locked_managers,
-        })
+        xmux_manager_metrics(
+            &self.managers,
+            |state| &state.clients,
+            XhttpXmuxH2Manager::client_reusable,
+            |client| &client.usage,
+        )
     }
 }
 

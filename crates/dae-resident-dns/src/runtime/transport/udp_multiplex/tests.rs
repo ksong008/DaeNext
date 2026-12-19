@@ -15,6 +15,14 @@ fn test_attempt_timeout() -> Duration {
     ResidentDnsUdpRuntimeConfig::standalone().attempt_timeout
 }
 
+async fn test_udp_upstream() -> (tokio::net::UdpSocket, std::net::SocketAddr) {
+    let upstream = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let target = upstream.local_addr().unwrap();
+    (upstream, target)
+}
+
 #[test]
 fn udp_request_id_allocator_enforces_capacity_and_releases_ids() {
     let mut allocator = DnsRequestIdAllocator::default();
@@ -150,10 +158,7 @@ async fn mismatched_late_response_does_not_remove_reused_pending_id() {
 
 #[tokio::test]
 async fn udp_multiplex_handles_out_of_order_responses() {
-    let upstream = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
-        .await
-        .unwrap();
-    let target = upstream.local_addr().unwrap();
+    let (upstream, target) = test_udp_upstream().await;
     let server = tokio::spawn(async move {
         let mut first = vec![0_u8; DNS_RESPONSE_READ_LIMIT];
         let mut second = vec![0_u8; DNS_RESPONSE_READ_LIMIT];
@@ -177,10 +182,7 @@ async fn udp_multiplex_handles_out_of_order_responses() {
 
 #[tokio::test]
 async fn udp_multiplex_batches_only_requests_already_ready_in_its_bounded_queue() {
-    let upstream = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
-        .await
-        .unwrap();
-    let target = upstream.local_addr().unwrap();
+    let (upstream, target) = test_udp_upstream().await;
     let server = tokio::spawn(async move {
         let mut request = vec![0_u8; DNS_RESPONSE_READ_LIMIT];
         for _ in 0..8 {
@@ -231,10 +233,7 @@ async fn udp_multiplex_batches_only_requests_already_ready_in_its_bounded_queue(
 
 #[tokio::test]
 async fn udp_multiplex_discards_stale_response() {
-    let upstream = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
-        .await
-        .unwrap();
-    let target = upstream.local_addr().unwrap();
+    let (upstream, target) = test_udp_upstream().await;
     let server = tokio::spawn(async move {
         let mut request = vec![0_u8; DNS_RESPONSE_READ_LIMIT];
         let (read, peer) = upstream.recv_from(&mut request).await.unwrap();
@@ -254,10 +253,7 @@ async fn udp_multiplex_discards_stale_response() {
 
 #[tokio::test]
 async fn udp_multiplex_preserves_response_larger_than_legacy_buffer() {
-    let upstream = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
-        .await
-        .unwrap();
-    let target = upstream.local_addr().unwrap();
+    let (upstream, target) = test_udp_upstream().await;
     let server = tokio::spawn(async move {
         let mut request = vec![0_u8; DNS_RESPONSE_READ_LIMIT];
         let (read, peer) = upstream.recv_from(&mut request).await.unwrap();
@@ -276,10 +272,7 @@ async fn udp_multiplex_preserves_response_larger_than_legacy_buffer() {
 
 #[tokio::test]
 async fn udp_multiplex_queue_saturation_fails_with_a_bounded_wait_and_counter() {
-    let upstream = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
-        .await
-        .unwrap();
-    let target = upstream.local_addr().unwrap();
+    let (upstream, target) = test_udp_upstream().await;
     let mut runtime = ResidentDnsUdpRuntimeConfig::standalone();
     runtime.actor_worker_threads = 1;
     runtime.queue_depth = 1;
@@ -334,10 +327,7 @@ async fn udp_multiplex_queue_saturation_fails_with_a_bounded_wait_and_counter() 
 
 #[tokio::test]
 async fn udp_multiplex_caller_cancellation_releases_pending_without_waiting_for_timeout() {
-    let upstream = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
-        .await
-        .unwrap();
-    let target = upstream.local_addr().unwrap();
+    let (upstream, target) = test_udp_upstream().await;
     let mut runtime = ResidentDnsUdpRuntimeConfig::standalone();
     runtime.attempt_timeout = Duration::from_secs(5);
     let metrics = test_metrics();
@@ -458,21 +448,14 @@ fn indexed_cancel_ignores_reused_ids_and_overflow_only_releases_closed_receivers
 
 #[tokio::test]
 async fn cancellation_behind_a_live_request_reopens_one_slot() {
-    let socket = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
-        .await
-        .unwrap();
+    let (socket, target) = test_udp_upstream().await;
     let mut cfg = ResidentDnsUdpRuntimeConfig::standalone();
     cfg.inflight_window = 2;
     cfg.attempt_timeout = Duration::from_secs(5);
     let metrics = test_metrics();
-    let handle = open_udp_multiplex_handle_with_config(
-        socket.local_addr().unwrap(),
-        0,
-        &cfg,
-        Arc::clone(&metrics),
-    )
-    .await
-    .unwrap();
+    let handle = open_udp_multiplex_handle_with_config(target, 0, &cfg, Arc::clone(&metrics))
+        .await
+        .unwrap();
     let send = |id| {
         let h = handle.clone();
         let q = build_dns_query_packet(id, "cancel.example", DNS_QTYPE_A).unwrap();

@@ -2350,8 +2350,8 @@ impl ResidentUdpGenerationRuntime {
         {
             Some(mut pin) => {
                 match self.dispatch_pinned(packet, now, active, &mut pin, file, lock) {
-                    Ok(()) => return,
-                    Err(recheck) => recheck,
+                    None => return,
+                    Some(recheck) => recheck,
                 }
             }
             None => (packet, false),

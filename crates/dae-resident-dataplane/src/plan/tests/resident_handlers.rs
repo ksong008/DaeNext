@@ -160,22 +160,6 @@ pub(super) fn resident_dataplane_plan_admits_supported_legacy_stream_cipher_fami
     }
 }
 
-pub(super) fn resident_tcp_handler_config() -> Config {
-    parse_config(
-        r#"
-        global {
-        lan_interface: daerust0
-        allow_insecure: false
-        so_mark_from_dae: 1234
-        mptcp: false
-        }
-        routing {
-        fallback: direct
-        }
-        "#,
-    )
-}
-
 #[test]
 fn protocol_owner_specs_only_enable_hysteria2_for_hysteria2_plans() {
     let without_hysteria2 = build_resident_dataplane_plan(&resident_tcp_handler_config()).unwrap();

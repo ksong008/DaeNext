@@ -1,5 +1,3 @@
-use std::sync::{Arc, atomic::Ordering};
-
 use dae_outbound_stream::{
     shared_transport::HttpUpgradeOptions, vmess::aead_tcp_client_session_start_with_security,
 };
@@ -12,8 +10,6 @@ use dae_resident_transport::{
     write_websocket_binary_frame_to_async_stream as native_write_websocket_binary_frame_to_async_stream,
 };
 use tokio::io::AsyncWriteExt;
-
-use super::super::super::ResidentStopSignal;
 
 use super::super::super::client::open_async_resident_tls_client_with_binding;
 use super::super::super::direct::DirectTcpRelayStats;
@@ -33,7 +29,7 @@ use super::super::super::{
 };
 use super::errors::NativeTcpProbeError;
 use super::target::native_tcp_probe_selection;
-use super::tunnel::{NativeTcpTunnel, SpawnedNativeTcpTunnel};
+use super::tunnel::{NativeTcpTunnel, spawn_native_tcp_relay};
 
 pub(super) async fn open_vmess_native_tcp_tunnel(
     binding: ResidentProxyBinding,
@@ -50,10 +46,6 @@ pub(super) async fn open_vmess_native_tcp_tunnel(
         })?;
     let options =
         HttpUpgradeOptions::new(&selection.proxy.stream_host, &selection.proxy.stream_path);
-    let (probe, mut relay_side) = tokio::io::duplex(64 * 1024);
-    let stop = ResidentStopSignal::shared();
-    let relay_stop = Arc::clone(&stop);
-    let tunnel_stop = Arc::clone(&stop);
     let metrics = ResidentDataplaneMetrics::default();
     let stats = DirectTcpRelayStats::default();
     let execution = selection.proxy.execution_plan();
@@ -71,24 +63,20 @@ pub(super) async fn open_vmess_native_tcp_tunnel(
                 .map_err(|err| {
                     NativeTcpProbeError::Open(format!("write native VMess request: {err}"))
                 })?;
-            let task = tokio::spawn(async move {
-                let _ = relay_tcp_over_vmess_aead_async(
-                    &mut relay_side,
-                    &mut stream,
-                    relay_stop,
-                    session,
-                    stats,
-                    &metrics,
-                    Vec::new(),
-                )
-                .await;
-                stop.store(true, Ordering::Relaxed);
-            });
-            Ok(Box::new(SpawnedNativeTcpTunnel::new(
-                probe,
-                task,
-                tunnel_stop,
-            )))
+            Ok(spawn_native_tcp_relay(
+                |mut relay_side, relay_stop| async move {
+                    let _ = relay_tcp_over_vmess_aead_async(
+                        &mut relay_side,
+                        &mut stream,
+                        relay_stop,
+                        session,
+                        stats,
+                        &metrics,
+                        Vec::new(),
+                    )
+                    .await;
+                },
+            ))
         }
         ResidentStreamWrapperPlan::None if execution.security.is_tls_stream() => {
             let mut client =
@@ -99,24 +87,20 @@ pub(super) async fn open_vmess_native_tcp_tunnel(
                 .write_plain_all(&session.first_write, "write native VMess TLS request")
                 .await
                 .map_err(NativeTcpProbeError::Open)?;
-            let task = tokio::spawn(async move {
-                let _ = relay_tcp_over_vmess_tls_aead_async(
-                    &mut relay_side,
-                    &mut client,
-                    relay_stop,
-                    session,
-                    stats,
-                    &metrics,
-                    Vec::new(),
-                )
-                .await;
-                stop.store(true, Ordering::Relaxed);
-            });
-            Ok(Box::new(SpawnedNativeTcpTunnel::new(
-                probe,
-                task,
-                tunnel_stop,
-            )))
+            Ok(spawn_native_tcp_relay(
+                |mut relay_side, relay_stop| async move {
+                    let _ = relay_tcp_over_vmess_tls_aead_async(
+                        &mut relay_side,
+                        &mut client,
+                        relay_stop,
+                        session,
+                        stats,
+                        &metrics,
+                        Vec::new(),
+                    )
+                    .await;
+                },
+            ))
         }
         ResidentStreamWrapperPlan::TcpHttpHeader
             if execution.security == ResidentSecurityUnderlayPlan::None =>
@@ -139,24 +123,20 @@ pub(super) async fn open_vmess_native_tcp_tunnel(
                         "write native VMess TCP HTTP header request: {err}"
                     ))
                 })?;
-            let task = tokio::spawn(async move {
-                let _ = relay_tcp_over_vmess_aead_async(
-                    &mut relay_side,
-                    &mut stream,
-                    relay_stop,
-                    session,
-                    stats,
-                    &metrics,
-                    Vec::new(),
-                )
-                .await;
-                stop.store(true, Ordering::Relaxed);
-            });
-            Ok(Box::new(SpawnedNativeTcpTunnel::new(
-                probe,
-                task,
-                tunnel_stop,
-            )))
+            Ok(spawn_native_tcp_relay(
+                |mut relay_side, relay_stop| async move {
+                    let _ = relay_tcp_over_vmess_aead_async(
+                        &mut relay_side,
+                        &mut stream,
+                        relay_stop,
+                        session,
+                        stats,
+                        &metrics,
+                        Vec::new(),
+                    )
+                    .await;
+                },
+            ))
         }
         ResidentStreamWrapperPlan::TcpHttpHeader if execution.security.is_tls_stream() => {
             let client =
@@ -178,24 +158,20 @@ pub(super) async fn open_vmess_native_tcp_tunnel(
                         "write native VMess TLS TCP HTTP header request: {err}"
                     ))
                 })?;
-            let task = tokio::spawn(async move {
-                let _ = relay_tcp_over_vmess_aead_async(
-                    &mut relay_side,
-                    &mut client,
-                    relay_stop,
-                    session,
-                    stats,
-                    &metrics,
-                    Vec::new(),
-                )
-                .await;
-                stop.store(true, Ordering::Relaxed);
-            });
-            Ok(Box::new(SpawnedNativeTcpTunnel::new(
-                probe,
-                task,
-                tunnel_stop,
-            )))
+            Ok(spawn_native_tcp_relay(
+                |mut relay_side, relay_stop| async move {
+                    let _ = relay_tcp_over_vmess_aead_async(
+                        &mut relay_side,
+                        &mut client,
+                        relay_stop,
+                        session,
+                        stats,
+                        &metrics,
+                        Vec::new(),
+                    )
+                    .await;
+                },
+            ))
         }
         ResidentStreamWrapperPlan::WebSocket
             if execution.security == ResidentSecurityUnderlayPlan::None =>
@@ -213,24 +189,20 @@ pub(super) async fn open_vmess_native_tcp_tunnel(
             )
             .await
             .map_err(NativeTcpProbeError::Open)?;
-            let task = tokio::spawn(async move {
-                let _ = relay_tcp_over_vmess_websocket_aead_async(
-                    &mut relay_side,
-                    &mut stream,
-                    relay_stop,
-                    session,
-                    stats,
-                    &metrics,
-                    leftover,
-                )
-                .await;
-                stop.store(true, Ordering::Relaxed);
-            });
-            Ok(Box::new(SpawnedNativeTcpTunnel::new(
-                probe,
-                task,
-                tunnel_stop,
-            )))
+            Ok(spawn_native_tcp_relay(
+                |mut relay_side, relay_stop| async move {
+                    let _ = relay_tcp_over_vmess_websocket_aead_async(
+                        &mut relay_side,
+                        &mut stream,
+                        relay_stop,
+                        session,
+                        stats,
+                        &metrics,
+                        leftover,
+                    )
+                    .await;
+                },
+            ))
         }
         ResidentStreamWrapperPlan::WebSocket if execution.security.is_tls_stream() => {
             let mut client =
@@ -248,24 +220,20 @@ pub(super) async fn open_vmess_native_tcp_tunnel(
             )
             .await
             .map_err(NativeTcpProbeError::Open)?;
-            let task = tokio::spawn(async move {
-                let _ = relay_tcp_over_vmess_websocket_tls_aead_async(
-                    &mut relay_side,
-                    &mut client,
-                    relay_stop,
-                    session,
-                    stats,
-                    &metrics,
-                    leftover,
-                )
-                .await;
-                stop.store(true, Ordering::Relaxed);
-            });
-            Ok(Box::new(SpawnedNativeTcpTunnel::new(
-                probe,
-                task,
-                tunnel_stop,
-            )))
+            Ok(spawn_native_tcp_relay(
+                |mut relay_side, relay_stop| async move {
+                    let _ = relay_tcp_over_vmess_websocket_tls_aead_async(
+                        &mut relay_side,
+                        &mut client,
+                        relay_stop,
+                        session,
+                        stats,
+                        &metrics,
+                        leftover,
+                    )
+                    .await;
+                },
+            ))
         }
         ResidentStreamWrapperPlan::HttpUpgrade
             if execution.security == ResidentSecurityUnderlayPlan::None =>
@@ -284,24 +252,20 @@ pub(super) async fn open_vmess_native_tcp_tunnel(
                         "write native VMess HTTP Upgrade request: {err}"
                     ))
                 })?;
-            let task = tokio::spawn(async move {
-                let _ = relay_tcp_over_vmess_aead_async(
-                    &mut relay_side,
-                    &mut stream,
-                    relay_stop,
-                    session,
-                    stats,
-                    &metrics,
-                    leftover,
-                )
-                .await;
-                stop.store(true, Ordering::Relaxed);
-            });
-            Ok(Box::new(SpawnedNativeTcpTunnel::new(
-                probe,
-                task,
-                tunnel_stop,
-            )))
+            Ok(spawn_native_tcp_relay(
+                |mut relay_side, relay_stop| async move {
+                    let _ = relay_tcp_over_vmess_aead_async(
+                        &mut relay_side,
+                        &mut stream,
+                        relay_stop,
+                        session,
+                        stats,
+                        &metrics,
+                        leftover,
+                    )
+                    .await;
+                },
+            ))
         }
         ResidentStreamWrapperPlan::HttpUpgrade if execution.security.is_tls_stream() => {
             let mut client =
@@ -319,24 +283,20 @@ pub(super) async fn open_vmess_native_tcp_tunnel(
                 )
                 .await
                 .map_err(NativeTcpProbeError::Open)?;
-            let task = tokio::spawn(async move {
-                let _ = relay_tcp_over_vmess_tls_aead_async(
-                    &mut relay_side,
-                    &mut client,
-                    relay_stop,
-                    session,
-                    stats,
-                    &metrics,
-                    leftover,
-                )
-                .await;
-                stop.store(true, Ordering::Relaxed);
-            });
-            Ok(Box::new(SpawnedNativeTcpTunnel::new(
-                probe,
-                task,
-                tunnel_stop,
-            )))
+            Ok(spawn_native_tcp_relay(
+                |mut relay_side, relay_stop| async move {
+                    let _ = relay_tcp_over_vmess_tls_aead_async(
+                        &mut relay_side,
+                        &mut client,
+                        relay_stop,
+                        session,
+                        stats,
+                        &metrics,
+                        leftover,
+                    )
+                    .await;
+                },
+            ))
         }
         ResidentStreamWrapperPlan::Grpc
             if execution.security == ResidentSecurityUnderlayPlan::None
@@ -346,50 +306,42 @@ pub(super) async fn open_vmess_native_tcp_tunnel(
                 open_grpc_h2_stream(&selection.proxy, &session.first_write)
                     .await
                     .map_err(NativeTcpProbeError::Open)?;
-            let task = tokio::spawn(async move {
-                let _ = relay_tcp_over_vmess_grpc_h2(
-                    &mut relay_side,
-                    &mut h2_send,
-                    &mut h2_recv,
-                    relay_stop,
-                    session,
-                    stats,
-                    &metrics,
-                )
-                .await;
-                drop(carrier_lease);
-                stop.store(true, Ordering::Relaxed);
-            });
-            Ok(Box::new(SpawnedNativeTcpTunnel::new(
-                probe,
-                task,
-                tunnel_stop,
-            )))
+            Ok(spawn_native_tcp_relay(
+                |mut relay_side, relay_stop| async move {
+                    let _ = relay_tcp_over_vmess_grpc_h2(
+                        &mut relay_side,
+                        &mut h2_send,
+                        &mut h2_recv,
+                        relay_stop,
+                        session,
+                        stats,
+                        &metrics,
+                    )
+                    .await;
+                    drop(carrier_lease);
+                },
+            ))
         }
         ResidentStreamWrapperPlan::H2 if execution.security.is_tls_stream() => {
             let (mut h2_send, mut h2_recv, carrier_lease) =
                 open_h2_body_stream(&selection.proxy, &session.first_write, "VMess H2")
                     .await
                     .map_err(NativeTcpProbeError::Open)?;
-            let task = tokio::spawn(async move {
-                let _ = relay_tcp_over_vmess_h2_body(
-                    &mut relay_side,
-                    &mut h2_send,
-                    &mut h2_recv,
-                    relay_stop,
-                    session,
-                    stats,
-                    &metrics,
-                )
-                .await;
-                drop(carrier_lease);
-                stop.store(true, Ordering::Relaxed);
-            });
-            Ok(Box::new(SpawnedNativeTcpTunnel::new(
-                probe,
-                task,
-                tunnel_stop,
-            )))
+            Ok(spawn_native_tcp_relay(
+                |mut relay_side, relay_stop| async move {
+                    let _ = relay_tcp_over_vmess_h2_body(
+                        &mut relay_side,
+                        &mut h2_send,
+                        &mut h2_recv,
+                        relay_stop,
+                        session,
+                        stats,
+                        &metrics,
+                    )
+                    .await;
+                    drop(carrier_lease);
+                },
+            ))
         }
         _ => Err(NativeTcpProbeError::NotAdmitted),
     }
