@@ -929,6 +929,8 @@ pub(in crate::udp) mod tests {
         let sources = [
             include_str!("../../../dae-resident-udp/src/udp/descriptors.rs"),
             include_str!("manager.rs"),
+            include_str!("manager/binding.rs"),
+            include_str!("manager/route_events.rs"),
             include_str!("../../../dae-resident-udp/src/udp/packet_handler.rs"),
             include_str!("probe_dns.rs"),
             include_str!("../../../dae-resident-udp/src/udp/session_actor.rs"),
@@ -951,7 +953,13 @@ pub(in crate::udp) mod tests {
 
     #[test]
     fn resident_dns_fast_path_uses_one_bounded_dispatcher_task() {
-        let manager = include_str!("manager.rs");
+        let manager = concat!(
+            include_str!("manager.rs"),
+            "\n",
+            include_str!("manager/binding.rs"),
+            "\n",
+            include_str!("manager/route_events.rs"),
+        );
         let dispatcher = include_str!("manager/dns_dispatcher.rs");
         let production_dispatcher = dispatcher.split("#[cfg(test)]").next().unwrap();
 
