@@ -1,4 +1,60 @@
 use super::*;
+
+struct QuicEndpoint {
+    protocol: &'static str,
+    host: String,
+    port: u16,
+    server_name: String,
+    alpn: Vec<String>,
+    allow_insecure: bool,
+}
+
+fn quic_proxy_plan(
+    config: &Config,
+    group_name: String,
+    node_tag: String,
+    link: &str,
+    endpoint: QuicEndpoint,
+    handler: ResidentProxyProtocolPlan,
+) -> ResidentProxyPlan {
+    let graph = resident_graph_identity(link);
+    ResidentProxyPlan {
+        graph_id: graph.graph_id,
+        graph_link_hash: graph.link_hash,
+        redacted_link_source: graph.redacted_link_source,
+        protocol: endpoint.protocol,
+        group_name,
+        group_policy: String::new(),
+        node_tag,
+        server_host: endpoint.host,
+        server_port: endpoint.port,
+        server_name: endpoint.server_name,
+        alpn: endpoint.alpn,
+        flow: String::new(),
+        net: "udp".to_owned(),
+        stream_host: String::new(),
+        stream_path: String::new(),
+        grpc_mode: GrpcMode::Gun,
+        xhttp_download: None,
+        xhttp_mode: ResidentXhttpMode::PacketUp,
+        xhttp_settings: ResidentXhttpSettingsPlan::official_default(),
+        xhttp_xmux: None,
+        vless_mux: None,
+        vless_hysteria: None,
+        tls: "quic".to_owned(),
+        allow_insecure: endpoint.allow_insecure,
+        tls_fragment: None,
+        utls_fingerprint: None,
+        ech: None,
+        reality: None,
+        handler,
+        execution: None,
+        chain_parent: None,
+        mark: config.global.so_mark_from_dae,
+        mptcp: config.global.mptcp,
+    }
+}
+
 pub(crate) fn build_tuic_proxy_plan(
     config: &Config,
     group_name: String,
@@ -36,49 +92,25 @@ pub(crate) fn build_tuic_proxy_plan(
     let udp_relay_mode =
         dae_outbound_core::tuic::TuicUdpRelayMode::from_config(&parsed.udp_relay_mode)
             .map_err(|err| format!("validate TUIC UDP relay mode for {node_tag}: {err}"))?;
-    let graph = resident_graph_identity(&link);
-    Ok(ResidentProxyPlan {
-        graph_id: graph.graph_id,
-        graph_link_hash: graph.link_hash,
-        redacted_link_source: graph.redacted_link_source,
+    let endpoint = QuicEndpoint {
         protocol: "tuic",
-        group_name,
-        group_policy: String::new(),
-        node_tag,
-        server_host: parsed.server,
-        server_port: parsed.port,
+        host: parsed.server,
+        port: parsed.port,
         server_name,
         alpn: alpn.clone(),
-        flow: String::new(),
-        net: "udp".to_owned(),
-        stream_host: String::new(),
-        stream_path: String::new(),
-        grpc_mode: GrpcMode::Gun,
-        xhttp_download: None,
-        xhttp_mode: ResidentXhttpMode::PacketUp,
-        xhttp_settings: ResidentXhttpSettingsPlan::official_default(),
-        xhttp_xmux: None,
-        vless_mux: None,
-        vless_hysteria: None,
-        tls: "quic".to_owned(),
         allow_insecure,
-        tls_fragment: None,
-        utls_fingerprint: None,
-        ech: None,
-        reality: None,
-        handler: ResidentProxyProtocolPlan::TuicQuicTcp {
-            uuid: parsed.user,
-            password: parsed.password,
-            alpn,
-            allow_insecure,
-            congestion,
-            udp_relay_mode,
-        },
-        execution: None,
-        chain_parent: None,
-        mark: config.global.so_mark_from_dae,
-        mptcp: config.global.mptcp,
-    })
+    };
+    let handler = ResidentProxyProtocolPlan::TuicQuicTcp {
+        uuid: parsed.user,
+        password: parsed.password,
+        alpn,
+        allow_insecure,
+        congestion,
+        udp_relay_mode,
+    };
+    Ok(quic_proxy_plan(
+        config, group_name, node_tag, &link, endpoint, handler,
+    ))
 }
 
 pub(crate) fn build_hysteria2_proxy_plan(
@@ -161,51 +193,27 @@ pub(crate) fn build_hysteria2_proxy_plan(
         .validate_quinn()
         .map_err(|err| format!("admit Hysteria2 congestion for node {node_tag}: {err}"))?;
     let allow_insecure = tls_identity.policy().allow_insecure();
-    let graph = resident_graph_identity(&link);
-    Ok(ResidentProxyPlan {
-        graph_id: graph.graph_id,
-        graph_link_hash: graph.link_hash,
-        redacted_link_source: graph.redacted_link_source,
+    let endpoint = QuicEndpoint {
         protocol: "hysteria2",
-        group_name,
-        group_policy: String::new(),
-        node_tag,
-        server_host: server.host,
-        server_port,
+        host: server.host,
+        port: server_port,
         server_name,
         alpn: vec!["h3".to_owned()],
-        flow: String::new(),
-        net: "udp".to_owned(),
-        stream_host: String::new(),
-        stream_path: String::new(),
-        grpc_mode: GrpcMode::Gun,
-        xhttp_download: None,
-        xhttp_mode: ResidentXhttpMode::PacketUp,
-        xhttp_settings: ResidentXhttpSettingsPlan::official_default(),
-        xhttp_xmux: None,
-        vless_mux: None,
-        vless_hysteria: None,
-        tls: "quic".to_owned(),
         allow_insecure,
-        tls_fragment: None,
-        utls_fingerprint: None,
-        ech: None,
-        reality: None,
-        handler: ResidentProxyProtocolPlan::Hysteria2QuicTcp {
-            auth,
-            tls_identity,
-            max_tx,
-            max_rx,
-            congestion,
-            obfs,
-            port_hop_ports,
-            port_hop_interval,
-        },
-        execution: None,
-        chain_parent: None,
-        mark: config.global.so_mark_from_dae,
-        mptcp: config.global.mptcp,
-    })
+    };
+    let handler = ResidentProxyProtocolPlan::Hysteria2QuicTcp {
+        auth,
+        tls_identity,
+        max_tx,
+        max_rx,
+        congestion,
+        obfs,
+        port_hop_ports,
+        port_hop_interval,
+    };
+    Ok(quic_proxy_plan(
+        config, group_name, node_tag, &link, endpoint, handler,
+    ))
 }
 
 fn hysteria2_tls_server_name(explicit_sni: &str, authority_host: &str) -> String {
@@ -275,46 +283,22 @@ pub(crate) fn build_juicity_proxy_plan(
     } else {
         parsed.sni.clone()
     };
-    let graph = resident_graph_identity(&link);
-    Ok(ResidentProxyPlan {
-        graph_id: graph.graph_id,
-        graph_link_hash: graph.link_hash,
-        redacted_link_source: graph.redacted_link_source,
+    let endpoint = QuicEndpoint {
         protocol: "juicity",
-        group_name,
-        group_policy: String::new(),
-        node_tag,
-        server_host: parsed.server,
-        server_port: parsed.port,
+        host: parsed.server,
+        port: parsed.port,
         server_name,
         alpn: vec!["h3".to_owned()],
-        flow: String::new(),
-        net: "udp".to_owned(),
-        stream_host: String::new(),
-        stream_path: String::new(),
-        grpc_mode: GrpcMode::Gun,
-        xhttp_download: None,
-        xhttp_mode: ResidentXhttpMode::PacketUp,
-        xhttp_settings: ResidentXhttpSettingsPlan::official_default(),
-        xhttp_xmux: None,
-        vless_mux: None,
-        vless_hysteria: None,
-        tls: "quic".to_owned(),
         allow_insecure,
-        tls_fragment: None,
-        utls_fingerprint: None,
-        ech: None,
-        reality: None,
-        handler: ResidentProxyProtocolPlan::JuicityQuicTcp {
-            uuid: parsed.user,
-            password: parsed.password,
-            allow_insecure,
-            congestion,
-            pinned_certchain_sha256: parsed.pinned_certchain_sha256,
-        },
-        execution: None,
-        chain_parent: None,
-        mark: config.global.so_mark_from_dae,
-        mptcp: config.global.mptcp,
-    })
+    };
+    let handler = ResidentProxyProtocolPlan::JuicityQuicTcp {
+        uuid: parsed.user,
+        password: parsed.password,
+        allow_insecure,
+        congestion,
+        pinned_certchain_sha256: parsed.pinned_certchain_sha256,
+    };
+    Ok(quic_proxy_plan(
+        config, group_name, node_tag, &link, endpoint, handler,
+    ))
 }
