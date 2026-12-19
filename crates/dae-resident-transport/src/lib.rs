@@ -36,6 +36,7 @@ mod logical_stream;
 mod meek_transport_owner;
 mod owner_cleanup;
 mod owner_key;
+mod owner_metrics;
 mod owner_registries;
 mod pooled_reader;
 mod proxy_handshake;

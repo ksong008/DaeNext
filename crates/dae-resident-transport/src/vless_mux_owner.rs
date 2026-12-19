@@ -1,3 +1,8 @@
+mod build;
+mod session;
+
+use build::build_vless_mux_physical;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -9,6 +14,7 @@ use std::time::Instant;
 
 use crate::owner_cleanup::cleanup_lock;
 use crate::owner_key::{OwnerKeyPin, OwnerKeyUsage};
+use crate::owner_metrics::update_high_water;
 
 use bytes::Bytes;
 use dae_outbound_core::vmess::VMessMetadata;
@@ -27,10 +33,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time;
 
 use crate::transport_identity::resident_transport_binding_identity_digest;
-use crate::{
-    AsyncResidentTlsClient, VlessCarrierIo, async_resident_tls_underlay_name,
-    open_async_resident_tls_client_with_binding, open_vless_carrier,
-};
+use crate::{AsyncResidentTlsClient, VlessCarrierIo};
 #[cfg(test)]
 use dae_resident_core::ResidentRuntimeProfile;
 use dae_resident_core::{
@@ -107,24 +110,9 @@ struct VlessMuxOwnerMetrics {
 }
 
 impl VlessMuxOwnerMetrics {
-    fn update_high_water(counter: &AtomicUsize, value: usize) {
-        let mut current = counter.load(Ordering::Relaxed);
-        while value > current {
-            match counter.compare_exchange_weak(
-                current,
-                value,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            ) {
-                Ok(_) => break,
-                Err(observed) => current = observed,
-            }
-        }
-    }
-
     fn physical_opened(&self) {
         let current = self.active_physical.fetch_add(1, Ordering::Relaxed) + 1;
-        Self::update_high_water(&self.high_water_physical, current);
+        update_high_water(&self.high_water_physical, current);
     }
 
     fn physical_closed(&self) {
@@ -133,12 +121,12 @@ impl VlessMuxOwnerMetrics {
 
     fn logical_opened(&self, charged_buffer_bytes: usize) {
         let current = self.active_logical.fetch_add(1, Ordering::Relaxed) + 1;
-        Self::update_high_water(&self.high_water_logical, current);
+        update_high_water(&self.high_water_logical, current);
         let current_bytes = self
             .current_logical_buffer_bytes
             .fetch_add(charged_buffer_bytes, Ordering::Relaxed)
             .saturating_add(charged_buffer_bytes);
-        Self::update_high_water(&self.high_water_logical_buffer_bytes, current_bytes);
+        update_high_water(&self.high_water_logical_buffer_bytes, current_bytes);
     }
 
     fn logical_closed(&self, charged_buffer_bytes: usize) {
@@ -149,7 +137,7 @@ impl VlessMuxOwnerMetrics {
 
     fn idle_opened(&self) {
         let current = self.idle_physical.fetch_add(1, Ordering::Relaxed) + 1;
-        Self::update_high_water(&self.high_water_idle, current);
+        update_high_water(&self.high_water_idle, current);
     }
 
     fn idle_closed(&self) {
@@ -616,108 +604,6 @@ enum VlessMuxPhysicalCommand {
     Close,
 }
 
-enum VlessMuxLogicalEvent {
-    Payload(Bytes),
-    RemoteEnd,
-}
-
-struct VlessMuxSession {
-    events: mpsc::Sender<VlessMuxLogicalEvent>,
-    datagram: bool,
-    uplink_abort: tokio::task::AbortHandle,
-    downlink_abort: tokio::task::AbortHandle,
-    failure: Arc<OnceLock<String>>,
-    _permit: VlessMuxLogicalPermit,
-}
-
-struct VlessMuxSidAllocator {
-    next: u16,
-    quarantine: VecDeque<(u16, Instant)>,
-    quarantined: HashSet<u16>,
-}
-
-impl VlessMuxSidAllocator {
-    fn new() -> Self {
-        Self {
-            next: 0,
-            quarantine: VecDeque::new(),
-            quarantined: HashSet::new(),
-        }
-    }
-
-    fn allocate(
-        &mut self,
-        active: &HashMap<u16, VlessMuxSession>,
-        resources: VlessMuxOwnerResourceProfile,
-    ) -> Result<u16, String> {
-        self.prune(resources, Instant::now());
-        for _ in 0..u16::MAX {
-            self.next = self.next.wrapping_add(1).max(1);
-            if !active.contains_key(&self.next) && !self.quarantined.contains(&self.next) {
-                return Ok(self.next);
-            }
-        }
-        Err("VLESS mux Session ID space is saturated".to_owned())
-    }
-
-    fn retire(&mut self, sid: u16, resources: VlessMuxOwnerResourceProfile) {
-        self.prune(resources, Instant::now());
-        if self.quarantined.insert(sid) {
-            self.quarantine.push_back((sid, Instant::now()));
-        }
-        while self.quarantine.len() > resources.sid_quarantine_limit() {
-            if let Some((expired, _)) = self.quarantine.pop_front() {
-                self.quarantined.remove(&expired);
-            }
-        }
-    }
-
-    fn is_quarantined(&mut self, sid: u16, resources: VlessMuxOwnerResourceProfile) -> bool {
-        self.prune(resources, Instant::now());
-        self.quarantined.contains(&sid)
-    }
-
-    fn prune(&mut self, resources: VlessMuxOwnerResourceProfile, now: Instant) {
-        while self.quarantine.front().is_some_and(|(_, retired)| {
-            now.saturating_duration_since(*retired) >= resources.sid_quarantine_ttl()
-        }) {
-            if let Some((sid, _)) = self.quarantine.pop_front() {
-                self.quarantined.remove(&sid);
-            }
-        }
-    }
-}
-
-#[derive(Default)]
-struct VlessMuxResponseHeaderDecoder {
-    pending: Vec<u8>,
-    done: bool,
-}
-
-impl VlessMuxResponseHeaderDecoder {
-    fn consume(&mut self, input: &[u8]) -> Result<Vec<u8>, String> {
-        if self.done {
-            return Ok(input.to_vec());
-        }
-        self.pending.extend_from_slice(input);
-        if self.pending.len() < 2 {
-            return Ok(Vec::new());
-        }
-        if self.pending[0] != VLESS_RESPONSE_VERSION {
-            return Err(format!(
-                "unexpected VLESS mux response version: {}",
-                self.pending[0]
-            ));
-        }
-        let header_len = 2_usize.saturating_add(self.pending[1] as usize);
-        if self.pending.len() < header_len {
-            return Ok(Vec::new());
-        }
-        self.done = true;
-        Ok(self.pending.split_off(header_len))
-    }
-}
-
 #[cfg(any(test, feature = "test-support"))]
 pub fn start_vless_mux_generation_owner(
     generation: u64,
@@ -1117,220 +1003,12 @@ fn try_reserve_vless_mux_physical(
         }
     };
     pool.physical_count.fetch_add(1, Ordering::Relaxed);
-    VlessMuxOwnerMetrics::update_high_water(&owner.metrics.high_water_reserved_physical, reserved);
+    update_high_water(&owner.metrics.high_water_reserved_physical, reserved);
     Some(VlessMuxPhysicalCapacityGuard {
         key_pin: key_pin.clone(),
         owner: Arc::downgrade(owner),
         pool: Arc::downgrade(pool),
     })
-}
-
-async fn build_vless_mux_physical(
-    owner: &Arc<VlessMuxGenerationOwner>,
-    pool: &Arc<VlessMuxTransportPool>,
-    binding: ResidentProxyBinding,
-    key: VlessMuxTransportKey,
-    deadline: AbsoluteDeadline,
-    capacity: VlessMuxPhysicalCapacityGuard,
-) -> Result<Arc<VlessMuxPhysicalHandle>, String> {
-    let mut task = {
-        let mut builds = owner
-            .builds
-            .lock()
-            .map_err(|_| "VLESS mux build inventory lock poisoned".to_owned())?;
-        if owner.closing.load(Ordering::Acquire) {
-            return Err("VLESS mux owner closed before build".to_owned());
-        }
-        let build_id = loop {
-            let candidate = owner.next_build_id.fetch_add(1, Ordering::Relaxed);
-            if candidate != 0 && !builds.contains_key(&candidate) {
-                break candidate;
-            }
-        };
-        owner.metrics.active_builds.fetch_add(1, Ordering::Relaxed);
-        owner
-            .metrics
-            .cumulative_builds
-            .fetch_add(1, Ordering::Relaxed);
-        let guard = VlessMuxBuildGuard {
-            _key_pin: capacity.key_pin.clone(),
-            owner: Arc::clone(owner),
-            build_id,
-        };
-        let build_owner = Arc::clone(owner);
-        let build_pool = Arc::clone(pool);
-        let (start_sender, start_receiver) = oneshot::channel();
-        let task = owner.runtime.spawn(async move {
-            let _guard = guard;
-            start_receiver
-                .await
-                .map_err(|_| "VLESS mux physical build stopped before startup".to_owned())?;
-            build_vless_mux_physical_on_owner(
-                build_owner,
-                build_pool,
-                binding,
-                key,
-                deadline,
-                capacity,
-            )
-            .await
-        });
-        builds.insert(build_id, task.abort_handle());
-        if start_sender.send(()).is_err() {
-            task.abort();
-            return Err("VLESS mux physical build stopped before startup".to_owned());
-        }
-        task
-    };
-    let _abort_on_drop = VlessMuxBuildCancellation(task.abort_handle());
-    let remaining = deadline
-        .remaining_at(Instant::now())
-        .ok_or_else(|| "VLESS mux physical build deadline elapsed".to_owned())?;
-    match time::timeout(remaining, &mut task).await {
-        Ok(Ok(Ok(physical))) => Ok(physical),
-        Ok(Ok(Err(error))) => {
-            owner
-                .metrics
-                .cumulative_build_failures
-                .fetch_add(1, Ordering::Relaxed);
-            Err(error)
-        }
-        Ok(Err(error)) => {
-            owner
-                .metrics
-                .cumulative_build_failures
-                .fetch_add(1, Ordering::Relaxed);
-            Err(format!("VLESS mux physical build task failed: {error}"))
-        }
-        Err(_) => {
-            task.abort();
-            owner
-                .metrics
-                .cumulative_build_failures
-                .fetch_add(1, Ordering::Relaxed);
-            Err("VLESS mux physical build deadline elapsed".to_owned())
-        }
-    }
-}
-
-struct VlessMuxBuildCancellation(tokio::task::AbortHandle);
-impl Drop for VlessMuxBuildCancellation {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
-}
-
-async fn build_vless_mux_physical_on_owner(
-    owner: Arc<VlessMuxGenerationOwner>,
-    pool: Arc<VlessMuxTransportPool>,
-    binding: ResidentProxyBinding,
-    key: VlessMuxTransportKey,
-    deadline: AbsoluteDeadline,
-    capacity: VlessMuxPhysicalCapacityGuard,
-) -> Result<Arc<VlessMuxPhysicalHandle>, String> {
-    let proxy = binding.plan();
-    let logical_stream_limit = if key.xudp {
-        proxy
-            .vless_mux
-            .and_then(|mux| mux.xudp_limit())
-            .ok_or("missing VLESS XUDP mux capacity")?
-    } else {
-        proxy
-            .vless_mux
-            .and_then(|mux| mux.tcp_limit())
-            .unwrap_or(usize::MAX)
-    };
-    let remaining = deadline
-        .remaining_at(Instant::now())
-        .ok_or_else(|| "VLESS mux physical dial deadline elapsed".to_owned())?;
-    let key_bytes = proxy.vless_key()?;
-    let (mut client, tls_underlay) = time::timeout(remaining, async {
-        if let Some(encryption) = proxy.vless_encryption()? {
-            let (client, underlay) = open_vless_carrier(&binding, proxy.mptcp, None).await?;
-            let client = VlessEncryptedStream::handshake(client, encryption)
-                .await
-                .map_err(|error| format!("VLESS mux Encryption handshake: {error}"))?;
-            Ok::<_, String>((VlessMuxCarrier::Encrypted(client), underlay))
-        } else {
-            let client = open_async_resident_tls_client_with_binding(&binding, proxy.mptcp).await?;
-            let underlay = async_resident_tls_underlay_name(&client);
-            Ok((VlessMuxCarrier::Plain(client), underlay))
-        }
-    })
-    .await
-    .map_err(|_| "VLESS mux carrier handshake deadline elapsed".to_owned())??;
-    let vision =
-        key.xudp && dae_outbound_core::vless::contract::is_xtls_rprx_vision_flow(&proxy.flow);
-    let flow = if vision { proxy.flow.as_str() } else { "" };
-    let header = packet::request_header(&key_bytes, flow, "tcp", "0.0.0.0:0", true, &[])
-        .map_err(|error| format!("build VLESS mux request header: {error}"))?;
-    let remaining = deadline
-        .remaining_at(Instant::now())
-        .ok_or_else(|| "VLESS mux request header deadline elapsed".to_owned())?;
-    time::timeout(remaining, client.write_frame(&header))
-        .await
-        .map_err(|_| "VLESS mux request header deadline elapsed".to_owned())?
-        .map_err(|error| format!("write VLESS mux request header: {error}"))?;
-    let client = VlessMuxPhysicalIo {
-        carrier: client,
-        vision: vision.then(|| VisionMuxFraming {
-            uuid_sent: false,
-            unpadder: crate::VisionUnpadder::new(key_bytes),
-        }),
-    };
-    let instance_id = owner
-        .next_physical_id
-        .fetch_add(1, Ordering::Relaxed)
-        .max(1);
-    let (sender, receiver) = mpsc::channel(owner.resources.command_queue_depth().max(1));
-    let physical = Arc::new(VlessMuxPhysicalHandle {
-        stop: dae_resident_core::ResidentStopSignal::shared(),
-        instance_id,
-        sender: sender.clone(),
-        logical_stream_limit,
-        active_logical: AtomicUsize::new(0),
-        cumulative_logical: AtomicUsize::new(0),
-        accepting: AtomicBool::new(true),
-        closed: AtomicBool::new(false),
-        idle: AtomicBool::new(false),
-        idle_since: Mutex::new(Instant::now()),
-        abort: OnceLock::new(),
-        metrics: Arc::clone(&owner.metrics),
-    });
-    // Register under the same lock as shutdown's inventory scan, and capture
-    // the metric/capacity guard before spawn so cancellation before first poll
-    // releases every charge. A poisoned inventory must never detach an actor.
-    let mut inventory = pool
-        .physical
-        .lock()
-        .map_err(|_| "VLESS mux physical pool lock poisoned".to_owned())?;
-    if owner.closing.load(Ordering::Acquire) {
-        return Err("VLESS mux owner closed during handshake".to_owned());
-    }
-    owner.metrics.physical_opened();
-    let actor_physical = Arc::clone(&physical);
-    let actor_owner = Arc::clone(&owner);
-    let metric_guard = VlessMuxPhysicalMetricGuard {
-        physical: Arc::clone(&actor_physical),
-        owner: Arc::clone(&actor_owner),
-        _capacity: capacity,
-    };
-    let task = owner.runtime.spawn(async move {
-        run_vless_mux_physical(
-            client,
-            receiver,
-            sender,
-            actor_physical,
-            actor_owner,
-            key,
-            tls_underlay,
-        )
-        .await;
-        drop(metric_guard);
-    });
-    let _ = physical.abort.set(task.abort_handle());
-    inventory.push(Arc::clone(&physical));
-    Ok(physical)
 }
 
 async fn open_vless_mux_logical(
@@ -1375,578 +1053,6 @@ async fn open_vless_mux_logical(
         .await
         .map_err(|_| "VLESS mux logical open deadline elapsed".to_owned())?
         .map_err(|_| "VLESS mux physical stopped during logical open".to_owned())?
-}
-
-async fn run_vless_mux_physical(
-    mut client: VlessMuxPhysicalIo,
-    mut commands: mpsc::Receiver<VlessMuxPhysicalCommand>,
-    sender: mpsc::Sender<VlessMuxPhysicalCommand>,
-    physical: Arc<VlessMuxPhysicalHandle>,
-    owner: Arc<VlessMuxGenerationOwner>,
-    _key: VlessMuxTransportKey,
-    tls_underlay: &'static str,
-) {
-    let mut sessions = HashMap::<u16, VlessMuxSession>::new();
-    let mut allocator = VlessMuxSidAllocator::new();
-    let mut response_header = VlessMuxResponseHeaderDecoder::default();
-    let mut decoder = MuxFrameDecoder::default();
-    let mut read_buffer = vec![0_u8; owner.resources.frame_bytes().max(1024)];
-    let mut terminal_error = None::<String>;
-    let relay = async {
-        loop {
-            tokio::select! {
-                command = commands.recv() => {
-                    let Some(command) = command else {
-                        terminal_error = Some("VLESS mux command channel closed".to_owned());
-                        break;
-                    };
-                    match command {
-                        VlessMuxPhysicalCommand::Open(command) => {
-                            if let Err(error) = open_vless_mux_session(
-                                &mut client,
-                                &mut sessions,
-                                &mut allocator,
-                                &sender,
-                                &physical,
-                                &owner,
-                                tls_underlay,
-                                command,
-                            ).await {
-                                terminal_error = Some(error);
-                                break;
-                            }
-                        }
-                        VlessMuxPhysicalCommand::Payload { sid, payload } => {
-                            if !sessions.contains_key(&sid) {
-                                continue;
-                            }
-                            if let Err(error) = client.write_frame(&payload).await {
-                                terminal_error = Some(format!("write VLESS mux logical payload: {error}"));
-                                break;
-                            }
-                        }
-                        VlessMuxPhysicalCommand::LocalEnd { sid } => {
-                            if sessions.contains_key(&sid) {
-                                if let Err(error) = client
-                                    .write_frame(&mux_end_frame(sid.to_be_bytes()))
-                                    .await
-                                {
-                                    terminal_error = Some(format!("write VLESS mux logical end: {error}"));
-                                    break;
-                                }
-                                retire_vless_mux_session(
-                                    sid,
-                                    &mut sessions,
-                                    &mut allocator,
-                                    owner.resources,
-                                    None,
-                                    false,
-                                );
-                                owner.metrics.cumulative_retirements.fetch_add(1, Ordering::Relaxed);
-                            }
-                        }
-                        VlessMuxPhysicalCommand::LogicalFault { sid, error } => {
-                            if sessions.contains_key(&sid) {
-                                if let Err(write_error) = client
-                                    .write_frame(&mux_error_frame(sid.to_be_bytes()))
-                                    .await
-                                {
-                                    terminal_error = Some(format!("write VLESS mux logical error: {write_error}"));
-                                    break;
-                                }
-                                retire_vless_mux_session(
-                                    sid,
-                                    &mut sessions,
-                                    &mut allocator,
-                                    owner.resources,
-                                    Some(error),
-                                    true,
-                                );
-                                owner.metrics.cumulative_retirements.fetch_add(1, Ordering::Relaxed);
-                            }
-                        }
-                        VlessMuxPhysicalCommand::Close => break,
-                    }
-                }
-                read = client.carrier.read(&mut read_buffer) => {
-                    let read = match read {
-                        Ok(0) => {
-                            terminal_error = Some("VLESS mux physical closed by peer".to_owned());
-                            break;
-                        }
-                        Ok(read) => read,
-                        Err(error) => {
-                            terminal_error = Some(format!("read VLESS mux physical: {error}"));
-                            break;
-                        }
-                    };
-                    let payload = match response_header.consume(&read_buffer[..read]) {
-                        Ok(payload) => payload,
-                        Err(error) => {
-                            terminal_error = Some(error);
-                            break;
-                        }
-                    };
-                    if payload.is_empty() {
-                        continue;
-                    }
-                    let payload = match client.vision.as_mut() {
-                        Some(vision) => match vision.unpadder.consume_shared(std::borrow::Cow::Owned(payload)) {
-                            Ok(payload) => payload.into_owned(),
-                            Err(error) => {
-                                terminal_error = Some(error);
-                                break;
-                            }
-                        },
-                        None => payload,
-                    };
-                    let frames = match decoder.push(&payload) {
-                        Ok(frames) => frames,
-                        Err(error) => {
-                            terminal_error = Some(format!("decode VLESS mux response: {error}"));
-                            break;
-                        }
-                    };
-                    for frame in frames {
-                        if let Err(error) = handle_vless_mux_response_frame(
-                            &mut client,
-                            frame,
-                            &mut sessions,
-                            &mut allocator,
-                            &owner,
-                        ).await {
-                            terminal_error = Some(error);
-                            break;
-                        }
-                    }
-                    if terminal_error.is_some() {
-                        break;
-                    }
-                }
-            }
-        }
-    };
-    dae_resident_core::run_until_resident_stop(&physical.stop, relay).await;
-    physical.accepting.store(false, Ordering::Release);
-    commands.close();
-    while let Ok(command) = commands.try_recv() {
-        if let VlessMuxPhysicalCommand::Open(command) = command {
-            let _ = command.response.send(Err(terminal_error
-                .clone()
-                .unwrap_or_else(|| "VLESS mux physical is closing".to_owned())));
-        }
-    }
-    if let Some(error) = terminal_error.as_ref() {
-        owner
-            .metrics
-            .cumulative_physical_failures
-            .fetch_add(1, Ordering::Relaxed);
-        fan_out_vless_mux_failure(&mut sessions, &mut allocator, owner.resources, error);
-    } else {
-        fan_out_vless_mux_failure(
-            &mut sessions,
-            &mut allocator,
-            owner.resources,
-            "VLESS mux physical owner closed",
-        );
-    }
-    let _ =
-        dae_resident_core::run_until_resident_stop(&physical.stop, client.carrier.shutdown()).await;
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn open_vless_mux_session(
-    client: &mut VlessMuxPhysicalIo,
-    sessions: &mut HashMap<u16, VlessMuxSession>,
-    allocator: &mut VlessMuxSidAllocator,
-    sender: &mpsc::Sender<VlessMuxPhysicalCommand>,
-    physical: &Arc<VlessMuxPhysicalHandle>,
-    owner: &Arc<VlessMuxGenerationOwner>,
-    tls_underlay: &'static str,
-    command: VlessMuxOpenCommand,
-) -> Result<(), String> {
-    let datagram = command.first_datagram.is_some();
-    let network = if datagram { "udp" } else { "tcp" };
-    let metadata = match VMessMetadata::parse(network, &command.target) {
-        Ok(metadata) => metadata,
-        Err(error) => {
-            let _ = command
-                .response
-                .send(Err(format!("build VLESS mux target metadata: {error}")));
-            return Ok(());
-        }
-    };
-    let sid = match allocator.allocate(sessions, owner.resources) {
-        Ok(sid) => sid,
-        Err(error) => {
-            let _ = command.response.send(Err(error));
-            return Ok(());
-        }
-    };
-    let options = MuxFrameOptions::new(
-        sid.to_be_bytes(),
-        metadata.hostname(),
-        metadata.port(),
-        network,
-    );
-    let frame = match command.first_datagram {
-        Some(payload) => mux_new_datagram_frame(&options, &payload),
-        None => mux_new_frame(&options),
-    };
-    let frame = match frame {
-        Ok(frame) => frame,
-        Err(error) => {
-            let _ = command
-                .response
-                .send(Err(format!("build VLESS mux new frame: {error}")));
-            return Ok(());
-        }
-    };
-    if let Err(error) = write_vless_mux_physical_until(
-        client,
-        &frame,
-        "write VLESS mux new frame",
-        command.deadline,
-    )
-    .await
-    {
-        let _ = command.response.send(Err(error.clone()));
-        return Err(error);
-    }
-    owner
-        .metrics
-        .cumulative_sid_allocations
-        .fetch_add(1, Ordering::Relaxed);
-    let (caller, owner_stream) = tokio::io::duplex(owner.resources.logical_buffer_bytes());
-    let (owner_read, owner_write) = tokio::io::split(owner_stream);
-    let (events, event_receiver) =
-        mpsc::channel(owner.resources.logical_event_queue_depth().max(1));
-    let failure = Arc::new(OnceLock::new());
-    let uplink = owner.runtime.spawn(run_vless_mux_uplink(
-        owner_read,
-        sid,
-        sender.clone(),
-        owner.resources.frame_bytes(),
-        datagram,
-    ));
-    let downlink = owner.runtime.spawn(run_vless_mux_downlink(
-        owner_write,
-        event_receiver,
-        sid,
-        sender.clone(),
-        Arc::clone(&failure),
-        datagram,
-    ));
-    sessions.insert(
-        sid,
-        VlessMuxSession {
-            events,
-            datagram,
-            uplink_abort: uplink.abort_handle(),
-            downlink_abort: downlink.abort_handle(),
-            failure: Arc::clone(&failure),
-            _permit: command.permit,
-        },
-    );
-    let lease = VlessMuxLogicalStream {
-        stream: caller,
-        sid,
-        physical_instance_id: physical.instance_id,
-        tls_underlay,
-        failure,
-        eof_observed: false,
-    };
-    if let Err(lease) = command.response.send(Ok(lease)) {
-        drop(lease);
-        let _ = client.write_frame(&mux_end_frame(sid.to_be_bytes())).await;
-        retire_vless_mux_session(sid, sessions, allocator, owner.resources, None, true);
-    }
-    Ok(())
-}
-
-async fn run_vless_mux_uplink(
-    mut stream: ReadHalf<DuplexStream>,
-    sid: u16,
-    sender: mpsc::Sender<VlessMuxPhysicalCommand>,
-    frame_bytes: usize,
-    datagram: bool,
-) {
-    let prefix = dae_outbound_stream::mux::MUX_DATA_FRAME_HEADER_BYTES;
-    loop {
-        let mut buffer = PooledBuffer::with_capacity(prefix + frame_bytes.max(1));
-        let read = if datagram {
-            async {
-                let mut length = [0_u8; 2];
-                if stream.read(&mut length[..1]).await? == 0 {
-                    return Ok(None);
-                }
-                stream.read_exact(&mut length[1..]).await?;
-                let length = usize::from(u16::from_be_bytes(length));
-                if length > MUX_MAX_DATAGRAM_BYTES {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::InvalidData,
-                        "VLESS mux datagram payload too large",
-                    ));
-                }
-                buffer.resize(prefix + length, 0);
-                stream.read_exact(&mut buffer[prefix..]).await?;
-                Ok::<_, std::io::Error>(Some(length))
-            }
-            .await
-        } else {
-            buffer.resize(prefix + frame_bytes.max(1), 0);
-            stream
-                .read(&mut buffer[prefix..])
-                .await
-                .map(|read| (read != 0).then_some(read))
-        };
-        match read {
-            Ok(None) => {
-                let _ = sender.send(VlessMuxPhysicalCommand::LocalEnd { sid }).await;
-                return;
-            }
-            Ok(Some(read)) => {
-                let header = match dae_outbound_stream::mux::mux_data_frame_header(
-                    sid.to_be_bytes(),
-                    read,
-                ) {
-                    Ok(header) => header,
-                    Err(error) => {
-                        let _ = sender
-                            .send(VlessMuxPhysicalCommand::LogicalFault {
-                                sid,
-                                error: error.to_string(),
-                            })
-                            .await;
-                        return;
-                    }
-                };
-                buffer[..prefix].copy_from_slice(&header);
-                buffer.truncate(prefix + read);
-                if sender
-                    .send(VlessMuxPhysicalCommand::Payload {
-                        sid,
-                        payload: Bytes::from_owner(buffer),
-                    })
-                    .await
-                    .is_err()
-                {
-                    return;
-                }
-            }
-            Err(error) => {
-                let _ = sender
-                    .send(VlessMuxPhysicalCommand::LogicalFault {
-                        sid,
-                        error: format!("read VLESS mux logical uplink: {error}"),
-                    })
-                    .await;
-                return;
-            }
-        }
-    }
-}
-
-async fn run_vless_mux_downlink(
-    mut stream: WriteHalf<DuplexStream>,
-    mut events: mpsc::Receiver<VlessMuxLogicalEvent>,
-    sid: u16,
-    sender: mpsc::Sender<VlessMuxPhysicalCommand>,
-    failure: Arc<OnceLock<String>>,
-    datagram: bool,
-) {
-    while let Some(event) = events.recv().await {
-        match event {
-            VlessMuxLogicalEvent::Payload(payload) => {
-                let result = async {
-                    if datagram {
-                        stream
-                            .write_all(&(payload.len() as u16).to_be_bytes())
-                            .await?;
-                    }
-                    stream.write_all(&payload).await
-                }
-                .await;
-                if let Err(error) = result {
-                    let message = format!("write VLESS mux logical downlink: {error}");
-                    let _ = failure.set(message.clone());
-                    let _ = sender
-                        .send(VlessMuxPhysicalCommand::LogicalFault {
-                            sid,
-                            error: message,
-                        })
-                        .await;
-                    return;
-                }
-            }
-            VlessMuxLogicalEvent::RemoteEnd => break,
-        }
-    }
-    let _ = stream.shutdown().await;
-}
-
-async fn handle_vless_mux_response_frame(
-    client: &mut VlessMuxPhysicalIo,
-    frame: MuxFrame,
-    sessions: &mut HashMap<u16, VlessMuxSession>,
-    allocator: &mut VlessMuxSidAllocator,
-    owner: &Arc<VlessMuxGenerationOwner>,
-) -> Result<(), String> {
-    let sid = u16::from_be_bytes(frame.id);
-    if frame.status == SESSION_STATUS_NEW {
-        owner
-            .metrics
-            .cumulative_server_new_rejections
-            .fetch_add(1, Ordering::Relaxed);
-        return Err("VLESS mux server sent a forbidden New frame".to_owned());
-    }
-    let datagram = sessions.get(&sid).is_some_and(|session| session.datagram);
-    if frame.metadata.len() != 4
-        && !(datagram && frame.status == SESSION_STATUS_KEEP && frame.metadata.get(4) == Some(&2))
-    {
-        return Err(format!(
-            "VLESS mux non-New metadata length is {}, expected 4",
-            frame.metadata.len()
-        ));
-    }
-    if frame.status == SESSION_STATUS_KEEPALIVE {
-        return Ok(());
-    }
-    if frame.status == SESSION_STATUS_END {
-        if sessions.contains_key(&sid) {
-            retire_vless_mux_session(sid, sessions, allocator, owner.resources, None, false);
-            owner
-                .metrics
-                .cumulative_retirements
-                .fetch_add(1, Ordering::Relaxed);
-        } else {
-            observe_unknown_vless_mux_sid(sid, allocator, owner);
-            client
-                .write_frame(&mux_error_frame(frame.id))
-                .await
-                .map_err(|error| format!("reject unknown VLESS mux Session ID: {error}"))?;
-        }
-        return Ok(());
-    }
-    if frame.status != SESSION_STATUS_KEEP {
-        return Err(format!(
-            "unsupported VLESS mux response status: {}",
-            frame.status
-        ));
-    }
-    let Some(session) = sessions.get(&sid) else {
-        observe_unknown_vless_mux_sid(sid, allocator, owner);
-        client
-            .write_frame(&mux_error_frame(frame.id))
-            .await
-            .map_err(|error| format!("reject unknown VLESS mux Session ID: {error}"))?;
-        return Ok(());
-    };
-    if frame.option & OPTION_DATA == 0 || (!datagram && frame.payload.is_empty()) {
-        return Ok(());
-    }
-    if session
-        .events
-        .try_send(VlessMuxLogicalEvent::Payload(frame.payload))
-        .is_err()
-    {
-        owner
-            .metrics
-            .cumulative_logical_queue_rejections
-            .fetch_add(1, Ordering::Relaxed);
-        client
-            .write_frame(&mux_error_frame(frame.id))
-            .await
-            .map_err(|error| format!("retire saturated VLESS mux logical stream: {error}"))?;
-        retire_vless_mux_session(
-            sid,
-            sessions,
-            allocator,
-            owner.resources,
-            Some("VLESS mux logical response queue is full".to_owned()),
-            true,
-        );
-        owner
-            .metrics
-            .cumulative_retirements
-            .fetch_add(1, Ordering::Relaxed);
-    }
-    Ok(())
-}
-
-fn observe_unknown_vless_mux_sid(
-    sid: u16,
-    allocator: &mut VlessMuxSidAllocator,
-    owner: &VlessMuxGenerationOwner,
-) {
-    if allocator.is_quarantined(sid, owner.resources) {
-        owner
-            .metrics
-            .cumulative_late_sid_frames
-            .fetch_add(1, Ordering::Relaxed);
-    } else {
-        owner
-            .metrics
-            .cumulative_unknown_sid_frames
-            .fetch_add(1, Ordering::Relaxed);
-    }
-}
-
-fn retire_vless_mux_session(
-    sid: u16,
-    sessions: &mut HashMap<u16, VlessMuxSession>,
-    allocator: &mut VlessMuxSidAllocator,
-    resources: VlessMuxOwnerResourceProfile,
-    error: Option<String>,
-    abort_downlink: bool,
-) {
-    let Some(session) = sessions.remove(&sid) else {
-        return;
-    };
-    allocator.retire(sid, resources);
-    if let Some(error) = error {
-        let _ = session.failure.set(error);
-    }
-    session.uplink_abort.abort();
-    if abort_downlink {
-        session.downlink_abort.abort();
-    } else {
-        let _ = session.events.try_send(VlessMuxLogicalEvent::RemoteEnd);
-    }
-}
-
-fn fan_out_vless_mux_failure(
-    sessions: &mut HashMap<u16, VlessMuxSession>,
-    allocator: &mut VlessMuxSidAllocator,
-    resources: VlessMuxOwnerResourceProfile,
-    error: &str,
-) {
-    let sids = sessions.keys().copied().collect::<Vec<_>>();
-    for sid in sids {
-        retire_vless_mux_session(
-            sid,
-            sessions,
-            allocator,
-            resources,
-            Some(error.to_owned()),
-            true,
-        );
-    }
-}
-
-async fn write_vless_mux_physical_until(
-    client: &mut VlessMuxPhysicalIo,
-    payload: &[u8],
-    label: &str,
-    deadline: AbsoluteDeadline,
-) -> Result<(), String> {
-    let remaining = deadline
-        .remaining_at(Instant::now())
-        .ok_or_else(|| format!("{label}: absolute deadline elapsed"))?;
-    time::timeout(remaining, client.write_frame(payload))
-        .await
-        .map_err(|_| format!("{label}: absolute deadline elapsed"))?
-        .map_err(|error| format!("{label}: {error}"))
 }
 
 // Every acquirer, logical permit and build/actor capacity guard pins its entry.
@@ -2101,25 +1207,6 @@ mod tests {
     }
 
     #[test]
-    fn vless_mux_sid_allocator_skips_active_and_quarantined_ids() {
-        let resources =
-            VlessMuxOwnerResourceProfile::from_runtime_profile(ResidentRuntimeProfile::LowMemory);
-        let mut allocator = VlessMuxSidAllocator::new();
-        allocator.next = u16::MAX;
-        allocator.quarantined.insert(1);
-        allocator.quarantine.push_back((1, Instant::now()));
-        let active = HashMap::new();
-        assert_eq!(allocator.allocate(&active, resources).unwrap(), 2);
-    }
-
-    #[test]
-    fn vless_mux_response_header_decoder_preserves_coalesced_frames() {
-        let mut decoder = VlessMuxResponseHeaderDecoder::default();
-        assert!(decoder.consume(&[0]).unwrap().is_empty());
-        assert_eq!(decoder.consume(&[1, 9, 7]).unwrap(), vec![7]);
-    }
-
-    #[test]
     fn vless_mux_source_keeps_tls_construction_inside_owner() {
         let owner = include_str!("vless_mux_owner.rs");
         let connection = include_str!("../../dae-resident-tcp/src/vless_handlers/connection.rs");
@@ -2135,7 +1222,12 @@ mod tests {
         let production = owner
             .split_once("#[cfg(test)]\nmod tests")
             .map_or(owner, |(production, _)| production);
-        assert!(production.contains("open_async_resident_tls_client_with_binding"));
+        let build = include_str!("vless_mux_owner/build.rs");
+        let session = include_str!("vless_mux_owner/session.rs");
+        let constructor = "open_async_resident_tls_client_with_binding";
+        assert!(build.contains("open_async_resident_tls_client_with_binding(&"));
+        assert!(!production.contains(constructor));
+        assert!(!session.contains(constructor));
         assert!(connection.contains("acquire_vless_mux_logical_stream"));
         assert!(probe.contains("acquire_vless_mux_logical_stream"));
         assert!(runtime_owner.contains("start_vless_mux_generation_owner"));
@@ -2146,6 +1238,8 @@ mod tests {
         assert!(!connection.contains("resident_mux_stream_id"));
         assert!(!connection.contains("relay_tcp_over_vless_mux_tls_async"));
         assert!(!probe.contains("target.port().to_be_bytes"));
-        assert!(!production.contains("physical.sort_by_key"));
+        for source in [production, build, session] {
+            assert!(!source.contains("physical.sort_by_key"));
+        }
     }
 }
