@@ -194,6 +194,7 @@ fn load_aya_userspace_object_from_source(
     pin_transaction.commit();
     Ok(AyaUserspaceLoadedObject {
         attachments: Vec::new(),
+        direct_tcp: super::retained_links::DirectTcp::Inactive,
         ebpf,
         report,
         #[cfg(test)]

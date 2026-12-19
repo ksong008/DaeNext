@@ -189,7 +189,7 @@
       "size": 3
     },
     {
-      "align": 4,
+      "align": 8,
       "name": "bpfPidPname",
       "offsets": [
         {
@@ -203,9 +203,17 @@
         {
           "field": "pname",
           "offset": 20
+        },
+        {
+          "field": "connect_epoch",
+          "offset": 36
+        },
+        {
+          "field": "direct_cookie",
+          "offset": 40
         }
       ],
-      "size": 36
+      "size": 48
     },
     {
       "align": 4,

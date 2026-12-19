@@ -95,7 +95,8 @@ fn aya_upgrade_incompatible_pins_preserve_data_and_remove_new_pins_is_env_gated(
         match property {
             "map_type" => spec.map_type = bpf_map_type::BPF_MAP_TYPE_HASH as u32,
             "key_size" => spec.key_size += 4,
-            "value_size" => spec.value_size += 4,
+            // Pre-DIRECT cookie_pid_map pins must remain untouched on rejection.
+            "value_size" => spec.value_size = 36,
             "max_entries" => spec.max_entries /= 2,
             "map_flags" => spec.map_flags |= BPF_F_RDONLY_PROG,
             _ => unreachable!(),

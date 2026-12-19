@@ -884,7 +884,10 @@ fn classify_wan_egress(skb: *mut __sk_buff, link_h_len: u32, info: &ParsedPacket
         packet::build_tuples(ptr::from_ref(info), ptr::addr_of_mut!(key));
     }
 
-    let pid_pname = routing::pid_pname_for_packet(skb);
+    let cookie = unsafe { helpers::bpf_get_socket_cookie(skb.cast()) };
+    let pid_pname = routing::pid_pname_for_cookie(cookie);
+    let new_tcp = is_new_tcp(ptr::from_ref(info));
+    let track_direct = new_tcp && unsafe { crate::redirect_tcp::begin_syn(skb, pid_pname) };
     if routing::pid_is_control_plane(skb, pid_pname) {
         return physical_wan_control_plane_passthrough_action();
     }
@@ -892,9 +895,14 @@ fn classify_wan_egress(skb: *mut __sk_buff, link_h_len: u32, info: &ParsedPacket
     let mut udp = ForwardUdp::default();
     let outbound: u8;
     let mark: u32;
-    if info.l4proto == IPPROTO_TCP && !is_new_tcp(ptr::from_ref(info)) {
+    if info.l4proto == IPPROTO_TCP && !new_tcp {
         let routing_result = routing::lookup_routing_result(ptr::addr_of!(key));
         if routing_result.is_null() {
+            if !packet::tcp_syn(info.tcp_flags)
+                && unsafe { crate::redirect_tcp::is_direct(skb, pid_pname, cookie) }
+            {
+                return chain_next();
+            }
             let route = unsafe { crate::redirect_tcp::wan_route(skb, info) };
             if route < 0 {
                 return chain_next();
@@ -922,7 +930,11 @@ fn classify_wan_egress(skb: *mut __sk_buff, link_h_len: u32, info: &ParsedPacket
         outbound = (route_result & 0xff) as u8;
         mark = (route_result >> 8) as u32;
         let must = ((route_result >> 40) & 1) != 0;
-        if (outbound != routing::ROUTE_OUTBOUND_DIRECT || mark != 0 || must)
+        let handoff = outbound != routing::ROUTE_OUTBOUND_DIRECT || mark != 0 || must;
+        if !handoff && track_direct && !pid_pname.is_null() {
+            unsafe { ptr::addr_of_mut!((*pid_pname).direct_cookie).write_volatile(cookie) };
+        }
+        if handoff
             && !routing::save_routing_result(
                 ptr::addr_of!(key),
                 ptr::from_ref(info),

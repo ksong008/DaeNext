@@ -186,8 +186,7 @@ pub fn lookup_routing_result(key: *const BpfTuplesKey) -> *mut BpfRoutingResult 
 }
 
 #[inline(always)]
-pub fn pid_pname_for_packet(skb: *mut __sk_buff) -> *mut BpfPidPname {
-    let cookie = unsafe { helpers::bpf_get_socket_cookie(skb.cast::<c_void>()) };
+pub fn pid_pname_for_cookie(cookie: u64) -> *mut BpfPidPname {
     if cookie == 0 {
         return ptr::null_mut();
     }
@@ -812,6 +811,7 @@ mod tests {
             pid: 0,
             comm: helper_comm,
             pname: enhanced_pname,
+            ..BpfPidPname::zeroed()
         };
         assert!(unsafe { pid_pname_is_control_helper(ptr::addr_of!(helper_identity)) });
 
@@ -819,6 +819,7 @@ mod tests {
             pid: 0,
             comm: enhanced_pname,
             pname: helper_comm,
+            ..BpfPidPname::zeroed()
         };
         assert!(!unsafe { pid_pname_is_control_helper(ptr::addr_of!(reversed_identity)) });
     }
@@ -830,6 +831,7 @@ mod tests {
             pid: 0,
             comm: helper_comm,
             pname: process_name(HELPER_PARENT_ARGV0_BASENAME),
+            ..BpfPidPname::zeroed()
         };
         assert!(unsafe { pid_pname_is_control_helper(ptr::addr_of!(helper_identity)) });
     }

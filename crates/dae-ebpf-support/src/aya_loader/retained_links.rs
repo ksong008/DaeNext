@@ -193,10 +193,76 @@ pub(super) fn retain_tc_link(
     Ok(())
 }
 
+pub(super) enum DirectTcp {
+    Inactive,
+    Active,
+    Retired,
+}
+
+// This private data section is never pinned or shared with another object.
+const TCP_EPOCH: &str = ".bss.tcp_epoch";
+
 impl AyaUserspaceLoadedObject {
+    fn write_tcp_epoch(&mut self, epoch: u32) -> Result<(), String> {
+        let map = self.ebpf.map_mut(TCP_EPOCH).ok_or("missing TCP epoch")?;
+        aya::maps::Array::<_, u32>::try_from(map)
+            .and_then(|mut array| array.set(0, &epoch, 0))
+            .map_err(|e| format!("publish TCP connect epoch: {e}"))
+    }
+
+    /// Called once after the entire production cgroup attach has succeeded.
+    /// A partial or probe-only attachment must never enable DIRECT caching.
+    pub fn enable_tcp_direct(&mut self, cgroup: &Path) -> Result<(), String> {
+        use crate::DaeCgroupAttachRole::{Connect4, Connect6};
+        if !matches!(self.direct_tcp, DirectTcp::Inactive) {
+            return Err("TCP connect epoch is single-use".into());
+        }
+        let snapshot = crate::query_cgroup_attachments(cgroup, &crate::dae_cgroup_attach_matrix())
+            .map_err(|e| format!("verify TCP connect hooks: {e}"))?;
+        for role in [Connect4, Connect6] {
+            let name = role.program_name();
+            let owned = self.attachments.iter().any(|a| {
+                a.name == name && matches!(a.attachment, Attachment::Cgroup { link: Some(_), .. })
+            });
+            let program: &aya::programs::CgroupSockAddr = self
+                .ebpf
+                .program(name)
+                .ok_or_else(|| format!("missing {name}"))?
+                .try_into()
+                .map_err(|e| format!("{name}: {e}"))?;
+            let id = program.info().map_err(|e| format!("{name}: {e}"))?.id();
+            if !owned
+                || !snapshot
+                    .queries
+                    .iter()
+                    .any(|q| q.role == role && q.program_ids.contains(&id))
+            {
+                return Err(format!("unverified TCP connect hook {name}"));
+            }
+        }
+        let Some(Map::Array(data)) = self.ebpf.map(TCP_EPOCH) else {
+            return Err("missing TCP connect epoch array".into());
+        };
+        let epoch = data.info().map_err(|e| e.to_string())?.id();
+        self.write_tcp_epoch(epoch)?;
+        self.direct_tcp = DirectTcp::Active;
+        Ok(())
+    }
+
     /// One bounded pass, aggregating failures while preserving every pending
     /// physical attachment. Call again to retry; successful links are removed.
     pub fn cleanup_retained_links(&mut self, program_name: Option<&str>) -> Result<(), String> {
+        use crate::DaeCgroupAttachRole::{Connect4, Connect6};
+        if matches!(self.direct_tcp, DirectTcp::Active)
+            && program_name.is_none_or(|name| {
+                name == Connect4.program_name() || name == Connect6.program_name()
+            })
+        {
+            // Revoke before either hook goes away. Never reactivate a stale
+            // epoch after a coverage gap, even if the same links are reattached.
+            self.write_tcp_epoch(0)?;
+            self.direct_tcp = DirectTcp::Retired;
+        }
         let mut errors = Vec::new();
         let started = std::time::Instant::now();
         self.attachments.retain_mut(|link| {

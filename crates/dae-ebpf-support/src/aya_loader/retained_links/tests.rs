@@ -321,3 +321,56 @@ fn same_location_replacement_is_never_deleted_by_the_old_owner() {
     loaded.cleanup_retained_links(None).unwrap();
     assert_eq!(loaded.pending_attachment_count(), 0);
 }
+
+#[test]
+#[ignore = "requires kernel BPF, a writable cgroup v2 subtree and DAE_TEST_NATIVE_BPF_OBJECT"]
+fn tcp_direct_requires_both_owned_connect_hooks_and_retires_before_detach() {
+    use crate::DaeCgroupAttachRole::{Connect4, Connect6};
+    struct TestGroup(PathBuf);
+    impl Drop for TestGroup {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir(&self.0);
+        }
+    }
+    let path = crate::detect_cgroup2_mount()
+        .unwrap()
+        .join(format!("dae-tcp-direct-{}", std::process::id()));
+    fs::create_dir(&path).unwrap();
+    let group = TestGroup(path);
+    let epoch = |loaded: &AyaUserspaceLoadedObject| {
+        aya::maps::Array::<_, u32>::try_from(loaded.ebpf.map(TCP_EPOCH).unwrap())
+            .unwrap()
+            .get(&0, 0)
+            .unwrap()
+    };
+    let attach = |loaded: &mut AyaUserspaceLoadedObject, role| {
+        let line = crate::dae_cgroup_attach_matrix()
+            .into_iter()
+            .find(|line| line.role == role)
+            .unwrap();
+        load_attach_aya_cgroup_program(loaded, &line, &group.0).unwrap();
+    };
+    let mut previous = 0;
+    for (first, second) in [(Connect4, Connect6), (Connect6, Connect4)] {
+        let mut loaded = super::super::listener_lifecycle_tests::loaded_with_timeout(None);
+        assert_eq!(epoch(&loaded), 0);
+        attach(&mut loaded, first);
+        assert!(loaded.enable_tcp_direct(&group.0).is_err());
+        assert_eq!(epoch(&loaded), 0);
+        attach(&mut loaded, second);
+        loaded.enable_tcp_direct(&group.0).unwrap();
+        let active = epoch(&loaded);
+        assert_ne!(active, 0);
+        assert_ne!(active, previous);
+        previous = active;
+        loaded.cleanup_retained_links(Some("unrelated")).unwrap();
+        assert_eq!(epoch(&loaded), active);
+        loaded
+            .cleanup_retained_links(Some(first.program_name()))
+            .unwrap();
+        assert_eq!(epoch(&loaded), 0);
+        attach(&mut loaded, first);
+        assert!(loaded.enable_tcp_direct(&group.0).is_err());
+        assert_eq!(epoch(&loaded), 0);
+    }
+}

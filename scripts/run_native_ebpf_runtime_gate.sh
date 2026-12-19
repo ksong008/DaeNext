@@ -116,7 +116,7 @@ run_listener_lifecycle_test() {
     exit 1
   fi
 }
-run_listener_lifecycle_test retained-cleanup 5 \
+run_listener_lifecycle_test retained-cleanup 6 \
   dae-ebpf-support aya-loader retained_links::tests --ignored
 run_listener_lifecycle_test retained-netns 1 \
   dae-ebpf-support aya-loader retained_netns_tests --ignored
