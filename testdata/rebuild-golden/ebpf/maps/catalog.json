@@ -62,7 +62,7 @@
       "name": "redirect_track",
       "pinning": "PinNone",
       "type": "LRUHash",
-      "value_size": 24
+      "value_size": 32
     },
     {
       "flags": 1,
@@ -72,6 +72,15 @@
       "pinning": "PinNone",
       "type": "Hash",
       "value_size": 56
+    },
+    {
+      "flags": 1,
+      "key_size": 4,
+      "max_entries": 0,
+      "name": "tcp_owner",
+      "pinning": "PinNone",
+      "type": "SkStorage",
+      "value_size": 36
     },
     {
       "flags": 0,

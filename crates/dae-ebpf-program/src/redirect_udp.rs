@@ -43,6 +43,7 @@ unsafe fn access(
             map,
             expire as *const c_void,
             timeout_ns(),
+            time,
         )
         .is_ok();
         if !armed && udp_timer::abandon(lock, stamp) {
@@ -167,7 +168,7 @@ unsafe fn reclaim(key: *const BpfRedirectKey, value: *mut BpfUdpRedirect, first:
             timeout_ns(),
             |left| {
                 if first {
-                    udp_timer::arm(timer, map, expire as *const c_void, left).is_ok()
+                    udp_timer::arm(timer, map, expire as *const c_void, left, 0).is_ok()
                 } else {
                     helpers::bpf_timer_start(timer.cast(), left, 0) == 0
                 }

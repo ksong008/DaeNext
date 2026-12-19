@@ -614,3 +614,136 @@ fn recent_udp_forward_preserves_changed_link_metadata() {
         assert_eq!(run(&loaded, "tproxy_dae0_ingress", &reply), 7);
     }
 }
+
+#[test]
+#[ignore = "requires kernel BPF access, IPv4/IPv6 loopback and DAE_TEST_NATIVE_BPF_OBJECT"]
+fn tcp_socket_survives_loss_of_both_handoffs() {
+    use super::listener_lifecycle_tests::loaded_with_netns;
+    use crate::runtime_maps::{delete_map_elem_bytes, lookup_map_elem_bytes};
+    use dae_ebpf_abi::{BpfTcpOwner, BpfTcpRedirect};
+    use std::mem::{offset_of, size_of};
+    use std::net::{TcpListener, TcpStream};
+    use std::os::fd::AsRawFd;
+    // The test sender, peer and listener all live in the caller's netns.
+    let mut loaded =
+        loaded_with_netns(None, Some(crate::RuntimeMapProfile::LowMemory), 1, u32::MAX);
+    let wan = "tproxy_wan_egress_l2";
+    let lan = "tproxy_lan_ingress_l2";
+    let peer = "tproxy_dae0peer_ingress";
+    let rx = "tproxy_dae0_ingress";
+    for name in [wan, lan, peer, rx] {
+        load(&mut loaded, name);
+    }
+    let owner = map_fd(&loaded, "tcp_owner");
+    let redirects = map_fd(&loaded, "redirect_track");
+    let routes = map_fd(&loaded, "routing_tuples_map");
+    let rule = BpfMatchSet {
+        kind: crate::MATCH_TYPE_FALLBACK,
+        outbound: 2,
+        mark: 0x1234_5678,
+        ..Default::default()
+    };
+    update_map_elem_bytes(
+        map_fd(&loaded, "routing_map"),
+        &0u32.to_ne_bytes(),
+        bytes(&rule),
+    )
+    .unwrap();
+    for ipv6 in [false, true] {
+        for from_wan in [false, true] {
+            let listener = TcpListener::bind(if ipv6 { "[::1]:0" } else { "127.0.0.1:0" }).unwrap();
+            let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (accepted, _) = listener.accept().unwrap();
+            let (mut tx, mut reply) = packet(ipv6, 6);
+            let (_, _, mut tuple) = super::udp_direction_tests::flow(ipv6);
+            tuple.l4proto = 6;
+            tuple.sport = client.local_addr().unwrap().port().to_be();
+            tuple.dport = listener.local_addr().unwrap().port().to_be();
+            if ipv6 {
+                tuple.sip.u6_addr8 = std::net::Ipv6Addr::LOCALHOST.octets();
+            }
+            tuple.dip = tuple.sip;
+            let pos = if ipv6 { 54 } else { 34 };
+            let width = if ipv6 { 16 } else { 4 };
+            for (data, a, b) in [
+                (&mut tx, tuple.sport, tuple.dport),
+                (&mut reply, tuple.dport, tuple.sport),
+            ] {
+                data[pos - width * 2..pos - width]
+                    .copy_from_slice(&tuple.sip.u6_addr8[16 - width..]);
+                data[pos - width..pos].copy_from_slice(&tuple.sip.u6_addr8[16 - width..]);
+                data[pos..pos + 2].copy_from_slice(&a.to_ne_bytes());
+                data[pos + 2..pos + 4].copy_from_slice(&b.to_ne_bytes());
+            }
+            let key = crate::BpfRedirectKey {
+                sip: tuple.sip,
+                dip: tuple.dip,
+                sport: tuple.sport,
+                dport: tuple.dport,
+                l4proto: 6,
+                abi_version: crate::REDIRECT_TRACK_ABI_VERSION,
+                padding: [0; 2],
+                generation: (99u64 << 32) | 1,
+            };
+            let forward = if from_wan { wan } else { lan };
+            assert_eq!(run(&loaded, forward, &tx), 7);
+            let mut snapshot = [0; size_of::<BpfTcpOwner>()];
+            let read =
+                |fd: i32, buf: &mut [u8]| lookup_map_elem_bytes(owner, &fd.to_ne_bytes(), buf);
+            assert!(read(accepted.as_raw_fd(), &mut snapshot).is_err());
+            tx[pos + 13] = 0x10;
+            reply[pos + 13] = 0x10;
+            if from_wan {
+                assert_eq!(run(&loaded, peer, &tx), 0);
+            } else {
+                assert_eq!(run(&loaded, rx, &reply), 7);
+            }
+            read(accepted.as_raw_fd(), &mut snapshot).unwrap();
+            assert_eq!(
+                snapshot[offset_of!(BpfTcpRedirect, outbound)],
+                if from_wan { 2 } else { 0 }
+            );
+            assert!(read(listener.as_raw_fd(), &mut snapshot).is_err());
+            assert!(read(client.as_raw_fd(), &mut snapshot).is_err());
+            if from_wan && !ipv6 {
+                // Leave the live socket completely idle while both LRUs turn over.
+                let mut churn = tx.clone();
+                churn[pos + 13] = 2;
+                for seq in 0..49_152u16 {
+                    churn[28..30].copy_from_slice(&(seq + 256).to_be_bytes());
+                    assert_eq!(run(&loaded, wan, &churn), 7);
+                    assert_eq!(run(&loaded, peer, &churn), 2);
+                }
+            }
+            // LRU order depends on the kernel and CPU. Record natural eviction,
+            // then force any remaining entry out to test the same loss on all hosts.
+            let evict = |fd, k: &[u8]| match delete_map_elem_bytes(fd, k) {
+                Ok(()) => false,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+                Err(e) => panic!("failed to remove TCP handoff {e}"),
+            };
+            let evicted = (evict(redirects, bytes(&key)), evict(routes, bytes(&tuple)));
+            if from_wan && !ipv6 {
+                eprintln!("49152 TCP flows, evicted by LRU (redirect, route) = {evicted:?}");
+            } else {
+                assert_eq!(evicted, (false, false));
+            }
+            assert_eq!(run(&loaded, rx, &reply), 7);
+            assert_eq!(run(&loaded, peer, &tx), 0);
+            // A new SYN must never be admitted by a previous socket's backup.
+            tx[pos + 13] = 2;
+            assert_eq!(run(&loaded, peer, &tx), 2);
+            tx[pos + 13] = 0x10;
+            tx[6..12].fill(0x42);
+            assert_eq!(run(&loaded, forward, &tx), 7);
+            assert_eq!(run(&loaded, peer, &tx), 0);
+            read(accepted.as_raw_fd(), &mut snapshot).unwrap();
+            assert_eq!(&snapshot[4..10], &[0x42; 6]);
+            if from_wan {
+                let off = offset_of!(BpfTcpRedirect, mark);
+                assert_eq!(&snapshot[off..off + 4], &rule.mark.to_ne_bytes());
+            }
+            eprintln!("ipv6={ipv6} wan={from_wan} both handoffs restored");
+        }
+    }
+}

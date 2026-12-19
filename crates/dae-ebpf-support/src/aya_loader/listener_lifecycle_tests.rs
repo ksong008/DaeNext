@@ -53,6 +53,14 @@ pub(super) fn loaded_with_dae0_ifindex(
     profile: Option<crate::RuntimeMapProfile>,
     dae0_ifindex: u32,
 ) -> AyaUserspaceLoadedObject {
+    loaded_with_netns(idle_ns, profile, dae0_ifindex, 49)
+}
+pub(super) fn loaded_with_netns(
+    idle_ns: Option<u64>,
+    profile: Option<crate::RuntimeMapProfile>,
+    dae0_ifindex: u32,
+    dae_netns_id: u32,
+) -> AyaUserspaceLoadedObject {
     let path = PathBuf::from(
         std::env::var_os("DAE_TEST_NATIVE_BPF_OBJECT").expect("native object required"),
     );
@@ -66,7 +74,7 @@ pub(super) fn loaded_with_dae0_ifindex(
         tproxy_port: 12345,
         control_plane_pid: 99,
         dae0_ifindex,
-        dae_netns_id: 49,
+        dae_netns_id,
         dae0peer_mac: [1, 2, 3, 4, 5, 6],
         has_bpf_get_current_task: false,
         task_struct_mm_offset: 0,
@@ -120,7 +128,11 @@ pub(super) fn tuple(proto: u8) -> BpfTuplesKey {
 }
 pub(super) fn map_fd(loaded: &AyaUserspaceLoadedObject, name: &str) -> i32 {
     let data = match loaded.ebpf.map(name).unwrap() {
-        Map::SockMap(data) | Map::LruHashMap(data) | Map::HashMap(data) | Map::Array(data) => data,
+        Map::SkStorage(data)
+        | Map::SockMap(data)
+        | Map::LruHashMap(data)
+        | Map::HashMap(data)
+        | Map::Array(data) => data,
         _ => panic!("unexpected map kind for {name}"),
     };
     data.fd().as_fd().as_raw_fd()
@@ -164,7 +176,10 @@ fn listener_unpublished_missing_and_assign_failed_packets_are_dropped_and_counte
     update_map_elem_bytes(
         map_fd(&loaded, "redirect_track"),
         bytes(&key),
-        bytes(&entry),
+        bytes(&dae_ebpf_abi::BpfTcpRedirect {
+            entry,
+            ..Default::default()
+        }),
     )
     .unwrap();
     assert_eq!(run(&loaded, program, 6), 2);

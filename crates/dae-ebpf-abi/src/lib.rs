@@ -199,6 +199,25 @@ pub struct bpf_spin_lock {
     pub val: u32,
 }
 
+/// The LRU can be reclaimed under pressure. Once the proxy socket exists,
+/// keep its return path and WAN decision for the lifetime of that socket.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct BpfTcpRedirect {
+    pub entry: BpfRedirectEntry,
+    pub mark: u32,
+    pub outbound: u8,
+    pub saved: u8,
+    pub padding: [u8; 2],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BpfTcpOwner {
+    pub redirect: BpfTcpRedirect,
+    pub lock: bpf_spin_lock,
+}
+
 // The common prefix is also read by peer ingress and sk_lookup. Only the
 // UDP map owns a timer. It must be a direct field for BTF recognition.
 #[repr(C)]
@@ -466,6 +485,10 @@ mod tests {
         assert_eq!(offset_of!(BpfDaeParam, abi_version), 32);
         assert_eq!(size_of::<BpfMatchSet>(), 24);
         assert_eq!(size_of::<BpfRedirectEntry>(), 24);
+        assert_eq!(size_of::<BpfTcpRedirect>(), 32);
+        assert_eq!(offset_of!(BpfTcpRedirect, entry), 0);
+        assert_eq!(size_of::<BpfTcpOwner>(), 36);
+        assert_eq!(offset_of!(BpfTcpOwner, lock), 32);
         assert_eq!(size_of::<BpfRedirectKey>(), 48);
         assert_eq!(size_of::<BpfRoutingResult>(), 36);
         assert_eq!(size_of::<BpfTuplesKey>(), 40);

@@ -130,6 +130,17 @@ TCP and UDP each get the full redirect limit in separate maps. The TCP
 LRU reserves memory at load time and can evict older TCP mappings under
 pressure. UDP traffic cannot evict a TCP redirect mapping.
 
+Once a proxy TCP socket is established, the first non-SYN packet observed
+at the peer or return hook can save the redirect and WAN decision in
+`tcp_owner` (BPF socket storage). The kernel allocates this copy on demand
+and releases it with the socket. An LRU miss can then use the socket copy
+even after a long idle period. SYN packets always need a fresh handoff.
+A listener, pending handshake or missing socket cannot supply a backup.
+If allocation fails, the normal LRU path remains available. A metadata
+change requires another successful save. The LRU value is 32 bytes and
+the socket copy is 36 bytes, excluding kernel bookkeeping. Upgrade the
+loader and object together. The kernel must support SK_STORAGE in TC.
+
 | Profile | Redirect limit per protocol | UDP direction limit | UDP direction idle | UDP reply idle |
 | --- | ---: | ---: | ---: | ---: |
 | Low memory | 16,384 | 32,768 | 60 s | 120 s |

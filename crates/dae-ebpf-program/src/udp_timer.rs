@@ -51,22 +51,7 @@ pub(super) fn recent(last: u64, time: u64, idle: u64) -> bool {
     coalescing(idle) && last != PENDING && last != RETIRING && time.wrapping_sub(last) < REFRESH_NS
 }
 
-// No BPF helper calls (including clock reads) inside the critical section.
-#[inline(always)]
-pub(super) unsafe fn locked<T>(lock: *mut bpf_spin_lock, f: impl FnOnce() -> T) -> T {
-    #[cfg(target_arch = "bpf")]
-    unsafe {
-        aya_ebpf::helpers::bpf_spin_lock(lock.cast());
-    }
-    #[cfg(not(target_arch = "bpf"))]
-    let _ = lock;
-    let result = f();
-    #[cfg(target_arch = "bpf")]
-    unsafe {
-        aya_ebpf::helpers::bpf_spin_unlock(lock.cast());
-    }
-    result
-}
+use crate::helpers::locked;
 
 #[derive(PartialEq, Eq, Debug)]
 pub enum Touch {
@@ -120,6 +105,7 @@ pub unsafe fn arm(
     map: *mut c_void,
     callback: *const c_void,
     ttl: u64,
+    arrival: u64,
 ) -> Result<(), ArmError> {
     const CLOCK_MONOTONIC: u64 = 1;
     const EBUSY: i64 = -16;
@@ -134,10 +120,34 @@ pub unsafe fn arm(
         if helpers::bpf_timer_set_callback(timer, callback) != 0 {
             return Err(ArmError::Callback);
         }
-        if helpers::bpf_timer_start(timer, ttl, 0) != 0 {
-            return Err(ArmError::Start);
+        start_at_arrival(arrival, ttl, |when, flags| {
+            helpers::bpf_timer_start(timer, when, flags)
+        })
+    }
+}
+
+// Reuse the arrival timestamp for the first deadline. Callbacks that
+// transfer a remaining interval (arrival == 0) always use a relative delay.
+#[inline(always)]
+fn start_at_arrival(
+    arrival: u64,
+    ttl: u64,
+    mut start: impl FnMut(u64, u64) -> i64,
+) -> Result<(), ArmError> {
+    const BPF_F_TIMER_ABS: u64 = 1;
+    const EINVAL: i64 = -22;
+    if arrival != 0 && coalescing(ttl) {
+        match start(arrival.saturating_add(ttl), BPF_F_TIMER_ABS) {
+            0 => return Ok(()),
+            // Older kernels reject the unsupported flag before arming.
+            EINVAL => {}
+            _ => return Err(ArmError::Start),
         }
+    }
+    if start(ttl, 0) == 0 {
         Ok(())
+    } else {
+        Err(ArmError::Start)
     }
 }
 
@@ -213,6 +223,40 @@ pub unsafe fn expire(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_deadline_falls_back_only_for_unsupported_absolute_time() {
+        let ttl = 60 * REFRESH_NS;
+        for (arrival, interval, first, expected) in [
+            (100, ttl, 0, vec![(ttl + 100, 1)]),
+            (100, ttl, -22, vec![(ttl + 100, 1), (ttl, 0)]),
+            (0, ttl, 0, vec![(ttl, 0)]),
+            (100, 200, 0, vec![(200, 0)]),
+        ] {
+            let mut calls = vec![];
+            assert!(
+                start_at_arrival(arrival, interval, |t, f| {
+                    calls.push((t, f));
+                    if calls.len() == 1 { first } else { 0 }
+                })
+                .is_ok()
+            );
+            assert_eq!(calls, expected);
+        }
+        let mut n = 0;
+        assert!(matches!(
+            start_at_arrival(100, ttl, |_, _| {
+                n += 1;
+                -12
+            }),
+            Err(ArmError::Start)
+        ));
+        assert_eq!(n, 1);
+        assert!(matches!(
+            start_at_arrival(100, ttl, |_, _| -22),
+            Err(ArmError::Start)
+        ));
+    }
 
     #[test]
     fn recent_window_only_skips_live_refreshes_and_preserves_idle_time() {

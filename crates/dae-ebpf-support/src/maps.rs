@@ -45,7 +45,9 @@ impl RuntimeMapRole {
             b"listen_socket_map" => Self::SocketHandoff,
             b"routing_map" => Self::Routing,
             b"outbound_connectivity_map" => Self::Connectivity,
-            b"redirect_track" | b"redirect_udp" | b"udp_v4_fragments" => Self::Tracking,
+            b"redirect_track" | b"tcp_owner" | b"redirect_udp" | b"udp_v4_fragments" => {
+                Self::Tracking
+            }
             b"domain_routing_map" => Self::DomainRouting,
             b"udp_conn_state_map" => Self::UdpState,
             b"udp_state_metrics" | b"tproxy_metrics" => Self::Observability,
@@ -90,7 +92,7 @@ const PINNED_REUSE_MAPS: [&str; 2] = ["cookie_pid_map", "routing_tuples_map"];
 // the catalog can never drift from the layout tests again: a stale literal
 // (previously 32) makes `loaded_map_spec_mismatches` reject real objects whose
 // data section is 48 bytes.
-const MAP_CATALOG: [MapSpec; 15] = [
+const MAP_CATALOG: [MapSpec; 16] = [
     MapSpec {
         name: ".rodata",
         map_type: "Array",
@@ -149,7 +151,7 @@ const MAP_CATALOG: [MapSpec; 15] = [
         name: "redirect_track",
         map_type: "LRUHash",
         key_size: 48,
-        value_size: 24,
+        value_size: core::mem::size_of::<dae_ebpf_abi::BpfTcpRedirect>() as u32,
         max_entries: 131072,
         flags: 0,
         pinning: "PinNone",
@@ -160,6 +162,15 @@ const MAP_CATALOG: [MapSpec; 15] = [
         key_size: 48,
         value_size: core::mem::size_of::<dae_ebpf_abi::BpfUdpRedirect>() as u32,
         max_entries: 131072,
+        flags: 1,
+        pinning: "PinNone",
+    },
+    MapSpec {
+        name: "tcp_owner",
+        map_type: "SkStorage",
+        key_size: 4,
+        value_size: core::mem::size_of::<dae_ebpf_abi::BpfTcpOwner>() as u32,
+        max_entries: 0,
         flags: 1,
         pinning: "PinNone",
     },

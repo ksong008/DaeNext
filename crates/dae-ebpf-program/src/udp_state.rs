@@ -84,6 +84,7 @@ unsafe fn refresh_state_timer(
             map,
             refresh_udp_conn_state_timer_cb as *const c_void,
             udp_timer::deadline_ns(idle),
+            time,
         );
         if let Err(error) = result {
             increment_udp_state_metric(match error {
@@ -110,7 +111,7 @@ unsafe fn refresh_state_timer(
 #[inline(always)]
 pub(super) unsafe fn share_first_wakeup(state: *mut BpfUdpConnState) -> bool {
     unsafe {
-        udp_timer::locked(ptr::addr_of_mut!((*state).lock), || {
+        helpers::locked(ptr::addr_of_mut!((*state).lock), || {
             if (*state).reply_wakeup != BpfUdpConnState::WAKEUP_OPEN
                 || matches!(
                     (*state).last_seen_ns,
@@ -130,7 +131,7 @@ pub(super) unsafe fn share_first_wakeup(state: *mut BpfUdpConnState) -> bool {
 #[inline(always)]
 unsafe fn take_first_wakeup(state: *mut BpfUdpConnState) -> bool {
     unsafe {
-        udp_timer::locked(ptr::addr_of_mut!((*state).lock), || {
+        helpers::locked(ptr::addr_of_mut!((*state).lock), || {
             let shared = (*state).reply_wakeup == BpfUdpConnState::WAKEUP_SHARED;
             (*state).reply_wakeup = BpfUdpConnState::WAKEUP_CLOSED;
             shared

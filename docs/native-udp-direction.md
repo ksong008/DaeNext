@@ -55,6 +55,14 @@ redundant writes. Direction timeouts below five seconds use precise
 timestamps and per-packet direction refreshes. Activity counters count
 packets even when writes are skipped.
 
+## Initial deadline
+
+For standard timeouts the first timer targets the packet arrival timestamp
+plus the idle window and refresh allowance. An older kernel that rejects
+the absolute timer flag with `EINVAL` gets one relative start attempt.
+Other errors follow the normal initialization failure path. Short diagnostic
+timeouts and timer handoffs using a remaining interval use relative time.
+
 ## First timer callback
 
 The direction and reply hashes belong to the same loaded object. A packet

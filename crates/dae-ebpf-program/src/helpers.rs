@@ -474,3 +474,20 @@ pub unsafe fn bpf_loop(
 ) -> i64 {
     0
 }
+
+// No BPF helper calls (including clock reads) inside the critical section.
+#[inline(always)]
+pub(super) unsafe fn locked<T>(lock: *mut crate::abi::bpf_spin_lock, f: impl FnOnce() -> T) -> T {
+    #[cfg(target_arch = "bpf")]
+    unsafe {
+        aya_ebpf::helpers::bpf_spin_lock(lock.cast());
+    }
+    #[cfg(not(target_arch = "bpf"))]
+    let _ = lock;
+    let result = f();
+    #[cfg(target_arch = "bpf")]
+    unsafe {
+        aya_ebpf::helpers::bpf_spin_unlock(lock.cast());
+    }
+    result
+}

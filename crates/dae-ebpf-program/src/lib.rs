@@ -23,6 +23,8 @@ pub mod programs;
 #[cfg(feature = "tproxy-program")]
 pub mod redirect_key;
 #[cfg(feature = "tproxy-program")]
+mod redirect_tcp;
+#[cfg(feature = "tproxy-program")]
 mod redirect_udp;
 #[cfg(feature = "tproxy-program")]
 mod redirect_vlan;
