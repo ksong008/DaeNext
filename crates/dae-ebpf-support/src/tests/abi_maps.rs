@@ -75,7 +75,19 @@ pub(super) fn bpf_abi_layout_matches_golden_fixture() {
         offset_of!(BpfMatchSet, mark),
     );
     assert_layout::<BpfOutboundConnectivityQuery>(&fixture, "bpfOutboundConnectivityQuery", 3, 1);
-    assert_layout::<BpfPidPname>(&fixture, "bpfPidPname", 36, 4);
+    assert_layout::<BpfPidPname>(&fixture, "bpfPidPname", 48, 8);
+    assert_offset(
+        &fixture,
+        "bpfPidPname",
+        "connect_epoch",
+        offset_of!(BpfPidPname, connect_epoch),
+    );
+    assert_offset(
+        &fixture,
+        "bpfPidPname",
+        "direct_cookie",
+        offset_of!(BpfPidPname, direct_cookie),
+    );
     assert_layout::<BpfRedirectEntry>(&fixture, "bpfRedirectEntry", 24, 4);
     assert_offset(
         &fixture,

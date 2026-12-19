@@ -79,6 +79,10 @@ pub struct BpfPidPname {
     pub pid: u32,
     pub comm: [i8; TASK_COMM_LEN],
     pub pname: [i8; TASK_COMM_LEN],
+    /// Set only by connect4/6, scoped to the loaded object, independent of rules.
+    pub connect_epoch: u32,
+    /// Nonzero only after a plain DIRECT SYN on this socket.
+    pub direct_cookie: u64,
 }
 
 impl BpfPidPname {
@@ -87,6 +91,8 @@ impl BpfPidPname {
             pid: 0,
             comm: [0; TASK_COMM_LEN],
             pname: [0; TASK_COMM_LEN],
+            connect_epoch: 0,
+            direct_cookie: 0,
         }
     }
 }

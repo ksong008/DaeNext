@@ -24,18 +24,31 @@ pub fn allow() -> i32 {
 }
 
 #[inline(always)]
-unsafe fn update_map_elem_by_cookie(ctx: *mut c_void) {
+unsafe fn update_map_elem_by_cookie(ctx: *mut c_void, connecting: bool) {
     let cookie = unsafe { helpers::bpf_get_socket_cookie(ctx) };
     if cookie == 0 {
         return;
     }
 
     let key = ptr::addr_of!(cookie).cast::<c_void>();
-    if !unsafe { helpers::bpf_map_lookup_elem(maps::cookie_pid_map_ptr(), key) }.is_null() {
+    let old = crate::routing::pid_pname_for_cookie(cookie);
+    if !old.is_null() {
+        // AF_UNSPEC disconnect preserves the socket cookie. Revoke the old
+        // decision even when the next SYN leaves via an unmonitored device.
+        if connecting {
+            unsafe {
+                ptr::addr_of_mut!((*old).direct_cookie).write_volatile(0);
+                ptr::addr_of_mut!((*old).connect_epoch)
+                    .write_volatile(crate::redirect_tcp::connect_epoch());
+            }
+        }
         return;
     }
 
-    let val = unsafe { get_pid_pname() };
+    let mut val = unsafe { get_pid_pname() };
+    if connecting {
+        val.connect_epoch = crate::redirect_tcp::connect_epoch();
+    }
 
     let val_ptr = ptr::addr_of!(val).cast::<c_void>();
     let _ =
@@ -188,14 +201,19 @@ unsafe fn delete_map_elem_by_cookie(ctx: *mut c_void) {
 
 pub fn update_sock(ctx: *mut bpf_sock) -> i32 {
     unsafe {
-        update_map_elem_by_cookie(ctx.cast::<c_void>());
+        update_map_elem_by_cookie(ctx.cast::<c_void>(), false);
     }
     allow()
 }
 
-pub fn update_sock_addr(ctx: *mut bpf_sock_addr) -> i32 {
+#[inline(always)]
+pub fn update_sock_addr(ctx: *mut bpf_sock_addr, connect: bool) -> i32 {
     unsafe {
-        update_map_elem_by_cookie(ctx.cast::<c_void>());
+        let connecting = connect && (*ctx).protocol == u32::from(crate::packet::IPPROTO_TCP) && {
+            let sk = (*ctx).__bindgen_anon_1.sk;
+            !sk.is_null() && (*sk).state == 7 // TCP_CLOSE, before active open
+        };
+        update_map_elem_by_cookie(ctx.cast::<c_void>(), connecting);
     }
     allow()
 }

@@ -112,6 +112,8 @@ impl NativeEbpfRuntimeState {
                 "link_lifetime_owned_by_backend": report.link_lifetime_owned_by_backend,
             }));
         }
+        self.ensure_loaded(param_object)?
+            .enable_tcp_direct(&cgroup_path)?;
         Ok((preflight_value, reports))
     }
 }

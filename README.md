@@ -141,6 +141,20 @@ change requires another successful save. The LRU value is 32 bytes and
 the socket copy is 36 bytes, excluding kernel bookkeeping. Upgrade the
 loader and object together. The kernel must support SK_STORAGE in TC.
 
+For locally initiated WAN TCP, the native loader enables DIRECT hints
+only after verifying its own connect4 and connect6 hooks. A plain DIRECT
+SYN with no mark or mandatory routing can record the socket cookie in
+the existing process identity entry. Established packets still check the
+routing handoff first. Missing, evicted or stale hints fall back to the
+proxy socket lookup. Reconnecting clears the hint. Rule updates preserve
+an existing connection's decision, and managed hook teardown disables
+hints before detaching either hook.
+
+The cookie_pid_map value is now 48 bytes. Normal package upgrades restart
+the daemon with fresh runtime pins. No cache migration is needed. Custom
+loaders using a persistent pin directory must use a new directory for the
+new ABI. An incompatible 36-byte pin is rejected and left intact.
+
 | Profile | Redirect limit per protocol | UDP direction limit | UDP direction idle | UDP reply idle |
 | --- | ---: | ---: | ---: | ---: |
 | Low memory | 16,384 | 32,768 | 60 s | 120 s |

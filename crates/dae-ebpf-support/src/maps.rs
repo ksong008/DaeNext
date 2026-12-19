@@ -106,7 +106,7 @@ const MAP_CATALOG: [MapSpec; 16] = [
         name: "cookie_pid_map",
         map_type: "LRUHash",
         key_size: 8,
-        value_size: 36,
+        value_size: core::mem::size_of::<dae_ebpf_abi::BpfPidPname>() as u32,
         max_entries: 65536,
         flags: 0,
         pinning: "PinByName",

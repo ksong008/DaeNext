@@ -25,6 +25,7 @@ fn real_native_bpf_objects_define_the_lpm_inner_abi() {
     }
     for name in [
         "listen_socket_map",
+        "cookie_pid_map",
         "tproxy_metrics",
         "udp_state_metrics",
         "udp_conn_state_map",

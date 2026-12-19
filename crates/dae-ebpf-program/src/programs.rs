@@ -81,23 +81,23 @@ pub extern "C" fn tproxy_wan_cg_sock_release(ctx: *mut bpf_sock) -> i32 {
 #[unsafe(no_mangle)]
 #[unsafe(link_section = "cgroup/connect4")]
 pub extern "C" fn tproxy_wan_cg_connect4(ctx: *mut bpf_sock_addr) -> i32 {
-    crate::cgroup::update_sock_addr(ctx)
+    crate::cgroup::update_sock_addr(ctx, true)
 }
 
 #[unsafe(no_mangle)]
 #[unsafe(link_section = "cgroup/connect6")]
 pub extern "C" fn tproxy_wan_cg_connect6(ctx: *mut bpf_sock_addr) -> i32 {
-    crate::cgroup::update_sock_addr(ctx)
+    crate::cgroup::update_sock_addr(ctx, true)
 }
 
 #[unsafe(no_mangle)]
 #[unsafe(link_section = "cgroup/sendmsg4")]
 pub extern "C" fn tproxy_wan_cg_sendmsg4(ctx: *mut bpf_sock_addr) -> i32 {
-    crate::cgroup::update_sock_addr(ctx)
+    crate::cgroup::update_sock_addr(ctx, false)
 }
 
 #[unsafe(no_mangle)]
 #[unsafe(link_section = "cgroup/sendmsg6")]
 pub extern "C" fn tproxy_wan_cg_sendmsg6(ctx: *mut bpf_sock_addr) -> i32 {
-    crate::cgroup::update_sock_addr(ctx)
+    crate::cgroup::update_sock_addr(ctx, false)
 }
