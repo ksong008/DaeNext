@@ -175,7 +175,7 @@ fn aya_upgrade_profile_pin_reuse_survives_repeated_failed_candidates_is_env_gate
 }
 
 #[test]
-fn aya_upgrade_all_l2_tc_roles_pass_the_kernel_verifier_is_env_gated() {
+fn aya_upgrade_all_datapath_roles_pass_the_kernel_verifier_is_env_gated() {
     let Some(object) = object() else { return };
     let pins = Pins::new("all-tc-roles");
     let mut options = options(&object, &pins);
@@ -192,7 +192,7 @@ fn aya_upgrade_all_l2_tc_roles_pass_the_kernel_verifier_is_env_gated() {
     options.max_entries_overrides = RuntimeMapProfile::Balanced.max_entries_overrides();
     let mut loaded = load_aya_userspace_object(options).unwrap();
     let mut names = BTreeSet::new();
-    {
+    for link_layer in [crate::TcAttachLayer::L2, crate::TcAttachLayer::L3] {
         let matrix = crate::dae_tc_attach_matrix(crate::DaeTcAttachMatrixInput {
             object: object.display().to_string(),
             lan_iface: "unused-lan".into(),
@@ -201,7 +201,7 @@ fn aya_upgrade_all_l2_tc_roles_pass_the_kernel_verifier_is_env_gated() {
             peer_iface: "unused-peer".into(),
             peer_netns: "unused-netns".into(),
             section_prefix: crate::TcAttachSectionPrefix::Classifier,
-            link_layer: crate::TcAttachLayer::L2,
+            link_layer,
             flip: 0,
             is_reload: false,
         });
@@ -217,7 +217,15 @@ fn aya_upgrade_all_l2_tc_roles_pass_the_kernel_verifier_is_env_gated() {
             }
         }
     }
-    assert_eq!(names.len(), 6, "cover every LAN/WAN and daemon TC role");
+    assert_eq!(names.len(), 10, "cover L2, L3 and daemon TC roles");
+    let lookup: &mut SkLookup = loaded
+        .ebpf
+        .program_mut("tproxy_udp_reassembled")
+        .unwrap()
+        .try_into()
+        .unwrap();
+    lookup.load().unwrap();
+    eprintln!("verified tproxy_udp_reassembled");
 }
 
 #[test]

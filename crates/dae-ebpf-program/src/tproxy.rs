@@ -17,7 +17,7 @@ const TCX_NEXT: i32 = TC_ACT_UNSPEC;
 const TC_ACT_OK: i32 = 0;
 const TC_ACT_SHOT: i32 = 2;
 const TC_ACT_REDIRECT: i32 = 7;
-const BPF_ANY: u64 = 0;
+
 const BPF_F_INGRESS: u64 = 1;
 const PACKET_HOST: u32 = 0;
 const PACKET_OTHERHOST: u32 = 3;
@@ -349,7 +349,7 @@ unsafe fn prep_redirect_to_control_plane(
     link_h_len: u32,
     info: *const ParsedPacket,
     key: *const BpfTuplesKey,
-    from_wan: bool,
+    wan_route: Option<(u8, u32)>,
     udp: ForwardUdp,
 ) -> bool {
     if !unsafe { prepare_peer_frame(skb, link_h_len, info) } {
@@ -371,7 +371,7 @@ unsafe fn prep_redirect_to_control_plane(
             (*redirect_entry).dmac.as_mut_ptr(),
             (*info).eth_dst.as_ptr(),
         );
-        ptr::addr_of_mut!((*redirect_entry).from_wan).write(from_wan as u8);
+        ptr::addr_of_mut!((*redirect_entry).from_wan).write(wan_route.is_some() as u8);
         ptr::addr_of_mut!((*redirect_entry).link_layer)
             .write(redirect_link_layer_for_header_len(link_h_len));
         ptr::addr_of_mut!((*redirect_entry).abi_version).write(REDIRECT_TRACK_ABI_VERSION);
@@ -390,12 +390,14 @@ unsafe fn prep_redirect_to_control_plane(
                 udp.seen_ns,
             )
         } else {
-            helpers::bpf_map_update_elem(
-                maps::redirect_track_map_ptr(IPPROTO_TCP),
-                redirect_track_key.cast::<c_void>(),
-                redirect_entry.cast::<c_void>(),
-                BPF_ANY,
-            ) == 0
+            let (outbound, mark) = wan_route.unwrap_or_default();
+            crate::redirect_tcp::store(
+                redirect_track_key,
+                redirect_entry,
+                outbound,
+                mark,
+                is_new_tcp(info),
+            )
         };
         if !stored {
             increment_tproxy_metric(METRIC_REDIRECT_TRACK_UPDATE_FAILURE);
@@ -411,10 +413,10 @@ unsafe fn redirect_to_control_plane(
     link_h_len: u32,
     info: *const ParsedPacket,
     key: *const BpfTuplesKey,
-    from_wan: bool,
+    wan_route: Option<(u8, u32)>,
     udp: ForwardUdp,
 ) -> i32 {
-    if !unsafe { prep_redirect_to_control_plane(skb, link_h_len, info, key, from_wan, udp) } {
+    if !unsafe { prep_redirect_to_control_plane(skb, link_h_len, info, key, wan_route, udp) } {
         return TC_ACT_SHOT;
     }
     unsafe { helpers::bpf_redirect(crate::abi::param_dae0_ifindex(), 0) as i32 }
@@ -440,13 +442,18 @@ pub fn dae0peer_ingress(skb: *mut __sk_buff) -> i32 {
             ptr::addr_of_mut!(redirect_track_key),
         );
     }
-    let entry = unsafe {
-        helpers::bpf_map_lookup_elem(
-            maps::redirect_track_map_ptr(redirect_track_key.l4proto),
-            ptr::addr_of!(redirect_track_key).cast::<c_void>(),
-        )
-    }
-    .cast::<BpfRedirectEntry>();
+    let mut backup = BpfRedirectEntry::zeroed();
+    let entry = if info.l4proto == IPPROTO_TCP {
+        unsafe { crate::redirect_tcp::lookup(skb, &info, &redirect_track_key, true, &mut backup) }
+    } else {
+        unsafe {
+            helpers::bpf_map_lookup_elem(
+                maps::redirect_track_map_ptr(redirect_track_key.l4proto),
+                ptr::addr_of!(redirect_track_key).cast::<c_void>(),
+            )
+        }
+        .cast::<BpfRedirectEntry>()
+    };
     if entry.is_null() {
         increment_tproxy_metric(METRIC_REDIRECT_PEER_LOOKUP_MISS);
         return TC_ACT_SHOT;
@@ -556,12 +563,8 @@ pub fn dae0_ingress(skb: *mut __sk_buff) -> i32 {
         }
     } else {
         unsafe {
-            helpers::bpf_map_lookup_elem(
-                maps::redirect_track_map_ptr(IPPROTO_TCP),
-                ptr::addr_of!(redirect_track_key).cast(),
-            )
+            crate::redirect_tcp::lookup(skb, &info, &redirect_track_key, false, &mut snapshot)
         }
-        .cast::<BpfRedirectEntry>()
     };
     let valid = !entry.is_null() && unsafe { (*entry).abi_version } == REDIRECT_TRACK_ABI_VERSION;
     if info.ipv4_udp_fragment()
@@ -787,7 +790,7 @@ fn classify_lan_ingress(skb: *mut __sk_buff, link_h_len: u32, info: &ParsedPacke
                     link_h_len,
                     ptr::from_ref(info),
                     ptr::addr_of!(key),
-                    false,
+                    None,
                     ForwardUdp::default(),
                 )
             };
@@ -847,7 +850,7 @@ fn classify_lan_ingress(skb: *mut __sk_buff, link_h_len: u32, info: &ParsedPacke
             link_h_len,
             ptr::from_ref(info),
             ptr::addr_of!(key),
-            false,
+            None,
             udp,
         )
     }
@@ -892,11 +895,17 @@ fn classify_wan_egress(skb: *mut __sk_buff, link_h_len: u32, info: &ParsedPacket
     if info.l4proto == IPPROTO_TCP && !is_new_tcp(ptr::from_ref(info)) {
         let routing_result = routing::lookup_routing_result(ptr::addr_of!(key));
         if routing_result.is_null() {
-            return chain_next();
-        }
-        unsafe {
-            outbound = (*routing_result).outbound;
-            mark = (*routing_result).mark;
+            let route = unsafe { crate::redirect_tcp::wan_route(skb, info) };
+            if route < 0 {
+                return chain_next();
+            }
+            outbound = route as u8;
+            mark = (route >> 8) as u32;
+        } else {
+            unsafe {
+                outbound = (*routing_result).outbound;
+                mark = (*routing_result).mark;
+            }
         }
     } else {
         if info.l4proto == IPPROTO_UDP {
@@ -947,7 +956,7 @@ fn classify_wan_egress(skb: *mut __sk_buff, link_h_len: u32, info: &ParsedPacket
             link_h_len,
             ptr::from_ref(info),
             ptr::addr_of!(key),
-            true,
+            Some((outbound, mark)),
             udp,
         )
     }

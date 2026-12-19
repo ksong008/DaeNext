@@ -528,25 +528,44 @@ pub unsafe fn reverse_tuples(src: *const BpfTuplesKey, dst: *mut BpfTuplesKey) {
 #[inline(always)]
 pub unsafe fn build_sock_tuple(info: *const ParsedPacket, tuple: *mut BpfSockTuple) -> u32 {
     unsafe {
-        if (*info).is_ipv4 != 0 {
+        write_sock_tuple(
+            tuple,
+            (*info).is_ipv4 != 0,
+            &(*info).sip,
+            &(*info).dip,
+            (*info).sport,
+            (*info).dport,
+        )
+    }
+}
+
+#[inline(always)]
+pub(super) unsafe fn write_sock_tuple(
+    tuple: *mut BpfSockTuple,
+    ipv4: bool,
+    sip: &BpfIpBytes,
+    dip: &BpfIpBytes,
+    sport: u16,
+    dport: u16,
+) -> u32 {
+    unsafe {
+        if ipv4 {
             ptr::addr_of_mut!((*tuple).ipv4).write(BpfSockTupleIpv4 {
-                saddr: read_ne_u32(&(*info).sip.u6_addr8, 12),
-                daddr: read_ne_u32(&(*info).dip.u6_addr8, 12),
-                sport: (*info).sport,
-                dport: (*info).dport,
+                saddr: read_ne_u32(&sip.u6_addr8, 12),
+                daddr: read_ne_u32(&dip.u6_addr8, 12),
+                sport,
+                dport,
             });
             mem::size_of::<BpfSockTupleIpv4>() as u32
         } else {
-            copy16(
-                ptr::addr_of_mut!((*tuple).ipv6.saddr).cast::<u8>(),
-                ptr::addr_of!((*info).sip.u6_addr8).cast::<u8>(),
-            );
-            copy16(
-                ptr::addr_of_mut!((*tuple).ipv6.daddr).cast::<u8>(),
-                ptr::addr_of!((*info).dip.u6_addr8).cast::<u8>(),
-            );
-            (*tuple).ipv6.sport = (*info).sport;
-            (*tuple).ipv6.dport = (*info).dport;
+            // Keeping the two addresses as aggregates avoids spilling each
+            // byte into the limited TCP fallback stack frame.
+            ptr::addr_of_mut!((*tuple).ipv6).write(BpfSockTupleIpv6 {
+                saddr: sip.u6_addr8,
+                daddr: dip.u6_addr8,
+                sport,
+                dport,
+            });
             mem::size_of::<BpfSockTupleIpv6>() as u32
         }
     }

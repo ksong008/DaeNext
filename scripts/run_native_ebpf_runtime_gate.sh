@@ -83,17 +83,17 @@ if ! grep -Fq 'test result: ok. 1 passed;' "$cgroup_log" || grep -q 'skip aya cg
 fi
 echo "Aya cgroup attach/detach gate passed"
 
-echo "running every L2 TC role through the kernel verifier"
+echo "running L2, L3 and sk_lookup roles through the kernel verifier"
 tc_roles_log="${cgroup_log}.tc-roles"
 if ! DAE_RUN_AYA_LOAD_SMOKE=1 DAE_TEST_NATIVE_BPF_OBJECT="$rust_native_object" cargo test --locked --manifest-path Cargo.toml \
   -p dae-ebpf-support --features aya-loader --lib \
-  aya_upgrade_all_l2_tc_roles_pass_the_kernel_verifier_is_env_gated \
+  aya_upgrade_all_datapath_roles_pass_the_kernel_verifier_is_env_gated \
   -- --nocapture >"$tc_roles_log" 2>&1; then
   tail -c 20000 "$tc_roles_log" >&2 || true
   exit 1
 fi
 if ! grep -Fq 'test result: ok. 1 passed;' "$tc_roles_log" || grep -Eq '(^|[[:space:]])skip ' "$tc_roles_log"; then
-  echo "L2 TC verifier gate did not execute its required test" >&2
+  echo "datapath verifier gate did not execute its required test" >&2
   tail -c 20000 "$tc_roles_log" >&2 || true
   exit 1
 fi
@@ -132,7 +132,7 @@ run_listener_lifecycle_test udp-timer-capacity 1 \
   dae-ebpf-support aya-loader udp_timer_capacity_tests --ignored
 run_listener_lifecycle_test udp-direction 8 \
   dae-ebpf-support aya-loader udp_direction_tests --ignored --skip udp_datapath_cost_by_direction_and_rule_depth
-run_listener_lifecycle_test redirect-pressure 9 \
+run_listener_lifecycle_test redirect-pressure 10 \
   dae-ebpf-support aya-loader redirect_pressure_tests --ignored
 run_listener_lifecycle_test reload-owner 1 \
   dae-daemon native-ebpf kernel_bounded_reload_owner_handoff --ignored

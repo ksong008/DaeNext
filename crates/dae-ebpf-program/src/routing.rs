@@ -514,26 +514,19 @@ fn policy_tag(wan: bool, ipv4: bool) -> u64 {
     ((generation as u64) << 44) | ((ipv4 as u64) << 42) | ((wan as u64) << 41)
 }
 
-// The verifier visits every miss path before the rule loop. Return a
-// scalar so this subprogram needs neither a stack result nor a second
-// return register. All encoded actions fit in the low 41 bits.
+// Keep DNS-dependent misses outside the inline rule loop to bound
+// verifier complexity. A scalar result fits the BPF calling convention.
 const CACHE_MISS: i64 = -1;
 
 #[inline(never)]
-unsafe fn cached_action(
+unsafe fn domain_action(
     state: *mut BpfUdpConnState,
     info: &ParsedPacket,
     wan: bool,
     tag: u64,
+    cached: u64,
 ) -> i64 {
-    let cached = unsafe { ptr::addr_of!((*state).cached_route).read_volatile() };
-    if cached & !(ACTION_MASK | DOMAIN_CHECK) != tag {
-        return CACHE_MISS;
-    }
     let action = (cached & ACTION_MASK) as i64;
-    if cached & DOMAIN_CHECK == 0 {
-        return action;
-    }
     let domain = lookup_domain_route(&info.dip);
     if cached as u8 != WORD_MARKER {
         return if domain.is_null() { action } else { CACHE_MISS };
@@ -545,7 +538,7 @@ unsafe fn cached_action(
     // A parallel publisher can replace the descriptor. Read the two fields
     // together, then release the lock before calling any BPF helpers.
     let Some(descriptor) = (unsafe {
-        crate::udp_timer::locked(ptr::addr_of_mut!((*state).lock), || {
+        helpers::locked(ptr::addr_of_mut!((*state).lock), || {
             (ptr::addr_of!((*state).cached_route).read_volatile() == cached)
                 .then_some((*state).domain_rule)
         })
@@ -588,9 +581,15 @@ pub fn route_packet(
         policy_tag(wan, info.is_ipv4 != 0)
     };
     if !state.is_null() && tag != 0 {
-        let action = unsafe { cached_action(state, info, wan, tag) };
-        if action != CACHE_MISS {
-            return action;
+        let cached = unsafe { ptr::addr_of!((*state).cached_route).read_volatile() };
+        if cached & !ACTION_MASK == tag {
+            return (cached & ACTION_MASK) as i64;
+        }
+        if cached & !ACTION_MASK == (tag | DOMAIN_CHECK) {
+            let action = unsafe { domain_action(state, info, wan, tag, cached) };
+            if action != CACHE_MISS {
+                return action;
+            }
         }
     }
     let mut params = RouteParams::zeroed();
@@ -626,7 +625,7 @@ pub fn route_packet(
                     | (ctx.result as u64 & MUST_BIT)
                     | ((ctx.domain_word as u64) << 8)
                     | WORD_MARKER as u64;
-                crate::udp_timer::locked(ptr::addr_of_mut!((*state).lock), || {
+                helpers::locked(ptr::addr_of_mut!((*state).lock), || {
                     (*state).domain_rule = descriptor;
                     ptr::addr_of_mut!((*state).cached_route).write_volatile(snapshot);
                 });

@@ -6,7 +6,8 @@ pub enum RuntimeMapProfile {
     HighPerformance,
 }
 
-// Per-protocol limits are equal. TCP uses a preallocated LRU and UDP
+// The TCP handoff LRU and UDP hash have equal capacity limits. Socket
+// storage follows live sockets and has no max_entries override. UDP
 // owns a separate, timer-backed hash. A proxied UDP session can consume
 // both a client tuple and a distinct upstream tuple in the direction map.
 const fn capacities(

@@ -5,7 +5,7 @@ use aya_ebpf::{
         bpf_map_def,
         bpf_map_type::{
             BPF_MAP_TYPE_ARRAY, BPF_MAP_TYPE_HASH, BPF_MAP_TYPE_LPM_TRIE, BPF_MAP_TYPE_LRU_HASH,
-            BPF_MAP_TYPE_PERCPU_ARRAY, BPF_MAP_TYPE_SOCKMAP,
+            BPF_MAP_TYPE_PERCPU_ARRAY, BPF_MAP_TYPE_SK_STORAGE, BPF_MAP_TYPE_SOCKMAP,
         },
     },
     btf_maps::{ArrayOfMaps, LpmTrie},
@@ -14,7 +14,7 @@ use aya_ebpf::{
 
 use crate::abi::{
     BpfDomainRouting, BpfLpmKey, BpfMatchSet, BpfOutboundConnectivityQuery, BpfPidPname,
-    BpfRedirectEntry, BpfRedirectKey, BpfRoutingResult, BpfTproxyMetrics, BpfTuplesKey,
+    BpfRedirectKey, BpfRoutingResult, BpfTcpRedirect, BpfTproxyMetrics, BpfTuplesKey,
     BpfUdpConnState, BpfUdpStateMetrics, MAX_COOKIE_PID_PNAME_MAPPING_NUM, MAX_DOMAIN_ROUTING_NUM,
     MAX_DST_MAPPING_NUM, MAX_LPM_NUM, MAX_LPM_SIZE, MAX_MATCH_SET_LEN,
 };
@@ -115,11 +115,21 @@ static LISTEN_SOCKET_MAP: RawMap = RawMap::new(
 static REDIRECT_TRACK: RawMap = RawMap::new(
     BPF_MAP_TYPE_LRU_HASH,
     size_of::<BpfRedirectKey>(),
-    size_of::<BpfRedirectEntry>(),
+    size_of::<BpfTcpRedirect>(),
     MAX_DST_MAPPING_NUM,
     0,
     PIN_NONE,
 );
+
+#[btf_map(name = "tcp_owner")]
+static TCP_OWNER: BtfMapDef<u32, crate::abi::BpfTcpOwner, { BPF_MAP_TYPE_SK_STORAGE as usize }, 0> =
+    BtfMapDef::new();
+
+#[cfg(target_arch = "bpf")]
+#[inline(always)]
+pub(crate) fn tcp_owner_map_ptr() -> *mut c_void {
+    btf_map_ptr(&TCP_OWNER)
+}
 
 #[btf_map(name = "redirect_udp")]
 static REDIRECT_UDP: BtfMapDef<

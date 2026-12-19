@@ -29,6 +29,7 @@ fn real_native_bpf_objects_define_the_lpm_inner_abi() {
         "udp_state_metrics",
         "udp_conn_state_map",
         "redirect_track",
+        "tcp_owner",
         "redirect_udp",
     ] {
         let map = &object.maps[name];
