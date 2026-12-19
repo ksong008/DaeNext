@@ -667,28 +667,46 @@ mod tests {
 
     #[test]
     fn webpki_policies_require_system_roots() {
-        let pin = [7; 32];
-        assert!(verification_requires_system_roots(
-            &BoringQuicVerificationPolicy::SystemRoots
-        ));
-        assert!(verification_requires_system_roots(
-            &BoringQuicVerificationPolicy::PinnedLeafSha256 {
-                digest: pin,
-                require_webpki: true,
-            }
-        ));
-        assert!(!verification_requires_system_roots(
-            &BoringQuicVerificationPolicy::ExplicitInsecure
-        ));
-        assert!(!verification_requires_system_roots(
-            &BoringQuicVerificationPolicy::PinnedCertChainSha256("pin".to_owned())
-        ));
-        assert!(!verification_requires_system_roots(
-            &BoringQuicVerificationPolicy::PinnedLeafSha256 {
-                digest: pin,
-                require_webpki: false,
-            }
-        ));
+        use BoringQuicVerificationPolicy::*;
+        let pinned = |require_webpki| PinnedLeafSha256 {
+            digest: [7; 32],
+            require_webpki,
+        };
+        for policy in [SystemRoots, pinned(true)] {
+            assert!(verification_requires_system_roots(&policy));
+        }
+        for policy in [
+            ExplicitInsecure,
+            PinnedCertChainSha256("pin".to_owned()),
+            pinned(false),
+        ] {
+            assert!(!verification_requires_system_roots(&policy));
+        }
+    }
+
+    fn compressed_certificate(plaintext: &[u8]) -> Vec<u8> {
+        let mut compressed = Vec::new();
+        {
+            let mut writer = brotli::CompressorWriter::new(&mut compressed, 4096, 5, 22);
+            writer.write_all(plaintext).unwrap();
+            writer.flush().unwrap();
+        }
+        compressed
+    }
+
+    fn assert_rejected_certificate(compressed: &[u8], declared: usize) {
+        let mut out = std::ptr::null_mut();
+        let result = unsafe {
+            decompress_brotli_certificate(
+                std::ptr::null_mut(),
+                &mut out,
+                declared,
+                compressed.as_ptr(),
+                compressed.len(),
+            )
+        };
+        assert_eq!(result, 0);
+        assert!(out.is_null());
     }
 
     #[test]
@@ -713,55 +731,18 @@ mod tests {
         // declared length lies within it. 20 MiB of zeros compresses to a few
         // KB, so this is a true decompression bomb.
         let plaintext = vec![0_u8; 20 * 1024 * 1024];
-        let mut compressed = Vec::new();
-        {
-            let mut writer = brotli::CompressorWriter::new(&mut compressed, 4096, 5, 22);
-            std::io::Write::write_all(&mut writer, &plaintext).unwrap();
-            writer.flush().unwrap();
-        }
+        let compressed = compressed_certificate(&plaintext);
         assert!(
             compressed.len() < 64 * 1024,
             "fixture should be a real bomb"
         );
-
-        let mut out: *mut boring_sys::CRYPTO_BUFFER = std::ptr::null_mut();
-        let result = unsafe {
-            decompress_brotli_certificate(
-                std::ptr::null_mut(),
-                &mut out,
-                BORING_QUIC_MAX_DECOMPRESSED_CERTIFICATE_BYTES,
-                compressed.as_ptr(),
-                compressed.len(),
-            )
-        };
-        // The decompressor must stop at the cap instead of expanding to the
-        // full 20 MiB, and the length mismatch must fail the exchange.
-        assert_eq!(result, 0);
-        assert!(out.is_null());
+        assert_rejected_certificate(&compressed, BORING_QUIC_MAX_DECOMPRESSED_CERTIFICATE_BYTES);
     }
 
     #[test]
     fn brotli_certificate_decompression_rejects_mismatched_length() {
-        // Decompressed length must equal the peer-declared length.
         let plaintext = b"hello cert chain";
-        let mut compressed = Vec::new();
-        {
-            let mut writer = brotli::CompressorWriter::new(&mut compressed, 4096, 5, 22);
-            std::io::Write::write_all(&mut writer, plaintext).unwrap();
-            writer.flush().unwrap();
-        }
-        let mut out: *mut boring_sys::CRYPTO_BUFFER = std::ptr::null_mut();
-        let result = unsafe {
-            decompress_brotli_certificate(
-                std::ptr::null_mut(),
-                &mut out,
-                plaintext.len() + 1, // lies about the length
-                compressed.as_ptr(),
-                compressed.len(),
-            )
-        };
-        assert_eq!(result, 0);
-        assert!(out.is_null());
+        assert_rejected_certificate(&compressed_certificate(plaintext), plaintext.len() + 1);
     }
 
     #[test]

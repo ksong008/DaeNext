@@ -7,6 +7,15 @@ const QUERY: &[u8] = &[
     b'm', b'p', b'l', b'e', 0x03, b'c', b'o', b'm', 0x00, 0x00, 0x01, 0x00, 0x01,
 ];
 
+fn loopback_a_key(name: impl AsRef<str>) -> ResidentDnsResponseCacheKey {
+    ResidentDnsResponseCacheKey::new(
+        DnsCacheKey::new(name, DNS_QTYPE_A, 1),
+        ResidentDnsResponseCacheScope::AsIs {
+            original_dst: "127.0.0.1:53".parse().unwrap(),
+        },
+    )
+}
+
 fn test_asis_cache_key(request: &DnsPacketView<'_>) -> ResidentDnsResponseCacheKey {
     ResidentDnsResponseCacheKey::new(
         dns_cache_key_for_request(request).unwrap(),
@@ -71,44 +80,38 @@ fn resident_dns_response_cache_honors_fixed_domain_ttl() {
     assert!(!cached_response.is_empty());
 }
 
+fn required_cache_plan(plan: &ResidentDnsPlan, now: i64, answer: &[u8]) -> DnsResponseCachePlan {
+    plan_dns_response_cache(plan, now, answer).unwrap().unwrap()
+}
+
 #[test]
 fn global_positive_cache_ttl_preserves_upstream_and_domain_ttl_precedence() {
     let mut plan = ResidentDnsPlan::asis(0);
     let mut answer = a_response([203, 0, 113, 42]);
     let now = 1_000;
 
-    let cache_plan = plan_dns_response_cache(&plan, now, &answer)
-        .unwrap()
-        .unwrap();
+    let cache_plan = required_cache_plan(&plan, now, &answer);
     assert_eq!(cache_plan.entry.deadline_unix, now + 60);
 
     plan.cache_ttl = 300;
-    let cache_plan = plan_dns_response_cache(&plan, now, &answer)
-        .unwrap()
-        .unwrap();
+    let cache_plan = required_cache_plan(&plan, now, &answer);
     assert_eq!(cache_plan.entry.deadline_unix, now + 300);
     assert_eq!(cache_plan.entry.original_deadline_unix, now + 60);
 
     plan.cache_ttl = 20;
-    let cache_plan = plan_dns_response_cache(&plan, now, &answer)
-        .unwrap()
-        .unwrap();
+    let cache_plan = required_cache_plan(&plan, now, &answer);
     assert_eq!(cache_plan.entry.deadline_unix, now + 20);
 
     for ttl in [0, 10] {
         plan.fixed_domain_ttl = Arc::new(BTreeMap::from([("example.com".to_owned(), ttl)]));
-        let cache_plan = plan_dns_response_cache(&plan, now, &answer)
-            .unwrap()
-            .unwrap();
+        let cache_plan = required_cache_plan(&plan, now, &answer);
         assert_eq!(cache_plan.entry.deadline_unix, now + ttl);
     }
 
     plan.fixed_domain_ttl = Arc::default();
     let ttl_offset = QUERY.len() + 6;
     answer[ttl_offset..ttl_offset + 4].copy_from_slice(&0_u32.to_be_bytes());
-    let cache_plan = plan_dns_response_cache(&plan, now, &answer)
-        .unwrap()
-        .unwrap();
+    let cache_plan = required_cache_plan(&plan, now, &answer);
     assert_eq!(cache_plan.entry.deadline_unix, now);
 }
 
@@ -128,91 +131,59 @@ fn global_positive_cache_ttl_preserves_negative_ttl() {
         answer.extend(field.to_be_bytes());
     }
 
-    let cache_plan = plan_dns_response_cache(&plan, now, &answer)
+    let cache_plan = required_cache_plan(&plan, now, &answer);
+    assert_eq!(cache_plan.entry.deadline_unix, now + 30);
+}
+
+fn assert_separate_scopes(
+    first: ResidentDnsResponseCacheScope,
+    second: ResidentDnsResponseCacheScope,
+) {
+    let cache = ResidentDnsRuntimeCache::default();
+    let request = DnsPacketView::parse(QUERY).unwrap();
+    let response = a_response([203, 0, 113, 42]);
+    let now = unix_now();
+    let cache_plan = build_response_cache_plan_from_packet(now, &response, None)
         .unwrap()
         .unwrap();
-    assert_eq!(cache_plan.entry.deadline_unix, now + 30);
+    let first = test_scoped_cache_key(&request, first);
+    let second = test_scoped_cache_key(&request, second);
+    cache
+        .insert_response(now, first.with_base(cache_plan.key), cache_plan.entry)
+        .unwrap();
+
+    let mut cached_response = Vec::new();
+    assert!(
+        !cache
+            .lookup_response_into(&second, &request, false, &mut cached_response)
+            .unwrap()
+    );
+    assert!(
+        cache
+            .lookup_response_into(&first, &request, false, &mut cached_response)
+            .unwrap()
+    );
 }
 
 #[test]
 fn resident_dns_response_cache_is_scoped_by_asis_destination() {
-    let cache = ResidentDnsRuntimeCache::default();
-    let request = DnsPacketView::parse(QUERY).unwrap();
-    let response = a_response([203, 0, 113, 42]);
-    let now = unix_now();
-    let cache_plan = build_response_cache_plan_from_packet(now, &response, None)
-        .unwrap()
-        .unwrap();
-    let first = test_scoped_cache_key(
-        &request,
-        ResidentDnsResponseCacheScope::AsIs {
-            original_dst: "192.0.2.1:53".parse().unwrap(),
-        },
-    );
-    let second = test_scoped_cache_key(
-        &request,
-        ResidentDnsResponseCacheScope::AsIs {
-            original_dst: "192.0.2.2:53".parse().unwrap(),
-        },
-    );
-    cache
-        .insert_response(now, first.with_base(cache_plan.key), cache_plan.entry)
-        .unwrap();
-
-    let mut cached_response = Vec::new();
-    assert!(
-        !cache
-            .lookup_response_into(&second, &request, false, &mut cached_response)
-            .unwrap()
-    );
-    assert!(
-        cache
-            .lookup_response_into(&first, &request, false, &mut cached_response)
-            .unwrap()
-    );
+    let scope = |address: &str| ResidentDnsResponseCacheScope::AsIs {
+        original_dst: address.parse().unwrap(),
+    };
+    assert_separate_scopes(scope("192.0.2.1:53"), scope("192.0.2.2:53"));
 }
 
 #[test]
 fn resident_dns_response_cache_is_scoped_by_upstream_identity() {
-    let cache = ResidentDnsRuntimeCache::default();
-    let request = DnsPacketView::parse(QUERY).unwrap();
-    let response = a_response([203, 0, 113, 42]);
-    let now = unix_now();
-    let cache_plan = build_response_cache_plan_from_packet(now, &response, None)
-        .unwrap()
-        .unwrap();
-    let first = test_scoped_cache_key(
-        &request,
-        ResidentDnsResponseCacheScope::Upstream {
-            index: 1,
-            scheme: ResidentDnsUpstreamScheme::TcpUdp.as_str(),
-            authority: "resolver-a.fixture.invalid:53".into(),
-            path: "".into(),
-        },
-    );
-    let second = test_scoped_cache_key(
-        &request,
-        ResidentDnsResponseCacheScope::Upstream {
-            index: 2,
-            scheme: ResidentDnsUpstreamScheme::TcpUdp.as_str(),
-            authority: "resolver-b.fixture.invalid:53".into(),
-            path: "".into(),
-        },
-    );
-    cache
-        .insert_response(now, first.with_base(cache_plan.key), cache_plan.entry)
-        .unwrap();
-
-    let mut cached_response = Vec::new();
-    assert!(
-        !cache
-            .lookup_response_into(&second, &request, false, &mut cached_response)
-            .unwrap()
-    );
-    assert!(
-        cache
-            .lookup_response_into(&first, &request, false, &mut cached_response)
-            .unwrap()
+    let scope = |index, authority: &str| ResidentDnsResponseCacheScope::Upstream {
+        index,
+        scheme: ResidentDnsUpstreamScheme::TcpUdp.as_str(),
+        authority: authority.into(),
+        path: "".into(),
+    };
+    assert_separate_scopes(
+        scope(1, "resolver-a.fixture.invalid:53"),
+        scope(2, "resolver-b.fixture.invalid:53"),
     );
 }
 
@@ -364,12 +335,7 @@ fn resident_dns_response_cache_base_lookup_is_limited_to_scoped_siblings() {
 #[tokio::test]
 async fn resident_dns_flight_broadcasts_one_response_without_serial_locking() {
     let cache = ResidentDnsRuntimeCache::default();
-    let key = ResidentDnsResponseCacheKey::new(
-        DnsCacheKey::new("example.com.", DNS_QTYPE_A, 1),
-        ResidentDnsResponseCacheScope::AsIs {
-            original_dst: "127.0.0.1:53".parse().unwrap(),
-        },
-    );
+    let key = loopback_a_key("example.com.");
     let mut leader = cache.begin_flight(key.clone()).unwrap();
     let follower = cache.begin_flight(key).unwrap();
     assert!(leader.is_leader());
@@ -389,12 +355,7 @@ async fn resident_dns_flight_broadcasts_one_response_without_serial_locking() {
 async fn resident_dns_same_key_burst_wakes_all_followers_with_their_request_ids() {
     const FOLLOWERS: usize = 128;
     let cache = ResidentDnsRuntimeCache::default();
-    let key = ResidentDnsResponseCacheKey::new(
-        DnsCacheKey::new("burst.example.", DNS_QTYPE_A, 1),
-        ResidentDnsResponseCacheScope::AsIs {
-            original_dst: "127.0.0.1:53".parse().unwrap(),
-        },
-    );
+    let key = loopback_a_key("burst.example.");
     let mut leader = cache.begin_flight(key.clone()).unwrap();
     let followers = (0..FOLLOWERS)
         .map(|_| cache.begin_flight(key.clone()).unwrap())
@@ -428,12 +389,7 @@ fn resident_dns_unique_key_burst_uses_independent_bounded_entries() {
     let cache = ResidentDnsRuntimeCache::with_flight_entry_limit(FLIGHTS);
     let mut leaders = (0..FLIGHTS)
         .map(|index| {
-            let key = ResidentDnsResponseCacheKey::new(
-                DnsCacheKey::new(format!("unique-{index}.example."), DNS_QTYPE_A, 1),
-                ResidentDnsResponseCacheScope::AsIs {
-                    original_dst: "127.0.0.1:53".parse().unwrap(),
-                },
-            );
+            let key = loopback_a_key(format!("unique-{index}.example."));
             cache.begin_flight(key).unwrap()
         })
         .collect::<Vec<_>>();
@@ -450,12 +406,7 @@ fn resident_dns_unique_key_burst_uses_independent_bounded_entries() {
 #[tokio::test]
 async fn resident_dns_flight_bounds_followers_and_retained_response_bytes() {
     let cache = ResidentDnsRuntimeCache::with_flight_limits(2, 1, 4);
-    let key = ResidentDnsResponseCacheKey::new(
-        DnsCacheKey::new("bounded-flight.example.", DNS_QTYPE_A, 1),
-        ResidentDnsResponseCacheScope::AsIs {
-            original_dst: "127.0.0.1:53".parse().unwrap(),
-        },
-    );
+    let key = loopback_a_key("bounded-flight.example.");
     let mut leader = cache.begin_flight(key.clone()).unwrap();
     let follower = cache.begin_flight(key.clone()).unwrap();
     let follower_error = cache.begin_flight(key).err().unwrap();
@@ -474,12 +425,7 @@ async fn resident_dns_flight_bounds_followers_and_retained_response_bytes() {
         .unwrap_err();
     assert!(error.contains("retained response byte limit reached"));
 
-    let retained_key = ResidentDnsResponseCacheKey::new(
-        DnsCacheKey::new("retained-flight.example.", DNS_QTYPE_A, 1),
-        ResidentDnsResponseCacheScope::AsIs {
-            original_dst: "127.0.0.1:53".parse().unwrap(),
-        },
-    );
+    let retained_key = loopback_a_key("retained-flight.example.");
     let mut retained_leader = cache.begin_flight(retained_key.clone()).unwrap();
     let retained_follower = cache.begin_flight(retained_key).unwrap();
     retained_leader
@@ -504,18 +450,8 @@ async fn resident_dns_flight_bounds_followers_and_retained_response_bytes() {
 #[test]
 fn resident_dns_flight_limit_detaches_new_leaders_without_capacity_failure() {
     let cache = ResidentDnsRuntimeCache::with_flight_entry_limit(1);
-    let first_key = ResidentDnsResponseCacheKey::new(
-        DnsCacheKey::new("first.example.", DNS_QTYPE_A, 1),
-        ResidentDnsResponseCacheScope::AsIs {
-            original_dst: "127.0.0.1:53".parse().unwrap(),
-        },
-    );
-    let second_key = ResidentDnsResponseCacheKey::new(
-        DnsCacheKey::new("second.example.", DNS_QTYPE_A, 1),
-        ResidentDnsResponseCacheScope::AsIs {
-            original_dst: "127.0.0.1:53".parse().unwrap(),
-        },
-    );
+    let first_key = loopback_a_key("first.example.");
+    let second_key = loopback_a_key("second.example.");
     let mut registered = cache.begin_flight(first_key).unwrap();
     let mut detached = cache.begin_flight(second_key.clone()).unwrap();
     let independent = cache.begin_flight(second_key).unwrap();
@@ -536,12 +472,7 @@ fn resident_dns_runtime_cache_sweeps_expired_entries_on_write_window() {
     cache
         .insert_response(
             now,
-            ResidentDnsResponseCacheKey::new(
-                DnsCacheKey::new("expired.example.", DNS_QTYPE_A, 1),
-                ResidentDnsResponseCacheScope::AsIs {
-                    original_dst: "127.0.0.1:53".parse().unwrap(),
-                },
-            ),
+            loopback_a_key("expired.example."),
             DnsCacheEntry::new(now - 1, now - 1),
         )
         .unwrap();
@@ -550,12 +481,7 @@ fn resident_dns_runtime_cache_sweeps_expired_entries_on_write_window() {
     cache
         .insert_response(
             now + 120,
-            ResidentDnsResponseCacheKey::new(
-                DnsCacheKey::new("live.example.", DNS_QTYPE_A, 1),
-                ResidentDnsResponseCacheScope::AsIs {
-                    original_dst: "127.0.0.1:53".parse().unwrap(),
-                },
-            ),
+            loopback_a_key("live.example."),
             DnsCacheEntry::new(now + 180, now + 180),
         )
         .unwrap();
@@ -569,12 +495,7 @@ fn resident_dns_runtime_cache_sweeps_expired_entries_on_write_window() {
 fn resident_dns_runtime_cache_replacement_updates_deadline_index() {
     let cache = ResidentDnsRuntimeCache::default();
     let now = 1_700_000_000_i64;
-    let key = ResidentDnsResponseCacheKey::new(
-        DnsCacheKey::new("replacement.example.", DNS_QTYPE_A, 1),
-        ResidentDnsResponseCacheScope::AsIs {
-            original_dst: "127.0.0.1:53".parse().unwrap(),
-        },
-    );
+    let key = loopback_a_key("replacement.example.");
     cache
         .insert_response(now, key.clone(), DnsCacheEntry::new(now + 1, now + 1))
         .unwrap();
@@ -587,12 +508,7 @@ fn resident_dns_runtime_cache_replacement_updates_deadline_index() {
     cache
         .insert_response(
             now + 120,
-            ResidentDnsResponseCacheKey::new(
-                DnsCacheKey::new("second.example.", DNS_QTYPE_A, 1),
-                ResidentDnsResponseCacheScope::AsIs {
-                    original_dst: "127.0.0.1:53".parse().unwrap(),
-                },
-            ),
+            loopback_a_key("second.example."),
             DnsCacheEntry::new(now + 300, now + 300),
         )
         .unwrap();
