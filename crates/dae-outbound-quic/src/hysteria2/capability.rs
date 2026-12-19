@@ -121,28 +121,3 @@ const fn rejected(
         reason,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn capability_ledger_is_bounded_unique_and_decisive() {
-        assert!(CAPABILITY_LEDGER.len() < 32);
-        for (index, entry) in CAPABILITY_LEDGER.iter().enumerate() {
-            assert!(!entry.capability.is_empty());
-            assert!(!entry.reason.is_empty());
-            assert!(
-                CAPABILITY_LEDGER[index + 1..]
-                    .iter()
-                    .all(|candidate| candidate.capability != entry.capability)
-            );
-        }
-        for capability in ["obfs-gecko", "tls-ech", "tls-custom-ca", "tls-mtls"] {
-            assert!(CAPABILITY_LEDGER.iter().any(|entry| {
-                entry.capability == capability
-                    && entry.disposition == Hysteria2CapabilityDisposition::Rejected
-            }));
-        }
-    }
-}

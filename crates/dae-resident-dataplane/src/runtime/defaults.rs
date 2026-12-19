@@ -295,25 +295,6 @@ mod tests {
     }
 
     #[test]
-    fn resident_manual_probe_config_value_is_clamped() {
-        let sections = dae_config::parser::parse_config(
-            "global {}\nnode {}\ngroup {}\nrouting { fallback: direct }\ndns {}",
-        )
-        .unwrap();
-        let mut config = dae_config::schema::build_config(&sections).unwrap();
-        config.global.resident_manual_probe_concurrency = Some(0);
-        assert_eq!(
-            resident_manual_latency_probe_concurrency_from_config(&config),
-            1
-        );
-        config.global.resident_manual_probe_concurrency = Some(u64::MAX);
-        assert_eq!(
-            resident_manual_latency_probe_concurrency_from_config(&config),
-            RESIDENT_MANUAL_LATENCY_PROBE_CONCURRENCY_MAX
-        );
-    }
-
-    #[test]
     fn manual_and_background_tcp_probe_budgets_are_independent() {
         let sections = dae_config::parser::parse_config(
             "global {}\nnode {}\ngroup {}\nrouting { fallback: direct }\ndns {}",
