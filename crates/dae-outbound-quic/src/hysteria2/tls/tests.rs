@@ -128,57 +128,24 @@ async fn completes_handshake(
 #[tokio::test(flavor = "current_thread")]
 async fn webpki_and_leaf_pin_are_composed_during_real_handshakes() {
     let chain = CertificateChain::signed(TRUSTED_SERVER_NAME, TestCertificateValidity::Current);
-    let right_pin = chain.leaf_pin();
-    let wrong_pin = chain.wrong_leaf_pin();
-
-    assert!(
-        completes_handshake(
-            &chain,
-            &identity(TRUSTED_SERVER_NAME, Some(false), true, ""),
-            true,
-        )
-        .await
-    );
-    assert!(
-        completes_handshake(
-            &chain,
-            &identity(TRUSTED_SERVER_NAME, Some(false), true, &right_pin),
-            true,
-        )
-        .await
-    );
-    assert!(
-        !completes_handshake(
-            &chain,
-            &identity(TRUSTED_SERVER_NAME, Some(false), true, &wrong_pin),
-            true,
-        )
-        .await
-    );
-    assert!(
-        !completes_handshake(
-            &chain,
-            &identity(TRUSTED_SERVER_NAME, Some(false), true, ""),
-            false,
-        )
-        .await
-    );
-    assert!(
-        !completes_handshake(
-            &chain,
-            &identity(TRUSTED_SERVER_NAME, Some(false), true, &right_pin),
-            false,
-        )
-        .await
-    );
-    assert!(
-        !completes_handshake(
-            &chain,
-            &identity(WRONG_SERVER_NAME, Some(false), true, &right_pin),
-            true,
-        )
-        .await
-    );
+    let right = chain.leaf_pin();
+    let wrong = chain.wrong_leaf_pin();
+    // Node-level verification overrides the global insecure setting.
+    for (host, pin, trust_root, expected) in [
+        (TRUSTED_SERVER_NAME, "", true, true),
+        (TRUSTED_SERVER_NAME, right.as_str(), true, true),
+        (TRUSTED_SERVER_NAME, wrong.as_str(), true, false),
+        (TRUSTED_SERVER_NAME, "", false, false),
+        (TRUSTED_SERVER_NAME, right.as_str(), false, false),
+        (WRONG_SERVER_NAME, right.as_str(), true, false),
+    ] {
+        let client = identity(host, Some(false), true, pin);
+        assert_eq!(
+            completes_handshake(&chain, &client, trust_root).await,
+            expected,
+            "host={host}, pin={pin}, trust_root={trust_root}"
+        );
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -199,67 +166,30 @@ async fn certificate_validity_remains_required_when_a_pin_matches() {
     }
 }
 
+async fn assert_insecure_pin_policy(node_insecure: Option<bool>, global_insecure: bool) {
+    let chain = CertificateChain::signed(TRUSTED_SERVER_NAME, TestCertificateValidity::Current);
+    for (pin, expected) in [
+        (String::new(), true),
+        (chain.leaf_pin(), true),
+        (chain.wrong_leaf_pin(), false),
+    ] {
+        let client = identity(TRUSTED_SERVER_NAME, node_insecure, global_insecure, &pin);
+        assert_eq!(
+            completes_handshake(&chain, &client, false).await,
+            expected,
+            "pin={pin}"
+        );
+    }
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn explicit_insecure_mode_accepts_any_certificate_but_still_enforces_a_pin() {
-    let chain = CertificateChain::signed(TRUSTED_SERVER_NAME, TestCertificateValidity::Current);
-    assert!(
-        completes_handshake(
-            &chain,
-            &identity(TRUSTED_SERVER_NAME, Some(true), false, ""),
-            false,
-        )
-        .await
-    );
-    assert!(
-        completes_handshake(
-            &chain,
-            &identity(TRUSTED_SERVER_NAME, Some(true), false, &chain.leaf_pin()),
-            false,
-        )
-        .await
-    );
-    assert!(
-        !completes_handshake(
-            &chain,
-            &identity(
-                TRUSTED_SERVER_NAME,
-                Some(true),
-                false,
-                &chain.wrong_leaf_pin()
-            ),
-            false,
-        )
-        .await
-    );
+    assert_insecure_pin_policy(Some(true), false).await;
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn inherited_insecure_mode_and_node_pin_form_pin_only_verification() {
-    let chain = CertificateChain::signed(TRUSTED_SERVER_NAME, TestCertificateValidity::Current);
-    assert!(
-        completes_handshake(
-            &chain,
-            &identity(TRUSTED_SERVER_NAME, None, true, ""),
-            false,
-        )
-        .await
-    );
-    assert!(
-        completes_handshake(
-            &chain,
-            &identity(TRUSTED_SERVER_NAME, None, true, &chain.leaf_pin()),
-            false,
-        )
-        .await
-    );
-    assert!(
-        !completes_handshake(
-            &chain,
-            &identity(TRUSTED_SERVER_NAME, None, true, &chain.wrong_leaf_pin()),
-            false,
-        )
-        .await
-    );
+    assert_insecure_pin_policy(None, true).await;
 }
 
 #[test]

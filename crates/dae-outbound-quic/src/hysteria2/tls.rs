@@ -82,15 +82,7 @@ pub fn build_hysteria2_runtime_client_config_with_receive_budget(
     let mut transport = hysteria2_transport_config(udp_packet_overhead, congestion.clone())?;
     receive_budget.apply(&mut transport);
     let transport = Arc::new(transport);
-    let mut policy = crate::boring_quic::BoringQuicClientPolicy::new([identity
-        .application_protocol()
-        .wire_value()
-        .as_bytes()])?
-    .allow_insecure(identity.policy().allow_insecure())
-    .zero_rtt(false);
-    if let Some(pin) = identity.policy().leaf_certificate_sha256_digest() {
-        policy = policy.pinned_leaf_sha256(pin, identity.policy().requires_webpki());
-    }
+    let policy = hysteria2_client_policy(identity)?;
     crate::boring_quic::build_boring_quic_client_config_with_session_cache(
         &policy,
         transport,
@@ -99,12 +91,9 @@ pub fn build_hysteria2_runtime_client_config_with_receive_budget(
     .map_err(|err| bad_tls(format!("Hysteria2 BoringSSL QUIC TLS: {err}")))
 }
 
-#[cfg(test)]
-fn build_hysteria2_test_client_config(
+fn hysteria2_client_policy(
     identity: &Hysteria2TlsIdentity,
-    system_ca: Option<Arc<crate::system_ca::SystemCaSnapshot>>,
-) -> Result<quinn::ClientConfig, OutboundError> {
-    let transport = Arc::new(hysteria2_transport_config(0, None)?);
+) -> Result<crate::boring_quic::BoringQuicClientPolicy, OutboundError> {
     let mut policy = crate::boring_quic::BoringQuicClientPolicy::new([identity
         .application_protocol()
         .wire_value()
@@ -114,6 +103,16 @@ fn build_hysteria2_test_client_config(
     if let Some(pin) = identity.policy().leaf_certificate_sha256_digest() {
         policy = policy.pinned_leaf_sha256(pin, identity.policy().requires_webpki());
     }
+    Ok(policy)
+}
+
+#[cfg(test)]
+fn build_hysteria2_test_client_config(
+    identity: &Hysteria2TlsIdentity,
+    system_ca: Option<Arc<crate::system_ca::SystemCaSnapshot>>,
+) -> Result<quinn::ClientConfig, OutboundError> {
+    let transport = Arc::new(hysteria2_transport_config(0, None)?);
+    let policy = hysteria2_client_policy(identity)?;
     match system_ca {
         Some(system_ca) => {
             crate::boring_quic::build_boring_quic_client_config_with_system_ca_snapshot(
