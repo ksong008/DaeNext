@@ -176,8 +176,3 @@ fn bad_tls(message: impl Into<String>) -> OutboundError {
 #[cfg(test)]
 #[path = "tls/tests.rs"]
 mod tests;
-
-#[tokio::test]
-async fn hysteria2_receive_queue_preserves_a_multiplexed_udp_burst() {
-    crate::datagram_tests::assert_receive_burst(hysteria2_transport_config(0, None).unwrap()).await;
-}

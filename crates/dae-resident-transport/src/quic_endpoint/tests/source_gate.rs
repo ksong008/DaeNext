@@ -80,39 +80,27 @@ fn quic_fixture_modules_stay_behind_test_support() {
         .canonicalize()
         .unwrap();
     let modules = [
-        ("crates/dae-outbound/src/hysteria2/mod.rs", "dataplane"),
-        ("crates/dae-outbound/src/hysteria2/mod.rs", "quic_loopback"),
-        ("crates/dae-outbound/src/tuic/mod.rs", "dataplane"),
-        ("crates/dae-outbound/src/tuic/mod.rs", "quic_loopback"),
-        ("crates/dae-outbound/src/juicity/mod.rs", "auth_lifecycle"),
-        ("crates/dae-outbound/src/juicity/mod.rs", "auth_stream_ekm"),
-        ("crates/dae-outbound/src/juicity/mod.rs", "auth_stream_live"),
+        ("crates/dae-outbound/src/hysteria2.rs", "dataplane"),
+        ("crates/dae-outbound/src/hysteria2.rs", "quic_loopback"),
+        ("crates/dae-outbound/src/tuic.rs", "dataplane"),
+        ("crates/dae-outbound/src/tuic.rs", "quic_loopback"),
+        ("crates/dae-outbound/src/juicity.rs", "auth_lifecycle"),
+        ("crates/dae-outbound/src/juicity.rs", "auth_stream_ekm"),
+        ("crates/dae-outbound/src/juicity.rs", "auth_stream_live"),
+        ("crates/dae-outbound/src/juicity.rs", "client_integration"),
+        ("crates/dae-outbound/src/juicity.rs", "h3_loopback"),
+        ("crates/dae-outbound/src/juicity.rs", "outbound_dataplane"),
         (
-            "crates/dae-outbound/src/juicity/mod.rs",
-            "client_integration",
-        ),
-        ("crates/dae-outbound/src/juicity/mod.rs", "h3_loopback"),
-        (
-            "crates/dae-outbound/src/juicity/mod.rs",
-            "outbound_dataplane",
-        ),
-        (
-            "crates/dae-outbound/src/juicity/mod.rs",
+            "crates/dae-outbound/src/juicity.rs",
             "stream_packet_congestion",
         ),
+        ("crates/dae-outbound/src/juicity.rs", "stream_packet_conn"),
         (
-            "crates/dae-outbound/src/juicity/mod.rs",
-            "stream_packet_conn",
-        ),
-        (
-            "crates/dae-outbound/src/shared_transport/mod.rs",
+            "crates/dae-outbound/src/shared_transport.rs",
             "test_support",
         ),
-        ("crates/dae-outbound/src/shared_transport/mod.rs", "tls"),
-        (
-            "crates/dae-outbound/src/shared_transport/mod.rs",
-            "xhttp_h3",
-        ),
+        ("crates/dae-outbound/src/shared_transport.rs", "tls"),
+        ("crates/dae-outbound/src/shared_transport.rs", "xhttp_h3"),
     ];
 
     for (relative, module) in modules {

@@ -267,50 +267,7 @@ impl ResidentDrainControl for ResidentGenerationDrainControl {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::Duration;
-
-    #[tokio::test]
-    async fn generation_force_stop_wakes_flow_waiters() {
-        let control = ResidentGenerationDrainControl::new(
-            LogicalGenerationId::new(1),
-            ResidentStopSignal::shared(),
-        );
-        let mut flow_stop = control.flow_stop_handle().listener();
-
-        control.request_force_stop();
-
-        tokio::time::timeout(Duration::from_secs(1), flow_stop.cancelled())
-            .await
-            .expect("generation stop must wake active flows");
-        assert!(control.flow_stop_is_requested());
-        assert!(control.udp_stop_is_requested());
-    }
-}
+mod tests;
 
 #[cfg(test)]
-mod admission_tests {
-    use super::*;
-    #[test]
-    fn close_and_force_stop_fence_new_work_but_reactivation_restores_admission() {
-        let control = ResidentGenerationDrainControl::new(
-            LogicalGenerationId::new(1),
-            ResidentStopSignal::shared(),
-        );
-        control.activate().unwrap();
-        assert_eq!(control.with_admission(|| 1), Some(1));
-        control.close_admission();
-        assert_eq!(
-            control.with_admission(|| panic!("closed admission")),
-            None::<()>
-        );
-        control.reopen_admission().unwrap();
-        assert_eq!(control.with_admission(|| 2), Some(2));
-        control.request_force_stop();
-        assert_eq!(
-            control.with_admission(|| panic!("stopped admission")),
-            None::<()>
-        );
-    }
-}
+mod admission_tests;

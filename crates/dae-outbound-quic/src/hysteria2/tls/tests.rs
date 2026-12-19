@@ -230,3 +230,8 @@ fn udp_wrapper_overhead_is_accounted_in_quinn_mtu_discovery() {
         .is_err()
     );
 }
+
+#[tokio::test]
+async fn hysteria2_receive_queue_preserves_a_multiplexed_udp_burst() {
+    crate::datagram_tests::assert_receive_burst(hysteria2_transport_config(0, None).unwrap()).await;
+}

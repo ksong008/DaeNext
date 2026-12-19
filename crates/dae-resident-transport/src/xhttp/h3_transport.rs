@@ -722,26 +722,7 @@ async fn drain_xhttp_h3_response_body(
 }
 
 #[cfg(test)]
-mod request_error_tests {
-    use super::*;
-
-    #[test]
-    fn remote_goaway_retires_the_h3_carrier() {
-        assert!(xhttp_h3_stream_error_retires_carrier(
-            &h3::error::StreamError::RemoteClosing
-        ));
-    }
-
-    #[test]
-    fn request_header_limit_does_not_retire_the_h3_carrier() {
-        assert!(!xhttp_h3_stream_error_retires_carrier(
-            &h3::error::StreamError::HeaderTooBig {
-                actual_size: 2,
-                max_size: 1,
-            }
-        ));
-    }
-}
+mod request_error_tests;
 
 #[cfg(test)]
 mod owner_live_tests;
