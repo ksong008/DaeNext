@@ -1,3 +1,4 @@
+use super::tests::a_response_for_query;
 use super::*;
 use dae_dns::{DnsCacheEntry, build_response_cache_plan_from_packet};
 use std::time::Duration;
@@ -36,23 +37,23 @@ fn a_response(address: [u8; 4]) -> Vec<u8> {
     a_response_for_query(QUERY, address)
 }
 
-fn a_response_for_query(query: &[u8], address: [u8; 4]) -> Vec<u8> {
-    let view = DnsPacketView::parse(query).unwrap();
-    let mut response = Vec::new();
-    response.extend_from_slice(&query[0..2]);
-    response.extend_from_slice(&0x8180_u16.to_be_bytes());
-    response.extend_from_slice(&1_u16.to_be_bytes());
-    response.extend_from_slice(&1_u16.to_be_bytes());
-    response.extend_from_slice(&0_u16.to_be_bytes());
-    response.extend_from_slice(&0_u16.to_be_bytes());
-    response.extend_from_slice(&query[12..view.answer_offset()]);
-    response.extend_from_slice(&0xc00c_u16.to_be_bytes());
-    response.extend_from_slice(&1_u16.to_be_bytes());
-    response.extend_from_slice(&1_u16.to_be_bytes());
-    response.extend_from_slice(&60_u32.to_be_bytes());
-    response.extend_from_slice(&4_u16.to_be_bytes());
-    response.extend_from_slice(&address);
-    response
+fn cache_plan_at(received_at: i64, response: &[u8], ttl: Option<i64>) -> DnsResponseCachePlan {
+    build_response_cache_plan_from_packet(received_at, response, ttl)
+        .unwrap()
+        .unwrap()
+}
+
+fn seed_cache(
+    cache: &ResidentDnsRuntimeCache,
+    key: &ResidentDnsResponseCacheKey,
+    received_at: i64,
+    response: &[u8],
+    ttl: Option<i64>,
+) {
+    let entry = cache_plan_at(received_at, response, ttl).entry;
+    cache
+        .insert_response(received_at, key.clone(), entry)
+        .unwrap();
 }
 
 #[test]
@@ -143,9 +144,7 @@ fn assert_separate_scopes(
     let request = DnsPacketView::parse(QUERY).unwrap();
     let response = a_response([203, 0, 113, 42]);
     let now = unix_now();
-    let cache_plan = build_response_cache_plan_from_packet(now, &response, None)
-        .unwrap()
-        .unwrap();
+    let cache_plan = cache_plan_at(now, &response, None);
     let first = test_scoped_cache_key(&request, first);
     let second = test_scoped_cache_key(&request, second);
     cache
@@ -196,9 +195,7 @@ fn resident_dns_response_cache_serves_concurrent_readers_and_accounts_hits() {
     let request = DnsPacketView::parse(QUERY).unwrap();
     let response = a_response([203, 0, 113, 43]);
     let now = unix_now();
-    let cache_plan = build_response_cache_plan_from_packet(now, &response, None)
-        .unwrap()
-        .unwrap();
+    let cache_plan = cache_plan_at(now, &response, None);
     let key = test_asis_cache_key(&request);
     cache
         .insert_response(now, key.with_base(cache_plan.key), cache_plan.entry)
@@ -237,9 +234,7 @@ fn resident_dns_response_cache_reload_snapshot_restores_live_entries() {
     let request = DnsPacketView::parse(QUERY).unwrap();
     let response = a_response([203, 0, 113, 42]);
     let now = unix_now();
-    let cache_plan = build_response_cache_plan_from_packet(now, &response, None)
-        .unwrap()
-        .unwrap();
+    let cache_plan = cache_plan_at(now, &response, None);
     let cache_key = test_asis_cache_key(&request);
     cache
         .insert_response(
@@ -268,9 +263,7 @@ fn resident_dns_response_cache_removes_all_scoped_siblings_for_base_key() {
     let request = DnsPacketView::parse(QUERY).unwrap();
     let response = a_response([203, 0, 113, 42]);
     let now = unix_now();
-    let cache_plan = build_response_cache_plan_from_packet(now, &response, None)
-        .unwrap()
-        .unwrap();
+    let cache_plan = cache_plan_at(now, &response, None);
     let base = cache_plan.key.clone();
     for original_dst in ["192.0.2.1:53", "192.0.2.2:53"] {
         let key = test_scoped_cache_key(
@@ -300,9 +293,7 @@ fn resident_dns_response_cache_base_lookup_is_limited_to_scoped_siblings() {
     let cache = ResidentDnsRuntimeCache::default();
     let response = a_response([203, 0, 113, 42]);
     let now = unix_now();
-    let cache_plan = build_response_cache_plan_from_packet(now, &response, None)
-        .unwrap()
-        .unwrap();
+    let cache_plan = cache_plan_at(now, &response, None);
     for qname in ["before.invalid", "target.invalid", "z-after.invalid"] {
         let scope = if qname == "target.invalid" {
             ResidentDnsResponseCacheScope::AsIs {
@@ -659,14 +650,13 @@ async fn truncated_udp_uses_stale_when_tcp_connect_or_read_fails() {
             target,
         )
         .unwrap();
-        let received_at = unix_now() - 61;
-        let cached =
-            build_response_cache_plan_from_packet(received_at, &a_response([203, 0, 113, 1]), None)
-                .unwrap()
-                .unwrap();
-        plan.cache
-            .insert_response(received_at, key.clone(), cached.entry)
-            .unwrap();
+        seed_cache(
+            &plan.cache,
+            &key,
+            unix_now() - 61,
+            &a_response([203, 0, 113, 1]),
+            None,
+        );
 
         let context = ProxyDnsRequestContext::from_timeout(Duration::from_secs(2));
         let outcome = time::timeout(
@@ -777,14 +767,13 @@ async fn assert_stale_superseded_by_negative_answer(negative_rcode: u8) {
     let key =
         dns_response_cache_key_for_request_action(&request, &ResidentDnsRequestAction::AsIs, addr)
             .unwrap();
-    let now = unix_now();
-    let positive = a_response([203, 0, 113, 42]);
-    let cached = build_response_cache_plan_from_packet(now - 61, &positive, None)
-        .unwrap()
-        .unwrap();
-    plan.cache
-        .insert_response(now - 61, key.clone(), cached.entry)
-        .unwrap();
+    seed_cache(
+        &plan.cache,
+        &key,
+        unix_now() - 61,
+        &a_response([203, 0, 113, 42]),
+        None,
+    );
     let stale = time::timeout(
         Duration::from_secs(3),
         handle_resident_dns_udp_async(&plan, addr, QUERY),
@@ -824,20 +813,10 @@ fn resident_dns_stale_does_not_reuse_fixed_ttl_zero_or_cross_scope() {
     let key = test_asis_cache_key(&request);
     let now = unix_now();
     let response = a_response([203, 0, 113, 42]);
-    let zero = build_response_cache_plan_from_packet(now - 1, &response, Some(0))
-        .unwrap()
-        .unwrap();
-    cache
-        .insert_response(now - 1, key.clone(), zero.entry)
-        .unwrap();
+    seed_cache(&cache, &key, now - 1, &response, Some(0));
     assert!(cache.stale_response(&key, &request).is_none());
 
-    let stale = build_response_cache_plan_from_packet(now - 3, &response, Some(2))
-        .unwrap()
-        .unwrap();
-    cache
-        .insert_response(now - 3, key.clone(), stale.entry)
-        .unwrap();
+    seed_cache(&cache, &key, now - 3, &response, Some(2));
     assert!(cache.stale_response(&key, &request).is_some());
     let other = test_scoped_cache_key(&request, ResidentDnsResponseCacheScope::Reject);
     assert!(cache.stale_response(&other, &request).is_none());
@@ -853,12 +832,7 @@ fn resident_dns_stale_does_not_reuse_fixed_ttl_zero_or_cross_scope() {
     );
     assert!(restored.stale_response(&key, &request).is_some());
 
-    let elapsed = build_response_cache_plan_from_packet(now - 34, &response, Some(2))
-        .unwrap()
-        .unwrap();
-    cache
-        .insert_response(now - 34, key.clone(), elapsed.entry)
-        .unwrap();
+    seed_cache(&cache, &key, now - 34, &response, Some(2));
     assert!(cache.stale_response(&key, &request).is_none());
 }
 
@@ -910,14 +884,13 @@ async fn resident_dns_stale_serves_a_transport_failure_then_accepts_a_new_addres
         target,
     )
     .unwrap();
-    let now = unix_now();
-    let cached =
-        build_response_cache_plan_from_packet(now - 61, &a_response([203, 0, 113, 1]), None)
-            .unwrap()
-            .unwrap();
-    plan.cache
-        .insert_response(now - 61, key, cached.entry)
-        .unwrap();
+    seed_cache(
+        &plan.cache,
+        &key,
+        unix_now() - 61,
+        &a_response([203, 0, 113, 1]),
+        None,
+    );
 
     let server = async {
         let (first, _) = listener.accept().await.unwrap();

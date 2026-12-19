@@ -1,4 +1,5 @@
 use super::*;
+use crate::runtime::tests::{a_response_for_query, single_answer, test_udp_upstream};
 use dae_resident_core::RESIDENT_RUNTIME_RESOURCE_DRAIN_GRACE;
 
 const LEGACY_DNS_RESPONSE_READ_LIMIT: usize = 4096;
@@ -13,14 +14,6 @@ fn test_pending_capacity() -> usize {
 
 fn test_attempt_timeout() -> Duration {
     ResidentDnsUdpRuntimeConfig::standalone().attempt_timeout
-}
-
-async fn test_udp_upstream() -> (tokio::net::UdpSocket, std::net::SocketAddr) {
-    let upstream = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
-        .await
-        .unwrap();
-    let target = upstream.local_addr().unwrap();
-    (upstream, target)
 }
 
 #[test]
@@ -113,7 +106,7 @@ fn udp_multiplex_validation_rejects_question_mismatch() {
     };
     let different_query =
         build_dns_query_packet(UPSTREAM_ID, DIFFERENT_QNAME, DNS_QTYPE_A).unwrap();
-    let different_response = dns_a_response_for_query(&different_query, [192, 0, 2, 1]);
+    let different_response = a_response_for_query(&different_query, [192, 0, 2, 1]);
 
     assert!(validate_and_restore_udp_multiplex_response(&pending, &different_response).is_err());
 }
@@ -139,7 +132,7 @@ async fn mismatched_late_response_does_not_remove_reused_pending_id() {
         },
     )]);
     let stale_query = build_dns_query_packet(upstream_id, "stale.example", DNS_QTYPE_A).unwrap();
-    let stale_response = dns_a_response_for_query(&stale_query, [192, 0, 2, 1]);
+    let stale_response = a_response_for_query(&stale_query, [192, 0, 2, 1]);
 
     let metrics = test_metrics();
     handle_udp_multiplex_response(&mut pending, &mut allocator, &stale_response, &metrics);
@@ -148,7 +141,7 @@ async fn mismatched_late_response_does_not_remove_reused_pending_id() {
 
     let mut current_query = expected_query.clone();
     rewrite_dns_packet_id_in_place(&mut current_query, upstream_id);
-    let current_response = dns_a_response_for_query(&current_query, [192, 0, 2, 2]);
+    let current_response = a_response_for_query(&current_query, [192, 0, 2, 2]);
     handle_udp_multiplex_response(&mut pending, &mut allocator, &current_response, &metrics);
     assert!(!pending.contains_key(&upstream_id));
     assert!(!allocator.is_occupied(upstream_id));
@@ -164,8 +157,8 @@ async fn udp_multiplex_handles_out_of_order_responses() {
         let mut second = vec![0_u8; DNS_RESPONSE_READ_LIMIT];
         let (first_len, peer) = upstream.recv_from(&mut first).await.unwrap();
         let (second_len, _) = upstream.recv_from(&mut second).await.unwrap();
-        let first_response = dns_a_response_for_query(&first[..first_len], [192, 0, 2, 1]);
-        let second_response = dns_a_response_for_query(&second[..second_len], [192, 0, 2, 2]);
+        let first_response = a_response_for_query(&first[..first_len], [192, 0, 2, 1]);
+        let second_response = a_response_for_query(&second[..second_len], [192, 0, 2, 2]);
         upstream.send_to(&second_response, peer).await.unwrap();
         upstream.send_to(&first_response, peer).await.unwrap();
     });
@@ -187,7 +180,7 @@ async fn udp_multiplex_batches_only_requests_already_ready_in_its_bounded_queue(
         let mut request = vec![0_u8; DNS_RESPONSE_READ_LIMIT];
         for _ in 0..8 {
             let (read, peer) = upstream.recv_from(&mut request).await.unwrap();
-            let response = dns_a_response_for_query(&request[..read], [192, 0, 2, 10]);
+            let response = a_response_for_query(&request[..read], [192, 0, 2, 10]);
             upstream.send_to(&response, peer).await.unwrap();
         }
     });
@@ -237,9 +230,9 @@ async fn udp_multiplex_discards_stale_response() {
     let server = tokio::spawn(async move {
         let mut request = vec![0_u8; DNS_RESPONSE_READ_LIMIT];
         let (read, peer) = upstream.recv_from(&mut request).await.unwrap();
-        let mut stale = dns_a_response_for_query(&request[..read], [192, 0, 2, 1]);
+        let mut stale = a_response_for_query(&request[..read], [192, 0, 2, 1]);
         stale[0..2].copy_from_slice(&0xffff_u16.to_be_bytes());
-        let response = dns_a_response_for_query(&request[..read], [192, 0, 2, 2]);
+        let response = a_response_for_query(&request[..read], [192, 0, 2, 2]);
         upstream.send_to(&stale, peer).await.unwrap();
         upstream.send_to(&response, peer).await.unwrap();
     });
@@ -352,45 +345,9 @@ async fn udp_multiplex_caller_cancellation_releases_pending_without_waiting_for_
     .expect("cancelled DNS UDP request remained pending until its network timeout");
 }
 
-fn dns_a_response_for_query(query: &[u8], address: [u8; 4]) -> Vec<u8> {
-    let view = DnsPacketView::parse(query).unwrap();
-    let mut response = Vec::new();
-    response.extend_from_slice(&query[0..2]);
-    response.extend_from_slice(&0x8180_u16.to_be_bytes());
-    response.extend_from_slice(&1_u16.to_be_bytes());
-    response.extend_from_slice(&1_u16.to_be_bytes());
-    response.extend_from_slice(&0_u16.to_be_bytes());
-    response.extend_from_slice(&0_u16.to_be_bytes());
-    response.extend_from_slice(&query[12..view.answer_offset()]);
-    response.extend_from_slice(&0xc00c_u16.to_be_bytes());
-    response.extend_from_slice(&DNS_QTYPE_A.to_be_bytes());
-    response.extend_from_slice(&1_u16.to_be_bytes());
-    response.extend_from_slice(&60_u32.to_be_bytes());
-    response.extend_from_slice(&4_u16.to_be_bytes());
-    response.extend_from_slice(&address);
-    response
-}
-
 fn large_dns_response_for_query(query: &[u8]) -> Vec<u8> {
-    const FIXTURE_RDATA_LEN: usize = 5000;
     const FIXTURE_PRIVATE_QTYPE: u16 = 65_280;
-
-    let view = DnsPacketView::parse(query).unwrap();
-    let mut response = Vec::new();
-    response.extend_from_slice(&query[0..2]);
-    response.extend_from_slice(&0x8180_u16.to_be_bytes());
-    response.extend_from_slice(&1_u16.to_be_bytes());
-    response.extend_from_slice(&1_u16.to_be_bytes());
-    response.extend_from_slice(&0_u16.to_be_bytes());
-    response.extend_from_slice(&0_u16.to_be_bytes());
-    response.extend_from_slice(&query[12..view.answer_offset()]);
-    response.extend_from_slice(&0xc00c_u16.to_be_bytes());
-    response.extend_from_slice(&FIXTURE_PRIVATE_QTYPE.to_be_bytes());
-    response.extend_from_slice(&1_u16.to_be_bytes());
-    response.extend_from_slice(&60_u32.to_be_bytes());
-    response.extend_from_slice(&(FIXTURE_RDATA_LEN as u16).to_be_bytes());
-    response.resize(response.len() + FIXTURE_RDATA_LEN, 0x5a);
-    response
+    single_answer(query, FIXTURE_PRIVATE_QTYPE, &[0x5a; 5000])
 }
 
 #[test]
@@ -465,14 +422,14 @@ async fn cancellation_behind_a_live_request_reopens_one_slot() {
         let mut buf = [0u8; 1024];
         let first = send(1);
         let (n, peer) = socket.recv_from(&mut buf).await.unwrap();
-        let valid = dns_a_response_for_query(&buf[..n], [192, 0, 2, 1]);
+        let valid = a_response_for_query(&buf[..n], [192, 0, 2, 1]);
         let second = send(2);
         socket.recv_from(&mut buf).await.unwrap();
         second.abort();
         assert!(second.await.unwrap_err().is_cancelled());
         let third = send(3);
         let (n, _) = socket.recv_from(&mut buf).await.unwrap();
-        let last = dns_a_response_for_query(&buf[..n], [192, 0, 2, 3]);
+        let last = a_response_for_query(&buf[..n], [192, 0, 2, 3]);
         socket.send_to(&last, peer).await.unwrap();
         socket.send_to(&valid, peer).await.unwrap();
         assert_eq!(dns_packet_id(&first.await.unwrap().unwrap()).unwrap(), 1);

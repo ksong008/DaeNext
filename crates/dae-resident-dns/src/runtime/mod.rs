@@ -1340,3 +1340,5 @@ pub fn validate_dns_response_for_request(
 
 #[cfg(test)]
 mod cache_tests;
+#[cfg(test)]
+mod tests;
