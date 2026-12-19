@@ -16,6 +16,7 @@ use dae_resident_core::{
 };
 use dae_resident_model::{ResidentProxyBinding, ResidentProxyProtocolPlan};
 
+use crate::owner_metrics::update_high_water;
 use crate::quic_connections::{
     ResidentConnectedQuicEndpoint, open_juicity_quic_connection_candidates_async,
 };
@@ -109,24 +110,9 @@ struct JuicityOwnerMetrics {
 }
 
 impl JuicityOwnerMetrics {
-    fn update_high_water(counter: &AtomicUsize, value: usize) {
-        let mut current = counter.load(Ordering::Relaxed);
-        while value > current {
-            match counter.compare_exchange_weak(
-                current,
-                value,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            ) {
-                Ok(_) => break,
-                Err(observed) => current = observed,
-            }
-        }
-    }
-
     fn pool_opened(&self) {
         let active = self.active_pools.fetch_add(1, Ordering::Relaxed) + 1;
-        Self::update_high_water(&self.high_water_pools, active);
+        update_high_water(&self.high_water_pools, active);
     }
 
     fn pool_closed(&self) {
@@ -135,7 +121,7 @@ impl JuicityOwnerMetrics {
 
     fn physical_owner_opened(&self) {
         let active = self.active_physical_owners.fetch_add(1, Ordering::Relaxed) + 1;
-        Self::update_high_water(&self.high_water_physical_owners, active);
+        update_high_water(&self.high_water_physical_owners, active);
     }
 
     fn physical_owner_closed(&self) {
@@ -144,7 +130,7 @@ impl JuicityOwnerMetrics {
 
     fn logical_lease_opened(&self) {
         let active = self.active_logical_leases.fetch_add(1, Ordering::Relaxed) + 1;
-        Self::update_high_water(&self.high_water_logical_leases, active);
+        update_high_water(&self.high_water_logical_leases, active);
     }
 
     fn logical_lease_closed(&self) {
@@ -153,7 +139,7 @@ impl JuicityOwnerMetrics {
 
     fn waiter_queued(&self) {
         let active = self.active_waiters.fetch_add(1, Ordering::Relaxed) + 1;
-        Self::update_high_water(&self.high_water_waiters, active);
+        update_high_water(&self.high_water_waiters, active);
     }
 
     fn waiter_removed(&self) {

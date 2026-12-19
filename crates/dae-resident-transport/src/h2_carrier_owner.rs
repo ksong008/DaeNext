@@ -17,6 +17,7 @@ use tokio::time;
 
 use crate::owner_cleanup::cleanup_lock;
 use crate::owner_key::{OwnerKeyPin, OwnerKeyUsage};
+use crate::owner_metrics::update_high_water;
 use crate::transport_identity::resident_transport_binding_identity_digest;
 use crate::{
     AsyncResidentTlsClient, async_resident_tls_underlay_name,
@@ -126,24 +127,9 @@ struct H2CarrierMetrics {
 }
 
 impl H2CarrierMetrics {
-    fn update_high_water(counter: &AtomicUsize, value: usize) {
-        let mut current = counter.load(Ordering::Relaxed);
-        while value > current {
-            match counter.compare_exchange_weak(
-                current,
-                value,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            ) {
-                Ok(_) => break,
-                Err(observed) => current = observed,
-            }
-        }
-    }
-
     fn physical_opened(&self) {
         let current = self.active_physical.fetch_add(1, Ordering::Relaxed) + 1;
-        Self::update_high_water(&self.high_water_physical, current);
+        update_high_water(&self.high_water_physical, current);
     }
 
     fn physical_closed(&self) {
@@ -152,7 +138,7 @@ impl H2CarrierMetrics {
 
     fn logical_opened(&self) {
         let current = self.active_logical.fetch_add(1, Ordering::Relaxed) + 1;
-        Self::update_high_water(&self.high_water_logical, current);
+        update_high_water(&self.high_water_logical, current);
     }
 
     fn logical_closed(&self) {
@@ -424,7 +410,7 @@ fn try_acquire_h2_pending_open(
         format!("{context} HTTP/2 pending-open capacity is full")
     })?;
     let current = metrics.active_pending_opens.fetch_add(1, Ordering::Relaxed) + 1;
-    H2CarrierMetrics::update_high_water(&metrics.high_water_pending_opens, current);
+    update_high_water(&metrics.high_water_pending_opens, current);
     Ok(H2PendingOpenPermit {
         _permit: permit,
         metrics: Arc::clone(metrics),
@@ -497,10 +483,7 @@ fn try_reserve_h2_physical(
             Ordering::Relaxed,
         ) {
             Ok(_) => {
-                H2CarrierMetrics::update_high_water(
-                    &owner.metrics.high_water_reserved_physical,
-                    current + 1,
-                );
+                update_high_water(&owner.metrics.high_water_reserved_physical, current + 1);
                 return Ok(H2PhysicalPermit {
                     metrics: Arc::clone(&owner.metrics),
                 });

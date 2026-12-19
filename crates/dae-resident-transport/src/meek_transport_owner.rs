@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use crate::owner_cleanup::cleanup_lock;
 use crate::owner_key::{OwnerKeyPin, OwnerKeyUsage};
+use crate::owner_metrics::update_high_water;
 
 use dae_runtime_control::{AbsoluteDeadline, OwnerGeneration};
 use serde_json::{Value, json};
@@ -77,24 +78,9 @@ struct MeekTransportMetrics {
 }
 
 impl MeekTransportMetrics {
-    fn update_high_water(counter: &AtomicUsize, value: usize) {
-        let mut current = counter.load(Ordering::Relaxed);
-        while value > current {
-            match counter.compare_exchange_weak(
-                current,
-                value,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            ) {
-                Ok(_) => break,
-                Err(observed) => current = observed,
-            }
-        }
-    }
-
     fn physical_opened(&self) {
         let current = self.active_physical.fetch_add(1, Ordering::Relaxed) + 1;
-        Self::update_high_water(&self.high_water_physical, current);
+        update_high_water(&self.high_water_physical, current);
     }
 
     fn physical_closed(&self) {
@@ -103,7 +89,7 @@ impl MeekTransportMetrics {
 
     fn lease_opened(&self) {
         let current = self.active_leases.fetch_add(1, Ordering::Relaxed) + 1;
-        Self::update_high_water(&self.high_water_leases, current);
+        update_high_water(&self.high_water_leases, current);
     }
 
     fn lease_closed(&self) {
@@ -112,7 +98,7 @@ impl MeekTransportMetrics {
 
     fn idle_opened(&self) {
         let current = self.idle_physical.fetch_add(1, Ordering::Relaxed) + 1;
-        Self::update_high_water(&self.high_water_idle_physical, current);
+        update_high_water(&self.high_water_idle_physical, current);
     }
 
     fn idle_closed(&self) {
@@ -743,7 +729,7 @@ fn try_reserve_meek_physical(
             Ordering::Relaxed,
         ) {
             Ok(_) => {
-                MeekTransportMetrics::update_high_water(
+                update_high_water(
                     &owner.metrics.high_water_reserved_physical,
                     global_count + 1,
                 );

@@ -11,9 +11,10 @@ crates/dae-resident-dataplane/src/udp/manager/router.rs	1	InternalInvariant	Plan
 crates/dae-resident-model/src/executable_graph.rs	4	InternalInvariant	Static identity namespaces and digest widths are fixed.
 crates/dae-resident-model/src/model.rs	1	InternalInvariant	Validated proxy plans contain their selected binding.
 crates/dae-resident-tcp/src/vless_relay/vision_duplex/driver.rs	1	InternalInvariant	A completed Vision write remains at the queue front in the same poll cycle.
-crates/dae-resident-transport/src/anytls_owner.rs	1	InternalInvariant	Static AnyTLS owner identity namespace is valid.
+crates/dae-resident-transport/src/anytls_owner/identity.rs	1	InternalInvariant	Published AnyTLS bindings have a materialized proxy chain for the owner key.
 crates/dae-resident-transport/src/dns_request/bytes.rs	2	InternalInvariant	Move-only DNS byte owners retain their admitted permit and payload until consumption.
-crates/dae-resident-transport/src/hysteria2_owner.rs	4	InternalInvariant	Validated owner limits and queued messages remain present during one owner turn.
+crates/dae-resident-transport/src/hysteria2_owner.rs	2	InternalInvariant	Static Hysteria2 identity and fixed logical lease limit are valid.
+crates/dae-resident-transport/src/hysteria2_owner/udp_sessions.rs	2	InternalInvariant	Validated owner limits and queued messages remain present during one owner turn.
 crates/dae-resident-transport/src/juicity_owner.rs	1	InternalInvariant	An elected Juicity build has a queued waiter.
 crates/dae-resident-transport/src/meek_transport_owner.rs	1	InternalInvariant	A live Meek lease owns its physical connection.
 crates/dae-resident-transport/src/quic_endpoint.rs	2	InternalInvariant	Validated resource profiles use nonzero QUIC limits.
@@ -23,7 +24,9 @@ crates/dae-resident-transport/src/quic_endpoint/runtime.rs	2	InternalInvariant	T
 crates/dae-resident-transport/src/quic_transport.rs	4	InternalInvariant	Fixed BLAKE2 width and candidate endpoint ownership are construction invariants.
 crates/dae-resident-transport/src/tls_client/tls_fragment.rs	2	InternalInvariant	Pending TLS fragment delay exists only in the delayed state.
 crates/dae-resident-transport/src/transport_identity.rs	1	InternalInvariant	Static transport identity namespace is valid.
-crates/dae-resident-transport/src/tuic_owner.rs	3	InternalInvariant	Validated TUIC owner state retains limits and queued messages during one owner turn.
+crates/dae-resident-transport/src/tuic_owner.rs	1	InternalInvariant	Static TUIC owner identity namespace is valid.
+crates/dae-resident-transport/src/tuic_owner/associations.rs	1	InternalInvariant	Queued TUIC packets remain present until delivery.
+crates/dae-resident-transport/src/tuic_owner/registry.rs	1	InternalInvariant	A new owner has a single control receiver.
 crates/dae-resident-transport/src/websocket/duplex_control.rs	2	InternalInvariant	Queued WebSocket control frames retain their active frame state.
 crates/dae-resident-transport/src/xhttp/client_io.rs	4	InternalInvariant	Successful poll_ready installs Ready under the same exclusive borrow; peer errors return before ready_mut.
 crates/dae-resident-transport/src/xhttp/response.rs	1	InternalInvariant	Successful poll_ready installs Ready under the same exclusive borrow; no state change or await occurs before ready_mut.
