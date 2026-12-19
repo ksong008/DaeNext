@@ -131,97 +131,54 @@ fn quic_fixture_modules_stay_behind_test_support() {
     }
 }
 
-#[test]
-fn production_hysteria2_transport_construction_is_registry_owned() {
-    const CONNECTION_CONSTRUCTOR: &str = "crates/dae-resident-transport/src/quic_connections.rs";
-    const TRANSPORT_OWNER: &str = "crates/dae-resident-transport/src/hysteria2_owner.rs";
-    let allowed = [CONNECTION_CONSTRUCTOR, TRANSPORT_OWNER, SOURCE_GATE_TEST];
+fn assert_registry_owned(protocol: &str, name: &str) {
+    let owner = format!("crates/dae-resident-transport/src/{protocol}_owner.rs");
+    let allowed = [
+        "crates/dae-resident-transport/src/quic_connections.rs",
+        &owner,
+        SOURCE_GATE_TEST,
+    ];
+    let restricted = [
+        format!("open_{protocol}_quic_connection_candidates_async("),
+        format!("authenticate_{protocol}_connection("),
+    ];
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
         .unwrap();
-    let files = collect_resident_production_files(&repo);
-    let restricted = [
-        "open_hysteria2_quic_connection_candidates_async(",
-        "authenticate_hysteria2_connection(",
-    ];
     let mut offenders = Vec::new();
-    for file in files {
+    for file in collect_resident_production_files(&repo) {
         let relative = file.strip_prefix(&repo).unwrap().to_string_lossy();
+        if allowed.contains(&relative.as_ref()) {
+            continue;
+        }
         let source = std::fs::read_to_string(&file).unwrap();
-        for constructor in restricted {
-            if source.contains(constructor) && !allowed.contains(&relative.as_ref()) {
+        for constructor in &restricted {
+            if source.contains(constructor) {
                 offenders.push(format!("{relative} contains {constructor}"));
             }
         }
     }
     assert!(
         offenders.is_empty(),
-        "production Hysteria2 Endpoint/auth construction must remain behind the generation-owned registry:\n{}",
+        "production {name} Endpoint/auth construction must remain behind the generation-owned registry:\n{}",
         offenders.join("\n")
     );
+}
+
+#[test]
+fn production_hysteria2_transport_construction_is_registry_owned() {
+    assert_registry_owned("hysteria2", "Hysteria2");
 }
 
 #[test]
 fn production_tuic_transport_construction_is_registry_owned() {
-    const CONNECTION_CONSTRUCTOR: &str = "crates/dae-resident-transport/src/quic_connections.rs";
-    const TRANSPORT_OWNER: &str = "crates/dae-resident-transport/src/tuic_owner.rs";
-    let allowed = [CONNECTION_CONSTRUCTOR, TRANSPORT_OWNER, SOURCE_GATE_TEST];
-    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap();
-    let files = collect_resident_production_files(&repo);
-    let restricted = [
-        "open_tuic_quic_connection_candidates_async(",
-        "authenticate_tuic_connection(",
-    ];
-    let mut offenders = Vec::new();
-    for file in files {
-        let relative = file.strip_prefix(&repo).unwrap().to_string_lossy();
-        let source = std::fs::read_to_string(&file).unwrap();
-        for constructor in restricted {
-            if source.contains(constructor) && !allowed.contains(&relative.as_ref()) {
-                offenders.push(format!("{relative} contains {constructor}"));
-            }
-        }
-    }
-    assert!(
-        offenders.is_empty(),
-        "production TUIC Endpoint/auth construction must remain behind the generation-owned registry:\n{}",
-        offenders.join("\n")
-    );
+    assert_registry_owned("tuic", "TUIC");
 }
 
 #[test]
 fn production_juicity_transport_construction_is_registry_owned() {
-    const CONNECTION_CONSTRUCTOR: &str = "crates/dae-resident-transport/src/quic_connections.rs";
-    const TRANSPORT_OWNER: &str = "crates/dae-resident-transport/src/juicity_owner.rs";
-    let allowed = [CONNECTION_CONSTRUCTOR, TRANSPORT_OWNER, SOURCE_GATE_TEST];
-    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap();
-    let files = collect_resident_production_files(&repo);
-    let restricted = [
-        "open_juicity_quic_connection_candidates_async(",
-        "authenticate_juicity_connection(",
-    ];
-    let mut offenders = Vec::new();
-    for file in files {
-        let relative = file.strip_prefix(&repo).unwrap().to_string_lossy();
-        let source = std::fs::read_to_string(&file).unwrap();
-        for constructor in restricted {
-            if source.contains(constructor) && !allowed.contains(&relative.as_ref()) {
-                offenders.push(format!("{relative} contains {constructor}"));
-            }
-        }
-    }
-    assert!(
-        offenders.is_empty(),
-        "production Juicity Endpoint/auth construction must remain behind the generation-owned registry:\n{}",
-        offenders.join("\n")
-    );
+    assert_registry_owned("juicity", "Juicity");
 }
 
 fn collect_resident_production_files(repo: &Path) -> Vec<PathBuf> {

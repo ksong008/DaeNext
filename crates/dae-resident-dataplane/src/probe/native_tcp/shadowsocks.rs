@@ -1,13 +1,9 @@
-use std::sync::{Arc, atomic::Ordering};
-
 use dae_outbound_stream::{
     shadowsocks::{ShadowsocksRStreamDecoder, shadowsocksr_http_simple_origin_request},
     shared_transport::HttpUpgradeOptions,
 };
 use dae_resident_transport::websocket_handshake_over_resident_tls_async as native_websocket_handshake_over_resident_tls_async;
 use tokio::io::AsyncWriteExt;
-
-use super::super::super::ResidentStopSignal;
 
 use super::super::super::client::open_async_resident_tls_client_with_binding;
 use super::super::super::plan::{ResidentProxyBinding, ResidentProxyProtocolPlan};
@@ -23,7 +19,7 @@ use super::super::super::{
 };
 use super::errors::NativeTcpProbeError;
 use super::target::native_tcp_probe_selection;
-use super::tunnel::{NativeTcpTunnel, SpawnedNativeTcpTunnel};
+use super::tunnel::{NativeTcpTunnel, spawn_native_tcp_relay};
 
 pub(super) async fn open_shadowsocks_native_tcp_tunnel(
     binding: ResidentProxyBinding,
@@ -39,10 +35,6 @@ pub(super) async fn open_shadowsocks_native_tcp_tunnel(
     let mut stream = open_plain_proxy_tcp_stream_async(&selection)
         .await
         .map_err(NativeTcpProbeError::Open)?;
-    let (probe, mut relay_side) = tokio::io::duplex(64 * 1024);
-    let stop = ResidentStopSignal::shared();
-    let relay_stop = Arc::clone(&stop);
-    let tunnel_stop = Arc::clone(&stop);
     let metrics = ResidentDataplaneMetrics::default();
     let target = target.to_owned();
 
@@ -80,23 +72,19 @@ pub(super) async fn open_shadowsocks_native_tcp_tunnel(
                     "create native ShadowsocksR stream decoder: {err}"
                 ))
             })?;
-            let task = tokio::spawn(async move {
-                let _ = relay_tcp_shadowsocksr_stream_async(
-                    &mut relay_side,
-                    &mut stream,
-                    relay_stop,
-                    &metrics,
-                    &mut encoder,
-                    &mut decoder,
-                )
-                .await;
-                stop.store(true, Ordering::Relaxed);
-            });
-            Ok(Box::new(SpawnedNativeTcpTunnel::new(
-                probe,
-                task,
-                tunnel_stop,
-            )))
+            Ok(spawn_native_tcp_relay(
+                |mut relay_side, relay_stop| async move {
+                    let _ = relay_tcp_shadowsocksr_stream_async(
+                        &mut relay_side,
+                        &mut stream,
+                        relay_stop,
+                        &metrics,
+                        &mut encoder,
+                        &mut decoder,
+                    )
+                    .await;
+                },
+            ))
         }
         ResidentProxyProtocolPlan::ShadowsocksAeadTcp { .. }
         | ResidentProxyProtocolPlan::Shadowsocks2022Tcp { .. }
@@ -104,118 +92,114 @@ pub(super) async fn open_shadowsocks_native_tcp_tunnel(
         | ResidentProxyProtocolPlan::ShadowsocksSimpleObfsTlsTcp { .. }
         | ResidentProxyProtocolPlan::Shadowsocks2022SimpleObfsHttpTcp { .. } => {
             let binding = selection.proxy.clone();
-            let task = tokio::spawn(async move {
-                match &binding.plan().handler {
-                    ResidentProxyProtocolPlan::ShadowsocksAeadTcp {
-                        cipher,
-                        password,
-                        salt_len,
-                    } => {
-                        let _ = relay_tcp_over_shadowsocks_aead_async(
-                            &mut relay_side,
-                            &mut stream,
-                            relay_stop,
-                            &target,
+            Ok(spawn_native_tcp_relay(
+                |mut relay_side, relay_stop| async move {
+                    match &binding.plan().handler {
+                        ResidentProxyProtocolPlan::ShadowsocksAeadTcp {
                             cipher,
                             password,
-                            *salt_len,
-                            Vec::new(),
-                            &metrics,
-                        )
-                        .await;
-                    }
-                    ResidentProxyProtocolPlan::Shadowsocks2022Tcp {
-                        cipher,
-                        password,
-                        salt_len,
-                        ..
-                    } => {
-                        let _ = relay_tcp_over_shadowsocks_2022_async(
-                            &mut relay_side,
-                            &mut stream,
-                            relay_stop,
-                            &target,
+                            salt_len,
+                        } => {
+                            let _ = relay_tcp_over_shadowsocks_aead_async(
+                                &mut relay_side,
+                                &mut stream,
+                                relay_stop,
+                                &target,
+                                cipher,
+                                password,
+                                *salt_len,
+                                Vec::new(),
+                                &metrics,
+                            )
+                            .await;
+                        }
+                        ResidentProxyProtocolPlan::Shadowsocks2022Tcp {
                             cipher,
                             password,
-                            *salt_len,
-                            Vec::new(),
-                            &metrics,
-                        )
-                        .await;
-                    }
-                    ResidentProxyProtocolPlan::ShadowsocksSimpleObfsHttpTcp {
-                        cipher,
-                        password,
-                        salt_len,
-                        host,
-                        path,
-                    } => {
-                        let _ = relay_tcp_over_shadowsocks_simple_obfs_http_async(
-                            &mut relay_side,
-                            &mut stream,
-                            relay_stop,
-                            &target,
+                            salt_len,
+                            ..
+                        } => {
+                            let _ = relay_tcp_over_shadowsocks_2022_async(
+                                &mut relay_side,
+                                &mut stream,
+                                relay_stop,
+                                &target,
+                                cipher,
+                                password,
+                                *salt_len,
+                                Vec::new(),
+                                &metrics,
+                            )
+                            .await;
+                        }
+                        ResidentProxyProtocolPlan::ShadowsocksSimpleObfsHttpTcp {
                             cipher,
                             password,
-                            *salt_len,
-                            Vec::new(),
-                            &metrics,
+                            salt_len,
                             host,
                             path,
-                        )
-                        .await;
-                    }
-                    ResidentProxyProtocolPlan::ShadowsocksSimpleObfsTlsTcp {
-                        cipher,
-                        password,
-                        salt_len,
-                        host,
-                    } => {
-                        let _ = relay_tcp_over_shadowsocks_simple_obfs_tls_async(
-                            &mut relay_side,
-                            &mut stream,
-                            relay_stop,
-                            &target,
+                        } => {
+                            let _ = relay_tcp_over_shadowsocks_simple_obfs_http_async(
+                                &mut relay_side,
+                                &mut stream,
+                                relay_stop,
+                                &target,
+                                cipher,
+                                password,
+                                *salt_len,
+                                Vec::new(),
+                                &metrics,
+                                host,
+                                path,
+                            )
+                            .await;
+                        }
+                        ResidentProxyProtocolPlan::ShadowsocksSimpleObfsTlsTcp {
                             cipher,
                             password,
-                            *salt_len,
-                            Vec::new(),
-                            &metrics,
+                            salt_len,
                             host,
-                        )
-                        .await;
-                    }
-                    ResidentProxyProtocolPlan::Shadowsocks2022SimpleObfsHttpTcp {
-                        cipher,
-                        password,
-                        salt_len,
-                        host,
-                        path,
-                    } => {
-                        let _ = relay_tcp_over_shadowsocks_2022_simple_obfs_http_async(
-                            &mut relay_side,
-                            &mut stream,
-                            relay_stop,
-                            &target,
+                        } => {
+                            let _ = relay_tcp_over_shadowsocks_simple_obfs_tls_async(
+                                &mut relay_side,
+                                &mut stream,
+                                relay_stop,
+                                &target,
+                                cipher,
+                                password,
+                                *salt_len,
+                                Vec::new(),
+                                &metrics,
+                                host,
+                            )
+                            .await;
+                        }
+                        ResidentProxyProtocolPlan::Shadowsocks2022SimpleObfsHttpTcp {
                             cipher,
                             password,
-                            *salt_len,
-                            Vec::new(),
-                            &metrics,
+                            salt_len,
                             host,
                             path,
-                        )
-                        .await;
+                        } => {
+                            let _ = relay_tcp_over_shadowsocks_2022_simple_obfs_http_async(
+                                &mut relay_side,
+                                &mut stream,
+                                relay_stop,
+                                &target,
+                                cipher,
+                                password,
+                                *salt_len,
+                                Vec::new(),
+                                &metrics,
+                                host,
+                                path,
+                            )
+                            .await;
+                        }
+                        _ => {}
                     }
-                    _ => {}
-                }
-                stop.store(true, Ordering::Relaxed);
-            });
-            Ok(Box::new(SpawnedNativeTcpTunnel::new(
-                probe,
-                task,
-                tunnel_stop,
-            )))
+                },
+            ))
         }
         _ => Err(NativeTcpProbeError::NotAdmitted),
     }
@@ -238,39 +222,31 @@ async fn open_shadowsocks_v2ray_plugin_native_tcp_tunnel(
         .await
         .map_err(NativeTcpProbeError::Open)?;
 
-    let (probe, mut relay_side) = tokio::io::duplex(64 * 1024);
-    let stop = ResidentStopSignal::shared();
-    let relay_stop = Arc::clone(&stop);
-    let tunnel_stop = Arc::clone(&stop);
     let metrics = ResidentDataplaneMetrics::default();
     let binding = selection.proxy.clone();
-    let task = tokio::spawn(async move {
-        if let ResidentProxyProtocolPlan::ShadowsocksV2rayPluginTlsWsTcp {
-            cipher,
-            password,
-            salt_len,
-            ..
-        } = &binding.plan().handler
-        {
-            let _ = relay_tcp_over_shadowsocks_v2ray_plugin_tls_ws(
-                &mut relay_side,
-                &mut client,
-                relay_stop,
-                &target,
+    Ok(spawn_native_tcp_relay(
+        |mut relay_side, relay_stop| async move {
+            if let ResidentProxyProtocolPlan::ShadowsocksV2rayPluginTlsWsTcp {
                 cipher,
                 password,
-                *salt_len,
-                Vec::new(),
-                &metrics,
-                leftover,
-            )
-            .await;
-        }
-        stop.store(true, Ordering::Relaxed);
-    });
-    Ok(Box::new(SpawnedNativeTcpTunnel::new(
-        probe,
-        task,
-        tunnel_stop,
-    )))
+                salt_len,
+                ..
+            } = &binding.plan().handler
+            {
+                let _ = relay_tcp_over_shadowsocks_v2ray_plugin_tls_ws(
+                    &mut relay_side,
+                    &mut client,
+                    relay_stop,
+                    &target,
+                    cipher,
+                    password,
+                    *salt_len,
+                    Vec::new(),
+                    &metrics,
+                    leftover,
+                )
+                .await;
+            }
+        },
+    ))
 }

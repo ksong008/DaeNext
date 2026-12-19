@@ -487,12 +487,14 @@ fn concurrent_h2_acquirers_receive_one_shared_alpn_failure() {
                 first_error.contains("unsupported ALPN http/1.1"),
                 "{first_error}"
             );
-            assert_eq!(server.tcp_connections.load(Ordering::Relaxed), 1);
-            assert_eq!(server.tls_handshakes.load(Ordering::Relaxed), 1);
+            // The client can reject ALPN before the server task records the handshake.
             time::timeout(Duration::from_secs(2), async {
                 loop {
                     let metrics = owner.metrics_snapshot();
-                    if metrics["activeBuilds"] == 0 && metrics["reservedPhysicalConnections"] == 0 {
+                    if server.tls_handshakes.load(Ordering::Relaxed) != 0
+                        && metrics["activeBuilds"] == 0
+                        && metrics["reservedPhysicalConnections"] == 0
+                    {
                         break;
                     }
                     time::sleep(Duration::from_millis(5)).await;
@@ -500,6 +502,8 @@ fn concurrent_h2_acquirers_receive_one_shared_alpn_failure() {
             })
             .await
             .unwrap();
+            assert_eq!(server.tcp_connections.load(Ordering::Relaxed), 1);
+            assert_eq!(server.tls_handshakes.load(Ordering::Relaxed), 1);
             let metrics = owner.metrics_snapshot();
             assert_eq!(metrics["cumulativeBuilds"], 1);
             assert_eq!(metrics["cumulativeBuildFailures"], 1);

@@ -2,19 +2,7 @@ use super::*;
 
 #[test]
 pub(super) fn vless_encryption_official_tcp_shapes_and_udp_wrappers_are_admitted() {
-    let config = parse_config(
-        r#"
-        global {
-        lan_interface: daerust0
-        allow_insecure: false
-        so_mark_from_dae: 1234
-        mptcp: false
-        }
-        routing {
-        fallback: direct
-        }
-        "#,
-    );
+    let config = resident_tcp_handler_config();
     let primary = fixture_host(FixtureEndpoint::Primary);
     let authority = fixture_host(FixtureEndpoint::Authority);
 
@@ -281,19 +269,7 @@ pub(super) fn vless_encryption_official_tcp_shapes_and_udp_wrappers_are_admitted
 
 #[test]
 pub(super) fn resident_exact_shape_graph_keeps_vless_meek_udp_policy_closed() {
-    let config = parse_config(
-        r#"
-        global {
-        lan_interface: daerust0
-        allow_insecure: false
-        so_mark_from_dae: 1234
-        mptcp: false
-        }
-        routing {
-        fallback: direct
-        }
-        "#,
-    );
+    let config = resident_tcp_handler_config();
     let proxy = build_resident_proxy_plan_for_node(
         &config,
         "proxy".to_owned(),
@@ -327,19 +303,7 @@ pub(super) fn resident_exact_shape_graph_keeps_vless_meek_udp_policy_closed() {
 
 #[test]
 pub(super) fn resident_exact_shape_graph_keeps_trojan_inner_udp_policy_closed() {
-    let config = parse_config(
-        r#"
-        global {
-        lan_interface: daerust0
-        allow_insecure: false
-        so_mark_from_dae: 1234
-        mptcp: false
-        }
-        routing {
-        fallback: direct
-        }
-        "#,
-    );
+    let config = resident_tcp_handler_config();
     let inner_cipher = aead_cipher_specs()
         .first()
         .expect("at least one fixture cipher")
@@ -366,19 +330,7 @@ pub(super) fn resident_exact_shape_graph_keeps_trojan_inner_udp_policy_closed() 
 
 #[test]
 pub(super) fn resident_chain_rejects_http_parent_transport_it_cannot_execute() {
-    let config = parse_config(
-        r#"
-        global {
-        lan_interface: daerust0
-        allow_insecure: false
-        so_mark_from_dae: 1234
-        mptcp: false
-        }
-        routing {
-        fallback: direct
-        }
-        "#,
-    );
+    let config = resident_tcp_handler_config();
     let source = format!(
         "{} -> {}",
         http_transport_fixture_url(&fixture_host(FixtureEndpoint::Primary), fixture_port(1)),
@@ -398,19 +350,7 @@ pub(super) fn resident_chain_rejects_http_parent_transport_it_cannot_execute() {
 }
 #[test]
 pub(super) fn resident_dataplane_plan_admits_nested_chain_without_flattening() {
-    let config = parse_config(
-        r#"
-        global {
-        lan_interface: daerust0
-        allow_insecure: false
-        so_mark_from_dae: 1234
-        mptcp: false
-        }
-        routing {
-        fallback: direct
-        }
-        "#,
-    );
+    let config = resident_tcp_handler_config();
     let proxy = build_resident_proxy_plan_for_node(
         &config,
         "proxy".to_owned(),
@@ -477,19 +417,7 @@ pub(super) fn resident_dataplane_plan_admits_nested_chain_without_flattening() {
 
 #[test]
 pub(super) fn resident_dataplane_plan_keeps_deferred_unsupported_shapes_blocked() {
-    let config = parse_config(
-        r#"
-        global {
-        lan_interface: daerust0
-        allow_insecure: false
-        so_mark_from_dae: 1234
-        mptcp: false
-        }
-        routing {
-        fallback: direct
-        }
-        "#,
-    );
+    let config = resident_tcp_handler_config();
     let primary_host = fixture_host(FixtureEndpoint::Primary);
     let admitted_secure_underlays = vec![
         (
@@ -1110,19 +1038,7 @@ pub(super) fn resident_dataplane_plan_admits_vless_vision_udp443_flow() {
 
 #[test]
 pub(super) fn resident_dataplane_plan_admits_vless_xhttp_h2_packet_up() {
-    let config = parse_config(
-        r#"
-        global {
-        lan_interface: daerust0
-        allow_insecure: false
-        so_mark_from_dae: 1234
-        mptcp: false
-        }
-        routing {
-        fallback: direct
-        }
-        "#,
-    );
+    let config = resident_tcp_handler_config();
     let proxy = build_resident_proxy_plan_for_node(
         &config,
         "proxy".to_owned(),
@@ -1160,19 +1076,7 @@ pub(super) fn resident_dataplane_plan_admits_vless_xhttp_h2_packet_up() {
 
 #[test]
 pub(super) fn resident_dataplane_plan_admits_vless_xhttp_h1_packet_up() {
-    let config = parse_config(
-        r#"
-        global {
-        lan_interface: daerust0
-        allow_insecure: false
-        so_mark_from_dae: 1234
-        mptcp: false
-        }
-        routing {
-        fallback: direct
-        }
-        "#,
-    );
+    let config = resident_tcp_handler_config();
     let proxy = build_resident_proxy_plan_for_node(
         &config,
         "proxy".to_owned(),
@@ -1197,19 +1101,7 @@ pub(super) fn resident_dataplane_plan_admits_vless_xhttp_h1_packet_up() {
 
 #[test]
 pub(super) fn resident_dataplane_plan_admits_vless_xhttp_h3_packet_up() {
-    let config = parse_config(
-        r#"
-        global {
-        lan_interface: daerust0
-        allow_insecure: false
-        so_mark_from_dae: 1234
-        mptcp: false
-        }
-        routing {
-        fallback: direct
-        }
-        "#,
-    );
+    let config = resident_tcp_handler_config();
     let proxy = build_resident_proxy_plan_for_node(
         &config,
         "proxy".to_owned(),
@@ -1234,19 +1126,7 @@ pub(super) fn resident_dataplane_plan_admits_vless_xhttp_h3_packet_up() {
 
 #[test]
 pub(super) fn resident_dataplane_plan_admits_vless_xhttp_download_settings() {
-    let config = parse_config(
-        r#"
-        global {
-        lan_interface: daerust0
-        allow_insecure: false
-        so_mark_from_dae: 1234
-        mptcp: false
-        }
-        routing {
-        fallback: direct
-        }
-        "#,
-    );
+    let config = resident_tcp_handler_config();
     let proxy = build_resident_proxy_plan_for_node(
         &config,
         "proxy".to_owned(),
@@ -1310,19 +1190,7 @@ pub(super) fn resident_dataplane_plan_admits_vless_xhttp_download_settings() {
 
 #[test]
 pub(super) fn resident_dataplane_plan_admits_vless_xhttp_reality_download_settings() {
-    let config = parse_config(
-        r#"
-        global {
-        lan_interface: daerust0
-        allow_insecure: false
-        so_mark_from_dae: 1234
-        mptcp: false
-        }
-        routing {
-        fallback: direct
-        }
-        "#,
-    );
+    let config = resident_tcp_handler_config();
     let primary_public_key = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .encode([FixtureEndpoint::Primary.slot() as u8; 32]);
     let download_public_key = base64::engine::general_purpose::URL_SAFE_NO_PAD
@@ -1422,19 +1290,7 @@ pub(super) fn resident_dataplane_plan_admits_vless_xhttp_reality_download_settin
 
 #[test]
 pub(super) fn resident_dataplane_plan_admits_vless_xhttp_stream_modes_and_xmux() {
-    let config = parse_config(
-        r#"
-        global {
-        lan_interface: daerust0
-        allow_insecure: false
-        so_mark_from_dae: 1234
-        mptcp: false
-        }
-        routing {
-        fallback: direct
-        }
-        "#,
-    );
+    let config = resident_tcp_handler_config();
     let stream_up = build_resident_proxy_plan_for_node(
         &config,
         "proxy".to_owned(),
@@ -1524,19 +1380,7 @@ pub(super) fn resident_dataplane_plan_admits_vless_xhttp_stream_modes_and_xmux()
 
 #[test]
 pub(super) fn resident_dataplane_plan_admits_vless_xhttp_extended_settings_surface() {
-    let config = parse_config(
-        r#"
-        global {
-        lan_interface: daerust0
-        allow_insecure: false
-        so_mark_from_dae: 1234
-        mptcp: false
-        }
-        routing {
-        fallback: direct
-        }
-        "#,
-    );
+    let config = resident_tcp_handler_config();
     let proxy = build_resident_proxy_plan_for_node(
         &config,
         "proxy".to_owned(),
@@ -1626,19 +1470,7 @@ pub(super) fn resident_dataplane_plan_admits_vless_xhttp_extended_settings_surfa
 
 #[test]
 pub(super) fn resident_dataplane_plan_admits_vless_xhttp_download_mode_and_nested_extra_surface() {
-    let config = parse_config(
-        r#"
-        global {
-        lan_interface: daerust0
-        allow_insecure: false
-        so_mark_from_dae: 1234
-        mptcp: false
-        }
-        routing {
-        fallback: direct
-        }
-        "#,
-    );
+    let config = resident_tcp_handler_config();
     let proxy = build_resident_proxy_plan_for_node(
         &config,
         "proxy".to_owned(),
@@ -1678,19 +1510,7 @@ pub(super) fn resident_dataplane_plan_admits_vless_xhttp_download_mode_and_neste
 
 #[test]
 pub(super) fn resident_dataplane_plan_rejects_remaining_invalid_vless_xhttp_shapes() {
-    let config = parse_config(
-        r#"
-        global {
-        lan_interface: daerust0
-        allow_insecure: false
-        so_mark_from_dae: 1234
-        mptcp: false
-        }
-        routing {
-        fallback: direct
-        }
-        "#,
-    );
+    let config = resident_tcp_handler_config();
     for (tag, link, expected) in [
         (
             "xhttp_unknown_extra",

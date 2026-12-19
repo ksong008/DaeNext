@@ -39,6 +39,55 @@ fn select_available_client<T>(
     (live, selected)
 }
 
+fn xmux_manager_metrics<M, C>(
+    registry: &Mutex<HashMap<XhttpXmuxKey, XhttpXmuxManagerHandle<M>>>,
+    clients: impl Fn(&M) -> &[C],
+    reusable: impl Fn(&M, &C) -> bool,
+    usage: impl Fn(&C) -> &XhttpXmuxUsage,
+) -> Value {
+    let Ok(managers) = registry.lock() else {
+        return json!({
+            "managers": Value::Null,
+            "clients": Value::Null,
+            "reusableClients": Value::Null,
+            "retiringClients": Value::Null,
+            "opening": Value::Null,
+            "leases": Value::Null,
+            "lockedManagers": 1,
+        });
+    };
+    let mut reusable_clients = 0_usize;
+    let mut retiring_clients = 0_usize;
+    let mut opening = 0_usize;
+    let mut leases = 0_usize;
+    let mut locked_managers = 0_usize;
+    for manager in managers.values() {
+        opening = opening.saturating_add(manager.lifecycle.opening());
+        let Ok(state) = manager.manager.try_lock() else {
+            locked_managers = locked_managers.saturating_add(1);
+            continue;
+        };
+        for client in clients(&state) {
+            if reusable(&state, client) {
+                reusable_clients = reusable_clients.saturating_add(1);
+            } else {
+                retiring_clients = retiring_clients.saturating_add(1);
+            }
+            let open = usage(client).open_usage.load(Ordering::Acquire);
+            leases = leases.saturating_add(open.max(0) as usize);
+        }
+    }
+    json!({
+        "managers": managers.len(),
+        "clients": reusable_clients.saturating_add(retiring_clients),
+        "reusableClients": reusable_clients,
+        "retiringClients": retiring_clients,
+        "opening": opening,
+        "leases": leases,
+        "lockedManagers": locked_managers,
+    })
+}
+
 mod h2_manager;
 use self::h2_manager::XhttpH2GenerationManagers;
 pub(super) use self::h2_manager::select_xhttp_h2_xmux_client;
@@ -135,8 +184,8 @@ pub fn start_xhttp_xmux_generation_owner(
         runtime_worker_threads,
         uses_shared_data_plane_executor: false,
         shutdown: Mutex::new(Some(shutdown)),
-        h2: XhttpH2GenerationManagers::new(),
-        h3: XhttpH3GenerationManagers::new(),
+        h2: XhttpH2GenerationManagers::default(),
+        h3: XhttpH3GenerationManagers::default(),
     });
     let mut owners = XHTTP_XMUX_GENERATION_OWNERS
         .get_or_init(|| Mutex::new(HashMap::new()))
@@ -188,8 +237,8 @@ pub fn start_xhttp_xmux_generation_owner_on(
         runtime_worker_threads: runtime_worker_threads.max(1),
         uses_shared_data_plane_executor: true,
         shutdown: Mutex::new(Some(shutdown)),
-        h2: XhttpH2GenerationManagers::new(),
-        h3: XhttpH3GenerationManagers::new(),
+        h2: XhttpH2GenerationManagers::default(),
+        h3: XhttpH3GenerationManagers::default(),
     });
     let mut owners = XHTTP_XMUX_GENERATION_OWNERS
         .get_or_init(|| Mutex::new(HashMap::new()))

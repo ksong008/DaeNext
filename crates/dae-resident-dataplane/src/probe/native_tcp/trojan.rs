@@ -1,5 +1,3 @@
-use std::sync::{Arc, atomic::Ordering};
-
 use dae_outbound_core::trojan::packet as trojan_packet;
 use dae_outbound_stream::shared_transport::HttpUpgradeOptions;
 use dae_resident_transport::{
@@ -7,8 +5,6 @@ use dae_resident_transport::{
     websocket_handshake_over_resident_tls_async as native_websocket_handshake_over_resident_tls_async,
     write_websocket_binary_frame_over_resident_tls_async as native_write_websocket_binary_frame_over_resident_tls_async,
 };
-
-use super::super::super::ResidentStopSignal;
 
 use super::super::super::client::open_async_resident_tls_client_with_binding;
 use super::super::super::plan::{
@@ -24,7 +20,7 @@ use super::super::super::{
 };
 use super::errors::NativeTcpProbeError;
 use super::target::native_tcp_probe_selection;
-use super::tunnel::{NativeTcpTunnel, SpawnedNativeTcpTunnel};
+use super::tunnel::{NativeTcpTunnel, spawn_native_tcp_relay};
 
 pub(super) async fn open_trojan_native_tcp_tunnel(
     binding: ResidentProxyBinding,
@@ -56,40 +52,28 @@ pub(super) async fn open_trojan_native_tcp_tunnel(
             open_grpc_h2_stream(&selection.proxy, &request)
                 .await
                 .map_err(NativeTcpProbeError::Open)?;
-        let (probe, mut relay_side) = tokio::io::duplex(64 * 1024);
-        let stop = ResidentStopSignal::shared();
-        let relay_stop = Arc::clone(&stop);
-        let tunnel_stop = Arc::clone(&stop);
         let metrics = ResidentDataplaneMetrics::default();
-        let task = tokio::spawn(async move {
-            let _ = relay_tcp_over_grpc_h2(
-                &mut relay_side,
-                &mut h2_send,
-                &mut h2_recv,
-                relay_stop,
-                Default::default(),
-                &metrics,
-                false,
-            )
-            .await;
-            drop(carrier_lease);
-            stop.store(true, Ordering::Relaxed);
-        });
-        return Ok(Box::new(SpawnedNativeTcpTunnel::new(
-            probe,
-            task,
-            tunnel_stop,
-        )));
+        return Ok(spawn_native_tcp_relay(
+            |mut relay_side, relay_stop| async move {
+                let _ = relay_tcp_over_grpc_h2(
+                    &mut relay_side,
+                    &mut h2_send,
+                    &mut h2_recv,
+                    relay_stop,
+                    Default::default(),
+                    &metrics,
+                    false,
+                )
+                .await;
+                drop(carrier_lease);
+            },
+        ));
     }
     let mut client = open_async_resident_tls_client_with_binding(&selection.proxy, selection.mptcp)
         .await
         .map_err(NativeTcpProbeError::Open)?;
     let options =
         HttpUpgradeOptions::new(&selection.proxy.stream_host, &selection.proxy.stream_path);
-    let (probe, mut relay_side) = tokio::io::duplex(64 * 1024);
-    let stop = ResidentStopSignal::shared();
-    let relay_stop = Arc::clone(&stop);
-    let tunnel_stop = Arc::clone(&stop);
     let metrics = ResidentDataplaneMetrics::default();
 
     match wrapper {
@@ -105,22 +89,18 @@ pub(super) async fn open_trojan_native_tcp_tunnel(
             )
             .await
             .map_err(NativeTcpProbeError::Open)?;
-            let task = tokio::spawn(async move {
-                let _ = relay_tcp_over_trojan_websocket_tls_async(
-                    &mut relay_side,
-                    &mut client,
-                    relay_stop,
-                    &metrics,
-                    leftover,
-                )
-                .await;
-                stop.store(true, Ordering::Relaxed);
-            });
-            Ok(Box::new(SpawnedNativeTcpTunnel::new(
-                probe,
-                task,
-                tunnel_stop,
-            )))
+            Ok(spawn_native_tcp_relay(
+                |mut relay_side, relay_stop| async move {
+                    let _ = relay_tcp_over_trojan_websocket_tls_async(
+                        &mut relay_side,
+                        &mut client,
+                        relay_stop,
+                        &metrics,
+                        leftover,
+                    )
+                    .await;
+                },
+            ))
         }
         ResidentStreamWrapperPlan::HttpUpgrade => {
             let leftover =
@@ -131,44 +111,36 @@ pub(super) async fn open_trojan_native_tcp_tunnel(
                 .write_plain_all(&request, "write native Trojan HTTP Upgrade request")
                 .await
                 .map_err(NativeTcpProbeError::Open)?;
-            let task = tokio::spawn(async move {
-                let _ = relay_tcp_over_resident_tls_plain_async(
-                    &mut relay_side,
-                    &mut client,
-                    relay_stop,
-                    &metrics,
-                    leftover,
-                )
-                .await;
-                stop.store(true, Ordering::Relaxed);
-            });
-            Ok(Box::new(SpawnedNativeTcpTunnel::new(
-                probe,
-                task,
-                tunnel_stop,
-            )))
+            Ok(spawn_native_tcp_relay(
+                |mut relay_side, relay_stop| async move {
+                    let _ = relay_tcp_over_resident_tls_plain_async(
+                        &mut relay_side,
+                        &mut client,
+                        relay_stop,
+                        &metrics,
+                        leftover,
+                    )
+                    .await;
+                },
+            ))
         }
         _ => {
             client
                 .write_plain_all(&request, "write native Trojan request")
                 .await
                 .map_err(NativeTcpProbeError::Open)?;
-            let task = tokio::spawn(async move {
-                let _ = relay_tcp_over_resident_tls_plain_async(
-                    &mut relay_side,
-                    &mut client,
-                    relay_stop,
-                    &metrics,
-                    Vec::new(),
-                )
-                .await;
-                stop.store(true, Ordering::Relaxed);
-            });
-            Ok(Box::new(SpawnedNativeTcpTunnel::new(
-                probe,
-                task,
-                tunnel_stop,
-            )))
+            Ok(spawn_native_tcp_relay(
+                |mut relay_side, relay_stop| async move {
+                    let _ = relay_tcp_over_resident_tls_plain_async(
+                        &mut relay_side,
+                        &mut client,
+                        relay_stop,
+                        &metrics,
+                        Vec::new(),
+                    )
+                    .await;
+                },
+            ))
         }
     }
 }
@@ -189,41 +161,32 @@ async fn open_trojan_inner_shadowsocks_native_tcp_tunnel(
         .await
         .map_err(NativeTcpProbeError::Open)?;
 
-    let (probe, mut relay_side) = tokio::io::duplex(64 * 1024);
-    let stop = ResidentStopSignal::shared();
-    let relay_stop = Arc::clone(&stop);
-    let tunnel_stop = Arc::clone(&stop);
     let metrics = ResidentDataplaneMetrics::default();
     let target = target.to_owned();
     let binding = selection.proxy.clone();
-    let task = tokio::spawn(async move {
-        let ResidentProxyProtocolPlan::TrojanInnerShadowsocksTcpTls {
-            password,
-            inner_cipher,
-            inner_password,
-        } = &binding.plan().handler
-        else {
-            stop.store(true, Ordering::Relaxed);
-            return;
-        };
-        let _ = relay_tcp_over_trojan_websocket_inner_shadowsocks_tls(
-            &mut relay_side,
-            &mut client,
-            relay_stop,
-            &target,
-            password,
-            inner_cipher,
-            inner_password,
-            Vec::new(),
-            &metrics,
-            leftover,
-        )
-        .await;
-        stop.store(true, Ordering::Relaxed);
-    });
-    Ok(Box::new(SpawnedNativeTcpTunnel::new(
-        probe,
-        task,
-        tunnel_stop,
-    )))
+    Ok(spawn_native_tcp_relay(
+        |mut relay_side, relay_stop| async move {
+            let ResidentProxyProtocolPlan::TrojanInnerShadowsocksTcpTls {
+                password,
+                inner_cipher,
+                inner_password,
+            } = &binding.plan().handler
+            else {
+                return;
+            };
+            let _ = relay_tcp_over_trojan_websocket_inner_shadowsocks_tls(
+                &mut relay_side,
+                &mut client,
+                relay_stop,
+                &target,
+                password,
+                inner_cipher,
+                inner_password,
+                Vec::new(),
+                &metrics,
+                leftover,
+            )
+            .await;
+        },
+    ))
 }

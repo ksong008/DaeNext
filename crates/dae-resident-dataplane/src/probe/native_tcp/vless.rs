@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use std::pin::Pin;
-use std::sync::{Arc, atomic::Ordering};
+use std::sync::atomic::Ordering;
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
@@ -17,7 +17,7 @@ use dae_resident_transport::{
     write_websocket_binary_frame_over_resident_tls_async as native_write_websocket_binary_frame_over_resident_tls_async,
 };
 
-use super::super::super::{ResidentStopSignal, SharedResidentStopSignal};
+use super::super::super::SharedResidentStopSignal;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::time;
 
@@ -42,7 +42,7 @@ use super::super::super::{
 };
 use super::errors::NativeTcpProbeError;
 use super::target::native_tcp_probe_selection;
-use super::tunnel::{NativeTcpTunnel, SpawnedNativeTcpTunnel, boxed_native_tcp_tunnel};
+use super::tunnel::{NativeTcpTunnel, boxed_native_tcp_tunnel, spawn_native_tcp_relay};
 
 pub(super) async fn open_vless_native_tcp_tunnel(
     binding: ResidentProxyBinding,
@@ -197,30 +197,22 @@ pub(super) async fn open_vless_native_tcp_tunnel(
                 })?;
                 return Ok(boxed_native_tcp_tunnel(VlessNativeTunnel::new(encrypted)));
             }
-            let (probe, mut relay_side) = tokio::io::duplex(64 * 1024);
-            let stop = ResidentStopSignal::shared();
-            let relay_stop = Arc::clone(&stop);
-            let tunnel_stop = Arc::clone(&stop);
             let metrics = ResidentDataplaneMetrics::default();
-            let task = tokio::spawn(async move {
-                let _ = relay_tcp_over_grpc_h2(
-                    &mut relay_side,
-                    &mut h2_send,
-                    &mut h2_recv,
-                    relay_stop,
-                    Default::default(),
-                    &metrics,
-                    true,
-                )
-                .await;
-                drop(carrier_lease);
-                stop.store(true, Ordering::Relaxed);
-            });
-            return Ok(Box::new(SpawnedNativeTcpTunnel::new(
-                probe,
-                task,
-                tunnel_stop,
-            )));
+            return Ok(spawn_native_tcp_relay(
+                |mut relay_side, relay_stop| async move {
+                    let _ = relay_tcp_over_grpc_h2(
+                        &mut relay_side,
+                        &mut h2_send,
+                        &mut h2_recv,
+                        relay_stop,
+                        Default::default(),
+                        &metrics,
+                        true,
+                    )
+                    .await;
+                    drop(carrier_lease);
+                },
+            ));
         }
         ResidentStreamWrapperPlan::H2 => {
             let (mut h2_send, response_task, carrier_lease) =
@@ -231,31 +223,23 @@ pub(super) async fn open_vless_native_tcp_tunnel(
                 )
                 .await
                 .map_err(NativeTcpProbeError::Open)?;
-            let (probe, mut relay_side) = tokio::io::duplex(64 * 1024);
-            let stop = ResidentStopSignal::shared();
-            let relay_stop = Arc::clone(&stop);
-            let tunnel_stop = Arc::clone(&stop);
             let metrics = ResidentDataplaneMetrics::default();
-            let task = tokio::spawn(async move {
-                let _ = relay_tcp_over_deferred_h2_body(
-                    &mut relay_side,
-                    &mut h2_send,
-                    response_task,
-                    relay_stop,
-                    Default::default(),
-                    &metrics,
-                    true,
-                    "VLESS H2",
-                )
-                .await;
-                drop(carrier_lease);
-                stop.store(true, Ordering::Relaxed);
-            });
-            return Ok(Box::new(SpawnedNativeTcpTunnel::new(
-                probe,
-                task,
-                tunnel_stop,
-            )));
+            return Ok(spawn_native_tcp_relay(
+                |mut relay_side, relay_stop| async move {
+                    let _ = relay_tcp_over_deferred_h2_body(
+                        &mut relay_side,
+                        &mut h2_send,
+                        response_task,
+                        relay_stop,
+                        Default::default(),
+                        &metrics,
+                        true,
+                        "VLESS H2",
+                    )
+                    .await;
+                    drop(carrier_lease);
+                },
+            ));
         }
         _ => {}
     }
@@ -306,28 +290,20 @@ pub(super) async fn open_vless_native_tcp_tunnel(
         )
         .await
         .map_err(NativeTcpProbeError::Open)?;
-        let (probe, mut relay_side) = tokio::io::duplex(64 * 1024);
-        let stop = ResidentStopSignal::shared();
-        let relay_stop = Arc::clone(&stop);
-        let tunnel_stop = Arc::clone(&stop);
         let metrics = ResidentDataplaneMetrics::default();
-        let task = tokio::spawn(async move {
-            let _ = relay_tcp_over_vless_websocket_tls_async(
-                &mut relay_side,
-                &mut client,
-                relay_stop,
-                0,
-                ws_leftover,
-                &metrics,
-            )
-            .await;
-            stop.store(true, Ordering::Relaxed);
-        });
-        return Ok(Box::new(SpawnedNativeTcpTunnel::new(
-            probe,
-            task,
-            tunnel_stop,
-        )));
+        return Ok(spawn_native_tcp_relay(
+            |mut relay_side, relay_stop| async move {
+                let _ = relay_tcp_over_vless_websocket_tls_async(
+                    &mut relay_side,
+                    &mut client,
+                    relay_stop,
+                    0,
+                    ws_leftover,
+                    &metrics,
+                )
+                .await;
+            },
+        ));
     }
     let response_prefix = if execution.wrapper == ResidentStreamWrapperPlan::HttpUpgrade {
         let options =
@@ -365,31 +341,23 @@ pub(super) async fn open_vless_native_tcp_tunnel(
         .await
         .map_err(NativeTcpProbeError::Open)?;
     if execution.protocol == ResidentProtocolShape::VlessVision {
-        let (probe, mut relay_side) = tokio::io::duplex(64 * 1024);
-        let stop = ResidentStopSignal::shared();
-        let relay_stop = Arc::clone(&stop);
-        let tunnel_stop = Arc::clone(&stop);
         let flow = selection.proxy.flow.clone();
         let metrics = ResidentDataplaneMetrics::default();
-        let task = tokio::spawn(async move {
-            let _ = relay_tcp_over_vless_tls_async(
-                &mut relay_side,
-                &mut client,
-                relay_stop,
-                &flow,
-                key,
-                Vec::new(),
-                response_prefix,
-                &metrics,
-            )
-            .await;
-            stop.store(true, Ordering::Relaxed);
-        });
-        return Ok(Box::new(SpawnedNativeTcpTunnel::new(
-            probe,
-            task,
-            tunnel_stop,
-        )));
+        return Ok(spawn_native_tcp_relay(
+            |mut relay_side, relay_stop| async move {
+                let _ = relay_tcp_over_vless_tls_async(
+                    &mut relay_side,
+                    &mut client,
+                    relay_stop,
+                    &flow,
+                    key,
+                    Vec::new(),
+                    response_prefix,
+                    &metrics,
+                )
+                .await;
+            },
+        ));
     }
     VlessNativeTunnel::new_with_response_prefix(client, response_prefix)
         .map(boxed_native_tcp_tunnel)
@@ -403,12 +371,8 @@ fn open_vless_vision_encrypted_probe<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let (probe, mut relay_side) = tokio::io::duplex(64 * 1024);
-    let stop = ResidentStopSignal::shared();
-    let relay_stop = Arc::clone(&stop);
-    let tunnel_stop = Arc::clone(&stop);
     let metrics = ResidentDataplaneMetrics::default();
-    let task = tokio::spawn(async move {
+    spawn_native_tcp_relay(|mut relay_side, relay_stop| async move {
         let _ = relay_tcp_over_vless_vision_duplex(
             &mut relay_side,
             &mut encrypted,
@@ -419,9 +383,7 @@ where
             &metrics,
         )
         .await;
-        stop.store(true, Ordering::Relaxed);
-    });
-    Box::new(SpawnedNativeTcpTunnel::new(probe, task, tunnel_stop))
+    })
 }
 
 async fn open_vless_meek_native_tcp_tunnel(
@@ -439,28 +401,20 @@ async fn open_vless_meek_native_tcp_tunnel(
         session_tag: format!("{}|{}", selection.proxy.graph_id, target).into_bytes(),
     };
     let binding = selection.proxy.clone();
-    let (probe, mut relay_side) = tokio::io::duplex(64 * 1024);
-    let stop = ResidentStopSignal::shared();
-    let relay_stop = Arc::clone(&stop);
-    let tunnel_stop = Arc::clone(&stop);
     let metrics = ResidentDataplaneMetrics::default();
-    let task = tokio::spawn(async move {
-        let _ = relay_tcp_over_vless_meek_native_async(
-            &mut relay_side,
-            binding,
-            options,
-            first_payload,
-            relay_stop,
-            &metrics,
-        )
-        .await;
-        stop.store(true, Ordering::Relaxed);
-    });
-    Ok(Box::new(SpawnedNativeTcpTunnel::new(
-        probe,
-        task,
-        tunnel_stop,
-    )))
+    Ok(spawn_native_tcp_relay(
+        |mut relay_side, relay_stop| async move {
+            let _ = relay_tcp_over_vless_meek_native_async(
+                &mut relay_side,
+                binding,
+                options,
+                first_payload,
+                relay_stop,
+                &metrics,
+            )
+            .await;
+        },
+    ))
 }
 
 async fn relay_tcp_over_vless_meek_native_async(
@@ -544,12 +498,8 @@ async fn open_vless_xhttp_native_tcp_tunnel(
         .proxy
         .vless_encryption()
         .map_err(NativeTcpProbeError::Open)?;
-    let (probe, mut relay_side) = tokio::io::duplex(64 * 1024);
-    let stop = ResidentStopSignal::shared();
-    let relay_stop = Arc::clone(&stop);
-    let tunnel_stop = Arc::clone(&stop);
     let metrics = ResidentDataplaneMetrics::default();
-    let task = match selection.proxy.xhttp_mode {
+    let tunnel = match selection.proxy.xhttp_mode {
         ResidentXhttpMode::PacketUp => {
             let XhttpPacketUpParts {
                 session_id,
@@ -594,7 +544,7 @@ async fn open_vless_xhttp_native_tcp_tunnel(
             send_xhttp_packet_up_request(&mut upload, &session_id, 0, Bytes::from(request))
                 .await
                 .map_err(NativeTcpProbeError::Open)?;
-            tokio::spawn(async move {
+            spawn_native_tcp_relay(|mut relay_side, relay_stop| async move {
                 let _ = relay_tcp_over_xhttp_packet_up(
                     &mut relay_side,
                     &mut upload,
@@ -608,7 +558,6 @@ async fn open_vless_xhttp_native_tcp_tunnel(
                 .await;
                 close_xhttp_download_client(download).await;
                 close_xhttp_upload_client(upload).await;
-                stop.store(true, Ordering::Relaxed);
             })
         }
         ResidentXhttpMode::StreamUp | ResidentXhttpMode::StreamOne => {
@@ -660,7 +609,7 @@ async fn open_vless_xhttp_native_tcp_tunnel(
             }
             let mut upload = upload;
             let mut download = download;
-            tokio::spawn(async move {
+            spawn_native_tcp_relay(|mut relay_side, relay_stop| async move {
                 let _ = relay_tcp_over_xhttp_stream(
                     &mut relay_side,
                     &mut upload,
@@ -672,15 +621,10 @@ async fn open_vless_xhttp_native_tcp_tunnel(
                 .await;
                 close_xhttp_download_client(download).await;
                 close_xhttp_stream_upload_client(upload).await;
-                stop.store(true, Ordering::Relaxed);
             })
         }
     };
-    Ok(Box::new(SpawnedNativeTcpTunnel::new(
-        probe,
-        task,
-        tunnel_stop,
-    )))
+    Ok(tunnel)
 }
 
 struct VlessNativeTunnel<S> {

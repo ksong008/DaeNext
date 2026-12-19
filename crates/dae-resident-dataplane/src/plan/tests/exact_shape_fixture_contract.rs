@@ -69,19 +69,7 @@ fn rust_execution_plan_matches_shared_web_exact_shape_contract() {
     let shapes = fixture["shapes"].as_array().unwrap();
     assert!(shapes.len() >= 8);
 
-    let config = parse_config(
-        r#"
-        global {
-        lan_interface: daerust0
-        allow_insecure: false
-        so_mark_from_dae: 1234
-        mptcp: false
-        }
-        routing {
-        fallback: direct
-        }
-        "#,
-    );
+    let config = resident_tcp_handler_config();
 
     for shape in shapes {
         let id = fixture_field(shape, "id");

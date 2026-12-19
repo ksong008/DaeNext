@@ -41,8 +41,9 @@ impl<Id: Copy + Hash + Ord> IdQuarantine<Id> {
     }
 
     fn pop_first(&mut self) {
-        let (_, id) = self.deadlines.pop_first().expect("nonempty quarantine");
-        self.ids.remove(&id);
+        if let Some((_, id)) = self.deadlines.pop_first() {
+            self.ids.remove(&id);
+        }
     }
 
     pub(super) fn expire(&mut self, now: Instant) -> usize {

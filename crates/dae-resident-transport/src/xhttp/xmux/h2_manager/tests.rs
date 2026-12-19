@@ -3,7 +3,7 @@ use super::*;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn poisoned_h2_registry_closes_connections_and_invalidates_old_openings() {
-    let generation = XhttpH2GenerationManagers::new();
+    let generation = XhttpH2GenerationManagers::default();
     let key = cancellation_test_key(1);
     let manager = XhttpXmuxManagerHandle::new(|lifecycle| {
         XhttpXmuxH2Manager::new(cancellation_test_plan(1), lifecycle)
@@ -22,10 +22,21 @@ async fn poisoned_h2_registry_closes_connections_and_invalidates_old_openings() 
         .lock()
         .unwrap()
         .insert(key, manager.clone());
+    let snapshot = generation.metrics_snapshot();
+    assert_eq!(snapshot["managers"], 1);
+    assert_eq!(snapshot["clients"], 1);
+    assert_eq!(snapshot["leases"], 1);
+    assert_eq!(snapshot["opening"], 1);
+    let guard = manager.manager.lock().await;
+    assert_eq!(generation.metrics_snapshot()["lockedManagers"], 1);
+    drop(guard);
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let _guard = generation.managers.lock().unwrap();
         panic!("injected H2 registry poison");
     }));
+    let poisoned = generation.metrics_snapshot();
+    assert_eq!(poisoned["lockedManagers"], 1);
+    assert_eq!(poisoned["clients"], Value::Null);
     let report = clear_xhttp_h2_xmux_managers(
         &generation,
         tokio::time::Instant::now() + Duration::from_secs(1),
@@ -43,7 +54,7 @@ async fn poisoned_h2_registry_closes_connections_and_invalidates_old_openings() 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn deferred_h2_close_remains_registered_for_retry() {
-    let generation = XhttpH2GenerationManagers::new();
+    let generation = XhttpH2GenerationManagers::default();
     let key = cancellation_test_key(1);
     let manager = XhttpXmuxManagerHandle::new(|lifecycle| {
         XhttpXmuxH2Manager::new(cancellation_test_plan(1), lifecycle)
@@ -70,7 +81,7 @@ async fn deferred_h2_close_remains_registered_for_retry() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancelling_h2_cleanup_preserves_the_manager_for_retry() {
-    let generation = XhttpH2GenerationManagers::new();
+    let generation = XhttpH2GenerationManagers::default();
     let key = cancellation_test_key(1);
     let manager = XhttpXmuxManagerHandle::new(|lifecycle| {
         XhttpXmuxH2Manager::new(cancellation_test_plan(1), lifecycle)

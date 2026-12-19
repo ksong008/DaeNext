@@ -73,7 +73,26 @@ where
     }
 }
 
-pub(super) struct SpawnedNativeTcpTunnel<T = DuplexStream> {
+/// Give each relay a bounded duplex stream and the tunnel's stop signal.
+/// The caller completes any required setup before allocating the relay.
+pub(super) fn spawn_native_tcp_relay<F>(
+    relay: impl FnOnce(DuplexStream, SharedResidentStopSignal) -> F,
+) -> Box<dyn NativeTcpTunnel>
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    let (probe, stream) = tokio::io::duplex(64 * 1024);
+    let stop = crate::ResidentStopSignal::shared();
+    let run = relay(stream, stop.clone());
+    let completed = stop.clone();
+    let task = tokio::spawn(async move {
+        run.await;
+        completed.store(true, Ordering::Relaxed);
+    });
+    Box::new(SpawnedNativeTcpTunnel::new(probe, task, stop))
+}
+
+struct SpawnedNativeTcpTunnel<T = DuplexStream> {
     stream: T,
     task: Option<JoinHandle<()>>,
     stop: SharedResidentStopSignal,
@@ -83,7 +102,7 @@ pub(super) struct SpawnedNativeTcpTunnel<T = DuplexStream> {
 }
 
 impl<T> SpawnedNativeTcpTunnel<T> {
-    pub(super) fn new(stream: T, task: JoinHandle<()>, stop: SharedResidentStopSignal) -> Self {
+    fn new(stream: T, task: JoinHandle<()>, stop: SharedResidentStopSignal) -> Self {
         Self::with_cleanup_grace(stream, task, stop, RESIDENT_RUNTIME_RESOURCE_DRAIN_GRACE)
     }
 
@@ -219,9 +238,10 @@ mod tests {
         let alpn = [b"http/1.1".to_vec()];
         let acceptor = tls13_server_config(&identity, &alpn).unwrap();
         let connector = tls13_client_config(&identity, &alpn).unwrap();
-        let (probe_side, server_side) = tokio::io::duplex(64 * 1024);
+        let (stop_tx, stop_rx) = oneshot::channel();
         let (first_poll_tx, first_poll_rx) = oneshot::channel();
-        let relay_task = tokio::spawn(async move {
+        let mut tunnel = spawn_native_tcp_relay(|server_side, stop| async move {
+            assert!(stop_tx.send(stop.listener()).is_ok());
             let mut tls = tokio_rustls::TlsAcceptor::from(acceptor.clone())
                 .accept(server_side)
                 .await
@@ -232,8 +252,6 @@ mod tests {
             tls.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await.unwrap();
             tls.flush().await.unwrap();
         });
-        let stop = ResidentStopSignal::shared();
-        let mut tunnel = SpawnedNativeTcpTunnel::new(probe_side, relay_task, stop);
         let mut tls = tokio_rustls::TlsConnector::from(connector)
             .connect("localhost".try_into().unwrap(), &mut tunnel)
             .await
@@ -261,7 +279,10 @@ mod tests {
         .unwrap();
         assert!(read > 0);
         drop(tls);
-        cleanup_native_tcp_tunnel(&mut tunnel).await.unwrap();
+        time::timeout(Duration::from_secs(1), stop_rx.await.unwrap().cancelled())
+            .await
+            .expect("relay completion did not notify the tunnel");
+        cleanup_native_tcp_tunnel(tunnel.as_mut()).await.unwrap();
     }
 
     #[tokio::test(flavor = "current_thread")]

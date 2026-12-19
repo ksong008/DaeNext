@@ -3,7 +3,7 @@ use super::*;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn poisoned_h3_registry_closes_lifecycle_and_preserves_admission_failure() {
-    let generation = XhttpH3GenerationManagers::new();
+    let generation = XhttpH3GenerationManagers::default();
     let manager = XhttpXmuxManagerHandle::new(|lifecycle| {
         XhttpXmuxH3Manager::new(cancellation_test_plan(1), lifecycle)
     });
@@ -13,10 +13,21 @@ async fn poisoned_h3_registry_closes_lifecycle_and_preserves_admission_failure()
         .lock()
         .unwrap()
         .insert(cancellation_test_key(1), manager.clone());
+    let snapshot = generation.metrics_snapshot();
+    assert_eq!(snapshot["managers"], 1);
+    assert_eq!(snapshot["clients"], 0);
+    assert_eq!(snapshot["leases"], 0);
+    assert_eq!(snapshot["opening"], 1);
+    let guard = manager.manager.lock().await;
+    assert_eq!(generation.metrics_snapshot()["lockedManagers"], 1);
+    drop(guard);
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let _guard = generation.managers.lock().unwrap();
         panic!("injected H3 registry poison");
     }));
+    let poisoned = generation.metrics_snapshot();
+    assert_eq!(poisoned["lockedManagers"], 1);
+    assert_eq!(poisoned["clients"], Value::Null);
     let report = clear_xhttp_h3_xmux_managers(
         &generation,
         tokio::time::Instant::now() + Duration::from_secs(1),
