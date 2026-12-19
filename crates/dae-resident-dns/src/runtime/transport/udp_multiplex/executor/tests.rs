@@ -1,7 +1,7 @@
 use super::*;
-use dae_dns::DnsPacketView;
+use crate::runtime::tests::{a_response_for_query, test_udp_upstream};
+use crate::runtime::{DNS_QTYPE_A, build_dns_query_packet};
 use dae_resident_core::RESIDENT_RUNTIME_RESOURCE_DRAIN_GRACE;
-use std::net::Ipv4Addr;
 
 const TEST_UPSTREAM_COUNT: usize = 24;
 
@@ -54,13 +54,8 @@ async fn dropping_poisoned_registry_stops_actors_on_a_shared_runtime() {
         Arc::new(ResidentDataplaneMetrics::default()),
         tokio::runtime::Handle::current(),
     );
-    let upstream = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
-        .await
-        .unwrap();
-    let handle = executor
-        .open_handle(upstream.local_addr().unwrap(), 0)
-        .await
-        .unwrap();
+    let (_upstream, target) = test_udp_upstream().await;
+    let handle = executor.open_handle(target, 0).await.unwrap();
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let _guard = executor.actors.lock().unwrap();
         panic!("injected registry poison before Drop");
@@ -77,14 +72,9 @@ async fn dropping_poisoned_registry_stops_actors_on_a_shared_runtime() {
 
 #[tokio::test]
 async fn poisoned_registry_and_pool_still_stop_and_join_live_actors() {
-    let upstream = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
-        .await
-        .unwrap();
+    let (_upstream, target) = test_udp_upstream().await;
     let executor = ResidentDnsUdpActorExecutor::for_test_worker_count(1);
-    let handle = executor
-        .open_handle(upstream.local_addr().unwrap(), 0)
-        .await
-        .unwrap();
+    let handle = executor.open_handle(target, 0).await.unwrap();
     let pool = executor.pool.lock().await.as_ref().unwrap().clone();
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let _actors = executor.actors.lock().unwrap();
@@ -109,20 +99,10 @@ async fn poisoned_registry_and_pool_still_stop_and_join_live_actors() {
 async fn shared_executor_is_lazy_and_reuses_one_worker_pool() {
     let executor = ResidentDnsUdpActorExecutor::for_test_worker_count(2);
     assert_eq!(executor.pool_worker_count().await, None);
-    let first_upstream = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
-        .await
-        .unwrap();
-    let second_upstream = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
-        .await
-        .unwrap();
-    let first = executor
-        .open_handle(first_upstream.local_addr().unwrap(), 0)
-        .await
-        .unwrap();
-    let second = executor
-        .open_handle(second_upstream.local_addr().unwrap(), 0)
-        .await
-        .unwrap();
+    let (_first_upstream, first_target) = test_udp_upstream().await;
+    let (_second_upstream, second_target) = test_udp_upstream().await;
+    let first = executor.open_handle(first_target, 0).await.unwrap();
+    let second = executor.open_handle(second_target, 0).await.unwrap();
 
     assert_eq!(executor.pool_worker_count().await, Some(2));
     assert!(!first.is_closed());
@@ -131,24 +111,17 @@ async fn shared_executor_is_lazy_and_reuses_one_worker_pool() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn shared_executor_runs_multiplex_exchange_on_worker_pool() {
-    let upstream = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
-        .await
-        .unwrap();
-    let target = upstream.local_addr().unwrap();
+    let (upstream, target) = test_udp_upstream().await;
+
     let server = tokio::spawn(async move {
         let mut query = vec![0_u8; crate::runtime::DNS_MAX_UDP_MESSAGE_SIZE];
         let (read, peer) = upstream.recv_from(&mut query).await.unwrap();
-        let response = dns_a_response_for_query(&query[..read], [192, 0, 2, 44]);
+        let response = a_response_for_query(&query[..read], [192, 0, 2, 44]);
         upstream.send_to(&response, peer).await.unwrap();
     });
     let executor = ResidentDnsUdpActorExecutor::for_test_worker_count(2);
     let handle = executor.open_handle(target, 0).await.unwrap();
-    let query = crate::runtime::build_dns_query_packet(
-        0x6262,
-        "executor.example",
-        crate::runtime::DNS_QTYPE_A,
-    )
-    .unwrap();
+    let query = build_dns_query_packet(0x6262, "executor.example", DNS_QTYPE_A).unwrap();
     let response = handle.exchange(&query).await.unwrap();
 
     assert_eq!(&response[..2], &0x6262_u16.to_be_bytes());
@@ -162,15 +135,8 @@ async fn shared_executor_bounds_workers_across_upstreams_and_closes_actors() {
     let mut handles = Vec::with_capacity(TEST_UPSTREAM_COUNT);
 
     for _ in 0..TEST_UPSTREAM_COUNT {
-        let upstream = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
-            .await
-            .unwrap();
-        handles.push(
-            executor
-                .open_handle(upstream.local_addr().unwrap(), 0)
-                .await
-                .unwrap(),
-        );
+        let (upstream, target) = test_udp_upstream().await;
+        handles.push(executor.open_handle(target, 0).await.unwrap());
         upstreams.push(upstream);
     }
 
@@ -191,18 +157,11 @@ async fn shared_executor_bounds_workers_across_upstreams_and_closes_actors() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn shared_executor_shutdown_fails_pending_and_joins_actor_runtime() {
-    let upstream = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
-        .await
-        .unwrap();
-    let target = upstream.local_addr().unwrap();
+    let (upstream, target) = test_udp_upstream().await;
+
     let executor = Arc::new(ResidentDnsUdpActorExecutor::for_test_worker_count(2));
     let handle = executor.open_handle(target, 0).await.unwrap();
-    let query = crate::runtime::build_dns_query_packet(
-        0x7373,
-        "shutdown.example",
-        crate::runtime::DNS_QTYPE_A,
-    )
-    .unwrap();
+    let query = build_dns_query_packet(0x7373, "shutdown.example", DNS_QTYPE_A).unwrap();
     let exchange_handle = handle.clone();
     let exchange = tokio::spawn(async move { exchange_handle.exchange_once(&query).await });
     let mut received = vec![0_u8; 512];
@@ -225,10 +184,8 @@ async fn shared_executor_shutdown_fails_pending_and_joins_actor_runtime() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn shared_executor_shutdown_is_idempotent_and_rejects_new_actors() {
-    let upstream = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
-        .await
-        .unwrap();
-    let target = upstream.local_addr().unwrap();
+    let (_upstream, target) = test_udp_upstream().await;
+
     let executor = ResidentDnsUdpActorExecutor::for_test_worker_count(1);
     let deadline = tokio::time::Instant::now() + RESIDENT_RUNTIME_RESOURCE_DRAIN_GRACE;
 
@@ -249,10 +206,8 @@ async fn shared_executor_shutdown_is_idempotent_and_rejects_new_actors() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn configured_pending_limit_bounds_one_actor_without_extra_workers() {
-    let upstream = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
-        .await
-        .unwrap();
-    let target = upstream.local_addr().unwrap();
+    let (upstream, target) = test_udp_upstream().await;
+
     let mut runtime = ResidentDnsUdpRuntimeConfig::standalone();
     runtime.actor_worker_threads = 1;
     runtime.queue_depth = 4;
@@ -269,10 +224,10 @@ async fn configured_pending_limit_bounds_one_actor_without_extra_workers() {
     let mut requests = Vec::new();
     for index in 0..3_u16 {
         let handle = handle.clone();
-        let query = crate::runtime::build_dns_query_packet(
+        let query = build_dns_query_packet(
             0x4000 + index,
             &format!("pending-{index}.example"),
-            crate::runtime::DNS_QTYPE_A,
+            DNS_QTYPE_A,
         )
         .unwrap();
         requests.push(tokio::spawn(
@@ -303,23 +258,4 @@ async fn configured_pending_limit_bounds_one_actor_without_extra_workers() {
             .unwrap_or(0)
             >= 1
     );
-}
-
-fn dns_a_response_for_query(query: &[u8], address: [u8; 4]) -> Vec<u8> {
-    let view = DnsPacketView::parse(query).unwrap();
-    let mut response = Vec::new();
-    response.extend_from_slice(&query[0..2]);
-    response.extend_from_slice(&0x8180_u16.to_be_bytes());
-    response.extend_from_slice(&1_u16.to_be_bytes());
-    response.extend_from_slice(&1_u16.to_be_bytes());
-    response.extend_from_slice(&0_u16.to_be_bytes());
-    response.extend_from_slice(&0_u16.to_be_bytes());
-    response.extend_from_slice(&query[12..view.answer_offset()]);
-    response.extend_from_slice(&0xc00c_u16.to_be_bytes());
-    response.extend_from_slice(&crate::runtime::DNS_QTYPE_A.to_be_bytes());
-    response.extend_from_slice(&1_u16.to_be_bytes());
-    response.extend_from_slice(&60_u32.to_be_bytes());
-    response.extend_from_slice(&4_u16.to_be_bytes());
-    response.extend_from_slice(&address);
-    response
 }
