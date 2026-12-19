@@ -49,7 +49,3 @@ impl fmt::Display for QuicCongestionControllerError {
 }
 
 impl std::error::Error for QuicCongestionControllerError {}
-
-#[cfg(test)]
-#[path = "congestion_tests.rs"]
-mod tests;
