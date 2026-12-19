@@ -265,27 +265,7 @@ mod tests {
 
     #[test]
     fn min_group_selector_snapshot_reports_runtime_selected_candidate() {
-        let config = parse_test_config(
-            r#"
-            global {
-                lan_interface: daerust0
-            }
-            node {
-                node_a: 'socks5://127.0.0.1:1080#node_a'
-                node_b: 'socks5://127.0.0.1:1081#node_b'
-            }
-            group {
-                proxy {
-                    filter: name(node_a, node_b)
-                    policy: min
-                }
-            }
-            routing {
-                l4proto(tcp) -> proxy
-                fallback: direct
-            }
-            "#,
-        );
+        let config = group_fixture::loopback_pair("min");
         let plan = build_resident_dataplane_plan(&config).unwrap();
         let group = test_proxy_group(&plan);
         group
@@ -318,27 +298,7 @@ mod tests {
 
     #[test]
     fn min_group_selector_snapshot_uses_next_network_type_when_primary_is_dead() {
-        let config = parse_test_config(
-            r#"
-            global {
-                lan_interface: daerust0
-            }
-            node {
-                node_a: 'socks5://127.0.0.1:1080#node_a'
-                node_b: 'socks5://127.0.0.1:1081#node_b'
-            }
-            group {
-                proxy {
-                    filter: name(node_a, node_b)
-                    policy: min
-                }
-            }
-            routing {
-                l4proto(tcp) -> proxy
-                fallback: direct
-            }
-            "#,
-        );
+        let config = group_fixture::loopback_pair("min");
         let plan = build_resident_dataplane_plan(&config).unwrap();
         let group = test_proxy_group(&plan);
         group
@@ -364,27 +324,7 @@ mod tests {
 
     #[test]
     fn random_group_selector_snapshot_does_not_sample_a_current_node() {
-        let config = parse_test_config(
-            r#"
-            global {
-                lan_interface: daerust0
-            }
-            node {
-                node_a: 'socks5://127.0.0.1:1080#node_a'
-                node_b: 'socks5://127.0.0.1:1081#node_b'
-            }
-            group {
-                proxy {
-                    filter: name(node_a, node_b)
-                    policy: random
-                }
-            }
-            routing {
-                l4proto(tcp) -> proxy
-                fallback: direct
-            }
-            "#,
-        );
+        let config = group_fixture::loopback_pair("random");
         let plan = build_resident_dataplane_plan(&config).unwrap();
         let group = test_proxy_group(&plan);
 
@@ -402,27 +342,7 @@ mod tests {
 
     #[test]
     fn fixed_group_selector_snapshot_reports_fixed_candidate_without_health_state() {
-        let config = parse_test_config(
-            r#"
-            global {
-                lan_interface: daerust0
-            }
-            node {
-                node_a: 'socks5://127.0.0.1:1080#node_a'
-                node_b: 'socks5://127.0.0.1:1081#node_b'
-            }
-            group {
-                proxy {
-                    filter: name(node_a, node_b)
-                    policy: fixed(1)
-                }
-            }
-            routing {
-                l4proto(tcp) -> proxy
-                fallback: direct
-            }
-            "#,
-        );
+        let config = group_fixture::loopback_pair("fixed(1)");
         let plan = build_resident_dataplane_plan(&config).unwrap();
         let group = test_proxy_group(&plan);
 
@@ -435,11 +355,6 @@ mod tests {
             snapshot["selectionSource"],
             json!(RUNTIME_GROUP_SELECTION_SOURCE_FIXED)
         );
-    }
-
-    fn parse_test_config(input: &str) -> Config {
-        let sections = dae_config::parser::parse_config(input).unwrap();
-        dae_config::schema::build_config(&sections).unwrap()
     }
 
     fn test_proxy_group(plan: &plan::ResidentDataplanePlan) -> &plan::ResidentProxyGroupPlan {

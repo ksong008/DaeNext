@@ -1172,7 +1172,7 @@ mod tests {
 
     #[test]
     fn manual_probe_index_builds_requested_links_lazily_by_execution_identity() {
-        let config = Arc::new(parse_test_config(
+        let config = Arc::new(group_fixture::parse_test_config(
             r#"
             global {
                 lan_interface: daerust0
@@ -1283,30 +1283,10 @@ mod tests {
         assert_eq!(latency_snapshot_group_network_type(&snapshot), None);
     }
 
-    #[test]
-    fn manual_latency_snapshots_update_groups_only_when_explicitly_applied() {
-        let config = parse_test_config(
-            r#"
-            global {
-                lan_interface: daerust0
-            }
-            node {
-                node_a: 'socks5://127.0.0.1:1080#node_a'
-                node_b: 'socks5://127.0.0.1:1081#node_b'
-            }
-            group {
-                proxy {
-                    filter: name(node_a, node_b)
-                    policy: min
-                }
-            }
-            routing {
-                l4proto(tcp) -> proxy
-                fallback: direct
-            }
-            "#,
-        );
-        let plan = build_resident_dataplane_plan(&config).unwrap();
+    fn manual_probe_group(
+        config: &Config,
+    ) -> (Arc<plan::ResidentProxyGroupPlan>, ResidentManualProbeHandle) {
+        let plan = build_resident_dataplane_plan(config).unwrap();
         let group = Arc::new(plan.default_proxy_group().unwrap().clone());
         group
             .record_check_result("node_a", NetworkType::TCP4, Some(40), 1)
@@ -1314,6 +1294,25 @@ mod tests {
         group
             .record_check_result("node_b", NetworkType::TCP4, Some(90), 2)
             .unwrap();
+        let handle = ResidentManualProbeHandle {
+            groups: vec![Arc::clone(&group)],
+            manual_probe_index: Arc::new(ResidentManualProbeIndex::new(
+                plan::build_resident_manual_probe_plans(config),
+            )),
+            reload_generation: 7,
+            resource_config: ResidentRuntimeResourceConfig::from_config(config),
+            hysteria2_owner_registry: None,
+            tuic_owner_registry: None,
+            juicity_owner_registry: None,
+            anytls_owner_registry: None,
+        };
+        (group, handle)
+    }
+
+    #[test]
+    fn manual_latency_snapshots_update_groups_only_when_explicitly_applied() {
+        let config = group_fixture::loopback_pair("min");
+        let (group, handle) = manual_probe_group(&config);
         assert_eq!(group.select_proxy_for_tcp().unwrap().node_tag, "node_a");
 
         let node_b_hash = group
@@ -1330,18 +1329,6 @@ mod tests {
             "checkedAtUnix": 3,
             "networkType": NetworkType::TCP4.string_without_dns(),
         })];
-        let handle = ResidentManualProbeHandle {
-            groups: vec![Arc::clone(&group)],
-            manual_probe_index: Arc::new(ResidentManualProbeIndex::new(
-                plan::build_resident_manual_probe_plans(&config),
-            )),
-            reload_generation: 7,
-            resource_config: ResidentRuntimeResourceConfig::from_config(&config),
-            hysteria2_owner_registry: None,
-            tuic_owner_registry: None,
-            juicity_owner_registry: None,
-            anytls_owner_registry: None,
-        };
 
         assert_eq!(group.select_proxy_for_tcp().unwrap().node_tag, "node_a");
         handle.apply_latency_probe_snapshots_to_groups(&snapshots);
@@ -1350,53 +1337,14 @@ mod tests {
 
     #[test]
     fn manual_family_results_update_exact_dimensions_and_reject_stale_generation() {
-        let config = parse_test_config(
-            r#"
-            global {
-                lan_interface: daerust0
-            }
-            node {
-                node_a: 'socks5://192.0.2.1:1080#node_a'
-                node_b: 'socks5://192.0.2.2:1081#node_b'
-            }
-            group {
-                proxy {
-                    filter: name(node_a, node_b)
-                    policy: min
-                }
-            }
-            routing {
-                l4proto(tcp) -> proxy
-                fallback: direct
-            }
-            "#,
-        );
-        let plan = build_resident_dataplane_plan(&config).unwrap();
-        let group = Arc::new(plan.default_proxy_group().unwrap().clone());
-        group
-            .record_check_result("node_a", NetworkType::TCP4, Some(40), 1)
-            .unwrap();
-        group
-            .record_check_result("node_b", NetworkType::TCP4, Some(90), 2)
-            .unwrap();
+        let config = group_fixture::proxy_group("min", "192.0.2.1", Some("192.0.2.2"));
+        let (group, handle) = manual_probe_group(&config);
         let candidate = group
             .probe_candidates()
             .iter()
             .find(|candidate| candidate.node_tag.as_str() == "node_b")
             .unwrap()
             .clone();
-        let handle = ResidentManualProbeHandle {
-            groups: vec![Arc::clone(&group)],
-            manual_probe_index: Arc::new(ResidentManualProbeIndex::new(
-                plan::build_resident_manual_probe_plans(&config),
-            )),
-            reload_generation: 7,
-            resource_config: ResidentRuntimeResourceConfig::from_config(&config),
-            hysteria2_owner_registry: None,
-            tuic_owner_registry: None,
-            juicity_owner_registry: None,
-            anytls_owner_registry: None,
-        };
         let snapshot = json!({
             "linkHash": candidate.link_hash.as_str(),
             "reloadGeneration": 7,
@@ -1438,10 +1386,5 @@ mod tests {
             .find(|state| state.node_tag == "node_b" && state.network_type == NetworkType::TCP4)
             .unwrap();
         assert_eq!(tcp4.latency_ms, Some(20));
-    }
-
-    fn parse_test_config(input: &str) -> Config {
-        let sections = dae_config::parser::parse_config(input).unwrap();
-        dae_config::schema::build_config(&sections).unwrap()
     }
 }
