@@ -3,7 +3,7 @@
 use crate::{
     abi::{BpfRedirectEntry, BpfRedirectKey, BpfTcpRedirect, REDIRECT_TRACK_ABI_VERSION},
     helpers, maps,
-    packet::{self, IPPROTO_TCP, ParsedPacket},
+    packet::{self, BpfSockTuple, IPPROTO_TCP, ParsedPacket},
 };
 use aya_ebpf::bindings::__sk_buff;
 use core::ptr;
@@ -54,25 +54,24 @@ fn socket_owns_flow(state: u32) -> bool {
     matches!(state, 1 | 4 | 5 | 8 | 9 | 11)
 }
 
-// Both the peer and reply hooks pass the forward tuple. Only the peer is
-// already in the namespace containing the transparent proxy socket.
+// All hooks supply the forward tuple. Only the peer is already in the
+// namespace containing the transparent proxy socket.
 #[cfg(target_arch = "bpf")]
 #[inline(always)]
 unsafe fn socket_copy(
     skb: *mut __sk_buff,
-    key: &BpfRedirectKey,
-    ipv4: bool,
+    build_tuple: impl FnOnce(*mut BpfSockTuple) -> u32,
     netns: u64,
     source: *mut BpfTcpRedirect,
     dst: *mut BpfTcpRedirect,
 ) -> bool {
-    use crate::{abi::BpfTcpOwner, packet::BpfSockTuple};
+    use crate::abi::BpfTcpOwner;
     use aya_ebpf::helpers::{bpf_sk_lookup_tcp, bpf_sk_release, bpf_sk_storage_get};
     const CREATE: u64 = 1;
     unsafe {
         let mut tuple = core::mem::MaybeUninit::<BpfSockTuple>::uninit();
         let t = tuple.as_mut_ptr();
-        let len = packet::write_sock_tuple(t, ipv4, &key.sip, &key.dip, key.sport, key.dport);
+        let len = build_tuple(t);
         let sk = bpf_sk_lookup_tcp(skb.cast(), t.cast(), len, netns, 0);
         if sk.is_null() {
             return false;
@@ -110,8 +109,7 @@ unsafe fn socket_copy(
 #[cfg(not(target_arch = "bpf"))]
 unsafe fn socket_copy(
     _: *mut __sk_buff,
-    _: &BpfRedirectKey,
-    _: bool,
+    _: impl FnOnce(*mut BpfSockTuple) -> u32,
     _: u64,
     _: *mut BpfTcpRedirect,
     _: *mut BpfTcpRedirect,
@@ -143,8 +141,16 @@ pub(super) unsafe fn lookup(
         let mut backup = BpfTcpRedirect::default();
         if socket_copy(
             skb,
-            key,
-            info.is_ipv4 != 0,
+            |t| {
+                packet::write_sock_tuple(
+                    t,
+                    info.is_ipv4 != 0,
+                    &key.sip,
+                    &key.dip,
+                    key.sport,
+                    key.dport,
+                )
+            },
             if peer { u64::MAX } else { proxy_netns() },
             value,
             &mut backup,
@@ -166,22 +172,11 @@ pub(super) unsafe fn wan_route(skb: *mut __sk_buff, info: &ParsedPacket) -> i64 
     if packet::tcp_syn(info.tcp_flags) {
         return -1;
     }
-    let key = BpfRedirectKey {
-        sip: info.sip,
-        dip: info.dip,
-        sport: info.sport,
-        dport: info.dport,
-        l4proto: IPPROTO_TCP,
-        abi_version: REDIRECT_TRACK_ABI_VERSION,
-        padding: [0; 2],
-        generation: crate::abi::param_redirect_generation(),
-    };
     let mut backup = BpfTcpRedirect::default();
     if unsafe {
         socket_copy(
             skb,
-            &key,
-            info.is_ipv4 != 0,
+            |t| packet::build_sock_tuple(info, t),
             proxy_netns(),
             ptr::null_mut(),
             &mut backup,
