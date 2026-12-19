@@ -704,27 +704,7 @@ mod tests {
 
     #[test]
     fn health_result_without_attempted_family_is_not_recorded() {
-        let config = parse_test_config(
-            r#"
-            global {
-                lan_interface: daerust0
-                tcp_check_url: 'http://health.example'
-            }
-            node {
-                node_a: 'socks5://127.0.0.1:1080#node_a'
-            }
-            group {
-                proxy {
-                    filter: name(node_a)
-                    policy: min
-                }
-            }
-            routing {
-                l4proto(tcp) -> proxy
-                fallback: direct
-            }
-            "#,
-        );
+        let config = group_fixture::proxy_group("min", "127.0.0.1", None);
         let plan = build_resident_dataplane_plan(&config).unwrap();
         let group = plan.default_proxy_group().unwrap();
 
@@ -738,27 +718,7 @@ mod tests {
 
     #[test]
     fn resident_health_check_round_cancelled_before_probe_does_not_seed_latency_state() {
-        let config = parse_test_config(
-            r#"
-            global {
-                lan_interface: daerust0
-            }
-            node {
-                node_a: 'socks5://127.0.0.1:1080#node_a'
-                node_b: 'socks5://127.0.0.1:1081#node_b'
-            }
-            group {
-                proxy {
-                    filter: name(node_a, node_b)
-                    policy: min
-                }
-            }
-            routing {
-                l4proto(tcp) -> proxy
-                fallback: direct
-            }
-            "#,
-        );
+        let config = group_fixture::loopback_pair("min");
         let plan = build_resident_dataplane_plan(&config).unwrap();
         let group = Arc::new(plan.default_proxy_group().unwrap().clone());
         let candidates = group.probe_candidates();
@@ -793,26 +753,7 @@ mod tests {
 
     #[test]
     fn absent_health_families_become_unavailable_without_fake_timeout_latency() {
-        let config = parse_test_config(
-            r#"
-            global {
-                lan_interface: daerust0
-            }
-            node {
-                node_a: 'socks5://192.0.2.1:1080#node_a'
-            }
-            group {
-                proxy {
-                    filter: name(node_a)
-                    policy: min
-                }
-            }
-            routing {
-                l4proto(tcp) -> proxy
-                fallback: direct
-            }
-            "#,
-        );
+        let config = group_fixture::proxy_group("min", "192.0.2.1", None);
         let plan = build_resident_dataplane_plan(&config).unwrap();
         let group = plan.default_proxy_group().unwrap();
         let mut candidates = group.probe_candidates().to_vec();
@@ -858,26 +799,7 @@ mod tests {
 
     #[test]
     fn transient_resolver_unknown_preserves_a_known_alive_family() {
-        let config = parse_test_config(
-            r#"
-            global {
-                lan_interface: daerust0
-            }
-            node {
-                node_a: 'socks5://192.0.2.1:1080#node_a'
-            }
-            group {
-                proxy {
-                    filter: name(node_a)
-                    policy: min
-                }
-            }
-            routing {
-                l4proto(tcp) -> proxy
-                fallback: direct
-            }
-            "#,
-        );
+        let config = group_fixture::proxy_group("min", "192.0.2.1", None);
         let plan = build_resident_dataplane_plan(&config).unwrap();
         let group = plan.default_proxy_group().unwrap();
         group
@@ -1072,10 +994,5 @@ mod tests {
             result.message.as_deref(),
             Some("health.example:80: resolve failed")
         );
-    }
-
-    fn parse_test_config(input: &str) -> Config {
-        let sections = dae_config::parser::parse_config(input).unwrap();
-        dae_config::schema::build_config(&sections).unwrap()
     }
 }

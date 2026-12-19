@@ -43,6 +43,8 @@ mod events;
 mod execution;
 pub mod facade;
 pub(crate) mod geodata;
+#[cfg(test)]
+mod group_fixture;
 pub(crate) mod host_routing_plan;
 #[cfg(feature = "benchmark-support")]
 mod memory_bench;
