@@ -85,7 +85,7 @@
     {
       "flags": 0,
       "key_size": 4,
-      "max_entries": 1024,
+      "max_entries": 1025,
       "name": "routing_map",
       "pinning": "PinNone",
       "type": "Array",
@@ -116,7 +116,7 @@
       "name": "udp_conn_state_map",
       "pinning": "PinNone",
       "type": "Hash",
-      "value_size": 32
+      "value_size": 40
     },
     {
       "flags": 0,

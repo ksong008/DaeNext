@@ -172,7 +172,7 @@ static ROUTING_MAP: RawMap = RawMap::new(
     BPF_MAP_TYPE_ARRAY,
     size_of::<u32>(),
     size_of::<BpfMatchSet>(),
-    MAX_MATCH_SET_LEN,
+    MAX_MATCH_SET_LEN + 1,
     0,
     PIN_NONE,
 );

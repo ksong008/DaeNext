@@ -513,3 +513,104 @@ fn visible_udp_redirect_can_be_initialized_from_either_direction() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires kernel BPF access and DAE_TEST_NATIVE_BPF_OBJECT"]
+fn active_udp_direction_hands_the_reply_to_its_own_timer() {
+    use crate::runtime_maps::lookup_map_elem_bytes;
+    use dae_ebpf_abi::BpfUdpConnState;
+    use std::time::{Duration, Instant};
+
+    for (name, ipv6) in [
+        ("tproxy_lan_ingress_l2", false),
+        ("tproxy_wan_egress_l2", true),
+    ] {
+        let mut loaded =
+            loaded_with_profile(Some(500_000_000), Some(crate::RuntimeMapProfile::LowMemory));
+        load(&mut loaded, name);
+        let route = BpfMatchSet {
+            kind: crate::MATCH_TYPE_FALLBACK,
+            outbound: 2,
+            ..Default::default()
+        };
+        update_map_elem_bytes(
+            map_fd(&loaded, "routing_map"),
+            &0u32.to_ne_bytes(),
+            bytes(&route),
+        )
+        .unwrap();
+        let direction = map_fd(&loaded, "udp_conn_state_map");
+        let replies = map_fd(&loaded, "redirect_udp");
+        let (a, _, tuple) = super::udp_direction_tests::flow(ipv6);
+        let wakeup = || {
+            let mut value = [0; size_of::<BpfUdpConnState>()];
+            lookup_map_elem_bytes(direction, bytes(&tuple), &mut value).unwrap();
+            value[std::mem::offset_of!(BpfUdpConnState, reply_wakeup)]
+        };
+        assert_eq!(run(&loaded, name, &a), 7);
+        assert_eq!(wakeup(), BpfUdpConnState::WAKEUP_SHARED);
+
+        // Keep the direction live across its first wakeup. The callback
+        // must detach the reply even when the direction itself is rearmed.
+        let by = Instant::now() + Duration::from_secs(5);
+        while wakeup() != BpfUdpConnState::WAKEUP_CLOSED {
+            assert!(Instant::now() < by);
+            std::thread::sleep(Duration::from_millis(40));
+            assert_eq!(run(&loaded, name, &a), 7);
+        }
+        while crate::count_map_entries_by_fd(direction).unwrap() != 0 {
+            assert!(Instant::now() < by);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(crate::count_map_entries_by_fd(replies).unwrap(), 1);
+        // This NOEXIST collision must keep the previous reply timer.
+        assert_eq!(run(&loaded, name, &a), 7);
+        assert_eq!(wakeup(), BpfUdpConnState::WAKEUP_OPEN);
+        assert_eq!(
+            read_aya_udp_state_metrics(&loaded)
+                .unwrap()
+                .state_created_total,
+            2
+        );
+        assert_eq!(
+            read_aya_tproxy_metrics(&loaded)
+                .unwrap()
+                .redirect_track_update_failure_total,
+            0
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires kernel BPF access and DAE_TEST_NATIVE_BPF_OBJECT"]
+fn recent_udp_forward_preserves_changed_link_metadata() {
+    use dae_ebpf_abi::BpfUdpRedirect;
+    let loaded = udp_proxy();
+    let (mut data, reply, tuple) = super::udp_direction_tests::flow(false);
+    let key = crate::BpfRedirectKey {
+        sip: tuple.sip,
+        dip: tuple.dip,
+        sport: tuple.sport,
+        dport: tuple.dport,
+        l4proto: 17,
+        abi_version: crate::REDIRECT_TRACK_ABI_VERSION,
+        padding: [0; 2],
+        generation: (99u64 << 32) | 1,
+    };
+    let fd = map_fd(&loaded, "redirect_udp");
+    let forward = "tproxy_lan_ingress_l2";
+    let read = || {
+        let mut v = [0; size_of::<BpfUdpRedirect>()];
+        crate::lookup_map_elem_bytes(fd, bytes(&key), &mut v).unwrap();
+        // All fields are plain ABI integers. The kernel clears lock and timer bytes.
+        unsafe { v.as_ptr().cast::<BpfUdpRedirect>().read_unaligned() }
+    };
+    for mac in [9, 9, 8, 9] {
+        data[6..12].fill(mac);
+        assert_eq!(run(&loaded, forward, &data), 7);
+        let value = read();
+        assert_eq!(value.entry.smac, [mac; 6]);
+        assert_ne!(value.last_seen_ns, 0);
+        assert_eq!(run(&loaded, "tproxy_dae0_ingress", &reply), 7);
+    }
+}

@@ -215,20 +215,31 @@ pub struct BpfUdpRedirect {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct BpfUdpConnState {
     pub is_wan_ingress_direction: u8,
-    pub padding: [u8; 3],
+    /// First direction timer callback also checks this tuple's reply deadline.
+    pub reply_wakeup: u8,
+    /// Under lock, word index and terminal rule for a domain-sensitive hit.
+    pub domain_rule: u16,
     pub lock: bpf_spin_lock,
     pub last_seen_ns: u64,
     pub timer: bpf_timer,
+    /// One aligned snapshot of the forwarding decision and its dependencies.
+    pub cached_route: u64,
 }
 
 impl BpfUdpConnState {
+    pub const WAKEUP_OPEN: u8 = 0;
+    pub const WAKEUP_SHARED: u8 = 1;
+    pub const WAKEUP_CLOSED: u8 = 2;
+
     pub const fn new(is_wan_ingress_direction: bool) -> Self {
         Self {
             is_wan_ingress_direction: is_wan_ingress_direction as u8,
-            padding: [0; 3],
+            reply_wakeup: Self::WAKEUP_OPEN,
+            domain_rule: 0,
             lock: bpf_spin_lock { val: 0 },
             last_seen_ns: 0,
             timer: bpf_timer { __opaque: [0; 2] },
+            cached_route: 0,
         }
     }
 }
@@ -350,6 +361,11 @@ impl BpfLpmKey {
 
 pub const TASK_COMM_LEN: usize = 16;
 pub const MAX_MATCH_SET_LEN: u32 = 32 * 32;
+/// The last array slot is outside the rule loop. A zero generation or an
+/// unpublished slot disables UDP caching, including for legacy writers.
+pub const ROUTING_POLICY_SLOT: u32 = MAX_MATCH_SET_LEN;
+pub const ROUTING_POLICY_MAX_GENERATION: u32 = (1 << 20) - 1;
+pub const ROUTING_POLICY_DISABLED: u32 = 1 << 31;
 pub const MATCH_TYPE_DOMAIN_SET: u8 = 0;
 pub const MATCH_TYPE_IP_SET: u8 = 1;
 pub const MATCH_TYPE_SOURCE_IP_SET: u8 = 2;
@@ -462,8 +478,11 @@ mod tests {
         assert_eq!(size_of::<BpfUdpRedirect>(), 56);
         assert_eq!(offset_of!(BpfUdpRedirect, entry), 0);
         assert_eq!(offset_of!(BpfUdpRedirect, timer), 40);
-        assert_eq!(size_of::<BpfUdpConnState>(), 32);
+        assert_eq!(size_of::<BpfUdpConnState>(), 40);
         assert_eq!(offset_of!(BpfUdpConnState, timer), 16);
+        assert_eq!(offset_of!(BpfUdpConnState, cached_route), 32);
+        assert_eq!(offset_of!(BpfUdpConnState, reply_wakeup), 1);
+        assert_eq!(offset_of!(BpfUdpConnState, domain_rule), 2);
         assert_eq!(offset_of!(BpfUdpConnState, lock), 4);
         assert_eq!(offset_of!(BpfUdpConnState, last_seen_ns), 8);
         assert_eq!(offset_of!(BpfUdpConnState, is_wan_ingress_direction), 0);

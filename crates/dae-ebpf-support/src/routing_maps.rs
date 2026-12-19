@@ -2,6 +2,8 @@ use std::io;
 use std::mem::size_of;
 use std::os::fd::{FromRawFd, OwnedFd};
 
+use dae_ebpf_abi::{ROUTING_POLICY_DISABLED, ROUTING_POLICY_MAX_GENERATION, ROUTING_POLICY_SLOT};
+
 use crate::{
     BPF_LPM_FULL_PREFIX_BITS, BpfDomainRouting, BpfLpmKey, BpfMatchSet, RuntimeMapUpdateDiffReport,
     ValidatedRuntimeMapHandle, apply_runtime_map_update_diff,
@@ -57,6 +59,68 @@ pub struct DomainRoutingMapApplyReport {
     pub entries_deleted: usize,
 }
 
+/// The owner already serializes policy writes. Disable cache hits before
+/// touching any rule or inner LPM map. A failed update stays disabled.
+/// Domain entries are independent and never advance this generation.
+pub struct RoutingPolicyUpdate<'a> {
+    map: &'a ValidatedRuntimeMapHandle,
+    generation: u32,
+}
+
+impl<'a> RoutingPolicyUpdate<'a> {
+    pub fn begin(map: &'a ValidatedRuntimeMapHandle) -> io::Result<Self> {
+        let mut update = Self { map, generation: 0 };
+        let info = map.info();
+        if info.max_entries != ROUTING_POLICY_SLOT + 1
+            || info.key_size != 4
+            || info.value_size != size_of::<BpfMatchSet>() as u32
+        {
+            return Ok(update);
+        }
+        let mut slot = [0; size_of::<BpfMatchSet>()];
+        map.lookup_elem_bytes(&ROUTING_POLICY_SLOT.to_ne_bytes(), &mut slot)?;
+        let previous =
+            u32::from_ne_bytes(slot[..4].try_into().unwrap()) & ROUTING_POLICY_MAX_GENERATION;
+        update.write(ROUTING_POLICY_DISABLED | previous)?;
+        // Never reuse a token within an object's lifetime. Older/32-bit
+        // platforms keep the regular rule path without aligned u64 snapshots.
+        if previous < ROUTING_POLICY_MAX_GENERATION && cfg!(target_pointer_width = "64") {
+            update.generation = previous + 1;
+        }
+        Ok(update)
+    }
+
+    fn write(&self, generation: u32) -> io::Result<()> {
+        let mut slot = [0; size_of::<BpfMatchSet>()];
+        slot[..4].copy_from_slice(&generation.to_ne_bytes());
+        self.map
+            .update_elem_bytes(&ROUTING_POLICY_SLOT.to_ne_bytes(), &slot)
+    }
+
+    pub fn publish(self) -> io::Result<()> {
+        if self.generation != 0 {
+            self.write(self.generation)?;
+        }
+        Ok(())
+    }
+}
+
+fn begin_policy_update<'a>(
+    map: &'a ValidatedRuntimeMapHandle,
+    entries: &[RoutingMapEntry],
+) -> io::Result<RoutingPolicyUpdate<'a>> {
+    if entries
+        .iter()
+        .any(|entry| entry.index >= ROUTING_POLICY_SLOT)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "routing rule index exceeds limit",
+        ));
+    }
+    RoutingPolicyUpdate::begin(map)
+}
+
 pub fn apply_routing_maps_by_id(
     routing_map_id: u32,
     lpm_array_map_id: u32,
@@ -65,6 +129,7 @@ pub fn apply_routing_maps_by_id(
 ) -> io::Result<RoutingMapApplyReport> {
     let routing_map = ValidatedRuntimeMapHandle::open_by_id(routing_map_id)?;
     let lpm_array_map = ValidatedRuntimeMapHandle::open_by_id(lpm_array_map_id)?;
+    let policy = begin_policy_update(&routing_map, routing_entries)?;
 
     for entry in lpm_entries {
         let inner = ValidatedRuntimeMapHandle::open_by_id(entry.map_id)?;
@@ -78,6 +143,7 @@ pub fn apply_routing_maps_by_id(
         routing_map.update_elem_bytes(&key, plain_bytes(&entry.value))?;
     }
 
+    policy.publish()?;
     Ok(RoutingMapApplyReport {
         routing_entries_updated: routing_entries.len(),
         lpm_entries_updated: lpm_entries.len(),
@@ -94,6 +160,7 @@ pub fn apply_routing_maps_with_lpm_build_by_id(
 ) -> io::Result<RoutingMapApplyReport> {
     let routing_map = ValidatedRuntimeMapHandle::open_by_id(routing_map_id)?;
     let lpm_array_map = ValidatedRuntimeMapHandle::open_by_id(lpm_array_map_id)?;
+    let policy = begin_policy_update(&routing_map, routing_entries)?;
     let mut created_lpm_maps = Vec::with_capacity(lpm_maps.len());
 
     for spec in lpm_maps {
@@ -119,6 +186,7 @@ pub fn apply_routing_maps_with_lpm_build_by_id(
         routing_map.update_elem_bytes(&key, plain_bytes(&entry.value))?;
     }
 
+    policy.publish()?;
     Ok(RoutingMapApplyReport {
         routing_entries_updated: routing_entries.len(),
         lpm_entries_updated: lpm_entries.len() + lpm_maps.len(),

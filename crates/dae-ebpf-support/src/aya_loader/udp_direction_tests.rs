@@ -263,6 +263,11 @@ fn udp_datapath_cost_by_direction_and_rule_depth() {
                     let mut loaded = loaded_with_timeout(Some(5_000_000_000));
                     load(&mut loaded, name);
                     let route = map_fd(&loaded, "routing_map");
+                    let handle = crate::ValidatedRuntimeMapHandle::open_by_id(
+                        crate::map_info(route).unwrap().id,
+                    )
+                    .unwrap();
+                    let update = crate::routing_maps::RoutingPolicyUpdate::begin(&handle).unwrap();
                     for index in 0..depth {
                         let rule = if index + 1 == depth {
                             BpfMatchSet {
@@ -279,12 +284,14 @@ fn udp_datapath_cost_by_direction_and_rule_depth() {
                         };
                         update_map_elem_bytes(route, &index.to_ne_bytes(), bytes(&rule)).unwrap();
                     }
+                    update.publish().unwrap();
                     let program: &SchedClassifier =
                         loaded.ebpf.program(name).unwrap().try_into().unwrap();
                     let (mut data, _, _) = flow(ipv6);
                     let mut context = [0u32; 12];
                     context[10] = 1;
                     let port = if ipv6 { 54 } else { 34 };
+                    let expected = if outbound == 2 { 7 } else { u32::MAX };
                     let mut samples = Vec::new();
                     for index in 0..256u16 {
                         data[port..port + 2].copy_from_slice(&(2000 + index).to_be_bytes());
@@ -295,6 +302,7 @@ fn udp_datapath_cost_by_direction_and_rule_depth() {
                                 ..Default::default()
                             })
                             .unwrap();
+                        assert_eq!(result.return_value, expected, "{name} port index={index}");
                         samples.push(result.duration.as_nanos());
                     }
                     samples.sort_unstable();
@@ -307,6 +315,11 @@ fn udp_datapath_cost_by_direction_and_rule_depth() {
                         })
                         .unwrap();
                     let metrics = read_aya_udp_state_metrics(&loaded).unwrap();
+                    assert_eq!(result.return_value, expected);
+                    assert_eq!(metrics.state_created_total, 256);
+                    assert_eq!(metrics.state_refresh_total, 4096);
+                    assert_eq!(metrics.timer_init_failure_total, 0);
+                    assert_eq!(metrics.timer_callback_failure_total, 0);
                     assert_eq!(metrics.timer_start_failure_total, 0);
                     eprintln!(
                         "PATH {name} ipv6={ipv6} outbound={outbound} depth={depth} action={} new_ns={} repeat_ns={} created={} refreshed={}",
@@ -344,4 +357,210 @@ fn active_udp_state_survives_repeated_expiry_then_reclaims_after_idle() {
         assert!(Instant::now() < by);
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+#[test]
+#[ignore = "requires kernel BPF access and DAE_TEST_NATIVE_BPF_OBJECT"]
+fn cached_udp_policy_observes_updates_and_packet_dependencies() {
+    use crate::routing_maps::RoutingPolicyUpdate;
+    use crate::{BpfDomainRouting, BpfRoutingResult, delete_map_elem_bytes};
+    for (name, ipv6) in [
+        ("tproxy_lan_ingress_l2", false),
+        ("tproxy_wan_egress_l2", true),
+    ] {
+        let mut loaded = loaded_with_timeout(None);
+        load(&mut loaded, name);
+        let (mut data, _, key) = flow(ipv6);
+        let state = map_fd(&loaded, "udp_conn_state_map");
+        let routes = map_fd(&loaded, "routing_map");
+        let policy =
+            crate::ValidatedRuntimeMapHandle::open_by_id(crate::map_info(routes).unwrap().id)
+                .unwrap();
+        let domains = map_fd(&loaded, "domain_routing_map");
+        let handoff = map_fd(&loaded, "routing_tuples_map");
+        let fallback = BpfMatchSet {
+            kind: crate::MATCH_TYPE_FALLBACK,
+            outbound: 2,
+            mark: 0xfedc_ba98,
+            must: 1,
+            ..Default::default()
+        };
+        let block = BpfMatchSet {
+            outbound: 1,
+            ..fallback
+        };
+        let write = |index: u32, rule: BpfMatchSet| {
+            update_map_elem_bytes(routes, &index.to_ne_bytes(), bytes(&rule)).unwrap()
+        };
+        let publish = |first| {
+            let update = RoutingPolicyUpdate::begin(&policy).unwrap();
+            write(0, first);
+            write(1, fallback);
+            update.publish().unwrap();
+        };
+        let snapshot = || {
+            let mut value = [0; mem::size_of::<BpfUdpConnState>()];
+            lookup_map_elem_bytes(state, bytes(&key), &mut value).unwrap();
+            let offset = mem::offset_of!(BpfUdpConnState, cached_route);
+            u64::from_ne_bytes(value[offset..offset + 8].try_into().unwrap())
+        };
+        let invoke = |data: &[u8]| run(&loaded, name, data, 0);
+        publish(fallback);
+        assert_eq!(invoke(&data), 7);
+        let cached = snapshot();
+        assert_ne!(cached, 0);
+        delete_map_elem_bytes(handoff, bytes(&key)).unwrap();
+        assert_eq!(invoke(&data), 7);
+        let mut result = [0; mem::size_of::<BpfRoutingResult>()];
+        lookup_map_elem_bytes(handoff, bytes(&key), &mut result).unwrap();
+        assert_eq!(&result[..4], &fallback.mark.to_ne_bytes());
+        assert_eq!(result[mem::offset_of!(BpfRoutingResult, must)], 1);
+        // Aborted publication disables old decisions until a new successful update.
+        {
+            let _aborted = RoutingPolicyUpdate::begin(&policy).unwrap();
+            write(0, block);
+        }
+        assert_eq!(invoke(&data), 2);
+        assert_eq!(snapshot(), cached);
+        publish(block);
+        assert_eq!(invoke(&data), 2);
+        assert_ne!(snapshot(), cached);
+
+        publish(BpfMatchSet {
+            kind: crate::MATCH_TYPE_DOMAIN_SET,
+            ..block
+        });
+        assert_eq!(invoke(&data), 7);
+        let missing = snapshot();
+        assert_eq!(invoke(&data), 7);
+        let mut bitmap = BpfDomainRouting::default();
+        for (bits, expected) in [(1, 2), (0, 7), (1, 2)] {
+            bitmap.bitmap[0] = bits;
+            update_map_elem_bytes(domains, bytes(&key.dip), bytes(&bitmap)).unwrap();
+            assert_eq!(invoke(&data), expected);
+        }
+        delete_map_elem_bytes(domains, bytes(&key.dip)).unwrap();
+        assert_eq!(invoke(&data), 7);
+        assert_eq!(snapshot(), missing);
+
+        let mut dscp = BpfMatchSet {
+            kind: crate::MATCH_TYPE_DSCP,
+            ..block
+        };
+        dscp.value[0] = 4;
+        publish(dscp);
+        assert_eq!(invoke(&data), 7);
+        if ipv6 {
+            data[14] |= 1;
+        } else {
+            data[15] = 4 << 2;
+        }
+        assert_eq!(invoke(&data), 2);
+        assert_eq!(snapshot(), missing, "DSCP dependent paths must not publish");
+        // A lower-priority dynamic rule must not inhibit a pure port decision.
+        let mut port = BpfMatchSet {
+            kind: crate::MATCH_TYPE_PORT,
+            ..fallback
+        };
+        port.value[..2].copy_from_slice(&443u16.to_ne_bytes());
+        port.value[2..4].copy_from_slice(&443u16.to_ne_bytes());
+        let update = RoutingPolicyUpdate::begin(&policy).unwrap();
+        write(0, port);
+        write(1, dscp);
+        update.publish().unwrap();
+        assert_eq!(invoke(&data), 7);
+        assert_ne!(snapshot(), missing);
+
+        // Never wrap onto a live generation when all tags have been used.
+        let mut exhausted = BpfMatchSet::default();
+        exhausted.value[..4]
+            .copy_from_slice(&dae_ebpf_abi::ROUTING_POLICY_MAX_GENERATION.to_ne_bytes());
+        write(dae_ebpf_abi::ROUTING_POLICY_SLOT, exhausted);
+        publish(block);
+        assert_eq!(invoke(&data), 2);
+        write(0, fallback);
+        assert_eq!(invoke(&data), 7);
+    }
+}
+
+#[test]
+#[ignore = "requires kernel BPF access and DAE_TEST_NATIVE_BPF_OBJECT"]
+fn udp_domain_cache_checks_the_exact_word_and_falls_back_across_words() {
+    use crate::routing_maps::RoutingPolicyUpdate;
+    use crate::{BpfDomainRouting, BpfRoutingResult};
+    let name = "tproxy_lan_ingress_l2";
+    let mut loaded = loaded_with_timeout(None);
+    load(&mut loaded, name);
+    let (packet, _, key) = flow(false);
+    let routing = map_fd(&loaded, "routing_map");
+    let policy =
+        crate::ValidatedRuntimeMapHandle::open_by_id(crate::map_info(routing).unwrap().id).unwrap();
+    let domains = map_fd(&loaded, "domain_routing_map");
+    let handoff = map_fd(&loaded, "routing_tuples_map");
+    let write = |index: u32, rule: BpfMatchSet| {
+        update_map_elem_bytes(routing, &index.to_ne_bytes(), bytes(&rule)).unwrap();
+    };
+    let block = BpfMatchSet {
+        kind: crate::MATCH_TYPE_DOMAIN_SET,
+        outbound: 1,
+        ..Default::default()
+    };
+    let proxy = BpfMatchSet {
+        kind: crate::MATCH_TYPE_FALLBACK,
+        outbound: 2,
+        mark: 0xfedc_ba98,
+        must: 1,
+        ..Default::default()
+    };
+    let update = RoutingPolicyUpdate::begin(&policy).unwrap();
+    for i in 0..32 {
+        write(
+            i,
+            BpfMatchSet {
+                kind: crate::MATCH_TYPE_PORT,
+                ..block
+            },
+        );
+    }
+    write(32, block);
+    write(33, proxy);
+    update.publish().unwrap();
+    let check = |first, second, expected| {
+        let mut bitmap = BpfDomainRouting::default();
+        bitmap.bitmap[0] = first;
+        bitmap.bitmap[1] = second;
+        update_map_elem_bytes(domains, bytes(&key.dip), bytes(&bitmap)).unwrap();
+        for _ in 0..2 {
+            assert_eq!(run(&loaded, name, &packet, 0), expected);
+            if expected == 7 {
+                let mut result = [0; mem::size_of::<BpfRoutingResult>()];
+                lookup_map_elem_bytes(handoff, bytes(&key), &mut result).unwrap();
+                assert_eq!(&result[..4], &proxy.mark.to_ne_bytes());
+                assert_eq!(result[mem::offset_of!(BpfRoutingResult, must)], 1);
+            }
+        }
+    };
+    check(1, 0, 7);
+    let mut state = [0; mem::size_of::<BpfUdpConnState>()];
+    lookup_map_elem_bytes(
+        map_fd(&loaded, "udp_conn_state_map"),
+        bytes(&key),
+        &mut state,
+    )
+    .unwrap();
+    let offset = mem::offset_of!(BpfUdpConnState, domain_rule);
+    assert_eq!(
+        u16::from_ne_bytes(state[offset..offset + 2].try_into().unwrap()),
+        (1 << 10) | 33
+    );
+    check(0, 1, 2);
+    check(0, 0, 7);
+    // Two domain words now contribute. Changing the earlier word alone
+    // must immediately invalidate the fallback decision.
+    let update = RoutingPolicyUpdate::begin(&policy).unwrap();
+    write(0, block);
+    update.publish().unwrap();
+    check(0, 0, 7);
+    check(1, 0, 2);
+    check(0, 0, 7);
 }

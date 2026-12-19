@@ -119,9 +119,12 @@ The native eBPF object allocates UDP direction and reply entries on demand
 up to these fixed limits.
 A proxied session can use two direction records, one for the client and one
 for the upstream socket. Direct traffic also draws from this budget. Each
-table has its own limit and timer. Forward and return traffic refresh
-the reply mapping. A downstream packet can therefore keep the mapping alive
-after the original direction state has expired.
+table has its own capacity and idle timeout. When a packet creates both
+records, the first direction timer callback also checks the reply deadline.
+It removes an idle reply or starts a separate timer for the remaining time.
+A packet that finds an existing reply keeps that record's expiry independent.
+Forward and return traffic both refresh the reply mapping, so a downstream
+packet can keep the mapping alive after the original direction has expired.
 
 TCP and UDP each get the full redirect limit in separate maps. The TCP
 LRU reserves memory at load time and can evict older TCP mappings under
@@ -134,12 +137,18 @@ pressure. UDP traffic cannot evict a TCP redirect mapping.
 | High performance | 131,072 | 262,144 | 300 s | 300 s |
 
 Full UDP tables preserve existing entries. If the kernel cannot allocate a
-new reply entry or arm its timer, the redirect fails closed and increments
-`redirectTrackUpdateFailureTotal`. Dynamic allocation reduces idle memory
-use but adds work when opening a new flow. Keep enough kernel memory for
+new reply entry or arrange expiry, the redirect fails closed and increments
+`redirectTrackUpdateFailureTotal`. If a later timer handoff fails, the callback
+retires the reply and increments the same counter. Dynamic allocation reduces
+idle memory use but adds work when opening a new flow. Keep enough kernel memory for
 both maps and their timers at peak load. Upgrade the daemon and BPF object
-together. UDP direction values now use 32 bytes per allocated entry,
-including a spin lock and nanosecond timestamp. Both direction and reply
+together. Each UDP direction value uses 40 bytes, including an 8-byte
+routing decision. The native loader reserves an extra slot after the 1,024
+routing rules for policy updates. For up to one second a busy flow can skip
+direction timestamp writes and redundant forward writes to the UDP reply
+map. Both idle deadlines include one second of slack.
+See [UDP routing and expiry](docs/native-udp-direction.md) for the cache
+dependencies and update protocol. Both direction and reply
 maps allow the first observer to finish timer setup. The timer marks an
 idle entry as retiring under the same lock used for activity updates.
 Packets arriving after that decision cannot revive the entry during deletion.

@@ -4,11 +4,11 @@ use aya_ebpf::bindings::__sk_buff;
 
 use crate::abi::{
     BPF_LPM_FULL_PREFIX_BITS, BpfDomainRouting, BpfIpBytes, BpfLpmKey, BpfMatchSet,
-    BpfOutboundConnectivityQuery, BpfPidPname, BpfRoutingResult, BpfTuplesKey,
+    BpfOutboundConnectivityQuery, BpfPidPname, BpfRoutingResult, BpfTuplesKey, BpfUdpConnState,
     MATCH_TYPE_DOMAIN_SET, MATCH_TYPE_DSCP, MATCH_TYPE_FALLBACK, MATCH_TYPE_IP_SET,
     MATCH_TYPE_IP_VERSION, MATCH_TYPE_L4_PROTO, MATCH_TYPE_MAC, MATCH_TYPE_PORT,
     MATCH_TYPE_PROCESS_NAME, MATCH_TYPE_SOURCE_IP_SET, MATCH_TYPE_SOURCE_PORT, MAX_MATCH_SET_LEN,
-    TASK_COMM_LEN,
+    ROUTING_POLICY_MAX_GENERATION, ROUTING_POLICY_SLOT, TASK_COMM_LEN,
 };
 use crate::packet::{self, IPPROTO_TCP, ParsedPacket};
 use crate::{helpers, maps};
@@ -52,6 +52,9 @@ const ROUTE_BAD_RULE: u8 = 0b0001;
 const ROUTE_GOOD_SUBRULE: u8 = 0b0010;
 const ROUTE_MUST: u8 = 0b0100;
 const ROUTE_IS_DNS: u8 = 0b1000;
+// Track dependencies only on the evaluated path, including failed matches.
+// A static higher-priority rule remains cacheable in a mixed policy.
+const ROUTE_PACKET_DEPENDENT: u8 = 0b1_0000;
 const DNS_DEFAULT_PORT: u16 = 53;
 
 const EFAULT: i64 = 14;
@@ -103,10 +106,11 @@ struct RouteCtx {
     lpm_key_daddr: BpfLpmKey,
     lpm_key_mac: BpfLpmKey,
     state: u8,
+    terminal: u16,
     /// One word of the destination domain bitmap plus the word index it holds.
     ///
     /// The lookups are keyed on `params.daddr`, which is constant for the whole
-    /// `route()` call, so without this every domain rule would repeat an
+    /// `route_packet()` call, so without this every domain rule would repeat an
     /// identical `bpf_map_lookup_elem`. `bpf_loop` visits rules in ascending
     /// order and each word covers 32 consecutive rule indices, so caching a
     /// single word collapses N lookups into one per 32 rules.
@@ -135,6 +139,7 @@ impl RouteCtx {
             lpm_key_daddr: BpfLpmKey::zeroed(),
             lpm_key_mac: BpfLpmKey::zeroed(),
             state: 0,
+            terminal: 0,
             domain_word: 0,
             domain_word_index: DOMAIN_WORD_NONE,
             domain_absent: 0,
@@ -258,7 +263,13 @@ unsafe fn domain_bitmap_hit_cached(ctx: *mut RouteCtx, index: u32) -> bool {
             return false;
         }
         let word_index = ((index >> 5) & 31) as u16;
-        if ptr::addr_of!((*ctx).domain_word_index).read_volatile() != word_index {
+        let previous = ptr::addr_of!((*ctx).domain_word_index).read_volatile();
+        if previous != word_index {
+            // The snapshot represents one exact word. Never reuse the last
+            // word alone if an earlier rule depended on another one.
+            if previous != DOMAIN_WORD_NONE {
+                route_state_or(ctx, ROUTE_PACKET_DEPENDENT);
+            }
             let params = (*ctx).params;
             let domain = lookup_domain_route(ptr::addr_of!((*params).daddr));
             if domain.is_null() {
@@ -380,6 +391,9 @@ extern "C" fn route_loop_cb(index: u32, data: *mut c_void) -> i64 {
                 || kind == MATCH_TYPE_IP_SET
                 || kind == MATCH_TYPE_SOURCE_IP_SET
             {
+                if kind == MATCH_TYPE_MAC {
+                    route_state_or(ctx, ROUTE_PACKET_DEPENDENT);
+                }
                 let lpm_index = (*match_value(match_set)).index;
                 let lpm = lookup_lpm_map(ptr::addr_of!(lpm_index));
                 if lpm.is_null() {
@@ -419,12 +433,14 @@ extern "C" fn route_loop_cb(index: u32, data: *mut c_void) -> i64 {
                     route_state_or(ctx, ROUTE_GOOD_SUBRULE);
                 }
             } else if kind == MATCH_TYPE_PROCESS_NAME {
-                if (*params).is_wan != 0
-                    && names_equal(match_value_ptr(match_set), (*params).pname.as_ptr())
-                {
-                    route_state_or(ctx, ROUTE_GOOD_SUBRULE);
+                if (*params).is_wan != 0 {
+                    route_state_or(ctx, ROUTE_PACKET_DEPENDENT);
+                    if names_equal(match_value_ptr(match_set), (*params).pname.as_ptr()) {
+                        route_state_or(ctx, ROUTE_GOOD_SUBRULE);
+                    }
                 }
             } else if kind == MATCH_TYPE_DSCP {
+                route_state_or(ctx, ROUTE_PACKET_DEPENDENT);
                 if (*params).dscp == (*match_value(match_set)).dscp as u32 {
                     route_state_or(ctx, ROUTE_GOOD_SUBRULE);
                 }
@@ -458,6 +474,7 @@ extern "C" fn route_loop_cb(index: u32, data: *mut c_void) -> i64 {
                     } else {
                         (*match_set).outbound
                     };
+                    (*ctx).terminal = index as u16;
                     (*ctx).result = (outbound as i64)
                         | (((*match_set).mark as i64) << 8)
                         | ((must as i64) << 40);
@@ -471,11 +488,116 @@ extern "C" fn route_loop_cb(index: u32, data: *mut c_void) -> i64 {
     0
 }
 
+// One naturally aligned word keeps generation and action together on
+// publication. Private to this object. No pinned handoff is trusted as a hit.
+// [generation:20 | domain check:1 | IPv4:1 | WAN:1 | must:1 | mark:32 | outbound:8]
+const ACTION_MASK: u64 = (1 << 41) - 1;
+const DOMAIN_CHECK: u64 = 1 << 43;
+const MUST_BIT: u64 = 1 << 40;
+// Logical OR can never be a terminal outbound. In this encoding the mark
+// field carries a complete bitmap word. Read the mark from the terminal
+// rule after verifying both the word and the policy generation.
+const WORD_MARKER: u8 = OUTBOUND_LOGICAL_OR;
+const RULE_BITS: u32 = 10;
+const _: () = assert!(MAX_MATCH_SET_LEN == 1 << RULE_BITS);
+
 #[inline(always)]
-pub fn route(params: *const RouteParams) -> i64 {
+fn policy_tag(wan: bool, ipv4: bool) -> u64 {
+    let slot = lookup_match_set(&ROUTING_POLICY_SLOT);
+    if slot.is_null() {
+        return 0;
+    }
+    let generation = unsafe { ptr::addr_of!((*slot).value).cast::<u32>().read_volatile() };
+    if generation == 0 || generation > ROUTING_POLICY_MAX_GENERATION {
+        return 0;
+    }
+    ((generation as u64) << 44) | ((ipv4 as u64) << 42) | ((wan as u64) << 41)
+}
+
+// The verifier visits every miss path before the rule loop. Return a
+// scalar so this subprogram needs neither a stack result nor a second
+// return register. All encoded actions fit in the low 41 bits.
+const CACHE_MISS: i64 = -1;
+
+#[inline(never)]
+unsafe fn cached_action(
+    state: *mut BpfUdpConnState,
+    info: &ParsedPacket,
+    wan: bool,
+    tag: u64,
+) -> i64 {
+    let cached = unsafe { ptr::addr_of!((*state).cached_route).read_volatile() };
+    if cached & !(ACTION_MASK | DOMAIN_CHECK) != tag {
+        return CACHE_MISS;
+    }
+    let action = (cached & ACTION_MASK) as i64;
+    if cached & DOMAIN_CHECK == 0 {
+        return action;
+    }
+    let domain = lookup_domain_route(&info.dip);
+    if cached as u8 != WORD_MARKER {
+        return if domain.is_null() { action } else { CACHE_MISS };
+    }
+    if domain.is_null() {
+        return CACHE_MISS;
+    }
+
+    // A parallel publisher can replace the descriptor. Read the two fields
+    // together, then release the lock before calling any BPF helpers.
+    let Some(descriptor) = (unsafe {
+        crate::udp_timer::locked(ptr::addr_of_mut!((*state).lock), || {
+            (ptr::addr_of!((*state).cached_route).read_volatile() == cached)
+                .then_some((*state).domain_rule)
+        })
+    }) else {
+        return CACHE_MISS;
+    };
+    let word = ((descriptor >> RULE_BITS) & 31) as usize;
+    if unsafe { (*domain).bitmap[word] } != (cached >> 8) as u32 {
+        return CACHE_MISS;
+    }
+    let index = (descriptor as u32) & (MAX_MATCH_SET_LEN - 1);
+    let rule = lookup_match_set(&index);
+    if rule.is_null() {
+        return CACHE_MISS;
+    }
+    let mark = unsafe { ptr::addr_of!((*rule).mark).read_volatile() };
+    let outbound = if cached & MUST_BIT == 0 && u16::from_be(info.dport) == DNS_DEFAULT_PORT {
+        OUTBOUND_CONTROL_PLANE_ROUTING
+    } else {
+        unsafe { ptr::addr_of!((*rule).outbound).read_volatile() }
+    };
+    // The rule array is updated in place. It must still be the same policy
+    // after reading the action, even when the bitmap did not change.
+    if policy_tag(wan, info.is_ipv4 != 0) != tag {
+        return CACHE_MISS;
+    }
+    ((cached & MUST_BIT) | ((mark as u64) << 8) | outbound as u64) as i64
+}
+
+#[inline(always)]
+pub fn route_packet(
+    info: &ParsedPacket,
+    wan: bool,
+    process: *const BpfPidPname,
+    state: *mut BpfUdpConnState,
+) -> i64 {
+    let tag = if state.is_null() {
+        0
+    } else {
+        policy_tag(wan, info.is_ipv4 != 0)
+    };
+    if !state.is_null() && tag != 0 {
+        let action = unsafe { cached_action(state, info, wan, tag) };
+        if action != CACHE_MISS {
+            return action;
+        }
+    }
+    let mut params = RouteParams::zeroed();
+    route_params_from_packet(&mut params, info, wan, process);
     let mut ctx = RouteCtx::zeroed();
     unsafe {
-        init_route_ctx(ptr::addr_of_mut!(ctx), params);
+        init_route_ctx(ptr::addr_of_mut!(ctx), &params);
         let ret = helpers::bpf_loop(
             MAX_MATCH_SET_LEN,
             route_loop_cb as *const c_void,
@@ -485,7 +607,32 @@ pub fn route(params: *const RouteParams) -> i64 {
         if ret < 0 {
             return ret;
         }
-        if ctx.result >= 0 { ctx.result } else { -EPERM }
+        if ctx.result < 0 {
+            return -EPERM;
+        }
+        if !state.is_null() && tag != 0 && ctx.state & ROUTE_PACKET_DEPENDENT == 0 {
+            if ctx.domain_word_index == DOMAIN_WORD_NONE {
+                let dns = if ctx.domain_absent != 0 {
+                    DOMAIN_CHECK
+                } else {
+                    0
+                };
+                ptr::addr_of_mut!((*state).cached_route)
+                    .write_volatile(tag | dns | ctx.result as u64);
+            } else if ctx.domain_absent == 0 {
+                let descriptor = (ctx.domain_word_index << RULE_BITS) | ctx.terminal;
+                let snapshot = tag
+                    | DOMAIN_CHECK
+                    | (ctx.result as u64 & MUST_BIT)
+                    | ((ctx.domain_word as u64) << 8)
+                    | WORD_MARKER as u64;
+                crate::udp_timer::locked(ptr::addr_of_mut!((*state).lock), || {
+                    (*state).domain_rule = descriptor;
+                    ptr::addr_of_mut!((*state).cached_route).write_volatile(snapshot);
+                });
+            }
+        }
+        ctx.result
     }
 }
 
@@ -587,7 +734,7 @@ pub fn save_routing_result(
             );
             result.pid = (*pid_pname).pid;
         }
-        // Evaluate the policy on every packet. Only skip republishing a
+        // Even cached actions must restore an evicted handoff. Skip a
         // complete, identical handoff. The LRU lookup also keeps it hot.
         if existing_udp {
             let previous = lookup_routing_result(key);

@@ -211,6 +211,8 @@ fn update_resident_routing_map_fd(
         // Failed partial writes must invalidate the old checksum. A retry or
         // rollback then rebuilds the maps rather than trusting stale metadata.
         apply_cache.applied.remove(&apply_key);
+        let policy = dae_ebpf_support::routing_maps::RoutingPolicyUpdate::begin(routing_map)
+            .map_err(|err| err.to_string())?;
         if !plan.lpm_sets.is_empty() {
             let lpm_map = lpm_array.ok_or_else(|| {
                 "resident routing needs lpm_array_map but it was not found".to_owned()
@@ -237,6 +239,7 @@ fn update_resident_routing_map_fd(
                 .update_elem_bytes(&key, &match_set.bytes)
                 .map_err(|err| err.to_string())?;
         }
+        policy.publish().map_err(|err| err.to_string())?;
         apply_cache.record(apply_key, apply_checksum);
         apply_cache
             .published

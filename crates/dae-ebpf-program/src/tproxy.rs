@@ -3,8 +3,8 @@ use core::{ffi::c_void, ptr};
 use aya_ebpf::bindings::{__sk_buff, bpf_sk_lookup, bpf_sock};
 
 use crate::abi::{
-    BpfRedirectEntry, BpfRedirectKey, BpfTproxyMetrics, BpfTuplesKey, REDIRECT_TRACK_ABI_VERSION,
-    TPROXY_MARK,
+    BpfRedirectEntry, BpfRedirectKey, BpfTproxyMetrics, BpfTuplesKey, BpfUdpConnState,
+    REDIRECT_TRACK_ABI_VERSION, TPROXY_MARK,
 };
 use crate::packet::{
     self, BpfSockTuple, ETH_HLEN, ETH_PROTO_OFFSET, ETH_SRC_OFFSET, IPPROTO_ICMPV6, IPPROTO_TCP,
@@ -317,6 +317,32 @@ unsafe fn prepare_peer_frame(
     true
 }
 
+// Sample arrival once for both records. Keeping the initial timestamps
+// equal also lets idle flows with equal TTLs expire on one callback.
+#[derive(Clone, Copy, Default)]
+struct ForwardUdp {
+    state: *mut BpfUdpConnState,
+    created: bool,
+    seen_ns: u64,
+}
+
+#[inline(always)]
+fn track_forward_udp(key: &mut BpfTuplesKey) -> Result<ForwardUdp, i32> {
+    let seen_ns = crate::udp_timer::now();
+    let (state, created) = unsafe { udp_state::refresh_udp_conn_state(key, false, seen_ns) };
+    if state.is_null() {
+        return Err(udp_state_unavailable_action());
+    }
+    if unsafe { (*state).is_wan_ingress_direction } != 0 {
+        return Err(chain_next());
+    }
+    Ok(ForwardUdp {
+        state,
+        created,
+        seen_ns,
+    })
+}
+
 #[inline(always)]
 unsafe fn prep_redirect_to_control_plane(
     skb: *mut __sk_buff,
@@ -324,7 +350,7 @@ unsafe fn prep_redirect_to_control_plane(
     info: *const ParsedPacket,
     key: *const BpfTuplesKey,
     from_wan: bool,
-    new_udp: bool,
+    udp: ForwardUdp,
 ) -> bool {
     if !unsafe { prepare_peer_frame(skb, link_h_len, info) } {
         return false;
@@ -353,7 +379,16 @@ unsafe fn prep_redirect_to_control_plane(
             return false;
         }
         let stored = if (*redirect_track_key).l4proto == IPPROTO_UDP {
-            crate::redirect_udp::store(redirect_track_key, redirect_entry, new_udp)
+            crate::redirect_udp::store(
+                redirect_track_key,
+                redirect_entry,
+                if udp.created {
+                    udp.state
+                } else {
+                    ptr::null_mut()
+                },
+                udp.seen_ns,
+            )
         } else {
             helpers::bpf_map_update_elem(
                 maps::redirect_track_map_ptr(IPPROTO_TCP),
@@ -377,9 +412,9 @@ unsafe fn redirect_to_control_plane(
     info: *const ParsedPacket,
     key: *const BpfTuplesKey,
     from_wan: bool,
-    new_udp: bool,
+    udp: ForwardUdp,
 ) -> i32 {
-    if !unsafe { prep_redirect_to_control_plane(skb, link_h_len, info, key, from_wan, new_udp) } {
+    if !unsafe { prep_redirect_to_control_plane(skb, link_h_len, info, key, from_wan, udp) } {
         return TC_ACT_SHOT;
     }
     unsafe { helpers::bpf_redirect(crate::abi::param_dae0_ifindex(), 0) as i32 }
@@ -753,7 +788,7 @@ fn classify_lan_ingress(skb: *mut __sk_buff, link_h_len: u32, info: &ParsedPacke
                     ptr::from_ref(info),
                     ptr::addr_of!(key),
                     false,
-                    false,
+                    ForwardUdp::default(),
                 )
             };
         }
@@ -766,27 +801,15 @@ fn classify_lan_ingress(skb: *mut __sk_buff, link_h_len: u32, info: &ParsedPacke
         return chain_next();
     }
 
-    let mut new_udp = false;
+    let mut udp = ForwardUdp::default();
     if info.l4proto == IPPROTO_UDP {
-        let (state, created) =
-            unsafe { udp_state::refresh_udp_conn_state(ptr::addr_of_mut!(key), false) };
-        new_udp = created;
-        if state.is_null() {
-            return udp_state_unavailable_action();
-        }
-        if unsafe { (*state).is_wan_ingress_direction } != 0 {
-            return chain_next();
-        }
+        udp = match track_forward_udp(&mut key) {
+            Ok(activity) => activity,
+            Err(action) => return action,
+        };
     }
 
-    let mut params = routing::RouteParams::zeroed();
-    routing::route_params_from_packet(
-        ptr::addr_of_mut!(params),
-        ptr::from_ref(info),
-        false,
-        ptr::null(),
-    );
-    let route_result = routing::route(ptr::addr_of!(params));
+    let route_result = routing::route_packet(info, false, ptr::null(), udp.state);
     if route_result < 0 {
         return TC_ACT_SHOT;
     }
@@ -800,7 +823,7 @@ fn classify_lan_ingress(skb: *mut __sk_buff, link_h_len: u32, info: &ParsedPacke
         mark,
         must,
         ptr::null(),
-        info.l4proto == IPPROTO_UDP && !new_udp,
+        info.l4proto == IPPROTO_UDP && !udp.created,
     ) {
         return TC_ACT_SHOT;
     }
@@ -825,7 +848,7 @@ fn classify_lan_ingress(skb: *mut __sk_buff, link_h_len: u32, info: &ParsedPacke
             ptr::from_ref(info),
             ptr::addr_of!(key),
             false,
-            new_udp,
+            udp,
         )
     }
 }
@@ -863,7 +886,7 @@ fn classify_wan_egress(skb: *mut __sk_buff, link_h_len: u32, info: &ParsedPacket
         return physical_wan_control_plane_passthrough_action();
     }
 
-    let mut new_udp = false;
+    let mut udp = ForwardUdp::default();
     let outbound: u8;
     let mark: u32;
     if info.l4proto == IPPROTO_TCP && !is_new_tcp(ptr::from_ref(info)) {
@@ -877,25 +900,13 @@ fn classify_wan_egress(skb: *mut __sk_buff, link_h_len: u32, info: &ParsedPacket
         }
     } else {
         if info.l4proto == IPPROTO_UDP {
-            let (state, created) =
-                unsafe { udp_state::refresh_udp_conn_state(ptr::addr_of_mut!(key), false) };
-            new_udp = created;
-            if state.is_null() {
-                return udp_state_unavailable_action();
-            }
-            if unsafe { (*state).is_wan_ingress_direction } != 0 {
-                return chain_next();
-            }
+            udp = match track_forward_udp(&mut key) {
+                Ok(activity) => activity,
+                Err(action) => return action,
+            };
         }
 
-        let mut params = routing::RouteParams::zeroed();
-        routing::route_params_from_packet(
-            ptr::addr_of_mut!(params),
-            ptr::from_ref(info),
-            true,
-            pid_pname,
-        );
-        let route_result = routing::route(ptr::addr_of!(params));
+        let route_result = routing::route_packet(info, true, pid_pname, udp.state);
         if route_result < 0 {
             return TC_ACT_SHOT;
         }
@@ -910,7 +921,7 @@ fn classify_wan_egress(skb: *mut __sk_buff, link_h_len: u32, info: &ParsedPacket
                 mark,
                 must,
                 pid_pname,
-                info.l4proto == IPPROTO_UDP && !new_udp,
+                info.l4proto == IPPROTO_UDP && !udp.created,
             )
         {
             return TC_ACT_SHOT;
@@ -937,7 +948,7 @@ fn classify_wan_egress(skb: *mut __sk_buff, link_h_len: u32, info: &ParsedPacket
             ptr::from_ref(info),
             ptr::addr_of!(key),
             true,
-            new_udp,
+            udp,
         )
     }
 }
