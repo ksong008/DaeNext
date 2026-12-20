@@ -54,6 +54,7 @@ pub(crate) async fn relay_tcp_over_resident_tls_plain_with_limit(
                 .await
                 .map_err(|err| format!("write proxy TLS leftover to client: {err}"))?;
         }
+        drop(leftover);
         loop {
             let batch = match buffer.read(&mut client_read).await {
                 Ok([]) => {

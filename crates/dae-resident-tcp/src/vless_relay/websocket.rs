@@ -68,6 +68,7 @@ pub async fn relay_tcp_over_vless_websocket_tls_async(
         if !leftover.is_empty() {
             decoder.extend(&leftover)?;
         }
+        drop(leftover);
         loop {
             while let Some(frame) = decoder.next_message()? {
                 let payload = stripper.consume(frame)?;
@@ -186,6 +187,7 @@ pub async fn relay_tcp_over_trojan_websocket_tls_async(
                 .extend(&leftover)
                 .map_err(|err| format!("decode Trojan websocket leftover frame: {err}"))?;
         }
+        drop(leftover);
         let mut buffer = RelayReadBuffer::new(RESIDENT_WEBSOCKET_RELAY_BUFFER_SIZE);
         loop {
             while let Some(payload) = decoder

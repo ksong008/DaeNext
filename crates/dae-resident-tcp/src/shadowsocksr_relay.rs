@@ -130,6 +130,7 @@ pub async fn relay_tcp_shadowsocksr_stream_async(
                 .map_err(|err| format!("read ShadowsocksR obfs response: {err}"))?;
         validate_simple_obfs_http_response_status(&response_head)
             .map_err(|err| format!("validate ShadowsocksR obfs response: {err}"))?;
+        drop(response_head);
         if !leftover.is_empty() {
             let decoded = decoder
                 .decode_in_place(&mut leftover)
@@ -142,6 +143,7 @@ pub async fn relay_tcp_shadowsocksr_stream_async(
                 metrics.add_download(decoded.len());
             }
         }
+        drop(leftover);
         let mut buffer = RelayReadBuffer::new(16 * 1024);
         loop {
             let read = match buffer.read(&mut proxy_read).await {
