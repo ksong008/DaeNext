@@ -49,6 +49,16 @@ fn socks5_proxy(server: SocketAddr) -> ResidentProxyPlan {
 }
 
 async fn serve_udp_associate_once(listener: tokio::net::TcpListener, relay: SocketAddr) -> bool {
+    let _control = accept_association(&listener, relay).await;
+    time::timeout(TEST_SECOND_ACCEPT_TIMEOUT, listener.accept())
+        .await
+        .is_ok()
+}
+
+async fn accept_association(
+    listener: &tokio::net::TcpListener,
+    relay: SocketAddr,
+) -> tokio::net::TcpStream {
     let (mut control, _) = listener.accept().await.unwrap();
     let mut greeting_head = [0_u8; 2];
     control.read_exact(&mut greeting_head).await.unwrap();
@@ -68,10 +78,7 @@ async fn serve_udp_associate_once(listener: tokio::net::TcpListener, relay: Sock
     response.extend_from_slice(&relay.ip().octets());
     response.extend_from_slice(&relay.port().to_be_bytes());
     control.write_all(&response).await.unwrap();
-
-    time::timeout(TEST_SECOND_ACCEPT_TIMEOUT, listener.accept())
-        .await
-        .is_ok()
+    control
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -156,4 +163,106 @@ impl Socks5UdpAssociateSession {
     pub(super) fn decode_response(&self, response: &[u8]) -> Result<UdpExchangeResult, String> {
         decode_socks5_response(response)
     }
+}
+
+async fn closed_association() -> (
+    Socks5UdpAssociateSession,
+    ResidentProxyBinding,
+    tokio::net::TcpListener,
+    tokio::net::UdpSocket,
+) {
+    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let relay = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let mut proxy = socks5_proxy(listener.local_addr().unwrap());
+    proxy.materialize_execution();
+    let binding = ResidentProxyBinding::configuration(Arc::new(proxy)).unwrap();
+    let mut session = Socks5UdpAssociateSession::default();
+    let (opened, server) = tokio::join!(
+        session.ensure_open(&binding),
+        accept_association(&listener, relay.local_addr().unwrap())
+    );
+    opened.unwrap();
+    drop(server);
+    let control = session.control.as_ref().unwrap();
+    time::timeout(Duration::from_secs(1), async {
+        // Wait for EOF without consuming readiness on behalf of the executor.
+        assert_eq!(control.peek(&mut [0]).await.unwrap(), 0);
+    })
+    .await
+    .unwrap();
+    (session, binding, listener, relay)
+}
+
+#[tokio::test]
+async fn eof_reopens_on_next_packet_without_spinning_or_replaying() {
+    let (mut session, binding, listener, old) = closed_association().await;
+    let wait = time::timeout(Duration::from_secs(1), session.wait_response())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(wait.is_none());
+    assert!(session.control.is_none());
+    assert!(!session.relay.is_open());
+    assert!(
+        time::timeout(Duration::from_millis(10), session.wait_response())
+            .await
+            .is_err()
+    );
+    let relay = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let target = "192.0.2.1:5300".parse().unwrap();
+    let (sent, _control) = time::timeout(Duration::from_secs(1), async {
+        tokio::join!(
+            session.exchange(&binding, target, b"next"),
+            accept_association(&listener, relay.local_addr().unwrap())
+        )
+    })
+    .await
+    .unwrap();
+    sent.unwrap();
+    let mut data = [0; 64];
+    let len = time::timeout(Duration::from_secs(1), relay.recv(&mut data))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(udp_packet::unwrap(&data[..len]).unwrap().payload, b"next");
+    assert!(
+        time::timeout(Duration::from_millis(10), old.recv(&mut data))
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn dns_and_batch_check_control_even_when_send_wins_the_race() {
+    let (mut session, _, _, _) = closed_association().await;
+    let target = "192.0.2.1:53".parse().unwrap();
+    assert!(session.begin_dns_send(target, b"dns").unwrap().is_none());
+    assert!(session.control.is_none());
+    let (mut session, binding, listener, _old) = closed_association().await;
+    session.relay.batch = Some(Vec::with_capacity(4));
+    session.relay.batch_limit = 4;
+    let relay = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let (sent, _control) = time::timeout(Duration::from_secs(1), async {
+        tokio::join!(
+            session.exchange(&binding, target, b"first"),
+            accept_association(&listener, relay.local_addr().unwrap())
+        )
+    })
+    .await
+    .unwrap();
+    sent.unwrap();
+    assert_eq!(session.relay.batch_limit, 4);
+    assert_eq!(session.relay.batch.as_ref().unwrap().len(), 1);
+    assert_eq!(
+        session.relay.remote_candidates,
+        [relay.local_addr().unwrap()]
+    );
 }
