@@ -3,6 +3,7 @@ use super::*;
 
 pub type KeyableString = String;
 
+pub const DEFAULT_RESIDENT_RUNTIME_PROFILE: &str = "auto";
 pub const DEFAULT_LOG_LEVEL: &str = "error";
 pub const DEFAULT_UDP_CHECK_DNS: &str = "dns.google:53,8.8.8.8,2001:4860:4860::8888";
 
@@ -48,6 +49,7 @@ pub struct Global {
     pub bandwidth_max_tx: String,
     pub bandwidth_max_rx: String,
     pub udphop_interval: ConfigDuration,
+    pub resident_runtime_profile: Option<&'static str>,
     pub resident_udp_session_limit: Option<u64>,
     pub resident_udp_session_queue_depth: Option<u64>,
     pub resident_tcp_flow_stack_bytes: Option<u64>,
@@ -67,6 +69,13 @@ pub struct Global {
     pub allocator_idle_reclaim_low_traffic_duration: Option<ConfigDuration>,
     pub allocator_idle_reclaim_pressure_threshold_bytes: Option<u64>,
     pub allocator_idle_reclaim_max_traffic_rate_bytes_per_second: Option<u64>,
+}
+
+impl Global {
+    pub fn resident_runtime_profile(&self) -> &'static str {
+        self.resident_runtime_profile
+            .unwrap_or(DEFAULT_RESIDENT_RUNTIME_PROFILE)
+    }
 }
 
 impl Default for Global {
@@ -102,6 +111,7 @@ impl Default for Global {
             bandwidth_max_tx: "0".to_owned(),
             bandwidth_max_rx: "0".to_owned(),
             udphop_interval: parse_default_duration("30s"),
+            resident_runtime_profile: None,
             resident_udp_session_limit: None,
             resident_udp_session_queue_depth: None,
             resident_tcp_flow_stack_bytes: None,

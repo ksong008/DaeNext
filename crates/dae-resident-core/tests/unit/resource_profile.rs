@@ -392,3 +392,52 @@ fn dns_tcp_udp_hedge_profiles_trade_duplicate_work_for_tail_latency() {
     assert_eq!(low.maximum_delay(), balanced.maximum_delay());
     assert_eq!(balanced.maximum_delay(), high.maximum_delay());
 }
+
+#[test]
+fn preparing_a_profile_scopes_dns_and_transport_limits_to_the_compiler_thread() {
+    if std::env::var_os(RESIDENT_RUNTIME_PROFILE_ENV).is_some() {
+        return;
+    }
+    let before = ResidentRuntimeProfileSelection::selected().profile;
+    let observed = with_prepared_runtime_profile("low-memory", || {
+        assert_eq!(
+            ResidentDnsResourceProfile::selected().dns_cache_entry_limit(),
+            8192
+        );
+        assert_eq!(
+            TcpRelayResourceProfile::selected().tcp_relay_buffer_bytes(),
+            16384
+        );
+        with_prepared_runtime_profile("auto", || {
+            assert_eq!(ResidentRuntimeProfileSelection::selected().profile, before);
+            assert_eq!(
+                TcpRelayResourceProfile::selected(),
+                TcpRelayResourceProfile::from_runtime_profile(before)
+            );
+        });
+        with_prepared_runtime_profile("high-performance", || {
+            let high = ResidentRuntimeProfile::HighPerformance;
+            assert_eq!(
+                ResidentDnsResourceProfile::selected().dns_cache_entry_limit(),
+                65535
+            );
+            assert_eq!(
+                Hysteria2OwnerResourceProfile::selected(),
+                Hysteria2OwnerResourceProfile::from_runtime_profile(high)
+            );
+            assert_eq!(
+                AnyTlsOwnerResourceProfile::selected(),
+                AnyTlsOwnerResourceProfile::from_runtime_profile(high)
+            );
+        });
+        assert_eq!(
+            ResidentRuntimeProfileSelection::selected().profile,
+            ResidentRuntimeProfile::LowMemory
+        );
+        std::thread::spawn(|| ResidentRuntimeProfileSelection::selected().profile)
+            .join()
+            .unwrap()
+    });
+    assert_eq!(observed, before);
+    assert_eq!(ResidentRuntimeProfileSelection::selected().profile, before);
+}

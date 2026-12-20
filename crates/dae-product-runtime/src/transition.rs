@@ -97,6 +97,7 @@ pub fn process_owned_field_changes(active: &Config, desired: &Config) -> Vec<&'s
 fn kernel_ownership_changed(active: &Config, desired: &Config) -> bool {
     active.routing != desired.routing
         || active.dns.bind != desired.dns.bind
+        || active.global.resident_runtime_profile() != desired.global.resident_runtime_profile()
         || active.global.tproxy_port != desired.global.tproxy_port
         || active.global.tproxy_port_protect != desired.global.tproxy_port_protect
         || active.global.lan_interface != desired.global.lan_interface
@@ -126,6 +127,8 @@ fn equivalent_without_generation_publication(active: &Config, desired: &Config) 
     // Kept for parser/API compatibility only.  Resident UDP uses the bounded
     // runtime-profile resources, not the historical endpoint cache knob.
     normalized.global.udp_endpoint_pool_size = active.global.udp_endpoint_pool_size;
+    // An omitted profile and the explicit default are equivalent.
+    normalized.global.resident_runtime_profile = active.global.resident_runtime_profile;
     normalized.global.resident_tcp_flow_stack_bytes = active.global.resident_tcp_flow_stack_bytes;
     normalized.global.resident_tcp_runtime_workers = active.global.resident_tcp_runtime_workers;
     normalized.global.resident_event_queue_depth = active.global.resident_event_queue_depth;

@@ -4,6 +4,7 @@ mod auto;
 mod contract;
 mod dns;
 mod quic;
+mod selection;
 mod stream;
 #[cfg(test)]
 #[path = "../tests/unit/resource_profile.rs"]
@@ -15,6 +16,9 @@ pub use dns::{ResidentDnsResourceProfile, ResidentDnsTcpUdpHedgeProfile};
 pub use quic::{
     Hysteria2OwnerResourceProfile, JuicityOwnerResourceProfile, QuicCandidateRaceResourceProfile,
     QuicUdpDatagramResourceProfile, TuicOwnerResourceProfile,
+};
+pub use selection::{
+    activate_daed_runtime_profile, daed_configured_runtime_profile, with_prepared_runtime_profile,
 };
 pub use stream::{
     AnyTlsOwnerResourceProfile, H2CarrierOwnerResourceProfile, MeekTransportResourceProfile,
@@ -135,7 +139,7 @@ impl ResidentRuntimeProfile {
     fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "low" | "low_memory" | RESIDENT_RUNTIME_PROFILE_LOW_MEMORY => Some(Self::LowMemory),
-            "standard" | RESIDENT_RUNTIME_PROFILE_BALANCED => Some(Self::Balanced),
+            "standard" | "balance" | RESIDENT_RUNTIME_PROFILE_BALANCED => Some(Self::Balanced),
             "high" | "high_performance" | RESIDENT_RUNTIME_PROFILE_HIGH_PERFORMANCE => {
                 Some(Self::HighPerformance)
             }
@@ -354,7 +358,22 @@ impl ResidentRuntimeProfile {
 }
 
 impl ResidentRuntimeProfileSelection {
+    fn configured(profile: ResidentRuntimeProfile, source: &'static str) -> Self {
+        Self {
+            profile,
+            source,
+            capacity_source: None,
+            effective_memory_bytes: None,
+            host_memory_bytes: None,
+            cgroup_limit_bytes: None,
+            invalid_value: None,
+        }
+    }
+
     pub fn selected() -> Self {
+        if let Some(profile) = selection::configured_profile() {
+            return Self::configured(profile, "config");
+        }
         if let Ok(value) = std::env::var(RESIDENT_RUNTIME_PROFILE_ENV) {
             return select_resident_runtime_profile(Some(&value));
         }
@@ -418,15 +437,7 @@ fn parsed_profile_selection(
         return automatic.into_selection(None);
     }
     match ResidentRuntimeProfile::parse(value) {
-        Some(profile) => ResidentRuntimeProfileSelection {
-            profile,
-            source,
-            capacity_source: None,
-            effective_memory_bytes: None,
-            host_memory_bytes: None,
-            cgroup_limit_bytes: None,
-            invalid_value: None,
-        },
+        Some(profile) => ResidentRuntimeProfileSelection::configured(profile, source),
         None => ResidentRuntimeProfileSelection {
             profile: ResidentRuntimeProfile::Balanced,
             source: "invalid-env-fallback",

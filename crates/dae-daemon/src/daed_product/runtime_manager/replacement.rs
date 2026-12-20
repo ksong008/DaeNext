@@ -1,4 +1,33 @@
 use super::*;
+use dae_resident_dataplane::facade::{
+    activate_daed_runtime_profile, daed_configured_runtime_profile,
+};
+
+// The lifecycle lock excludes concurrent starts. Install new limits only
+// after cleanup and restore them on any exit before publication.
+struct ProfileChange(Option<&'static str>);
+
+impl ProfileChange {
+    fn begin(desired: &str) -> Self {
+        let previous = daed_configured_runtime_profile().filter(|name| *name != desired);
+        if previous.is_some() {
+            activate_daed_runtime_profile(desired);
+        }
+        Self(previous)
+    }
+
+    fn commit(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for ProfileChange {
+    fn drop(&mut self) {
+        if let Some(previous) = self.0 {
+            activate_daed_runtime_profile(previous);
+        }
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn replace_prepared_product_runtime_with_config_content(
@@ -90,6 +119,7 @@ pub(super) fn replace_prepared_product_runtime_with_config_content(
     let previous_cleanup_error = cleanup_report_error(previous_cleanup_report.as_ref());
     let previous_cleanup_start_blocker =
         cleanup_start_blocker_from_report(previous_cleanup_report.as_ref());
+    let profile_change = ProfileChange::begin(config.global.resident_runtime_profile());
     match start_prepared_product_runtime_instance(
         prepared,
         source,
@@ -158,9 +188,11 @@ pub(super) fn replace_prepared_product_runtime_with_config_content(
                 transition_at,
             ));
             inner.last_report = Some(Arc::new(report.clone()));
+            profile_change.commit();
             Ok(RuntimeStartOutcome { report })
         }
         Err(start_err) => {
+            drop(profile_change);
             let restored_transition_identity = previous_transition_identity.map(|mut identity| {
                 if let Some(desired) = desired_identity {
                     identity.geodata_input_version = desired.geodata_input_version;

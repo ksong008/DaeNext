@@ -29,7 +29,7 @@ pub(crate) mod quic_endpoint {
         }
     }
 
-    fn selected_admission_budget() -> OwnerResourceBudget {
+    pub(crate) fn selected_admission_budget() -> OwnerResourceBudget {
         #[cfg(test)]
         let budget = OwnerResourceBudget::new(
             NonZeroUsize::new(4096).expect("test QUIC endpoint limit is nonzero"),

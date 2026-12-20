@@ -106,7 +106,7 @@ pub struct QuicCandidateRaceResourceProfile {
 
 impl QuicCandidateRaceResourceProfile {
     pub fn selected() -> Self {
-        Self::from_runtime_profile(ResidentRuntimeProfileSelection::selected().profile)
+        Self::from_runtime_profile(ResidentRuntimeProfile::current())
     }
 
     pub const fn from_runtime_profile(profile: ResidentRuntimeProfile) -> Self {
@@ -220,11 +220,7 @@ impl JuicityOwnerResourceProfile {
     }
 
     pub fn selected() -> Self {
-        static SELECTED: std::sync::OnceLock<JuicityOwnerResourceProfile> =
-            std::sync::OnceLock::new();
-        *SELECTED.get_or_init(|| {
-            Self::from_runtime_profile(ResidentRuntimeProfileSelection::selected().profile)
-        })
+        Self::from_runtime_profile(ResidentRuntimeProfile::current())
     }
 
     pub const fn owner_limit(self) -> usize {
@@ -306,10 +302,7 @@ impl TuicOwnerResourceProfile {
     }
 
     pub fn selected() -> Self {
-        static SELECTED: std::sync::OnceLock<TuicOwnerResourceProfile> = std::sync::OnceLock::new();
-        *SELECTED.get_or_init(|| {
-            Self::from_runtime_profile(ResidentRuntimeProfileSelection::selected().profile)
-        })
+        Self::from_runtime_profile(ResidentRuntimeProfile::current())
     }
 
     pub const fn owner_limit(self) -> usize {
@@ -419,11 +412,7 @@ impl Hysteria2OwnerResourceProfile {
     }
 
     pub fn selected() -> Self {
-        static SELECTED: std::sync::OnceLock<Hysteria2OwnerResourceProfile> =
-            std::sync::OnceLock::new();
-        *SELECTED.get_or_init(|| {
-            Self::from_runtime_profile(ResidentRuntimeProfileSelection::selected().profile)
-        })
+        Self::from_runtime_profile(ResidentRuntimeProfile::current())
     }
 
     pub const fn owner_limit(self) -> usize {
@@ -485,11 +474,7 @@ impl Hysteria2OwnerResourceProfile {
 
 impl QuicUdpDatagramResourceProfile {
     pub fn selected() -> Self {
-        static SELECTED: std::sync::OnceLock<QuicUdpDatagramResourceProfile> =
-            std::sync::OnceLock::new();
-        *SELECTED.get_or_init(|| {
-            Self::from_runtime_profile(ResidentRuntimeProfileSelection::selected().profile)
-        })
+        Self::from_runtime_profile(ResidentRuntimeProfile::current())
     }
 
     pub const fn from_runtime_profile(profile: ResidentRuntimeProfile) -> Self {

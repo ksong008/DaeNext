@@ -18,6 +18,9 @@ pub(crate) fn run_product_server_command(args: &[String], _version: &str) -> Dae
     {
         return DaedProductOutput::error(err);
     }
+    dae_resident_dataplane::facade::activate_daed_runtime_profile(
+        dae_config::schema::DEFAULT_RESIDENT_RUNTIME_PROFILE,
+    );
     if let Err(err) = initialize_log_store(&options.config_dir, &options.state) {
         return DaedProductOutput::error(format!("init log store failed: {err}"));
     }

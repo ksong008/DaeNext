@@ -111,6 +111,19 @@ Percent-encode reserved characters in the username and password.
 
 ### TCP and UDP tracking capacity
 
+In DaedNext, open **Config → Software Options → Performance profile**.
+New and existing configurations default to `auto`. The automatic selection
+uses the smaller of host memory and any finite cgroup memory limit at startup.
+Up to 512 MiB selects low memory, 8 GiB or more selects high performance,
+and intermediate or unknown capacities select balanced.
+
+Set `global.resident_runtime_profile` to `auto`, `low-memory`, `balanced` or
+`high-performance`. Save the selected configuration and reload to switch.
+A profile change replaces the dataplane, including the kernel maps, so active
+connections may close. The DaedNext process and dashboard stay up.
+An explicit `RESIDENT_RUNTIME_PROFILE` environment variable takes precedence.
+Individual resource limits and the separate map profile still apply.
+
 Automatic TCP and UDP admission responds to resource pressure at runtime.
 Aya sets map limits when it loads the BPF object. The runtime profile supplies
 the defaults and `RESIDENT_EBPF_MAP_PROFILE` can select a different map profile.

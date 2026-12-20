@@ -232,7 +232,15 @@ pub(in crate::daed_product) fn coordinate_runtime_reload_until<'a>(
     // reload that will pull subscriptions must honor the selected network
     // waiting policy as well.  Dry previews still use the non-waiting helper.
     let config = match build_runtime_config_from_content(&plan.content) {
-        Ok(config) => Arc::new(config),
+        Ok(mut config) => {
+            // Keep the saved preference in the materialized text. When the
+            // environment owns the profile, editing it must not tear down
+            // live connections for an ineffective change.
+            if dae_resident_dataplane::facade::daed_configured_runtime_profile().is_none() {
+                config.global.resident_runtime_profile = None;
+            }
+            Arc::new(config)
+        }
         Err(error) => {
             return lead.finish(Err(CoordinatedRuntimeReloadError::Prepare(
                 RuntimeReloadPrepareError::BuildConfig(error),
