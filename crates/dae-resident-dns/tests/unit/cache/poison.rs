@@ -125,3 +125,33 @@ async fn registering_during_publication_never_loses_a_waiter() {
         assert_eq!(cache.flight_retained_bytes(), 0);
     }
 }
+
+#[test]
+fn borrowed_flights_share_the_registry_with_owned_permits_and_allow_replacement() {
+    let cache = ResidentDnsRuntimeCache::with_flight_limits(1, 1, 1024);
+    let query = key("shared.example");
+    let leader = cache.acquire_flight(Cow::Borrowed(&query)).unwrap();
+    assert!(matches!(
+        leader.role,
+        ResidentDnsFlightRole::Leader(Cow::Borrowed(_))
+    ));
+    let waiter = cache.begin_flight(query.clone()).unwrap();
+    assert!(!waiter.is_leader());
+    assert!(cache.acquire_flight(Cow::Borrowed(&query)).is_err());
+    drop(leader);
+    assert!(waiter.outcome().unwrap().unwrap().leader_terminated);
+    let mut replacement = cache.begin_flight(query.clone()).unwrap();
+    let next = cache.acquire_flight(Cow::Borrowed(&query)).unwrap();
+    drop(waiter);
+    assert_eq!(cache.inflight_len(), 1);
+    replacement.publish(Ok(&[0, 1, 2])).unwrap();
+    assert_eq!(
+        restore_flight_response_id(next.outcome().unwrap().unwrap(), 42).unwrap(),
+        [0, 42, 2]
+    );
+    drop(next);
+    assert_eq!(cache.flight_retained_bytes(), 3);
+    drop(replacement);
+    assert_eq!(cache.inflight_len(), 0);
+    assert_eq!(cache.flight_retained_bytes(), 0);
+}

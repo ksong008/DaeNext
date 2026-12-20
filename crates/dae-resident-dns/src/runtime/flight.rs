@@ -14,7 +14,7 @@ pub(super) enum Acquired<'a> {
 
 pub(super) async fn acquire<'a>(
     plan: &'a ResidentDnsPlan,
-    key: &ResidentDnsResponseCacheKey,
+    key: &'a ResidentDnsResponseCacheKey,
     request: &DnsPacketView<'_>,
     context: ProxyDnsRequestContext,
 ) -> Result<Acquired<'a>, String> {
@@ -35,7 +35,7 @@ pub(super) async fn acquire<'a>(
                 });
             }
         }
-        let permit = plan.cache.begin_flight(key.clone())?;
+        let permit = plan.cache.acquire_flight(std::borrow::Cow::Borrowed(key))?;
         if permit.is_leader() {
             return Ok(Acquired::Leader { permit, recovered });
         }
