@@ -1,42 +1,16 @@
 use super::*;
 
+// Only the full diagnostic snapshot needs the resource breakdown.
+#[cold]
 pub(in crate::daed_product) fn total_resource_ledger_json(
     runtime: &Value,
     process: ProcessMetrics,
     allocator: Option<&AllocatorStatsSnapshot>,
     cgroup_memory: &Value,
 ) -> Value {
-    let resident_metrics = runtime.pointer("/residentDataplane/metrics");
-    let resident_metric = |name: &str| {
-        resident_metrics
-            .and_then(|metrics| metrics.get(name))
-            .cloned()
-            .unwrap_or(Value::Null)
-    };
-    let quic = runtime
-        .pointer("/residentDataplane/metrics/quicEndpoints")
-        .cloned()
-        .unwrap_or(Value::Null);
-    let hysteria2 = runtime
-        .pointer("/residentDataplane/metrics/hysteria2Owners")
-        .cloned()
-        .unwrap_or(Value::Null);
-    let anytls = runtime
-        .pointer("/residentDataplane/metrics/anytlsOwners")
-        .cloned()
-        .unwrap_or(Value::Null);
-    let h2_carriers = runtime
-        .pointer("/residentDataplane/metrics/h2CarrierOwners")
-        .cloned()
-        .unwrap_or(Value::Null);
-    let meek = runtime
-        .pointer("/residentDataplane/metrics/meekTransportOwners")
-        .cloned()
-        .unwrap_or(Value::Null);
-    let runtime_profile = runtime
-        .pointer("/residentDataplane/metrics/resources/runtimeProfile")
-        .cloned()
-        .unwrap_or(Value::Null);
+    let metrics = &runtime["residentDataplane"]["metrics"];
+    let quic = &metrics["quicEndpoints"];
+    let ebpf = &runtime["residentEbpf"];
     let map_capacity = runtime
         .pointer("/startupEvidence/mapCapacity")
         .and_then(Value::as_array)
@@ -58,7 +32,7 @@ pub(in crate::daed_product) fn total_resource_ledger_json(
             .and_then(Value::as_bool)
             .unwrap_or(false);
 
-    json!({
+    let mut ledger = json!({
         "schema": "resident-total-resource-ledger",
         "schemaVersion": 1,
         "snapshotOnly": true,
@@ -69,132 +43,16 @@ pub(in crate::daed_product) fn total_resource_ledger_json(
             "vmDataBytes": process.vm_data_bytes.to_string(),
             "threads": process.thread_count,
         },
-        "allocator": allocator.map(allocator_ledger_json).unwrap_or_else(|| json!({
-            "available": false,
-            "source": "allocator-stats-unavailable",
-        })),
-        "cgroup": {
-            "available": cgroup_memory["available"].clone(),
-            "currentBytes": cgroup_memory["currentBytes"].clone(),
-            "peakBytes": cgroup_memory["peakBytes"].clone(),
-            "highBytes": cgroup_memory["highBytes"].clone(),
-            "maxBytes": cgroup_memory["maxBytes"].clone(),
-            "usageRatio": cgroup_memory["usageRatio"].clone(),
-            "events": cgroup_memory["events"].clone(),
-            "memoryStat": {
-                "anonBytes": cgroup_memory.pointer("/stat/anon").cloned().unwrap_or(Value::Null),
-                "fileBytes": cgroup_memory.pointer("/stat/file").cloned().unwrap_or(Value::Null),
-                "kernelBytes": cgroup_memory.pointer("/stat/kernel").cloned().unwrap_or(Value::Null),
-                "vmallocBytes": cgroup_memory.pointer("/stat/vmalloc").cloned().unwrap_or(Value::Null),
-                "socketBytes": cgroup_memory.pointer("/stat/sock").cloned().unwrap_or(Value::Null),
-                "slabBytes": cgroup_memory.pointer("/stat/slab").cloned().unwrap_or(Value::Null),
-            },
-        },
-        "ebpfMaps": {
-            "profile": runtime.pointer("/residentEbpf/mapProfile").cloned().unwrap_or(Value::Null),
-            "profileSource": runtime.pointer("/residentEbpf/mapProfileSource").cloned().unwrap_or(Value::Null),
-            "capacitySnapshot": map_capacity,
-            "currentEvidenceComplete": map_current_evidence_complete,
-            "peakEntriesAvailable": false,
-            "perMapMemlockAvailable": false,
-            "globalVmallocSource": "cgroup.memory.stat.vmalloc",
-            "udpStateInsertFailureTotal": runtime
-                .pointer("/residentEbpf/udpStateMetrics/insertFailureTotal")
-                .cloned()
-                .unwrap_or(Value::Null),
-        },
-        "quicEndpoints": {
-            "currentGeneration": quic["generation"].clone(),
-            "liveStates": quic["liveStates"].clone(),
-            "udpFds": quic["udpFds"].clone(),
-            "endpointDriverTasks": quic["endpointDriverTasks"].clone(),
-            "chargedBytes": quic["chargedBytes"].clone(),
-            "allLive": quic["allLive"].clone(),
-            "admission": quic["admission"].clone(),
-            "admissionEnforced": quic["admissionEnforced"].clone(),
-            "otherLiveGenerationCount": other_live_generations,
-        },
-        "hysteria2Owners": {
-            "activeOwners": hysteria2["activeOwners"].clone(),
-            "activeLogicalLeases": hysteria2["activeLogicalLeases"].clone(),
-            "activeUdpSessions": hysteria2["activeUdpSessions"].clone(),
-            "currentUdpQueuedBytes": hysteria2["currentUdpQueuedBytes"].clone(),
-            "budget": hysteria2["budget"].clone(),
-        },
-        "anytlsOwners": {
-            "mode": anytls["mode"].clone(),
-            "concurrentLogicalMultiplexing": anytls["concurrentLogicalMultiplexing"].clone(),
-            "registeredKeys": anytls["registeredKeys"].clone(),
-            "registeredPhysicalSessions": anytls["registeredPhysicalSessions"].clone(),
-            "activePhysicalSessions": anytls["activePhysicalSessions"].clone(),
-            "idlePhysicalSessions": anytls["idlePhysicalSessions"].clone(),
-            "activeLogicalStreams": anytls["activeLogicalStreams"].clone(),
-            "ownerStateBytesLowerBound": anytls["ownerStateBytesLowerBound"].clone(),
-            "ownerPaddingSchemeBytes": anytls["ownerPaddingSchemeBytes"].clone(),
-            "currentLogicalBufferBytes": anytls["currentLogicalBufferBytes"].clone(),
-            "highWaterLogicalBufferBytes": anytls["highWaterLogicalBufferBytes"].clone(),
-            "admissionEnforced": anytls["admissionEnforced"].clone(),
-            "budget": anytls["budget"].clone(),
-        },
-        "h2CarrierOwners": {
-            "registeredKeys": h2_carriers["registeredKeys"].clone(),
-            "registeredBuildTasks": h2_carriers["registeredBuildTasks"].clone(),
-            "registeredDriverTasks": h2_carriers["registeredDriverTasks"].clone(),
-            "reservedPhysicalConnections": h2_carriers["reservedPhysicalConnections"].clone(),
-            "highWaterReservedPhysicalConnections": h2_carriers["highWaterReservedPhysicalConnections"].clone(),
-            "activePhysicalConnections": h2_carriers["activePhysicalConnections"].clone(),
-            "highWaterPhysicalConnections": h2_carriers["highWaterPhysicalConnections"].clone(),
-            "activeLogicalStreams": h2_carriers["activeLogicalStreams"].clone(),
-            "highWaterLogicalStreams": h2_carriers["highWaterLogicalStreams"].clone(),
-            "activeBuilds": h2_carriers["activeBuilds"].clone(),
-            "ownerStateBytesLowerBound": h2_carriers["ownerStateBytesLowerBound"].clone(),
-            "admissionEnforced": h2_carriers["admissionEnforced"].clone(),
-            "shutdownTimedOut": h2_carriers["shutdownTimedOut"].clone(),
-            "budget": h2_carriers["budget"].clone(),
-        },
-        "meekTransportOwners": {
-            "registeredKeys": meek["registeredKeys"].clone(),
-            "registeredBuildTasks": meek["registeredBuildTasks"].clone(),
-            "reservedPhysicalConnections": meek["reservedPhysicalConnections"].clone(),
-            "highWaterReservedPhysicalConnections": meek["highWaterReservedPhysicalConnections"].clone(),
-            "activePhysicalConnections": meek["activePhysicalConnections"].clone(),
-            "highWaterPhysicalConnections": meek["highWaterPhysicalConnections"].clone(),
-            "activeLeases": meek["activeLeases"].clone(),
-            "highWaterLeases": meek["highWaterLeases"].clone(),
-            "idlePhysicalConnections": meek["idlePhysicalConnections"].clone(),
-            "highWaterIdlePhysicalConnections": meek["highWaterIdlePhysicalConnections"].clone(),
-            "activeBuilds": meek["activeBuilds"].clone(),
-            "ownerStateBytesLowerBound": meek["ownerStateBytesLowerBound"].clone(),
-            "admissionEnforced": meek["admissionEnforced"].clone(),
-            "shutdownTimedOut": meek["shutdownTimedOut"].clone(),
-            "budget": meek["budget"].clone(),
-        },
-        "dnsTransportOwners": {
-            "current": resident_metric("dnsTransportOwnersCurrent"),
-            "maximum": resident_metric("dnsTransportOwnersMaximum"),
-            "evictedCurrent": resident_metric("dnsTransportOwnersEvictedCurrent"),
-            "evictedMaximum": resident_metric("dnsTransportOwnersEvictedMaximum"),
-            "ownerStateBytesCurrent": resident_metric("dnsTransportOwnerBytesCurrent"),
-            "ownerStateBytesMaximum": resident_metric("dnsTransportOwnerBytesMaximum"),
-        },
-        "proxyDnsUdpBuffers": {
-            "queuedBytesCurrent": resident_metric("proxyDnsUdpQueuedBytesCurrent"),
-            "pendingPayloadBytesCurrent": resident_metric("proxyDnsUdpPendingBytesCurrent"),
-            "pendingMetadataBytesCurrent": resident_metric("proxyDnsUdpPendingMetadataBytesCurrent"),
-            "pendingMetadataBytesMaximum": resident_metric("proxyDnsUdpPendingMetadataBytesMaximum"),
-            "responseBytesCurrent": resident_metric("proxyDnsUdpResponseBytesCurrent"),
-            "responseBytesMaximum": resident_metric("proxyDnsUdpResponseBytesMaximum"),
-        },
         "generationOverlap": {
             "active": generation_overlap_active,
-            "runtimeGeneration": runtime["runtimeGeneration"].clone(),
+            "runtimeGeneration": runtime["runtimeGeneration"],
             "otherLiveQuicGenerations": other_live_generations,
-            "cleanupRunning": runtime.pointer("/cleanup/running").cloned().unwrap_or(Value::Null),
+            "cleanupRunning": runtime["cleanup"]["running"],
         },
         "budget": {
-            "runtimeProfile": runtime_profile,
+            "runtimeProfile": metrics["resources"]["runtimeProfile"],
             "cgroupLimitFinite": cgroup_memory["maxBytes"].is_string(),
-            "quicAdmissionEnforced": quic["admissionEnforced"].clone(),
+            "quicAdmissionEnforced": quic["admissionEnforced"],
             "mapCurrentEvidenceComplete": map_current_evidence_complete,
             "mapPeakEvidenceAvailable": false,
             "selectionPolicy": "profile-derived limits plus measured peak evidence; no host-specific constants",
@@ -210,7 +68,183 @@ pub(in crate::daed_product) fn total_resource_ledger_json(
             "anytlsOwnerStateBytesAreALowerBound": true,
             "h2CarrierOwnerStateBytesAreALowerBound": true,
         },
-    })
+        "ebpfMaps": {
+            "profile": ebpf["mapProfile"],
+            "profileSource": ebpf["mapProfileSource"],
+            "currentEvidenceComplete": map_current_evidence_complete,
+            "peakEntriesAvailable": false,
+            "perMapMemlockAvailable": false,
+            "globalVmallocSource": "cgroup.memory.stat.vmalloc",
+            "udpStateInsertFailureTotal": ebpf["udpStateMetrics"]["insertFailureTotal"],
+        },
+    });
+    ledger["ebpfMaps"]["capacitySnapshot"] = Value::Array(map_capacity);
+    ledger["allocator"] = allocator.map(allocator_ledger_json).unwrap_or_else(|| {
+        json!({
+            "available": false,
+            "source": "allocator-stats-unavailable",
+        })
+    });
+    ledger["cgroup"] = select_fields(
+        cgroup_memory,
+        &[
+            "available",
+            "currentBytes",
+            "peakBytes",
+            "highBytes",
+            "maxBytes",
+            "usageRatio",
+            "events",
+        ],
+    );
+    ledger["cgroup"]["memoryStat"] = rename_fields(
+        &cgroup_memory["stat"],
+        &[
+            ("anonBytes", "anon"),
+            ("fileBytes", "file"),
+            ("kernelBytes", "kernel"),
+            ("vmallocBytes", "vmalloc"),
+            ("socketBytes", "sock"),
+            ("slabBytes", "slab"),
+        ],
+    );
+
+    add_transport_metrics(&mut ledger, metrics, other_live_generations);
+    ledger
+}
+
+fn add_transport_metrics(ledger: &mut Value, metrics: &Value, other_live_generations: usize) {
+    let quic = &metrics["quicEndpoints"];
+    ledger["quicEndpoints"] = select_fields(
+        quic,
+        &[
+            "liveStates",
+            "udpFds",
+            "endpointDriverTasks",
+            "chargedBytes",
+            "allLive",
+            "admission",
+            "admissionEnforced",
+        ],
+    );
+    ledger["quicEndpoints"]["currentGeneration"] = quic["generation"].clone();
+    ledger["quicEndpoints"]["otherLiveGenerationCount"] = other_live_generations.into();
+    ledger["hysteria2Owners"] = select_fields(
+        &metrics["hysteria2Owners"],
+        &[
+            "activeOwners",
+            "activeLogicalLeases",
+            "activeUdpSessions",
+            "currentUdpQueuedBytes",
+            "budget",
+        ],
+    );
+    ledger["anytlsOwners"] = select_fields(
+        &metrics["anytlsOwners"],
+        &[
+            "mode",
+            "concurrentLogicalMultiplexing",
+            "registeredKeys",
+            "registeredPhysicalSessions",
+            "activePhysicalSessions",
+            "idlePhysicalSessions",
+            "activeLogicalStreams",
+            "ownerStateBytesLowerBound",
+            "ownerPaddingSchemeBytes",
+            "currentLogicalBufferBytes",
+            "highWaterLogicalBufferBytes",
+            "admissionEnforced",
+            "budget",
+        ],
+    );
+    ledger["h2CarrierOwners"] = select_fields(
+        &metrics["h2CarrierOwners"],
+        &[
+            "registeredKeys",
+            "registeredBuildTasks",
+            "registeredDriverTasks",
+            "reservedPhysicalConnections",
+            "highWaterReservedPhysicalConnections",
+            "activePhysicalConnections",
+            "highWaterPhysicalConnections",
+            "activeLogicalStreams",
+            "highWaterLogicalStreams",
+            "activeBuilds",
+            "ownerStateBytesLowerBound",
+            "admissionEnforced",
+            "shutdownTimedOut",
+            "budget",
+        ],
+    );
+    ledger["meekTransportOwners"] = select_fields(
+        &metrics["meekTransportOwners"],
+        &[
+            "registeredKeys",
+            "registeredBuildTasks",
+            "reservedPhysicalConnections",
+            "highWaterReservedPhysicalConnections",
+            "activePhysicalConnections",
+            "highWaterPhysicalConnections",
+            "activeLeases",
+            "highWaterLeases",
+            "idlePhysicalConnections",
+            "highWaterIdlePhysicalConnections",
+            "activeBuilds",
+            "ownerStateBytesLowerBound",
+            "admissionEnforced",
+            "shutdownTimedOut",
+            "budget",
+        ],
+    );
+    ledger["dnsTransportOwners"] = rename_fields(
+        metrics,
+        &[
+            ("current", "dnsTransportOwnersCurrent"),
+            ("maximum", "dnsTransportOwnersMaximum"),
+            ("evictedCurrent", "dnsTransportOwnersEvictedCurrent"),
+            ("evictedMaximum", "dnsTransportOwnersEvictedMaximum"),
+            ("ownerStateBytesCurrent", "dnsTransportOwnerBytesCurrent"),
+            ("ownerStateBytesMaximum", "dnsTransportOwnerBytesMaximum"),
+        ],
+    );
+    ledger["proxyDnsUdpBuffers"] = rename_fields(
+        metrics,
+        &[
+            ("queuedBytesCurrent", "proxyDnsUdpQueuedBytesCurrent"),
+            (
+                "pendingPayloadBytesCurrent",
+                "proxyDnsUdpPendingBytesCurrent",
+            ),
+            (
+                "pendingMetadataBytesCurrent",
+                "proxyDnsUdpPendingMetadataBytesCurrent",
+            ),
+            (
+                "pendingMetadataBytesMaximum",
+                "proxyDnsUdpPendingMetadataBytesMaximum",
+            ),
+            ("responseBytesCurrent", "proxyDnsUdpResponseBytesCurrent"),
+            ("responseBytesMaximum", "proxyDnsUdpResponseBytesMaximum"),
+        ],
+    );
+}
+
+// Project only the public fields. Preserve nulls for missing counters without
+// cloning the whole owner tree or serializing nested values a second time.
+fn select_fields(source: &Value, fields: &[&str]) -> Value {
+    let mut result = serde_json::Map::new();
+    for &key in fields {
+        result.insert(key.to_owned(), source[key].clone());
+    }
+    Value::Object(result)
+}
+
+fn rename_fields(source: &Value, fields: &[(&str, &str)]) -> Value {
+    let mut result = serde_json::Map::new();
+    for &(name, key) in fields {
+        result.insert(name.to_owned(), source[key].clone());
+    }
+    Value::Object(result)
 }
 
 fn allocator_ledger_json(stats: &AllocatorStatsSnapshot) -> Value {
@@ -231,24 +265,27 @@ fn allocator_ledger_json(stats: &AllocatorStatsSnapshot) -> Value {
 }
 
 fn map_capacity_row(row: &Value) -> Value {
-    let capacity = &row["capacity"];
-    json!({
-        "name": row["name"].clone(),
-        "id": row["id"].clone(),
-        "status": capacity["status"].clone(),
-        "mapType": capacity["mapType"].clone(),
-        "flags": capacity["flags"].clone(),
-        "keySize": capacity["keySize"].clone(),
-        "valueSize": capacity["valueSize"].clone(),
-        "maxEntries": capacity["maxEntries"].clone(),
-        "entries": capacity["entries"].clone(),
-        "entriesExact": capacity["entriesExact"].clone(),
-        "entryCountMode": capacity["entryCountMode"].clone(),
-        "usageRatio": capacity["usageRatio"].clone(),
-        "nearCapacity": capacity["nearCapacity"].clone(),
-        "source": capacity["source"].clone(),
-        "measurementBoundary": "resident-start capacity snapshot",
-    })
+    let mut summary = select_fields(
+        &row["capacity"],
+        &[
+            "status",
+            "mapType",
+            "flags",
+            "keySize",
+            "valueSize",
+            "maxEntries",
+            "entries",
+            "entriesExact",
+            "entryCountMode",
+            "usageRatio",
+            "nearCapacity",
+            "source",
+        ],
+    );
+    summary["name"] = row["name"].clone();
+    summary["id"] = row["id"].clone();
+    summary["measurementBoundary"] = "resident-start capacity snapshot".into();
+    summary
 }
 
 #[cfg(test)]

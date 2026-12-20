@@ -169,3 +169,37 @@ fn total_resource_ledger_marks_missing_peak_and_map_evidence_explicitly() {
     assert_eq!(ledger["ebpfMaps"]["perMapMemlockAvailable"], false);
     assert_eq!(ledger["budget"]["cgroupLimitFinite"], false);
 }
+
+#[test]
+fn ledger_keeps_selected_nested_values_and_nulls_without_leaking_private_fields() {
+    let runtime = json!({
+        "startupEvidence": {"mapCapacity": [{
+            "id": 9, "name": "redirect_udp",
+            "capacity": {"status": "pass", "entries": 0, "private": 1}
+        }]},
+        "residentDataplane": {"metrics": {
+            "quicEndpoints": {"generation": 4, "private": 2},
+            "anytlsOwners": {"budget": {"max": 10}, "private": 3},
+            "dnsTransportOwnersMaximum": 6
+        }}
+    });
+    let cgroup = json!({"stat": {"sock": "17", "private": 4}});
+    let ledger = total_resource_ledger_json(&runtime, process(), None, &cgroup);
+    let map = &ledger["ebpfMaps"]["capacitySnapshot"][0];
+    assert_eq!(map["name"], "redirect_udp");
+    assert_eq!(map["entries"], 0);
+    assert_eq!(map.get("maxEntries"), Some(&Value::Null));
+    assert!(map.get("private").is_none());
+    assert_eq!(ledger["quicEndpoints"]["currentGeneration"], 4);
+    assert!(ledger["quicEndpoints"].get("private").is_none());
+    assert_eq!(ledger["anytlsOwners"]["budget"], json!({"max": 10}));
+    assert!(ledger["anytlsOwners"].get("private").is_none());
+    assert_eq!(ledger["dnsTransportOwners"]["maximum"], 6);
+    assert_eq!(
+        ledger["dnsTransportOwners"].get("current"),
+        Some(&Value::Null)
+    );
+    let memory = &ledger["cgroup"]["memoryStat"];
+    assert_eq!(memory["socketBytes"], "17");
+    assert!(memory.get("private").is_none());
+}

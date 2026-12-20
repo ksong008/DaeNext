@@ -5,7 +5,8 @@ use self::config::*;
 mod metrics;
 use self::metrics::*;
 mod state;
-use self::state::*;
+pub(super) use self::state::ProductRuntimeSampleView;
+use self::state::ProductRuntimeSamplerState;
 mod worker;
 use self::worker::*;
 #[cfg(test)]
