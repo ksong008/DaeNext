@@ -37,29 +37,31 @@ pub(super) fn retire_idle_udp_generations(
             retire_expired_udp_route(*key, pin, active_id, generations);
             return false;
         }
-        if !udp_generation_pin_is_eligible(pin, active_id) {
-            return false;
+        if pin.generation == active_id {
+            return true;
         }
-        let runtime = generations.get(&pin.generation);
-        if runtime.is_some_and(|runtime| runtime.drain_control.udp_stop_is_requested()) {
+        let Some(runtime) = generations.get(&pin.generation) else {
             return false;
-        }
-        udp_generation_pin_is_required(
-            pin.generation == active_id,
-            pin.route.is_some(),
-            runtime.is_some_and(|runtime| runtime.drain_control.stop_is_requested()),
-            runtime.is_some_and(|runtime| runtime.has_pending_sniffer(*key)),
-        )
+        };
+        pin.can_reuse_retired_owner(runtime)
+            && retired_udp_pin_is_required(
+                pin.route.is_some(),
+                runtime.drain_control.stop_is_requested(),
+                runtime.has_pending_sniffer(*key),
+            )
     });
-    for (generation_id, runtime) in generations.iter_mut() {
-        if *generation_id == active_id
-            || !runtime.drain_control.stop_is_requested()
-            || runtime.drain_control.udp_stop_is_requested()
-        {
-            continue;
+    // The retained pins decide ownership. A stop arriving after retain() will
+    // trigger another pass and must not orphan a pin in this one.
+    for (_, runtime) in generations.extract_if(|id, runtime| {
+        if *id == active_id {
+            return false;
         }
-        let retained = retained_udp_resources_for_generation(pins.as_map(), *generation_id);
-        if retained.has_pin
+        let retained = retained_udp_resources_for_generation(pins.as_map(), *id);
+        if !retained.has_pin {
+            return true;
+        }
+        if runtime.drain_control.stop_is_requested()
+            && !runtime.drain_control.udp_stop_is_requested()
             && let Some((dns_runtime, shutdown_timeout)) =
                 runtime.detach_retired_resources(retained.router, retained.dns_runtime)
         {
@@ -71,24 +73,8 @@ pub(super) fn retire_idle_udp_generations(
                 report
             });
         }
-    }
-    let retired = generations
-        .keys()
-        .copied()
-        .filter(|generation| {
-            *generation != active_id
-                && (generations
-                    .get(generation)
-                    .is_some_and(|runtime| runtime.drain_control.udp_stop_is_requested())
-                    || !pins
-                        .as_map()
-                        .values()
-                        .any(|pin| pin.generation == *generation))
-        })
-        .collect::<Vec<_>>();
-    for generation in retired {
-        if let Some(runtime) = generations.remove(&generation) {
-            shutdowns.spawn(runtime.shutdown());
-        }
+        false
+    }) {
+        shutdowns.spawn(runtime.shutdown());
     }
 }
