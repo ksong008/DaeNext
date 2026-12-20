@@ -34,6 +34,14 @@ impl<'a> QuicEndpointAdmissionContext<'a> {
     }
 }
 
+/// Only the physical runtime replacement path may change this budget.
+/// Endpoint opens can race with reload and must never restore old limits.
+pub fn update_quic_endpoint_admission(budget: OwnerResourceBudget) {
+    ADMISSION
+        .get_or_init(|| PhysicalOwnerAdmission::new(budget))
+        .update_budget(budget);
+}
+
 pub fn configure_quic_endpoint_admission(budget: OwnerResourceBudget) -> Result<(), String> {
     let admission = ADMISSION.get_or_init(|| PhysicalOwnerAdmission::new(budget));
     let configured = admission.metrics().budget;
