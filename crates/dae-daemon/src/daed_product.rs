@@ -38,9 +38,10 @@ use crate::allocator::{
     allocator_stats_json_from, allocator_stats_snapshot, allocator_wait_for_reclaim_request_since,
 };
 use crate::allocator_bootstrap::{
-    JEMALLOC_AUTOMATIC_ARENA_MAX, JEMALLOC_BUILD_CONF_ENV, JEMALLOC_BUILD_CONF_SOURCE,
-    JEMALLOC_BUILD_FALLBACK, JEMALLOC_RUNTIME_CONF_ENV, JEMALLOC_RUNTIME_DEFAULT_SOURCE,
-    jemalloc_automatic_arena_count, jemalloc_process_default_configuration,
+    GLIBC_ARENA_ENV, GLIBC_ARENA_LIMIT, JEMALLOC_AUTOMATIC_ARENA_MAX, JEMALLOC_BUILD_CONF_ENV,
+    JEMALLOC_BUILD_CONF_SOURCE, JEMALLOC_BUILD_FALLBACK, JEMALLOC_RUNTIME_CONF_ENV,
+    JEMALLOC_RUNTIME_DEFAULT_SOURCE, jemalloc_automatic_arena_count,
+    jemalloc_process_default_configuration,
 };
 use crate::config_validate::{load_config_file, validate_config_file};
 use crate::production_runtime_owner::{
@@ -93,8 +94,6 @@ const DEFAULT_SUBSCRIPTION_STATUS: &str = "imported";
 const DEFAULT_IMPORTED_CONFIG_NAME_PREFIX: &str = "imported";
 const PRODUCT_HTTP_WORKER_RECV_TIMEOUT: Duration = Duration::from_millis(100);
 const PRODUCT_HTTP_SSE_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
-const PRODUCT_MALLOC_ARENA_MAX_ENV: &str = "MALLOC_ARENA_MAX";
-const PRODUCT_MALLOC_ARENA_MAX_DEFAULT: &str = "2";
 const ALLOCATOR_IDLE_RECLAIM_ENABLED_ENV: &str = "ALLOCATOR_IDLE_RECLAIM_ENABLED";
 const ALLOCATOR_IDLE_RECLAIM_ENABLED_DEFAULT: bool = true;
 const ALLOCATOR_IDLE_RECLAIM_SAMPLE_INTERVAL_SECONDS_ENV: &str =
@@ -257,9 +256,11 @@ fn product_runtime_defaults() -> Value {
         "allocator": {
             "profile": allocator_profile(),
             "systemAllocatorArenaCap": {
-                "env": PRODUCT_MALLOC_ARENA_MAX_ENV,
-                "default": PRODUCT_MALLOC_ARENA_MAX_DEFAULT,
-                "scope": "glibc/system allocator compatibility; ignored by jemalloc builds",
+                "env": GLIBC_ARENA_ENV,
+                "default": GLIBC_ARENA_LIMIT.to_string(),
+                "supported": cfg!(all(target_os = "linux", target_env = "gnu")),
+                "scope": "daed run on Linux glibc, including native libraries in jemalloc builds",
+                "tunable": "glibc.malloc.arena_max",
             },
             "jemallocPolicy": {
                 "env": JEMALLOC_RUNTIME_CONF_ENV,

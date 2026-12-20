@@ -11,6 +11,20 @@ pub(crate) const JEMALLOC_RUNTIME_DEFAULT_SOURCE: &str = "startup-bootstrap";
 pub(crate) const JEMALLOC_BUILD_FALLBACK: &str = "background_thread:true,max_background_threads:1,dirty_decay_ms:5000,muzzy_decay_ms:5000,percpu_arena:disabled,narenas:2";
 pub(crate) const JEMALLOC_AUTOMATIC_ARENA_MAX: usize = 2;
 
+pub(crate) const GLIBC_ARENA_ENV: &str = "MALLOC_ARENA_MAX";
+pub(crate) const GLIBC_ARENA_LIMIT: i32 = 2;
+
+#[cfg(any(test, all(target_os = "linux", target_env = "gnu")))]
+fn glibc_arena_override(limit: Option<&OsStr>, tunables: Option<&OsStr>) -> bool {
+    limit.is_some()
+        || tunables.is_some_and(|value| {
+            value
+                .as_encoded_bytes()
+                .split(|&c| c == b':')
+                .any(|entry| entry.starts_with(b"glibc.malloc.arena_max="))
+        })
+}
+
 pub fn allocator_bootstrap_required_for_command(command: Option<&OsStr>) -> bool {
     command == Some(OsStr::new("run"))
 }
@@ -116,7 +130,21 @@ fn jemalloc_configuration_is_valid(configuration: &OsString) -> bool {
 /// configuration variable already present.
 #[doc(hidden)]
 pub fn ensure_allocator_startup_configuration() -> io::Result<()> {
-    ensure_allocator_startup_configuration_impl()
+    ensure_allocator_startup_configuration_impl()?;
+    // Run in the final process, before spawning workers. Glibc still serves
+    // native libraries when Rust allocations go through prefixed jemalloc.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    if !glibc_arena_override(
+        std::env::var_os(GLIBC_ARENA_ENV).as_deref(),
+        std::env::var_os("GLIBC_TUNABLES").as_deref(),
+    ) {
+        // SAFETY: M_ARENA_MAX takes a positive integer and no pointers.
+        // This is a memory hint. Unsupported tuning must not prevent startup.
+        if unsafe { libc::mallopt(libc::M_ARENA_MAX, GLIBC_ARENA_LIMIT) } == 0 {
+            eprintln!("daed: glibc rejected the malloc arena limit");
+        }
+    }
+    Ok(())
 }
 
 #[cfg(all(feature = "allocator-jemalloc", unix))]

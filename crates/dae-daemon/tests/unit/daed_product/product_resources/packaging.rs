@@ -34,6 +34,13 @@ pub(crate) fn service_contract_declares_daed_db_with_production_blocked() {
 pub(crate) fn product_package_reports_runtime_memory_defaults() {
     let contract = daed_service_contract("test");
     let defaults = &contract["rust_product_runtime_defaults"];
+    let cap = &defaults["allocator"]["systemAllocatorArenaCap"];
+    assert_eq!(cap["env"], "MALLOC_ARENA_MAX");
+    assert_eq!(cap["default"], "2");
+    assert_eq!(
+        cap["supported"],
+        cfg!(all(target_os = "linux", target_env = "gnu"))
+    );
     assert_eq!(
         defaults["allocator"]["profile"].as_str().unwrap(),
         allocator_profile()

@@ -363,6 +363,21 @@ package-manager labels, not Rust CPU tuning values.
 | `allocator-jemalloc` | Selects jemalloc and its runtime statistics/reclaim controls; this is the production default. |
 | `allocator-system` | Selects the system allocator for controlled comparison builds. It is mutually exclusive with `allocator-jemalloc`, so it requires a complete `--no-default-features` feature list. |
 
+On Linux with glibc, `daed run` limits glibc to two arenas before starting
+worker threads. Explicit `MALLOC_ARENA_MAX` or `glibc.malloc.arena_max` in
+`GLIBC_TUNABLES` takes precedence. This also applies to C dependencies in
+jemalloc builds.
+
+Jemalloc uses one automatic arena on a single effective CPU and two otherwise.
+It allows one background worker and uses 5,000 ms decay for both dirty and
+muzzy pages to reuse memory between bursts. On memory-constrained hosts,
+`_RJEM_MALLOC_CONF=dirty_decay_ms:1000,muzzy_decay_ms:0` favors quicker
+release at the cost of more minor faults and potentially slower downloads
+after a pause. The interval does not guarantee a deadline for RSS to fall.
+An explicit `_RJEM_MALLOC_CONF` bypasses automatic arena selection. Omitted
+settings inherit the build defaults, including two automatic arenas. Add
+`,narenas:1` for a single effective CPU if needed.
+
 Setting `allocator_idle_reclaim_enabled: false` disables periodic idle reclaim;
 explicit lifecycle and control-plane requests still run through the coordinator's
 activity checks. A stopped runtime counts as zero traffic once cleanup finishes.
