@@ -8,8 +8,8 @@ use dae_product_persistence::{
 };
 use dae_product_runtime::parse_boolish;
 use dae_product_subscription::{
-    NodeListScope, ParsedNodeLink, StableNodeKey, get_node_value, list_nodes_by_scope,
-    list_nodes_value, parse_node_link, validate_mieru_node_link,
+    NodeListScope, ParsedNodeLink, StableNodeKey, get_node_value, get_node_value_with_connection,
+    list_nodes_by_scope, list_nodes_value, parse_node_link, validate_mieru_node_link,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
@@ -67,42 +67,22 @@ pub fn import_nodes(
     let args = body
         .get("args")
         .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_else(|| vec![body.clone()]);
+        .map(Vec::as_slice)
+        .unwrap_or_else(|| std::slice::from_ref(&body));
+    // Parse before acquiring the write transaction. The request owns all input strings.
     let prepared = args
-        .into_iter()
+        .iter()
         .map(|item| {
-            let link = item
-                .get("link")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_owned();
-            let tag = item.get("tag").and_then(Value::as_str).map(str::to_owned);
-            if link.is_empty() {
-                return PreparedNodeImport::Rejected(json!({
-                    "link": link,
-                    "error": "link is required",
-                    "node": Value::Null
-                }));
-            }
-            if let Err(error) = validate_mieru_node_link(&link) {
-                return PreparedNodeImport::Rejected(json!({
-                    "link": link,
-                    "error": error,
-                    "node": Value::Null
-                }));
-            }
-            let parsed = parse_node_link(&link, tag.as_deref());
-            let stored_link = parsed
-                .normalized_link
-                .clone()
-                .unwrap_or_else(|| link.clone());
-            PreparedNodeImport::Ready {
-                link,
-                stored_link,
-                parsed,
-                tag,
-            }
+            let link = item.get("link").and_then(Value::as_str).unwrap_or_default();
+            let tag = item.get("tag").and_then(Value::as_str);
+            let parsed = if link.is_empty() {
+                Err("link is required".to_owned())
+            } else {
+                validate_mieru_node_link(link)
+                    .map_err(str::to_owned)
+                    .map(|_| parse_node_link(link, tag))
+            };
+            (link, tag, parsed)
         })
         .collect::<Vec<_>>();
     let mut conn = match open_state_connection(state) {
@@ -113,50 +93,24 @@ pub fn import_nodes(
         Ok(tx) => tx,
         Err(err) => return HttpResponse::json(500, json!({"error": err.to_string()})),
     };
-    let mut pending_items = Vec::with_capacity(prepared.len());
-    let mut inserted = 0_usize;
-    for item in prepared {
-        let PreparedNodeImport::Ready {
-            link,
-            stored_link,
-            parsed,
-            tag,
-        } = item
-        else {
-            if let PreparedNodeImport::Rejected(response) = item {
-                pending_items.push(PendingNodeImport::Complete(response));
-            }
-            continue;
-        };
-        let result = tx.execute(
-            "INSERT INTO nodes(link, name, address, protocol, tag, subscription_id) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                &stored_link,
-                parsed.display_name,
-                parsed.address,
-                parsed.protocol,
-                tag.as_deref(),
-                subscription_id
-            ],
+    let mut items = Vec::with_capacity(prepared.len());
+    let mut inserted = Vec::new();
+    for (link, tag, parsed) in prepared {
+        let result = parsed.and_then(|parsed| {
+            let stored = parsed.normalized_link.as_deref().unwrap_or(link);
+            tx.prepare_cached(
+                "INSERT INTO nodes(link, name, address, protocol, tag, subscription_id) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+            ).and_then(|mut stmt| stmt.execute(params![
+                stored, parsed.display_name, parsed.address, parsed.protocol, tag, subscription_id
+            ])).map_err(|err| err.to_string())?;
+            inserted.push((items.len(), tx.last_insert_rowid()));
+            Ok(json!({"link": stored, "error": null, "node": null}))
+        });
+        items.push(
+            result.unwrap_or_else(|error| json!({"link": link, "error": error, "node": null})),
         );
-        match result {
-            Ok(_) => {
-                inserted += 1;
-                pending_items.push(PendingNodeImport::Inserted {
-                    link: stored_link,
-                    id: tx.last_insert_rowid(),
-                });
-            }
-            Err(err) => {
-                pending_items.push(PendingNodeImport::Complete(json!({
-                    "link": link,
-                    "error": err.to_string(),
-                    "node": Value::Null
-                })));
-            }
-        }
     }
-    if inserted > 0
+    if !inserted.is_empty()
         && let Err(err) = bump_runtime_external_input_version_with_connection(&tx)
     {
         return HttpResponse::json(500, json!({"error": err.to_string()}));
@@ -164,32 +118,14 @@ pub fn import_nodes(
     if let Err(err) = tx.commit() {
         return HttpResponse::json(500, json!({"error": err.to_string()}));
     }
-    let items = pending_items
-        .into_iter()
-        .map(|item| match item {
-            PendingNodeImport::Complete(response) => response,
-            PendingNodeImport::Inserted { link, id } => {
-                let node = get_node_value(state, id).unwrap_or(None);
-                json!({"link": link, "error": Value::Null, "node": node})
-            }
-        })
-        .collect::<Vec<_>>();
-    HttpResponse::json(200, json!({"items": items}))
-}
-
-enum PreparedNodeImport {
-    Rejected(Value),
-    Ready {
-        link: String,
-        stored_link: String,
-        parsed: ParsedNodeLink,
-        tag: Option<String>,
-    },
-}
-
-enum PendingNodeImport {
-    Complete(Value),
-    Inserted { link: String, id: i64 },
+    for (index, id) in inserted {
+        if let Ok(Some(node)) = get_node_value_with_connection(&conn, id) {
+            items[index]["node"] = node;
+        }
+    }
+    let mut response = json!({});
+    response["items"] = Value::Array(items);
+    HttpResponse::json(200, response)
 }
 
 pub fn update_node(state: &Path, request: &HttpRequest, id: i64) -> HttpResponse {
@@ -211,10 +147,7 @@ pub fn update_node(state: &Path, request: &HttpRequest, id: i64) -> HttpResponse
     let tag = body.get("tag").and_then(Value::as_str);
     if let Some(link) = link {
         let parsed = parse_node_link(link, tag);
-        let stored_link = parsed
-            .normalized_link
-            .clone()
-            .unwrap_or_else(|| link.to_owned());
+        let stored_link = parsed.normalized_link.as_deref().unwrap_or(link);
         let tx = match conn.transaction() {
             Ok(tx) => tx,
             Err(err) => return HttpResponse::json(500, json!({"error": err.to_string()})),
