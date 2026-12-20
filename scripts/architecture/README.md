@@ -19,7 +19,7 @@ The checker validates:
 - daemon access to resident implementations is restricted to the resident façade.
 
 The product adapter policy also assigns every remaining daemon product path to
-an explicit role and enforces both per-path and aggregate production budgets.
+an explicit role and restricts product crate imports by role.
 These paths are host adapters only: product behavior belongs to the product
 crates, while resident startup, allocator integration, HTTP socket handling,
 and process-level observation remain in the daemon.

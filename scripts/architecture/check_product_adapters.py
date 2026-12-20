@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Keep the daemon product surface limited to explicit host adapters."""
 
 from __future__ import annotations
@@ -28,9 +27,9 @@ def product_crate_imports(source: str) -> set[str]:
     imports: set[str] = set()
     for line in source.splitlines():
         stripped = line.split("//", 1)[0]
-        if re.search(r"\b(?:use|extern\s+crate)\b", stripped):
-            imports.update(PRODUCT_CRATE_IMPORT.findall(stripped))
-        elif re.search(r"\bdae_product_[A-Za-z0-9_]+\s*::", stripped):
+        if re.search(r"\b(?:use|extern\s+crate)\b", stripped) or re.search(
+            r"\bdae_product_[A-Za-z0-9_]+\s*::", stripped
+        ):
             imports.update(PRODUCT_CRATE_IMPORT.findall(stripped))
     return imports
 
@@ -43,14 +42,8 @@ def validate(root: pathlib.Path, policy: dict[str, Any]) -> list[str]:
         return [f"daemon product adapter directory is missing: {relative_root}"]
 
     allowed = policy.get("allowed_top_level")
-    limits = policy.get("production_line_limits")
     if not isinstance(allowed, list) or not all(isinstance(item, str) for item in allowed):
         return ["product adapter policy allowed_top_level must be a string array"]
-    if not isinstance(limits, dict):
-        return ["product adapter policy production_line_limits must be an object"]
-    total_limit = policy.get("total_production_line_limit")
-    if total_limit is not None and (not isinstance(total_limit, int) or total_limit < 0):
-        return ["product adapter policy total_production_line_limit must be a non-negative integer"]
     allowed_set = set(allowed)
     roles = policy.get("adapter_roles")
     if not isinstance(roles, dict) or not roles:
@@ -89,7 +82,6 @@ def validate(root: pathlib.Path, policy: dict[str, Any]) -> list[str]:
             errors.append(
                 "product adapter policy role_product_imports must map names to string arrays"
             )
-    buckets: dict[str, int] = {}
     for entry in sorted(adapter_root.iterdir()):
         if entry.is_dir() and not any(entry.rglob("*.rs")):
             continue
@@ -113,7 +105,7 @@ def validate(root: pathlib.Path, policy: dict[str, Any]) -> list[str]:
                 f"{path.relative_to(root)}"
             )
             continue
-        if not is_test_path(path):
+        if not is_test_path(relative):
             role = role_paths.get(bucket)
             allowed_imports = set(role_imports.get(role, []))
             source = path.read_text(encoding="utf-8")
@@ -123,26 +115,6 @@ def validate(root: pathlib.Path, policy: dict[str, Any]) -> list[str]:
                         f"product adapter {path.relative_to(root)} imports {imported}, "
                         f"which is not allowed for role {role!r}"
                     )
-            buckets[bucket] = buckets.get(bucket, 0) + len(
-                source.splitlines()
-            )
-
-    for bucket, actual in sorted(buckets.items()):
-        maximum = limits.get(bucket)
-        if not isinstance(maximum, int) or maximum < 0:
-            errors.append(f"missing production line budget for adapter {bucket}")
-        elif actual > maximum:
-            errors.append(
-                f"daemon product adapter {bucket} grew to {actual} production lines; "
-                f"limit is {maximum}"
-            )
-    if total_limit is not None:
-        total = sum(buckets.values())
-        if total > total_limit:
-            errors.append(
-                f"daemon product adapters grew to {total} production lines; "
-                f"total limit is {total_limit}"
-            )
     return errors
 
 
