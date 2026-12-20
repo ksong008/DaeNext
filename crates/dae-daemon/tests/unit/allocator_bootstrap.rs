@@ -34,8 +34,20 @@ fn adaptive_configuration_keeps_the_validated_background_policy() {
     assert!(single_cpu.contains("percpu_arena:disabled"));
 
     let multi_cpu = jemalloc_adaptive_configuration(4);
+    assert_eq!(multi_cpu, JEMALLOC_BUILD_FALLBACK);
     assert!(multi_cpu.contains("narenas:2"));
     assert!(!multi_cpu.contains("percpu_arena:percpu"));
+}
+
+#[test]
+fn shorter_decay_is_an_explicit_operator_choice() {
+    let decision =
+        jemalloc_bootstrap_decision(Some("dirty_decay_ms:1000,muzzy_decay_ms:0".into()), 4);
+    assert_eq!(
+        decision.source,
+        JemallocConfigurationSource::EffectiveEnvironment
+    );
+    assert_eq!(decision.restart_configuration, None);
 }
 
 #[test]
@@ -105,4 +117,24 @@ fn absent_override_selects_the_affinity_aware_default() {
         multi_cpu.restart_configuration,
         Some(OsString::from(jemalloc_adaptive_configuration(8)))
     );
+}
+
+#[test]
+fn glibc_preserves_explicit_arena_limits_independently_of_jemalloc() {
+    assert!(!glibc_arena_override(None, None));
+    for value in ["0", "1", "8", ""] {
+        assert!(glibc_arena_override(Some(OsStr::new(value)), None));
+    }
+    for value in [
+        "glibc.malloc.arena_max=0",
+        "glibc.malloc.trim_threshold=0:glibc.malloc.arena_max=8:glibc.malloc.tcache_count=4",
+    ] {
+        assert!(glibc_arena_override(None, Some(OsStr::new(value))));
+    }
+    for value in [
+        "glibc.malloc.arena_test=4",
+        "other=glibc.malloc.arena_max=6",
+    ] {
+        assert!(!glibc_arena_override(None, Some(OsStr::new(value))));
+    }
 }
