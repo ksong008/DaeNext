@@ -151,7 +151,7 @@ pub(super) async fn open_vless_native_tcp_tunnel(
             packet::first_write_bytes(&key, "", "tcp", target, false, &[]).map_err(|err| {
                 NativeTcpProbeError::Open(format!("build native VLESS Meek request: {err}"))
             })?;
-        return open_vless_meek_native_tcp_tunnel(selection, target, meek_request).await;
+        return open_vless_meek_native_tcp_tunnel(selection.proxy, meek_request);
     }
     if matches!(execution.wrapper, ResidentStreamWrapperPlan::Xhttp(_)) {
         return open_vless_xhttp_native_tcp_tunnel(selection, request).await;
@@ -386,21 +386,12 @@ where
     })
 }
 
-async fn open_vless_meek_native_tcp_tunnel(
-    selection: TcpProxySelection,
-    target: &str,
+fn open_vless_meek_native_tcp_tunnel(
+    binding: ResidentProxyBinding,
     first_payload: Vec<u8>,
 ) -> Result<Box<dyn NativeTcpTunnel>, NativeTcpProbeError> {
-    let options = MeekRoundTripOptions {
-        url: format!(
-            "https://{}{}",
-            selection.proxy.stream_host, selection.proxy.stream_path
-        ),
-        host: selection.proxy.stream_host.clone(),
-        path: selection.proxy.stream_path.clone(),
-        session_tag: format!("{}|{}", selection.proxy.graph_id, target).into_bytes(),
-    };
-    let binding = selection.proxy.clone();
+    let options = MeekRoundTripOptions::new_session(&binding.stream_host, &binding.stream_path)
+        .map_err(|err| NativeTcpProbeError::Open(err.to_string()))?;
     let metrics = ResidentDataplaneMetrics::default();
     Ok(spawn_native_tcp_relay(
         |mut relay_side, relay_stop| async move {

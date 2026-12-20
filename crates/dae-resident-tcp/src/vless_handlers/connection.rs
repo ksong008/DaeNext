@@ -489,7 +489,11 @@ pub async fn handle_vless_meek_tcp_connection_async(
 ) -> Result<Value, String> {
     let tls_underlay = "boringssl";
     let key = selection.proxy.vless_key()?;
-    let options = meek_options_from_proxy(&selection, peer, original_dst);
+    let options = MeekRoundTripOptions::new_session(
+        &selection.proxy.stream_host,
+        &selection.proxy.stream_path,
+    )
+    .map_err(|err| err.to_string())?;
     let initial_payload = sniff.take_payload();
     let initial_payload_len = initial_payload.len();
     let first_payload = packet::first_write_bytes(
