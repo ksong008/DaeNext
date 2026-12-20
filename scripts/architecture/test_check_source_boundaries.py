@@ -33,6 +33,27 @@ class SourceBoundaryGateTests(unittest.TestCase):
             [],
         )
 
+    def test_file_module_with_children_is_valid(self) -> None:
+        root = self.root_with_sources("mod tests;", "test")
+        (root / "crates/fixture/src/tests.rs").write_text("mod case;", encoding="utf-8")
+        self.assertEqual(MODULE.validate(root, {"packages": {}}), [])
+
+    def test_legacy_and_conflicting_paths_outside_budgeted_packages(self) -> None:
+        root = self.root_with_sources("", "")
+        source = root / "crates/fixture/src"
+        (source / "tests/mod.rs").touch()
+        errors = MODULE.validate(root, {"packages": {}})
+        self.assertEqual(
+            errors,
+            ["crates/fixture/src/tests/mod.rs: move this module to crates/fixture/src/tests.rs"],
+        )
+        (source / "tests.rs").touch()
+        errors = MODULE.validate(root, {"packages": {}})
+        self.assertEqual(
+            errors,
+            ["crates/fixture/src/tests/mod.rs: conflicts with crates/fixture/src/tests.rs"],
+        )
+
     def test_rejects_production_growth(self) -> None:
         root = self.root_with_sources("one\ntwo\n", "test\n")
         errors = MODULE.validate(

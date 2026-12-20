@@ -46,6 +46,13 @@ and blank lines. Package and subtree limits overlap and are checked separately,
 never added together. Reviewed baselines are fixed; CI does not refresh them
 automatically. This source count is not evidence about selected release features.
 
+Use file modules throughout `crates/`. For example, declare `mod pool;` in
+`src/lib.rs`, put the module in `src/pool.rs`, and keep its children in
+`src/pool/`. The source boundary check rejects `mod.rs` even in packages
+without a line budget. Keep implementation modules private. Re-export public
+items from their original module with `pub use` and limit internal access to
+`pub(super)` or `pub(crate)` as needed.
+
 Keep tests of private state in a child module declared with `#[cfg(test)]`
 and `mod tests;`. Rust resolves `src/foo/tests.rs` for `src/foo.rs` without a
 `#[path]` attribute. Use `#[path]` when the module layout requires a different
