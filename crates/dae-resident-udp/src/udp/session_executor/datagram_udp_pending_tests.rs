@@ -24,7 +24,7 @@ fn datagram_size_preflight_matches_ss2022_wire_encodings() {
             } else {
                 key.to_owned()
             };
-            let plan = super::super::tests::tests::test_udp_proxy(
+            let plan = super::super::tests::test_udp_proxy(
                 ResidentProxyProtocolPlan::Shadowsocks2022Tcp {
                     cipher: cipher.to_owned(),
                     password: password.clone(),

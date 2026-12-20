@@ -1,5 +1,5 @@
 use super::*;
-use crate::udp::tests::tests::test_udp_proxy;
+use crate::udp::tests::test_udp_proxy;
 
 #[tokio::test]
 async fn proxy_and_direct_second_retirement_keep_handle_when_reaper_is_full() {
