@@ -34,6 +34,9 @@ const DNS_RUNTIME_CACHE_BYTES_PER_SLOT: usize = 1024;
 const DNS_RUNTIME_CACHE_MIN_SHARD_BYTES: usize = 16 * 1024;
 const DNS_RUNTIME_CACHE_MAX_PACKED_RESPONSE_BYTES: usize = 4 * 1024;
 
+type FlightMap = BTreeMap<ResidentDnsResponseCacheKey, Arc<ResidentDnsFlightState>>;
+const FLIGHT_SHARDS: usize = 16;
+
 #[derive(Debug)]
 pub struct ResidentDnsRuntimeCache {
     shards: Vec<Mutex<ResidentDnsRuntimeCacheState>>,
@@ -45,7 +48,8 @@ pub struct ResidentDnsRuntimeCache {
     stale_hits: AtomicU64,
     upstream_exchanges: AtomicU64,
     stale_retention: i64,
-    inflight: Mutex<BTreeMap<ResidentDnsResponseCacheKey, Arc<ResidentDnsFlightState>>>,
+    inflight: [Mutex<FlightMap>; FLIGHT_SHARDS],
+    registered_flights: AtomicUsize,
     cache_entry_limit: usize,
     flight_entry_limit: usize,
     flight_follower_limit: usize,
@@ -65,7 +69,8 @@ impl Default for ResidentDnsRuntimeCache {
             stale_hits: AtomicU64::new(0),
             upstream_exchanges: AtomicU64::new(0),
             stale_retention: 0,
-            inflight: Mutex::new(BTreeMap::new()),
+            inflight: Default::default(),
+            registered_flights: AtomicUsize::new(0),
             cache_entry_limit: resources.dns_cache_entry_limit(),
             flight_entry_limit: resources.flight_entry_limit(),
             flight_follower_limit: resources.flight_followers_per_entry(),
@@ -230,7 +235,7 @@ impl Drop for ResidentDnsFlightRetainedLease {
 }
 
 enum ResidentDnsFlightRole<'a> {
-    Leader(Cow<'a, ResidentDnsResponseCacheKey>),
+    Leader(Cow<'a, ResidentDnsResponseCacheKey>, &'a Mutex<FlightMap>),
     DetachedLeader,
     Follower,
 }
@@ -341,7 +346,8 @@ impl ResidentDnsRuntimeCache {
                 ResidentDnsFlightRole::DetachedLeader,
             )
         } else {
-            let mut inflight = self.lock_flights();
+            let shard = self.flight_shard(&key);
+            let mut inflight = Self::lock_flights(shard);
             match inflight.get(key.as_ref()) {
                 Some(state) => {
                     state
@@ -360,11 +366,19 @@ impl ResidentDnsRuntimeCache {
                 }
                 None => {
                     let state = Arc::new(ResidentDnsFlightState::new());
-                    if inflight.len() >= self.flight_entry_limit {
+                    // Do not split the global limit among shards. A hot shard
+                    // can use every free slot. The shard lock publishes identity.
+                    if self
+                        .registered_flights
+                        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                            (n < self.flight_entry_limit).then_some(n + 1)
+                        })
+                        .is_err()
+                    {
                         (state, ResidentDnsFlightRole::DetachedLeader)
                     } else {
                         inflight.insert(key.as_ref().clone(), Arc::clone(&state));
-                        (state, ResidentDnsFlightRole::Leader(key))
+                        (state, ResidentDnsFlightRole::Leader(key, shard))
                     }
                 }
             }
@@ -377,18 +391,16 @@ impl ResidentDnsRuntimeCache {
         })
     }
 
-    fn lock_flights(
-        &self,
-    ) -> std::sync::MutexGuard<'_, BTreeMap<ResidentDnsResponseCacheKey, Arc<ResidentDnsFlightState>>>
-    {
-        // Entries contain valid Arc identities; retain live leaders/followers
-        // and their budgets instead of resetting coordination as a cache shard.
-        let flights = self
-            .inflight
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.inflight.clear_poison();
-        flights
+    fn flight_shard(&self, key: &ResidentDnsResponseCacheKey) -> &Mutex<FlightMap> {
+        &self.inflight[self.shard_hasher.hash_one(&key.base) as usize % FLIGHT_SHARDS]
+    }
+
+    fn lock_flights(shard: &Mutex<FlightMap>) -> std::sync::MutexGuard<'_, FlightMap> {
+        shard.lock().unwrap_or_else(|poisoned| {
+            // Retain registered identities and their capacity after a panic.
+            shard.clear_poison();
+            poisoned.into_inner()
+        })
     }
 
     pub fn lookup_response_into(

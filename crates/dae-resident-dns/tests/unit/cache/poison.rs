@@ -19,13 +19,13 @@ fn poison<T>(mutex: &Mutex<T>) {
 fn poisoned_registry_retains_single_flight_identity_and_budgets() {
     let cache = ResidentDnsRuntimeCache::with_flight_limits(2, 2, 1024);
     let mut leader = cache.begin_flight(key("same.example")).unwrap();
-    poison(&cache.inflight);
+    poison(cache.flight_shard(&key("same.example")));
     let follower = cache.begin_flight(key("same.example")).unwrap();
     assert!(!follower.is_leader());
     assert!(Arc::ptr_eq(&leader.state, &follower.state));
     assert_eq!(cache.inflight_len(), 1);
     assert_eq!(leader.state.followers.load(Ordering::Acquire), 1);
-    assert!(!cache.inflight.is_poisoned());
+    assert!(!cache.flight_shard(&key("same.example")).is_poisoned());
     leader.publish(Ok(&[0, 1, 2, 3])).unwrap();
     assert_eq!(
         restore_flight_response_id(follower.outcome().unwrap().unwrap(), 0x4321).unwrap(),
@@ -71,7 +71,7 @@ fn dropped_leader_removes_its_identity_even_if_both_locks_are_poisoned() {
     let leader = cache.begin_flight(key("same.example")).unwrap();
     let follower = cache.begin_flight(key("same.example")).unwrap();
     poison(&leader.state.outcome);
-    poison(&cache.inflight);
+    poison(cache.flight_shard(&key("same.example")));
     drop(leader);
     assert_eq!(cache.inflight_len(), 0);
     assert!(follower.outcome().is_err());
@@ -133,7 +133,7 @@ fn borrowed_flights_share_the_registry_with_owned_permits_and_allow_replacement(
     let leader = cache.acquire_flight(Cow::Borrowed(&query)).unwrap();
     assert!(matches!(
         leader.role,
-        ResidentDnsFlightRole::Leader(Cow::Borrowed(_))
+        ResidentDnsFlightRole::Leader(Cow::Borrowed(_), _)
     ));
     let waiter = cache.begin_flight(query.clone()).unwrap();
     assert!(!waiter.is_leader());
@@ -154,4 +154,36 @@ fn borrowed_flights_share_the_registry_with_owned_permits_and_allow_replacement(
     drop(replacement);
     assert_eq!(cache.inflight_len(), 0);
     assert_eq!(cache.flight_retained_bytes(), 0);
+}
+
+#[test]
+fn concurrent_flight_registry_preserves_one_budget_across_shards() {
+    let cache = ResidentDnsRuntimeCache::with_flight_limits(4, 2, 1024);
+    let active = std::sync::Barrier::new(16);
+    let release = std::sync::Barrier::new(16);
+    let admitted = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for n in 0..16 {
+            let (cache, active, release, admitted) = (&cache, &active, &release, &admitted);
+            scope.spawn(move || {
+                let permit = cache
+                    .begin_flight(key(&format!("node-{n}.example")))
+                    .unwrap();
+                if matches!(permit.role, ResidentDnsFlightRole::Leader(..)) {
+                    admitted.fetch_add(1, Ordering::Relaxed);
+                }
+                active.wait();
+                assert_eq!(cache.inflight_len(), 4);
+                release.wait();
+                drop(permit);
+            });
+        }
+    });
+    assert_eq!(admitted.load(Ordering::Relaxed), 4);
+    assert_eq!(cache.inflight_len(), 0);
+    let replacement = cache.begin_flight(key("again.example")).unwrap();
+    assert!(matches!(
+        replacement.role,
+        ResidentDnsFlightRole::Leader(..)
+    ));
 }

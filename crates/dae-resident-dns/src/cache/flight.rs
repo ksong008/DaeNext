@@ -4,7 +4,7 @@ impl ResidentDnsFlightPermit<'_> {
     pub fn is_leader(&self) -> bool {
         matches!(
             self.role,
-            ResidentDnsFlightRole::Leader(_) | ResidentDnsFlightRole::DetachedLeader
+            ResidentDnsFlightRole::Leader(..) | ResidentDnsFlightRole::DetachedLeader
         )
     }
 
@@ -131,15 +131,18 @@ impl ResidentDnsFlightPermit<'_> {
     }
 
     fn remove_registry_entry(&self) {
-        let ResidentDnsFlightRole::Leader(key) = &self.role else {
+        let ResidentDnsFlightRole::Leader(key, shard) = &self.role else {
             return;
         };
-        let mut inflight = self.cache.lock_flights();
+        let mut inflight = ResidentDnsRuntimeCache::lock_flights(shard);
         if inflight
             .get(key.as_ref())
             .is_some_and(|current| Arc::ptr_eq(current, &self.state))
         {
             inflight.remove(key.as_ref());
+            self.cache
+                .registered_flights
+                .fetch_sub(1, Ordering::Relaxed);
         }
     }
 }
@@ -167,7 +170,7 @@ impl Drop for ResidentDnsFlightPermit<'_> {
                         Some(followers.saturating_sub(1))
                     });
         }
-        if self.published || !matches!(self.role, ResidentDnsFlightRole::Leader(_)) {
+        if self.published || !matches!(self.role, ResidentDnsFlightRole::Leader(..)) {
             return;
         }
         // Remove the old identity before waking followers. They may immediately
