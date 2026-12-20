@@ -1,3 +1,5 @@
+use super::acquire::try_reserve_vless_mux_physical;
+use super::registry::{register_vless_mux_generation, unregister_vless_mux_generation};
 use super::*;
 use std::time::Duration;
 

@@ -1,3 +1,5 @@
+use super::evaluation::finish_global_reclaim;
+use super::observation::idle_reclaim_observation_from_read;
 use super::*;
 use crate::allocator::{
     allocator_request_control_plane_reclaim, allocator_reset_reclaim_requests_for_test,

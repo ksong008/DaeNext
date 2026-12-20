@@ -1,3 +1,4 @@
+use super::entries::remove_expired_entries;
 use super::*;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

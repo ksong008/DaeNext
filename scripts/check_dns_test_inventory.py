@@ -64,8 +64,8 @@ CRITICAL_TESTS = {
     "dae-resident-dataplane": [
         "runtime_owner::shutdown::tests::resident_runtime_checks_shared_payload_after_all_consumer_owners_join",
         "runtime_owner::shutdown::tests::resident_runtime_shutdown_reports_retained_queued_payload_bytes",
-        "dns_listener::tests::tcp_dns_leader_rst_does_not_cancel_live_udp_follower",
-        "dns_listener::tests::aborting_tcp_dns_handler_drops_its_writer_socket_and_connection_budget",
+        "dns_listener::tests::flight::tcp_dns_leader_rst_does_not_cancel_live_udp_follower",
+        "dns_listener::tests::flight::aborting_tcp_dns_handler_drops_its_writer_socket_and_connection_budget",
         "generation_tests::accepted_socket_commits_to_current_generation_after_grant_and_reload",
         "generation_tests::retired_generation_pressure_and_age_do_not_stop_independent_tcp_leases",
         "generation_tests::tcp_waiting_for_budget_commits_to_the_generation_current_when_granted",

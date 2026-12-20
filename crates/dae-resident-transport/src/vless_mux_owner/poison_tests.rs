@@ -1,3 +1,4 @@
+use super::acquire::{select_vless_mux_physical, try_reserve_vless_mux_physical};
 use super::*;
 use dae_resident_model as plan;
 

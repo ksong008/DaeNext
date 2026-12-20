@@ -1,3 +1,5 @@
+use super::acquire::single_flight_error;
+use super::connect::build_hysteria2_transport;
 use super::*;
 
 struct Hysteria2RegistryOwnershipReconciler {

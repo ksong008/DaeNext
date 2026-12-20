@@ -1,3 +1,4 @@
+use super::acquire::least_loaded_vless_mux_physical;
 use super::*;
 
 pub(super) fn selection_test_physical(
@@ -61,14 +62,11 @@ fn vless_mux_source_keeps_tls_construction_inside_owner() {
         "../../../dae-resident-dataplane/src/control_transport_owners/requirements.rs"
     );
     let model = include_str!("../../../dae-resident-model/src/model.rs");
-    let production = owner
-        .split_once("#[cfg(test)]\nmod tests")
-        .map_or(owner, |(production, _)| production);
     let build = include_str!("build.rs");
     let session = include_str!("session.rs");
     let constructor = "open_async_resident_tls_client_with_binding";
     assert!(build.contains("open_async_resident_tls_client_with_binding(&"));
-    assert!(!production.contains(constructor));
+    assert!(!owner.contains(constructor));
     assert!(!session.contains(constructor));
     assert!(connection.contains("acquire_vless_mux_logical_stream"));
     assert!(probe.contains("acquire_vless_mux_logical_stream"));
@@ -80,7 +78,13 @@ fn vless_mux_source_keeps_tls_construction_inside_owner() {
     assert!(!connection.contains("resident_mux_stream_id"));
     assert!(!connection.contains("relay_tcp_over_vless_mux_tls_async"));
     assert!(!probe.contains("target.port().to_be_bytes"));
-    for source in [production, build, session] {
+    for source in [
+        owner,
+        build,
+        session,
+        include_str!("acquire.rs"),
+        include_str!("registry.rs"),
+    ] {
         assert!(!source.contains("physical.sort_by_key"));
     }
 }

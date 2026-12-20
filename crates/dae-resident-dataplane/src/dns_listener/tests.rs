@@ -1,5 +1,6 @@
 #[cfg(feature = "dns-runtime-tests")]
-include!("flight_tests.rs");
+mod flight;
+
 use super::tcp::handle_resident_dns_tcp_bind_connection_async;
 use super::*;
 use std::net::{IpAddr, Ipv4Addr};

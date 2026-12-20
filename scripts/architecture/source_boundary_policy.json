@@ -6,72 +6,72 @@
       "tests": 874
     },
     "dae-product-core": {
-      "production": 1190,
-      "tests": 38
+      "production": 1189,
+      "tests": 39
     },
     "dae-product-identity": {
       "production": 301,
       "tests": 0
     },
     "dae-product-geodata": {
-      "production": 3464,
-      "tests": 145
+      "production": 3463,
+      "tests": 146
     },
     "dae-product-http": {
-      "production": 2843,
-      "tests": 627
+      "production": 2838,
+      "tests": 632
     },
     "dae-product-persistence": {
-      "production": 2346,
-      "tests": 341
+      "production": 2345,
+      "tests": 342
     },
     "dae-product-runtime": {
-      "production": 6232,
-      "tests": 959
+      "production": 6092,
+      "tests": 1099
     },
     "dae-product-subscription": {
-      "production": 6575,
-      "tests": 1260
+      "production": 6564,
+      "tests": 1271
     },
     "dae-daemon": {
-      "production": 48371,
-      "tests": 27599
+      "production": 48305,
+      "tests": 27665
     },
     "dae-outbound": {
       "production": 9181,
       "tests": 13783
     },
     "dae-outbound-core": {
-      "production": 14089,
-      "tests": 556
+      "production": 14069,
+      "tests": 576
     },
     "dae-outbound-quic": {
       "production": 6352,
       "tests": 1251
     },
     "dae-outbound-stream": {
-      "production": 24175,
-      "tests": 2478
+      "production": 24100,
+      "tests": 2553
     },
     "dae-resident-dataplane": {
-      "production": 30678,
-      "tests": 41328
+      "production": 30676,
+      "tests": 41330
     },
     "dae-resident-transport": {
-      "production": 34959,
-      "tests": 16205
+      "production": 34960,
+      "tests": 16204
     },
     "dae-resident-tcp": {
-      "production": 12841,
-      "tests": 2371
+      "production": 12835,
+      "tests": 2377
     },
     "dae-resident-udp": {
-      "production": 12727,
-      "tests": 5307
+      "production": 12725,
+      "tests": 5309
     },
     "dae-resident-dns": {
-      "production": 18954,
-      "tests": 7105
+      "production": 18951,
+      "tests": 7108
     }
   },
   "counting": "production means non-test-named Rust LOC, including inline tests, comments and blanks; overlapping subtrees are not summed",
@@ -82,12 +82,12 @@
   "rationale": "Freeze reviewed baseline with at most 5% growth; preserve stricter existing limits; never rebase automatically in CI.",
   "subtrees": {
     "crates/dae-daemon/src/daed_product": {
-      "production": 19947,
-      "tests": 19127
+      "production": 19826,
+      "tests": 19248
     },
     "crates/dae-daemon/src/production_runtime_owner": {
-      "production": 16589,
-      "tests": 5306
+      "production": 16588,
+      "tests": 5307
     }
   },
   "mieru_and_udp_fragment_rationale": "2026-12-17. Account for Mieru MTU, peer status, probe stages, source matrix witnesses fragment capability and command-only postflight tests at measured sizes.",
@@ -121,5 +121,5 @@
   "udp_reachability_rationale": "Measured source growth for reply-based UDP availability, upload completion metrics, and their regression coverage.",
   "vision_xudp_retry_rationale": "Measured coverage for the first datagram on a newly opened Vision XUDP carrier.",
   "resident_runtime_regression_rationale": "Measured cleanup diagnostics, node admission, UDP pin expiry and session handling, DNS cache eviction and index recovery tests, TLS download coverage, and daemon shutdown and listener handoff regressions.",
-  "test_layout_rationale": "2026-12-20. Transfer measured lines from inline tests to external unit tests within each existing combined limit. Keep the same counting rules and independent subtree checks."
+  "test_layout_rationale": "2026-12-20. Transfer measured test lines out of production. Where a migrated test suite had no headroom, share existing slack in proportion to source size, leaving at least one line on each side. Preserve all combined package and subtree limits."
 }

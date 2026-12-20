@@ -1,3 +1,4 @@
+use super::build::build_meek_transport;
 use super::*;
 
 thread_local! {

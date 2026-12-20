@@ -1,3 +1,4 @@
+use super::response_cache::plan_dns_response_cache;
 use super::tests::a_response_for_query;
 use super::*;
 use dae_dns::{DnsCacheEntry, build_response_cache_plan_from_packet};
