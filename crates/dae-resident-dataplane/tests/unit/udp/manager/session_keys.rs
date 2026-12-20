@@ -64,6 +64,7 @@ fn forced_dns_session_lanes_are_distinct_and_observable() {
     assert_ne!(lane_zero, unsharded);
     assert_eq!(lane_zero.to_value()["dispatchLane"], 0);
     assert_eq!(first.to_value()["dispatchLane"], 1);
+    assert_eq!(first.to_value()["sessionIdentity"]["dispatchLane"], 1);
     assert_eq!(second.to_value()["dispatchLane"], 2);
     assert_ne!(
         first.to_value()["sessionHash"],

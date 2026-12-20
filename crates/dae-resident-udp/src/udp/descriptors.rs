@@ -3,18 +3,6 @@ pub fn resident_udp_proxy_handler_name(proxy: &ResidentProxyPlan) -> &'static st
     proxy.execution_plan().udp.executor_label()
 }
 
-pub fn udp_probe_packet_session_value(
-    proxy: &ResidentProxyPlan,
-    original_dst: SocketAddr,
-    handler: &str,
-    packet_semantics: UdpPacketSemantics,
-) -> serde_json::Value {
-    packet_session_value(
-        UdpPacketSessionIdentity::probe(proxy, original_dst, packet_semantics),
-        Some(handler),
-    )
-}
-
 pub fn udp_packet_semantics_for_destination(
     proxy: &ResidentProxyPlan,
     original_dst: SocketAddr,

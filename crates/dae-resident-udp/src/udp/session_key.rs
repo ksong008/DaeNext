@@ -149,15 +149,13 @@ impl UdpSessionKey {
     pub fn to_value(&self) -> Value {
         let mut value = packet_session_value(
             UdpPacketSessionIdentity {
-                graph_id: self.graph_id.to_string(),
-                graph_identity_hash: self.graph_identity_hash.to_string(),
-                graph_link_hash: self.graph_link_hash.to_string(),
-                redacted_link_source: self.redacted_link_source.to_string(),
-                outbound: self.outbound.to_string(),
+                graph_id: &self.graph_id,
+                graph_identity_hash: &self.graph_identity_hash,
+                graph_link_hash: &self.graph_link_hash,
+                redacted_link_source: &self.redacted_link_source,
+                outbound: &self.outbound,
                 source_display: resident_socket_addr_display(self.peer),
                 destination_display: resident_socket_addr_display(self.original_destination),
-                peer: Some(self.peer),
-                original_destination: self.original_destination,
                 packet_semantics: self.packet_semantics,
                 wire_identity: self.wire_identity,
                 session_hash: if let Some(lane) = self.dispatch_lane {
@@ -254,90 +252,77 @@ pub fn dns_request_dispatch_lane(payload: &[u8], lane_count: usize) -> u16 {
     (transaction_id % lane_count) as u16
 }
 
-pub(super) struct UdpPacketSessionIdentity {
-    graph_id: String,
-    graph_identity_hash: String,
-    graph_link_hash: String,
-    redacted_link_source: String,
-    outbound: String,
+struct UdpPacketSessionIdentity<'a> {
+    graph_id: &'a str,
+    graph_identity_hash: &'a str,
+    graph_link_hash: &'a str,
+    redacted_link_source: &'a str,
+    outbound: &'a str,
     source_display: String,
     destination_display: String,
-    peer: Option<SocketAddr>,
-    original_destination: SocketAddr,
     packet_semantics: UdpPacketSemantics,
     wire_identity: ResidentUdpWireIdentityContract,
     session_hash: String,
 }
 
-impl UdpPacketSessionIdentity {
-    pub(super) fn probe(
-        proxy: &ResidentProxyPlan,
-        original_dst: SocketAddr,
-        packet_semantics: UdpPacketSemantics,
-    ) -> Self {
-        let graph_identity_hash = graph_identity_hash(proxy);
-        let outbound = proxy.group_name.clone();
-        let source_display = "probe".to_owned();
-        Self {
-            graph_id: proxy.graph_id.clone(),
-            graph_identity_hash: graph_identity_hash.clone(),
-            graph_link_hash: proxy.graph_link_hash.clone(),
-            redacted_link_source: proxy.redacted_link_source.clone(),
-            outbound: outbound.clone(),
-            source_display,
+pub fn udp_probe_packet_session_value(
+    proxy: &ResidentProxyPlan,
+    original_dst: SocketAddr,
+    handler: &str,
+    packet_semantics: UdpPacketSemantics,
+) -> Value {
+    let graph_identity_hash = graph_identity_hash(proxy);
+    packet_session_value(
+        UdpPacketSessionIdentity {
+            graph_id: &proxy.graph_id,
+            graph_identity_hash: &graph_identity_hash,
+            graph_link_hash: &proxy.graph_link_hash,
+            redacted_link_source: &proxy.redacted_link_source,
+            outbound: &proxy.group_name,
+            source_display: "probe".to_owned(),
             destination_display: resident_socket_addr_display(original_dst),
-            peer: None,
-            original_destination: original_dst,
             packet_semantics,
             wire_identity: udp_source_contract(proxy, packet_semantics).wire_identity(),
             session_hash: probe_session_hash(
                 &graph_identity_hash,
-                &outbound,
+                &proxy.group_name,
                 original_dst,
                 packet_semantics,
             ),
-        }
-    }
+        },
+        Some(handler),
+    )
 }
 
-pub(super) fn packet_session_value(
-    identity: UdpPacketSessionIdentity,
-    handler: Option<&str>,
-) -> Value {
-    let peer = identity
-        .peer
-        .map(resident_socket_addr_display)
-        .unwrap_or_else(|| identity.source_display.clone());
+fn packet_session_value(identity: UdpPacketSessionIdentity<'_>, handler: Option<&str>) -> Value {
     let packet_semantics = identity.packet_semantics.as_str();
     let mut value = json!({
         "schemaVersion": 1,
         "manager": "resident-udp-session-manager",
-        "graphId": &identity.graph_id,
-        "graphIdentityHash": &identity.graph_identity_hash,
-        "graphLinkHash": &identity.graph_link_hash,
-        "redactedLinkSource": &identity.redacted_link_source,
-        "outbound": &identity.outbound,
-        "peer": peer,
-        "originalDestination": resident_socket_addr_display(identity.original_destination),
-        "sourceDisplay": &identity.source_display,
-        "destinationDisplay": &identity.destination_display,
+        "graphId": identity.graph_id,
+        "graphIdentityHash": identity.graph_identity_hash,
+        "graphLinkHash": identity.graph_link_hash,
+        "redactedLinkSource": identity.redacted_link_source,
+        "outbound": identity.outbound,
+        "peer": identity.source_display,
+        "originalDestination": identity.destination_display,
+        "sourceDisplay": identity.source_display,
+        "destinationDisplay": identity.destination_display,
         "packetSemantics": packet_semantics,
-        "sessionHash": &identity.session_hash,
+        "sessionHash": identity.session_hash,
         "limitSource": "resident-udp-session-limit",
-        "sourceContract": source_contract_from_identity(
-            identity.packet_semantics,
-            identity.wire_identity,
-        ).json(),
         "sessionIdentity": {
             "schemaVersion": 1,
-            "graphIdentityHash": &identity.graph_identity_hash,
-            "outbound": &identity.outbound,
-            "sourceDisplay": &identity.source_display,
-            "destinationDisplay": &identity.destination_display,
+            "graphIdentityHash": identity.graph_identity_hash,
+            "outbound": identity.outbound,
+            "sourceDisplay": identity.source_display,
+            "destinationDisplay": identity.destination_display,
             "packetSemantics": packet_semantics,
-            "sessionHash": &identity.session_hash,
+            "sessionHash": identity.session_hash,
         },
     });
+    value["sourceContract"] =
+        source_contract_from_identity(identity.packet_semantics, identity.wire_identity).json();
     if let Some(handler) = handler {
         value["handler"] = json!(handler);
     }

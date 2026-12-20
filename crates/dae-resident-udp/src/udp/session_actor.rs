@@ -192,10 +192,11 @@ async fn run_udp_session_actor(
         &context.event_lock,
         ResidentEventMetadata::new(ResidentEventKind::UdpSessionStarted),
         || {
-            json!({
+            let mut event = json!({
                 "event": ResidentEventKind::UdpSessionStarted.name(),
-                "packetSession": key.to_value(),
-            })
+            });
+            event["packetSession"] = key.to_value();
+            event
         },
     );
 
@@ -508,13 +509,14 @@ async fn run_udp_session_actor(
         &context.event_lock,
         ResidentEventMetadata::new(ResidentEventKind::UdpSessionStopped),
         || {
-            json!({
+            let mut event = json!({
                 "event": ResidentEventKind::UdpSessionStopped.name(),
                 "reason": stop_reason,
                 "packet_count": packets,
                 "queued_dropped": queued_dropped,
-                "packetSession": key.to_value(),
-            })
+            });
+            event["packetSession"] = key.to_value();
+            event
         },
     );
 }
