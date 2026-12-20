@@ -13,7 +13,7 @@ impl Socks5UdpAssociateSession {
         target: SocketAddr,
         payload: &[u8],
     ) -> Result<Option<ProxyDnsUdpSend>, String> {
-        if self.control.is_none() || !self.relay.is_open() {
+        if !self.association_live()? {
             return Ok(None);
         }
         let packet = udp_packet::wrap_socket_addr(target, payload)
@@ -47,10 +47,51 @@ impl Socks5UdpAssociateSession {
             .poll_response_with("SOCKS5", decode_socks5_response)
     }
 
-    pub(super) async fn wait_response(&mut self) -> Result<UdpExchangeResult, String> {
-        self.relay
-            .wait_response_with("SOCKS5", decode_socks5_response)
-            .await
+    // RFC 1928 section 7 ties the UDP relay to the TCP control connection.
+    // A send can win the actor select even when the control is already closed.
+    fn association_live(&mut self) -> Result<bool, String> {
+        let Some(control) = &self.control else {
+            return Ok(false);
+        };
+        // Finish any batch on its original association. Never replay it on a new relay.
+        if self
+            .relay
+            .batch
+            .as_ref()
+            .is_some_and(|batch| !batch.is_empty())
+        {
+            return Ok(true);
+        }
+        let status = control.try_read(&mut [0]);
+        self.check_control(status)
+    }
+
+    fn check_control(&mut self, status: std::io::Result<usize>) -> Result<bool, String> {
+        use std::io::ErrorKind::{Interrupted, WouldBlock};
+        if matches!(&status, Err(err) if matches!(err.kind(), WouldBlock | Interrupted)) {
+            return Ok(self.relay.is_open());
+        }
+        self.control = None;
+        self.relay.socket = None;
+        match status {
+            Ok(0) | Err(_) => Ok(false),
+            Ok(_) => Err("unexpected SOCKS5 control data after UDP ASSOCIATE".to_owned()),
+        }
+    }
+
+    pub(super) async fn wait_response(&mut self) -> Result<Option<UdpExchangeResult>, String> {
+        let Some(control) = &mut self.control else {
+            return std::future::pending().await;
+        };
+        let mut byte = [0];
+        tokio::select! {
+            biased;
+            result = self.relay.wait_response_with("SOCKS5", decode_socks5_response) => result.map(Some),
+            status = control.read(&mut byte) => {
+                self.check_control(status)?;
+                Ok(None)
+            }
+        }
     }
 
     pub(super) fn response_buffer_reclaim_deadline(
@@ -75,7 +116,7 @@ impl Socks5UdpAssociateSession {
     }
 
     async fn ensure_open(&mut self, binding: &ResidentProxyBinding) -> Result<(), String> {
-        if self.control.is_some() && self.relay.is_open() {
+        if self.association_live()? {
             return Ok(());
         }
         let proxy = binding.plan();

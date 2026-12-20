@@ -7,7 +7,7 @@ impl UdpSessionExecutor {
         let response = match self {
             Self::ShadowsocksAead(session) => Some(session.wait_response().await?),
             Self::Shadowsocks2022(session) => Some(session.wait_response().await?),
-            Self::Socks5(session) => Some(session.wait_response().await?),
+            Self::Socks5(session) => session.wait_response().await?,
             Self::Hysteria2(session) => session.wait_response().await?,
             Self::Tuic(session) => session.wait_response().await?,
             Self::VlessVision(session) => session.wait_response().await?,
