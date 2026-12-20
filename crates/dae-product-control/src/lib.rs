@@ -115,11 +115,6 @@ impl ProductControlRuntime {
         Self::start(ProductControlRuntimeConfig::from_http_config(http_config))
     }
 
-    #[cfg(test)]
-    pub fn start_for_test() -> io::Result<Arc<Self>> {
-        Self::start(ProductControlRuntimeConfig::for_test())
-    }
-
     pub fn start_for_helper(thread_name: &'static str) -> io::Result<Arc<Self>> {
         Self::start(ProductControlRuntimeConfig::for_helper(thread_name))
     }

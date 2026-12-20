@@ -116,18 +116,6 @@ impl AnyTlsFrameReader {
             }
         }
     }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn buffered_len(&self) -> usize {
-        #[cfg(not(feature = "test-anytls-legacy-frame-reader"))]
-        {
-            self.buffered.len()
-        }
-        #[cfg(feature = "test-anytls-legacy-frame-reader")]
-        {
-            0
-        }
-    }
 }
 
 #[cfg(feature = "test-anytls-legacy-frame-reader")]
@@ -178,3 +166,7 @@ async fn read_anytls_exact_legacy(
     }
     Ok(())
 }
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/anytls_frame/helpers.rs"]
+mod test_support;

@@ -73,11 +73,6 @@ pub fn set_event_log_sink(sink: Option<ResidentEventLogSink>) {
         .store(sink.map(|sink| Arc::new(ResidentEventLogSinkHolder { sink })));
 }
 
-#[cfg(test)]
-pub(crate) fn set_event_log_policy(policy: Option<ResidentEventLogPolicy>) {
-    set_event_log_policies(policy, None);
-}
-
 pub fn set_event_log_policies(
     policy: Option<ResidentEventLogPolicy>,
     prefilter: Option<ResidentEventLogPrefilter>,

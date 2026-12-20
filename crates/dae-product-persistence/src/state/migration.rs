@@ -72,11 +72,6 @@ fn ensure_state_schema_with_fault(
     Ok(conn)
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub fn ensure_state_schema_with_precommit_failure(path: &Path) -> io::Result<()> {
-    ensure_state_schema_with_fault(path, StateMigrationFault::BeforeCommit).map(drop)
-}
-
 pub fn migrate_wing_db(from_wing_db: &Path, to: &Path, force: bool) -> io::Result<Value> {
     if !from_wing_db.is_file() {
         return Err(io::Error::new(
@@ -136,3 +131,9 @@ pub fn migrate_wing_db(from_wing_db: &Path, to: &Path, force: bool) -> io::Resul
         "wing_db_import_destructive": false,
     }))
 }
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../../tests/support/state/migration/helpers.rs"]
+mod test_support;
+#[cfg(any(test, feature = "test-support"))]
+pub use self::test_support::ensure_state_schema_with_precommit_failure;

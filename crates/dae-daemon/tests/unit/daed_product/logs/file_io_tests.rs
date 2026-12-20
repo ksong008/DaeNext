@@ -3,13 +3,11 @@ use super::*;
 #[path = "snapshot_response_tests.rs"]
 mod snapshot_response_tests;
 
-#[cfg(test)]
 thread_local! {
     pub(crate) static LOG_CLEAR_INTERRUPT_AFTER_RENAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub(crate) static LOG_CLEAR_INTERRUPT_DURING_COPY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-#[cfg(test)]
 pub(super) fn interrupt_log_clear_after_rename() -> io::Result<()> {
     if LOG_CLEAR_INTERRUPT_AFTER_RENAME.replace(false) {
         return Err(io::Error::other("injected interrupted log clear"));
@@ -17,19 +15,16 @@ pub(super) fn interrupt_log_clear_after_rename() -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
 thread_local! {
     pub(crate) static LOG_READER_AFTER_ENUMERATION: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
 }
 
-#[cfg(test)]
 pub(crate) fn observe_log_reader_enumeration() {
     if let Some(callback) = LOG_READER_AFTER_ENUMERATION.with(|slot| slot.borrow_mut().take()) {
         callback();
     }
 }
 
-#[cfg(test)]
 pub(crate) fn prune_log_file_with_settings(
     path: &Path,
     max_entries: i64,
@@ -45,7 +40,6 @@ pub(crate) fn prune_log_file_with_settings(
     if data.is_empty() {
         return Ok(());
     }
-    #[cfg(test)]
     observe_log_prune_rewrite(path);
     let tmp_path = path.with_extension("jsonl.tmp");
     write_pruned_log_tail(&tmp_path, &data, max_entries)?;
@@ -53,7 +47,6 @@ pub(crate) fn prune_log_file_with_settings(
     fs::rename(tmp_path, path)
 }
 
-#[cfg(test)]
 fn write_pruned_log_tail(path: &Path, data: &[u8], max_entries: usize) -> io::Result<()> {
     let mut ranges = Vec::new();
     let mut start = 0_usize;

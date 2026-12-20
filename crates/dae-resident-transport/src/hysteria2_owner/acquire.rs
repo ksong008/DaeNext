@@ -1,11 +1,6 @@
 use super::*;
 
 impl Hysteria2OwnerRegistryHandle {
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn resource_profile_for_test(&self) -> Hysteria2OwnerResourceProfile {
-        self.resources
-    }
-
     pub async fn acquire(
         &self,
         binding: ResidentProxyBinding,
@@ -127,3 +122,7 @@ pub(super) fn single_flight_error(error: SingleFlightError) -> String {
         }
     }
 }
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../../tests/support/hysteria2_owner/acquire/helpers.rs"]
+mod test_support;

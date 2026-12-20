@@ -82,11 +82,6 @@ impl ProductControlRuntimeConfig {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn for_test() -> Self {
-        Self::helper_defaults()
-    }
-
     pub fn for_helper(thread_name: &'static str) -> Self {
         Self {
             thread_name,

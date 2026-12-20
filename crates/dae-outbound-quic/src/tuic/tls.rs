@@ -18,21 +18,6 @@ pub const DEFAULT_TUIC_MAX_UDP_RELAY_PACKET_SIZE: usize = 1400;
 
 pub type TuicCongestionController = QuicCongestionController;
 
-#[cfg(any(test, feature = "test-support"))]
-pub fn build_tuic_server_config(
-    server_name: &str,
-    alpn: &[String],
-) -> Result<quinn::ServerConfig, OutboundError> {
-    let identity = crate::test_support::self_signed_tls_identity(&[server_name])
-        .map_err(|err| bad_tls(format!("generate TUIC BoringSSL cert: {err}")))?;
-    crate::test_support::boring_quic_server_config(
-        &identity,
-        &alpn_protocols(alpn),
-        Arc::new(tuic_transport_config(None)?),
-    )
-    .map_err(|err| bad_tls(format!("TUIC BoringSSL server QUIC TLS: {err}")))
-}
-
 pub fn build_tuic_client_config(
     alpn: &[String],
     allow_insecure: bool,
@@ -92,13 +77,6 @@ pub fn normalize_alpn(alpn: &[String]) -> Vec<String> {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub fn selected_alpn(connection: &quinn::Connection) -> String {
-    crate::boring_quic::selected_connection_alpn(connection)
-        .map(|protocol| String::from_utf8_lossy(&protocol).into_owned())
-        .unwrap_or_default()
-}
-
 fn alpn_protocols(alpn: &[String]) -> Vec<Vec<u8>> {
     normalize_alpn(alpn)
         .into_iter()
@@ -128,6 +106,12 @@ pub(crate) fn tuic_transport_config(
 fn bad_tls(message: impl Into<String>) -> OutboundError {
     OutboundError::BadTuic(message.into())
 }
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../../tests/support/tuic/tls/helpers.rs"]
+mod test_support;
+#[cfg(any(test, feature = "test-support"))]
+pub use self::test_support::{build_tuic_server_config, selected_alpn};
 
 #[cfg(test)]
 #[path = "../../tests/unit/tuic/tls/tests.rs"]

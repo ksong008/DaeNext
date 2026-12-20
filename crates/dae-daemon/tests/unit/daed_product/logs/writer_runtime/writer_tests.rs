@@ -1,6 +1,5 @@
 use super::*;
 
-#[cfg(test)]
 thread_local! {
     pub(crate) static LOG_APPEND_PARTIAL_FAILURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub(crate) static LOG_VISIBILITY_PARTIAL_FAILURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -10,7 +9,6 @@ thread_local! {
 }
 
 pub(super) fn write_product_log_line(file: &mut fs::File, line: &[u8]) -> io::Result<()> {
-    #[cfg(test)]
     if LOG_APPEND_PARTIAL_FAILURE.with(|fail| fail.replace(false)) {
         file.write_all(&line[..line.len() / 2])?;
         return Err(io::Error::from_raw_os_error(libc::ENOSPC));
@@ -19,7 +17,6 @@ pub(super) fn write_product_log_line(file: &mut fs::File, line: &[u8]) -> io::Re
 }
 
 pub(super) fn write_log_visibility_record(file: &mut fs::File, record: &[u8]) -> io::Result<()> {
-    #[cfg(test)]
     if LOG_VISIBILITY_PARTIAL_FAILURE.with(|fail| fail.replace(false)) {
         file.write_all(&record[..record.len() / 2])?;
         return Err(io::Error::from_raw_os_error(libc::ENOSPC));

@@ -32,16 +32,6 @@ pub struct WebSocketBinaryFrameDecoder {
 }
 
 impl WebSocketBinaryFrameDecoder {
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn push(&mut self, input: &[u8]) -> Result<Vec<Vec<u8>>, String> {
-        self.extend(input)?;
-        let mut messages = Vec::new();
-        while let Some(message) = self.next_message()? {
-            messages.push(message.to_vec());
-        }
-        Ok(messages)
-    }
-
     pub fn extend(&mut self, input: &[u8]) -> Result<(), String> {
         if self.closed {
             return Ok(());
@@ -301,3 +291,7 @@ fn client_control_frame(opcode: u8, payload: &[u8]) -> Result<Vec<u8>, String> {
     );
     Ok(frame)
 }
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../../tests/support/websocket/framing/helpers.rs"]
+mod test_support;

@@ -782,3 +782,37 @@ mod backpressure;
 
 #[path = "tests/external_live.rs"]
 mod external_live;
+
+impl ResidentProxyDnsUdpForwarder {
+    pub(crate) fn new(
+        proxy: Arc<ResidentProxyPlan>,
+        original_dst: SocketAddr,
+        runtime_config: ResidentDnsUdpRuntimeConfig,
+        metrics: Arc<ResidentDataplaneMetrics>,
+        actor_executor: Arc<ResidentDnsUdpActorExecutor>,
+    ) -> Result<Self, String> {
+        let generation = proxy.execution_plan().runtime_generation();
+        let binding = if generation.get() == 0 {
+            ResidentProxyBinding::control_plane(proxy)
+        } else {
+            ResidentProxyBinding::resident(proxy, generation)
+        }?;
+        Self::new_with_optional_transport_owner(
+            binding,
+            original_dst,
+            runtime_config,
+            metrics,
+            actor_executor,
+            ResidentTransportOwnerRegistries::default(),
+        )
+    }
+
+    pub(crate) async fn exchange(&self, payload: &[u8]) -> Result<Vec<u8>, String> {
+        self.exchange_with_context(
+            payload,
+            ProxyDnsRequestContext::from_timeout(RESIDENT_UDP_RESPONSE_TIMEOUT),
+        )
+        .await
+        .map_err(|error| error.to_string())
+    }
+}

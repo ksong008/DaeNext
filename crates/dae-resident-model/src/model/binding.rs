@@ -71,17 +71,6 @@ impl ResidentProxyBinding {
         )
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn resident(
-        plan: Arc<ResidentProxyPlan>,
-        generation: OwnerGeneration,
-    ) -> Result<Self, String> {
-        if generation.get() == 0 {
-            return Err("resident proxy binding generation must be nonzero".to_owned());
-        }
-        Self::new(plan, ResidentProxyBindingScope::Resident, generation)
-    }
-
     pub fn control_plane(plan: Arc<ResidentProxyPlan>) -> Result<Self, String> {
         Self::new(
             plan,
@@ -127,12 +116,6 @@ impl ResidentProxyBinding {
         if mark != 0 && self.plan.mark != mark {
             self.socket_mark = ResidentSocketMarkPolicy::RouteOverride(mark);
         }
-        self
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn with_control_socket_mark(mut self, mark: u32) -> Self {
-        self.apply_control_socket_mark(mark);
         self
     }
 
@@ -182,22 +165,12 @@ impl ResidentProxyBinding {
         self.execution
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub const fn scope(&self) -> ResidentProxyBindingScope {
-        self.scope
-    }
-
     pub const fn runtime_generation(&self) -> OwnerGeneration {
         self.execution.runtime_generation()
     }
 
     pub fn effective_socket_mark(&self) -> u32 {
         self.socket_mark.effective_mark(self.plan.mark)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub const fn xhttp_reuse_policy(&self) -> ResidentXhttpReusePolicy {
-        self.xhttp_reuse
     }
 
     pub fn persistent_xhttp_xmux(&self) -> Option<&ResidentXhttpXmuxPlan> {
@@ -242,3 +215,7 @@ impl std::ops::Deref for ResidentProxyBinding {
         self.plan()
     }
 }
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../../tests/support/model/binding/helpers.rs"]
+mod test_support;

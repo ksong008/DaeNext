@@ -133,3 +133,14 @@ fn direct_udp_drops_datagrams_from_a_different_wire_source() {
     assert_eq!(rejected.payload_len(), b"rejected".len());
     assert!(rejected.into_payload().is_err());
 }
+
+impl DirectUdpSession {
+    pub(super) async fn send(&self, payload: &[u8], target: SocketAddr) -> Result<(), String> {
+        self.send_batch(&[UdpSendMessage {
+            payload,
+            peer: Some(target),
+        }])
+        .await
+        .remove(0)
+    }
+}

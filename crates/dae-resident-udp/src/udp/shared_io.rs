@@ -33,18 +33,6 @@ impl<T> UdpSharedIo<T> {
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub(super) fn inspect<R>(&self, f: impl FnOnce(&T) -> R) -> Result<R, String> {
-        match self {
-            Self::Exclusive(Some(io)) => Ok(f(io)),
-            Self::Shared(io) => io
-                .lock()
-                .map(|io| f(&io))
-                .map_err(|_| "UDP transport lock poisoned".to_owned()),
-            Self::Exclusive(None) => Err("UDP transport has no owner".to_owned()),
-        }
-    }
-
     fn poll_with<R>(
         &mut self,
         f: impl FnOnce(&mut T) -> Poll<io::Result<R>>,
@@ -87,6 +75,10 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for UdpSharedIo<T> {
         self.poll_with(|io| Pin::new(io).poll_shutdown(cx))
     }
 }
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../../tests/support/udp/shared_io/helpers.rs"]
+mod test_support;
 
 #[cfg(test)]
 #[path = "../../tests/unit/udp/shared_io/tests.rs"]

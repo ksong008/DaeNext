@@ -14,6 +14,8 @@ const RESPONSE: &[u8] = &[
     0x01, 0x00, 0x00, 0x00, 0x78, 0x00, 0x04, 0xcb, 0x00, 0x71, 0x14,
 ];
 
+const DNS_HEADER_LEN: usize = 12;
+
 #[test]
 fn truncated_responses_never_produce_cache_or_route_owner_plans() {
     for fixed_ttl in [None, Some(0), Some(600)] {

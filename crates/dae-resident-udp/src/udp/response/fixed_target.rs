@@ -89,19 +89,6 @@ impl UdpFixedTargetExpectation {
             },
         }
     }
-
-    #[cfg(test)]
-    pub(in crate::udp) const fn with_protocol_identity(
-        source: SocketAddr,
-        protocol_identity: UdpResponseIdentityToken,
-    ) -> Self {
-        Self {
-            source,
-            mode: UdpFixedTargetExpectationMode::Decoded {
-                protocol_identity: Some(protocol_identity),
-            },
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -318,3 +305,7 @@ impl UdpFixedTargetValidation {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/udp/response/fixed_target/helpers.rs"]
+mod test_helpers;

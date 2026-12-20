@@ -10,30 +10,6 @@ use dae_dns::{DNS_DEFAULT_PORT, DnsPacketView};
 #[cfg(test)]
 use std::time::Duration;
 
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct UdpDnsPacketClass {
-    pub(super) is_dns: bool,
-    pub(super) nat_timeout: Duration,
-}
-
-#[cfg(test)]
-pub(super) fn classify_udp_packet_for_contract(
-    original_dst_port: u16,
-    payload: &[u8],
-) -> UdpDnsPacketClass {
-    if original_dst_port == DNS_DEFAULT_PORT && DnsPacketView::parse(payload).is_ok() {
-        return UdpDnsPacketClass {
-            is_dns: true,
-            nat_timeout: Duration::from_millis(DNS_NAT_TIMEOUT_MS as u64),
-        };
-    }
-    UdpDnsPacketClass {
-        is_dns: false,
-        nat_timeout: Duration::from_millis(DEFAULT_NAT_TIMEOUT_MS as u64),
-    }
-}
-
 pub(super) fn udp_dns_datapath_contract_json() -> Value {
     json!({
         "schema": "generic-udp-dns-datapath-contract",
@@ -97,6 +73,12 @@ pub(super) fn udp_dns_datapath_contract_json() -> Value {
         }
     })
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/production_runtime_owner/udp_dns_datapath_contract/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+pub(super) use self::test_helpers::classify_udp_packet_for_contract;
 
 #[cfg(test)]
 #[path = "../../tests/unit/production_runtime_owner/udp_dns_datapath_contract/tests.rs"]

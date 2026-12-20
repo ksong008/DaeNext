@@ -33,15 +33,12 @@ const RECORD_BUFFER_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_NONCE: [u8; 12] = [0xff; 12];
 const SERVER_PFS_RESPONSE_LEN: usize = 1088 + 32 + 16;
 
-#[cfg(test)]
-static SECRET_WIPE_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
 fn cleanse_secret(bytes: &mut [u8]) {
     unsafe {
         boring_sys::OPENSSL_cleanse(bytes.as_mut_ptr().cast(), bytes.len());
     }
     #[cfg(test)]
-    SECRET_WIPE_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    tests::SECRET_WIPE_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
 struct SecretVec(Vec<u8>);

@@ -54,3 +54,9 @@ fn helper_control_runtime_uses_the_supplied_control_helper_identity() {
     assert_eq!(config.worker_threads, 1);
     assert_eq!(config.maximum_blocking_threads, 1);
 }
+
+impl ProductControlRuntimeConfig {
+    pub(in super::super) fn for_test() -> Self {
+        Self::helper_defaults()
+    }
+}

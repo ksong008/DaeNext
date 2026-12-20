@@ -58,20 +58,8 @@ impl ControlTransportOwnerRequirements {
             self.include_plan(parent);
         }
     }
-
-    #[cfg(test)]
-    pub(super) fn with_hysteria2() -> Self {
-        Self {
-            hysteria2: true,
-            ..Self::default()
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn with_h2_carrier() -> Self {
-        Self {
-            h2_carrier: true,
-            ..Self::default()
-        }
-    }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/control_transport_owners/requirements/helpers.rs"]
+mod test_helpers;

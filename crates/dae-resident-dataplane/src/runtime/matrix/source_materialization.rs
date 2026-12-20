@@ -215,21 +215,12 @@ pub(super) fn resident_source_shape_classified_report(
 }
 
 #[cfg(test)]
-std::thread_local! {
-    static SOURCE_MATRIX_BUILDER_CALLS: std::cell::Cell<usize> = const {
-        std::cell::Cell::new(0)
-    };
-}
-
+#[path = "../../../tests/unit/runtime/matrix/source_materialization/helpers.rs"]
+mod test_helpers;
 #[cfg(test)]
-fn reset_source_matrix_builder_calls() {
-    SOURCE_MATRIX_BUILDER_CALLS.with(|calls| calls.set(0));
-}
-
-#[cfg(test)]
-fn source_matrix_builder_calls() -> usize {
-    SOURCE_MATRIX_BUILDER_CALLS.with(std::cell::Cell::get)
-}
+use self::test_helpers::{
+    SOURCE_MATRIX_BUILDER_CALLS, reset_source_matrix_builder_calls, source_matrix_builder_calls,
+};
 
 #[cfg(test)]
 #[path = "../../../tests/unit/runtime/matrix/source_materialization/tests.rs"]

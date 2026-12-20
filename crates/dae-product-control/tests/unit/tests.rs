@@ -163,3 +163,9 @@ fn explicit_shutdown_rejects_new_control_work() {
     );
     assert_eq!(result, Err(ProductControlExecutionError::Unavailable));
 }
+
+impl ProductControlRuntime {
+    pub fn start_for_test() -> io::Result<Arc<Self>> {
+        Self::start(ProductControlRuntimeConfig::for_test())
+    }
+}

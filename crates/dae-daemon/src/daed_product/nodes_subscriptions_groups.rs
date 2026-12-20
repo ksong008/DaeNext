@@ -23,15 +23,17 @@ pub(super) use self::subscription_refresh::*;
 mod scheduler;
 pub(super) use self::scheduler::*;
 #[cfg(test)]
+pub(crate) use dae_product_control::group_subscription_filter_preview_value;
+#[cfg(test)]
 pub(crate) use dae_product_control::list_group_summaries_value_with_runtime_selection;
+pub(super) use dae_product_control::preview_group_subscription_filter;
 pub(crate) use dae_product_control::{
     create_group, delete_group, get_group, list_groups, replace_group_nodes, update_group,
     update_group_nodes, update_group_subscriptions,
 };
+
 #[cfg(test)]
-pub(crate) fn list_group_summaries_value(state: &Path) -> io::Result<Value> {
-    list_group_summaries_value_with_runtime_selection(state, &BTreeMap::new())
-}
+#[path = "../../tests/unit/daed_product/nodes_subscriptions_groups/helpers.rs"]
+mod test_helpers;
 #[cfg(test)]
-pub(crate) use dae_product_control::group_subscription_filter_preview_value;
-pub(super) use dae_product_control::preview_group_subscription_filter;
+pub(crate) use self::test_helpers::list_group_summaries_value;

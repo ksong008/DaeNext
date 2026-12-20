@@ -83,3 +83,9 @@ fn generation_zero_registered_carriers_are_exclusive() {
         assert!(second.shutdown().await.is_clean());
     });
 }
+
+impl ControlTransportOwners {
+    pub(crate) fn task_count(&self) -> usize {
+        self.tasks.len()
+    }
+}

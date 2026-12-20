@@ -103,3 +103,16 @@ fn daemon_hysteria2_consumers_receive_the_generation_owner_handle() {
             .contains("Hysteria2OwnerRegistryHandle")
     );
 }
+
+impl Hysteria2OwnerKey {
+    pub(super) fn fixture(generation: u64, identity: &[u8]) -> Self {
+        let mut digest = Sha256::new();
+        digest.update(HYSTERIA2_OWNER_IDENTITY_DOMAIN);
+        update_identity_part(&mut digest, identity);
+        Self {
+            generation: OwnerGeneration::new(generation),
+            digest: digest.finalize().into(),
+            datagram_only: false,
+        }
+    }
+}

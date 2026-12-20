@@ -13,24 +13,6 @@ pub const DEFAULT_HYSTERIA2_MAX_IDLE_TIMEOUT_SECS: u64 = 30;
 pub const DEFAULT_HYSTERIA2_MTU_DISCOVERY_UPPER_BOUND: u16 = 1452;
 const HYSTERIA2_MINIMUM_QUIC_UDP_PAYLOAD: u16 = 1200;
 
-#[cfg(any(test, feature = "test-support"))]
-pub fn build_hysteria2_server_config(
-    server_name: &str,
-) -> Result<(quinn::ServerConfig, Vec<u8>), OutboundError> {
-    let identity = crate::test_support::self_signed_tls_identity(&[server_name])
-        .map_err(|err| bad_tls(format!("generate Hysteria2 BoringSSL cert: {err}")))?;
-    let cert_der = identity
-        .certificate_der()
-        .map_err(|err| bad_tls(format!("encode Hysteria2 BoringSSL cert: {err}")))?;
-    let config = crate::test_support::boring_quic_server_config(
-        &identity,
-        &[DEFAULT_HYSTERIA2_ALPN.as_bytes().to_vec()],
-        Arc::new(hysteria2_transport_config(0, None)?),
-    )
-    .map_err(|err| bad_tls(format!("Hysteria2 BoringSSL server QUIC TLS: {err}")))?;
-    Ok((config, cert_der))
-}
-
 pub fn build_hysteria2_runtime_client_config(
     identity: &Hysteria2TlsIdentity,
 ) -> Result<quinn::ClientConfig, OutboundError> {
@@ -106,31 +88,6 @@ fn hysteria2_client_policy(
     Ok(policy)
 }
 
-#[cfg(test)]
-fn build_hysteria2_test_client_config(
-    identity: &Hysteria2TlsIdentity,
-    system_ca: Option<Arc<crate::system_ca::SystemCaSnapshot>>,
-) -> Result<quinn::ClientConfig, OutboundError> {
-    let transport = Arc::new(hysteria2_transport_config(0, None)?);
-    let policy = hysteria2_client_policy(identity)?;
-    match system_ca {
-        Some(system_ca) => {
-            crate::boring_quic::build_boring_quic_client_config_with_system_ca_snapshot(
-                &policy, transport, system_ca,
-            )
-        }
-        None => crate::boring_quic::build_boring_quic_client_config(&policy, transport),
-    }
-    .map_err(|err| bad_tls(format!("Hysteria2 BoringSSL QUIC TLS test: {err}")))
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn selected_alpn(connection: &quinn::Connection) -> String {
-    crate::boring_quic::selected_connection_alpn(connection)
-        .map(|protocol| String::from_utf8_lossy(&protocol).into_owned())
-        .unwrap_or_default()
-}
-
 pub(crate) fn hysteria2_transport_config(
     udp_packet_overhead: usize,
     congestion: Option<Arc<Hysteria2CongestionRuntime>>,
@@ -172,6 +129,18 @@ fn hysteria2_mtu_discovery_upper_bound(udp_packet_overhead: usize) -> Result<u16
 fn bad_tls(message: impl Into<String>) -> OutboundError {
     OutboundError::BadHysteria2(message.into())
 }
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../../tests/support/hysteria2/tls/helpers.rs"]
+mod test_support;
+#[cfg(any(test, feature = "test-support"))]
+pub use self::test_support::{build_hysteria2_server_config, selected_alpn};
+
+#[cfg(test)]
+#[path = "../../tests/unit/hysteria2/tls/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+use self::test_helpers::build_hysteria2_test_client_config;
 
 #[cfg(test)]
 #[path = "../../tests/unit/hysteria2/tls/tests.rs"]

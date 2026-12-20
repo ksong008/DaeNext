@@ -27,25 +27,6 @@ fn resident_data_runtime_worker_stack_bytes(configured: usize) -> usize {
     configured.max(RESIDENT_DATA_RUNTIME_WORKER_STACK_BYTES_MIN)
 }
 
-#[cfg(test)]
-fn spawn_resident_runtime_task<F>(
-    name: &'static str,
-    kind: &'static str,
-    stack_bytes: Option<usize>,
-    run: F,
-) -> ResidentRuntimeTask
-where
-    F: FnOnce() + Send + 'static,
-{
-    dae_resident_runtime::spawn_resident_runtime_thread(
-        name,
-        kind,
-        ResidentRuntimeTaskRole::Workload,
-        stack_bytes,
-        run,
-    )
-}
-
 #[derive(Debug)]
 struct ResidentAllocatorRuntimeHooksAdapter {
     inner: Arc<dyn ResidentAllocatorRuntimeHooks>,
@@ -611,15 +592,6 @@ impl ResidentRuntimeOwner {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn spawn_thread<F>(&mut self, name: &'static str, kind: &'static str, run: F)
-    where
-        F: FnOnce() + Send + 'static,
-    {
-        self.tasks
-            .push(spawn_resident_runtime_task(name, kind, None, run));
-    }
-
     pub(crate) fn task_registry_value(&self) -> Value {
         json!({
             "schemaVersion": 1,
@@ -712,12 +684,6 @@ impl ResidentRuntimeOwner {
         shutdown
     }
 
-    #[cfg(test)]
-    fn shutdown_with_grace(&mut self, grace: Duration) -> Value {
-        let workload = self.shutdown_workloads(grace);
-        shutdown_resident_runtime_owner(self, workload, grace)
-    }
-
     pub(crate) fn shutdown_workloads(
         &mut self,
         grace: Duration,
@@ -777,6 +743,10 @@ impl ResidentRuntimeOwner {
 fn duration_millis(duration: Duration) -> u64 {
     duration.as_millis().min(u128::from(u64::MAX)) as u64
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/runtime_owner/helpers.rs"]
+mod test_helpers;
 
 #[cfg(test)]
 #[path = "../tests/unit/runtime_owner/tests.rs"]

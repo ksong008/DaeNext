@@ -461,17 +461,13 @@ pub use dae_product_control::ensure_default_resources_for_user;
 use dae_product_control::*;
 #[cfg(feature = "benchmark-support")]
 pub use dae_product_control::{ProductControlBenchmarkFixture, product_control_benchmark_fixture};
+
 #[cfg(test)]
-fn product_test_auth_runtime() -> Arc<ProductAuthRuntime> {
-    ProductAuthRuntime::start_for_test_config().unwrap()
-}
+#[path = "../tests/unit/daed_product/helpers.rs"]
+mod test_helpers;
 #[cfg(test)]
-fn product_test_control_runtime() -> Arc<ProductControlRuntime> {
-    ProductControlRuntime::start(ProductControlRuntimeConfig::for_helper(
-        "product-control-runtime",
-    ))
-    .unwrap()
-}
+use self::test_helpers::{product_test_auth_runtime, product_test_control_runtime};
+
 #[cfg(test)]
 #[path = "../tests/unit/daed_product/tests.rs"]
 mod tests;

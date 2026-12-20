@@ -122,15 +122,6 @@ pub(super) fn resident_expanded_source_matrix(
     }
 }
 
-#[cfg(test)]
-pub(super) fn resident_expanded_source_matrix_rows(
-    config: &Config,
-    nodes: &[plan::ResidentNodeLinkShape],
-    current_config_rows: &[Value],
-) -> Vec<Value> {
-    resident_expanded_source_matrix(config, nodes, current_config_rows).rows
-}
-
 fn resident_expanded_source_matrix_row(
     row: &SourceShapeRegistryRow,
     materializations: &[ResidentSourceMaterialization<'_>],
@@ -634,3 +625,9 @@ pub(super) fn resident_proxy_group_plan_summary_json(
     summary["check_interval"] = json!(format!("{:?}", group.check_interval()));
     summary
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/runtime/matrix/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+pub(super) use self::test_helpers::resident_expanded_source_matrix_rows;

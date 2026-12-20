@@ -147,3 +147,22 @@ fn ss2022_replay_metrics_release_current_state_with_the_udp_session() {
     assert_eq!(closed["ss2022Replay"]["estimatedBytesCurrent"], 0);
     assert_eq!(closed["ss2022Replay"]["replayRejections"], 1);
 }
+
+impl ShadowsocksAeadDatagramSession {
+    pub(super) fn decode_response(&self, response: &[u8]) -> Result<UdpExchangeResult, String> {
+        decode_aead_response(self.codec.as_ref().map_err(Clone::clone)?, response)
+    }
+}
+
+impl Shadowsocks2022DatagramSession {
+    pub(super) fn decode_response(&mut self, response: &[u8]) -> Result<UdpExchangeResult, String> {
+        let codec = self
+            .codec
+            .as_mut()
+            .ok_or_else(|| "Shadowsocks 2022 UDP codec is not initialized".to_owned())?;
+        let (decoded, replay_metrics) =
+            decode_ss2022_response(codec, &mut self.response_identity, response);
+        self.observe_replay_metrics(replay_metrics);
+        decoded
+    }
+}

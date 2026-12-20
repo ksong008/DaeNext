@@ -28,17 +28,6 @@ pub(in crate::daed_product) use dae_product_control::runtime::{
     CoordinatedRuntimeReloadError, RuntimeReloadPrepareError,
 };
 
-#[cfg(test)]
-pub(in crate::daed_product) fn prepare_runtime_reload_config(
-    state: &Path,
-) -> Result<PreparedRuntimeReload, RuntimeReloadPrepareError> {
-    let plan = prepare_runtime_materialization_plan(state)
-        .map_err(|err| RuntimeReloadPrepareError::Materialize(err.to_string()))?;
-    let config = build_runtime_config_from_content(&plan.content)
-        .map_err(RuntimeReloadPrepareError::BuildConfig)?;
-    build_prepared_runtime_reload(plan, Arc::new(config), false)
-}
-
 pub(in crate::daed_product) fn prepare_runtime_reload_preview(
     state: &Path,
 ) -> Result<RuntimeMaterializationPlan, RuntimeReloadPrepareError> {
@@ -51,17 +40,6 @@ pub(in crate::daed_product) fn prepare_runtime_reload_preview(
     crate::config_validate::validate_dns_config(&config, Vec::new())
         .map_err(RuntimeReloadPrepareError::BuildConfig)?;
     Ok(plan)
-}
-
-#[cfg(test)]
-fn build_prepared_runtime_reload(
-    plan: RuntimeMaterializationPlan,
-    config: Arc<Config>,
-    renew_trust: bool,
-) -> Result<PreparedRuntimeReload, RuntimeReloadPrepareError> {
-    let mut prepared = runtime_reload_candidate(plan, config, renew_trust);
-    prepared.prepare_generation()?;
-    Ok(prepared)
 }
 
 fn runtime_reload_candidate(
@@ -471,3 +449,9 @@ fn ensure_reload_geodata_current(state: &Path, geodata_input_version: i64) -> io
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/daed_product/runtime_reload/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+pub(in crate::daed_product) use self::test_helpers::prepare_runtime_reload_config;

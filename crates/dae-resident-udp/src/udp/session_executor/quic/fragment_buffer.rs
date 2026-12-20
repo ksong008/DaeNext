@@ -10,22 +10,6 @@ pub(super) enum QuicUdpFragmentOutcome {
     Late(Vec<u8>),
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-#[cfg(test)]
-pub(super) struct QuicUdpFragmentBufferSnapshot {
-    pub(super) pending_packets: usize,
-    pub(super) pending_bytes: usize,
-    pub(super) quarantined_packets: usize,
-    pub(super) high_water_packets: usize,
-    pub(super) high_water_bytes: usize,
-    pub(super) accepted_fragments: u64,
-    pub(super) duplicate_fragments: u64,
-    pub(super) expired_packets: u64,
-    pub(super) late_fragments: u64,
-    pub(super) rejected_fragments: u64,
-    pub(super) rejected_bytes: u64,
-}
-
 pub(super) struct QuicUdpFragmentBuffer {
     resources: QuicUdpDatagramResourceProfile,
     max_reassembled_bytes: usize,
@@ -117,29 +101,6 @@ impl QuicUdpFragmentBuffer {
                 payload,
             },
             reassembly_limit,
-            label,
-        )
-    }
-
-    #[cfg(test)]
-    fn push_at(
-        &mut self,
-        now: Instant,
-        packet_id: u16,
-        fragment_id: u8,
-        fragment_count: u8,
-        payload: Vec<u8>,
-        label: &str,
-    ) -> Result<QuicUdpFragmentOutcome, String> {
-        self.push_at_with_reassembly_limit(
-            now,
-            QuicUdpFragmentInput {
-                packet_id,
-                fragment_id,
-                fragment_count,
-                payload,
-            },
-            self.max_reassembled_bytes,
             label,
         )
     }
@@ -375,29 +336,16 @@ impl QuicUdpFragmentBuffer {
         self.rejected_bytes = self.rejected_bytes.saturating_add(bytes as u64);
     }
 
-    #[cfg(test)]
-    pub(super) fn snapshot(&self) -> QuicUdpFragmentBufferSnapshot {
-        QuicUdpFragmentBufferSnapshot {
-            pending_packets: self.pending.len(),
-            pending_bytes: self.pending_bytes,
-            quarantined_packets: self.quarantined.len(),
-            high_water_packets: self.high_water_packets,
-            high_water_bytes: self.high_water_bytes,
-            accepted_fragments: self.accepted_fragments,
-            duplicate_fragments: self.duplicate_fragments,
-            expired_packets: self.expired_packets,
-            late_fragments: self.late_fragments,
-            rejected_fragments: self.rejected_fragments,
-            rejected_bytes: self.rejected_bytes,
-        }
-    }
-
     pub(super) fn clear(&mut self) {
         self.pending.clear();
         self.pending_bytes = 0;
         self.quarantined.clear();
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/udp/session_executor/quic/fragment_buffer/helpers.rs"]
+mod test_helpers;
 
 #[cfg(test)]
 #[path = "../../../../tests/unit/udp/session_executor/quic/fragment_buffer/tests.rs"]

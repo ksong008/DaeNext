@@ -53,9 +53,8 @@ impl ResidentDnsCacheDeadlineIndex {
     pub(super) fn first(&self) -> Option<&ResidentDnsCacheDeadline> {
         self.entries.first()
     }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(super) fn len(&self) -> usize {
-        self.entries.len()
-    }
 }
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../../tests/support/cache/deadline_index/helpers.rs"]
+mod test_support;

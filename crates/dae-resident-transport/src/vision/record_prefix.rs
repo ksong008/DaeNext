@@ -36,15 +36,6 @@ pub fn could_be_tls_record_prefix(pending: &[u8]) -> bool {
     payload_len <= TLS_RECORD_MAX_PAYLOAD_LEN
 }
 
-#[cfg(test)]
-pub fn pop_complete_tls_record(pending: &mut Vec<u8>) -> Result<Option<(u8, Vec<u8>)>, String> {
-    let Some((record_type, record_len)) = peek_complete_tls_record(pending)? else {
-        return Ok(None);
-    };
-    let record = take_vec_prefix(pending, record_len);
-    Ok(Some((record_type, record)))
-}
-
 pub fn take_vec_prefix(pending: &mut Vec<u8>, len: usize) -> Vec<u8> {
     debug_assert!(len <= pending.len());
     let tail = pending.split_off(len);
@@ -79,3 +70,9 @@ pub fn peek_complete_tls_record(pending: &[u8]) -> Result<Option<(u8, usize)>, S
     }
     Ok(Some((record_type, record_len)))
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/vision/record_prefix/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+pub use self::test_helpers::pop_complete_tls_record;

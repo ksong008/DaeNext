@@ -366,11 +366,6 @@ impl ProductRuntimeManager {
         self.domain.state()
     }
 
-    #[cfg(test)]
-    pub(super) fn new() -> Self {
-        Self::new_with_state(None)
-    }
-
     pub(super) fn new_for_state(state: PathBuf) -> Self {
         Self::new_with_state(Some(state))
     }
@@ -395,24 +390,6 @@ impl ProductRuntimeManager {
             #[cfg(test)]
             summary_render_barrier: Mutex::new(None),
         }
-    }
-
-    #[cfg(test)]
-    pub(super) fn reload_with_config_content(
-        &self,
-        config: impl Into<Arc<Config>>,
-        config_content: Option<String>,
-        source: &str,
-        latency_seed: &[Value],
-    ) -> Result<RuntimeStartOutcome, String> {
-        let prepared = prepare_product_runtime_candidate(config.into())?;
-        self.reload_prepared_with_config_content(
-            prepared,
-            config_content,
-            source,
-            latency_seed,
-            None,
-        )
     }
 
     pub(super) fn reload_prepared_with_config_content(
@@ -451,14 +428,6 @@ impl ProductRuntimeManager {
             .map_err(|_| "startup recovery supervisor lock poisoned".to_owned())?
             .shutdown();
         Ok(())
-    }
-
-    #[cfg(test)]
-    pub(in crate::daed_product) fn begin_apply(
-        &self,
-        intent: RuntimeApplyIntent,
-    ) -> Result<RuntimeApplyPermit<'_>, String> {
-        self.domain.reconciler().begin_exclusive(intent)
     }
 
     pub(in crate::daed_product) fn begin_reconcile(
@@ -539,16 +508,6 @@ fn reload_prepared_product_runtime_with_config_content(
 }
 
 impl ProductRuntimeManager {
-    #[cfg(test)]
-    pub(super) fn wait_for_cleanup_idle(&self, timeout: Duration) -> bool {
-        cleanup::wait_for_cleanup_idle_for_inner(self.inner(), timeout)
-    }
-
-    #[cfg(test)]
-    pub(super) fn ensure_cleanup_allows_start(&self) -> Result<(), String> {
-        ensure_cleanup_allows_start_for_inner(self.inner())
-    }
-
     pub(super) fn summary(&self) -> Value {
         self.render_summary(false)
     }
@@ -727,3 +686,7 @@ impl ProductRuntimeManager {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/daed_product/runtime_manager/helpers.rs"]
+mod test_helpers;

@@ -9,8 +9,6 @@ struct Entry {
     config: quinn::ClientConfig,
     crypto: Arc<quinn_boring::ClientConfig>,
 }
-#[cfg(test)]
-thread_local! { static BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 static CONFIGS: OnceLock<Mutex<IndexedCache<Entry>>> = OnceLock::new();
 
 pub(super) fn client_config(
@@ -89,6 +87,12 @@ pub(super) fn client_config(
     drop(retired);
     Ok((config, crypto))
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/boring_quic/config_cache/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+use self::test_helpers::BUILDS;
 
 #[cfg(test)]
 #[path = "../../tests/unit/boring_quic/config_cache/tests.rs"]

@@ -1,9 +1,6 @@
 use super::*;
 use std::time::Duration;
 
-#[cfg(any(test, feature = "test-support"))]
-const DNS_UPSTREAM_REFRESH_TEST_INTERVAL: Duration = Duration::from_secs(60);
-
 pub fn parse_dns_fallback_resolver(config: &Config) -> Result<SocketAddr, String> {
     config
         .global
@@ -15,24 +12,6 @@ pub fn parse_dns_fallback_resolver(config: &Config) -> Result<SocketAddr, String
                 config.global.fallback_resolver
             )
         })
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn parse_dns_upstream(
-    index: u8,
-    tag: &str,
-    link: &str,
-    fallback_resolver: SocketAddr,
-    resolver_mark: u32,
-) -> Result<ResidentDnsUpstream, String> {
-    parse_dns_upstream_with_refresh_interval(
-        index,
-        tag,
-        link,
-        fallback_resolver,
-        resolver_mark,
-        DNS_UPSTREAM_REFRESH_TEST_INTERVAL,
-    )
 }
 
 pub fn parse_dns_upstream_with_refresh_interval(
@@ -214,3 +193,9 @@ fn unquote_config_value(value: &str) -> String {
     }
     value.to_owned()
 }
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../../../tests/support/runtime/routing/upstream_parse/helpers.rs"]
+mod test_support;
+#[cfg(any(test, feature = "test-support"))]
+pub use self::test_support::parse_dns_upstream;

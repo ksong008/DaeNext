@@ -15,14 +15,6 @@ pub fn build_dns_server_failure_response(request: &[u8]) -> Result<Vec<u8>, Stri
     build_empty_dns_response(request, &view, DNS_RCODE_SERVFAIL, false)
 }
 
-#[cfg(test)]
-fn build_dns_truncated_response(request: &[u8]) -> Result<Vec<u8>, String> {
-    let view =
-        DnsPacketView::parse(request).map_err(|err| format!("parse DNS request for TC: {err}"))?;
-    ensure_dns_request(&view)?;
-    build_empty_dns_response(request, &view, DNS_RCODE_NOERROR, true)
-}
-
 fn ensure_dns_request(view: &DnsPacketView<'_>) -> Result<(), String> {
     if view.response() {
         return Err("DNS request expected but DNS response received".to_owned());

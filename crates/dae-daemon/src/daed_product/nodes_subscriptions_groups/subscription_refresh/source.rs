@@ -6,17 +6,6 @@ pub(super) use dae_product_control::subscription::{
 };
 use dae_product_control::subscription::{read_subscription_file, subscription_url_with_scheme};
 
-#[cfg(test)]
-pub(crate) fn fetch_subscription_content(
-    config_dir: &Path,
-    tag: Option<&str>,
-    link: &str,
-) -> io::Result<String> {
-    let control_runtime = product_test_control_runtime();
-    fetch_subscription_content_with_proxy_config(&control_runtime, config_dir, tag, link, None)
-        .map(|fetched| fetched.content)
-}
-
 pub(super) fn fetch_subscription_content_with_proxy_config(
     control_runtime: &ProductControlRuntime,
     config_dir: &Path,
@@ -79,3 +68,9 @@ pub(super) fn fetch_subscription_content_with_proxy_config(
         )),
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/daed_product/nodes_subscriptions_groups/subscription_refresh/source/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+pub(crate) use self::test_helpers::fetch_subscription_content;

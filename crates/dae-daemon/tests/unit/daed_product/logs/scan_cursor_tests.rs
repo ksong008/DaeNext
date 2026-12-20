@@ -1,6 +1,5 @@
 use super::*;
 
-#[cfg(test)]
 pub(crate) fn scan_log_entries_from_cursor(
     config_dir: &Path,
     cursor: ProductLogScanCursor,

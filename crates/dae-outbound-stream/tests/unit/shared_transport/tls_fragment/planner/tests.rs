@@ -106,3 +106,9 @@ fn planner_buffers_at_most_one_maximum_length_tls_record() {
     assert_eq!(plan.segments().len(), 1);
     assert_eq!(plan.bytes(), record);
 }
+
+impl TlsFragmentPlanner {
+    pub(super) fn with_seed(options: TlsFragmentOptions, seed: u64) -> Self {
+        Self::with_rng(options, fastrand::Rng::with_seed(seed), true)
+    }
+}

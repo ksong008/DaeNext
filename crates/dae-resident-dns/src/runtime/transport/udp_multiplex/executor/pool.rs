@@ -42,23 +42,6 @@ impl ResidentDnsUdpActorPool {
             .await
             .map_err(|err| format!("join shared DNS UDP actor runtime shutdown: {err}"))
     }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn worker_count(&self) -> Option<usize> {
-        self.runtime.lock().ok().and_then(|runtime| {
-            runtime
-                .as_ref()
-                .map(|runtime| runtime.metrics().num_workers())
-        })
-    }
-
-    #[cfg(all(test, feature = "dns-runtime-tests"))]
-    pub(super) fn poison_for_test(&self) {
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _guard = self.runtime.lock().unwrap();
-            panic!("injected UDP runtime poison");
-        }));
-    }
 }
 
 impl Drop for ResidentDnsUdpActorPool {
@@ -73,6 +56,14 @@ impl Drop for ResidentDnsUdpActorPool {
         }
     }
 }
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../../../../../tests/support/runtime/transport/udp_multiplex/executor/pool/helpers.rs"]
+mod test_support;
+
+#[cfg(all(test, feature = "dns-runtime-tests"))]
+#[path = "../../../../../tests/unit/runtime/transport/udp_multiplex/executor/pool/helpers.rs"]
+mod test_helpers;
 
 #[cfg(test)]
 #[path = "../../../../../tests/unit/runtime/transport/udp_multiplex/executor/pool/tests.rs"]

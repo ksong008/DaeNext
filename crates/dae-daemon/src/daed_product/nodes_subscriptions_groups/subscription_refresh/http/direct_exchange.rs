@@ -234,6 +234,7 @@ fn subscription_cancelled() -> io::Error {
 }
 
 #[cfg(test)]
-pub(crate) fn subscription_tls_alpn_protocols() -> Vec<Vec<u8>> {
-    Vec::new()
-}
+#[path = "../../../../../tests/unit/daed_product/nodes_subscriptions_groups/subscription_refresh/http/direct_exchange/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+pub(crate) use self::test_helpers::subscription_tls_alpn_protocols;

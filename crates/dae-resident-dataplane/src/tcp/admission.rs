@@ -163,11 +163,6 @@ impl ResidentTcpAdmission {
         result
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_limit(&self, limit: usize) {
-        self.set_policy(limit, false);
-    }
-
     pub(crate) fn set_policy(&self, limit: usize, automatic: bool) {
         let grants = {
             let mut state = self

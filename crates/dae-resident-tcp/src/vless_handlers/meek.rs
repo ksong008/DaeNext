@@ -108,20 +108,6 @@ fn meek_deadline_remaining(
         .ok_or_else(|| format!("{operation} deadline elapsed"))
 }
 
-#[cfg(test)]
-async fn read_meek_http_response_body_async<R>(
-    client: &mut R,
-    deadline: dae_runtime_control::AbsoluteDeadline,
-    resources: MeekTransportResourceProfile,
-) -> Result<Vec<u8>, String>
-where
-    R: AsyncRead + Unpin,
-{
-    read_meek_http_response_async(client, deadline, resources)
-        .await
-        .map(|response| response.body)
-}
-
 async fn read_meek_http_response_async<R>(
     client: &mut R,
     deadline: dae_runtime_control::AbsoluteDeadline,
@@ -387,6 +373,12 @@ where
         Ok(self.buffered.drain(..length).collect())
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/vless_handlers/meek/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+use self::test_helpers::read_meek_http_response_body_async;
 
 #[cfg(test)]
 #[path = "../../tests/unit/vless_handlers/meek/tests.rs"]

@@ -146,28 +146,6 @@ pub(crate) fn refresh_subscription_from_remote(
     })
 }
 
-#[cfg(test)]
-pub(in crate::daed_product) fn apply_subscription_refresh_result(
-    state: &Path,
-    id: i64,
-    fetched_at: &str,
-    links: &[String],
-) -> io::Result<(bool, Vec<Value>)> {
-    let content = content::SubscriptionContentReport::from_links(links);
-    let source = dae_product_control::subscription::subscription_source_by_id(state, id)?;
-    let prepared = node_stage::prepare_subscription_refresh(&content);
-    match dae_product_control::subscription::apply_prepared_subscription_refresh_report(
-        state, &source, fetched_at, &prepared, None,
-    )? {
-        dae_product_control::subscription::SubscriptionCommitResult::Applied(applied) => {
-            Ok((applied.runtime_input_changed, applied.node_import_result))
-        }
-        dae_product_control::subscription::SubscriptionCommitResult::Stale => {
-            Ok((false, Vec::new()))
-        }
-    }
-}
-
 fn subscription_http_body_limit() -> usize {
     SUBSCRIPTION_MAX_BYTES
 }
@@ -177,3 +155,9 @@ fn subscription_link_uses_http_transport(link: &str) -> bool {
         .map(|url| matches!(url.scheme(), "http" | "https" | "http-file" | "https-file"))
         .unwrap_or(false)
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/daed_product/nodes_subscriptions_groups/subscription_refresh/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+pub(in crate::daed_product) use self::test_helpers::apply_subscription_refresh_result;

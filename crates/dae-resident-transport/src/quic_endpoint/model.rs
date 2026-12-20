@@ -216,24 +216,6 @@ impl QuicEndpointOpenContext {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn isolated_test(
-        protocol: QuicEndpointProtocol,
-        caller: QuicEndpointCallerClass,
-        generation: Option<OwnerGeneration>,
-        identity_material: &[u8],
-    ) -> Self {
-        let mut identity = IdentityDigest::new();
-        identity.part(protocol.as_str().as_bytes());
-        identity.part(identity_material);
-        Self {
-            protocol,
-            caller,
-            generation,
-            key_seed: identity.finish(),
-        }
-    }
-
     pub(super) const fn protocol(&self) -> QuicEndpointProtocol {
         self.protocol
     }
@@ -305,3 +287,7 @@ impl IdentityDigest {
         self.0.finalize().into()
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/quic_endpoint/model/helpers.rs"]
+mod test_helpers;

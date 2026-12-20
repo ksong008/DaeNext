@@ -88,13 +88,6 @@ pub(crate) fn source_shape_classifies_materialization(
     })
 }
 
-#[cfg(test)]
-pub(crate) fn materialized_source_runtime_ownership_model(
-    proxy: &plan::ResidentProxyPlan,
-) -> dae_outbound_core::RuntimeOwnershipModel {
-    effective_materialized_runtime_ownership(proxy).model
-}
-
 pub(crate) fn source_shape_candidate_is_relevant(
     row: &SourceShapeRegistryRow,
     node: &plan::ResidentNodeLinkShape,
@@ -304,3 +297,9 @@ fn port_hopping(proxy: &plan::ResidentProxyPlan) -> MaterializedPortHopping {
         _ => MaterializedPortHopping::NotApplicable,
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/runtime/matrix/source_reconciliation/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+pub(crate) use self::test_helpers::materialized_source_runtime_ownership_model;

@@ -54,16 +54,6 @@ impl<Id: Copy + Hash + Ord> IdQuarantine<Id> {
         }
         before - self.len()
     }
-
-    #[cfg(test)]
-    pub(super) fn next_expiry(&self) -> Option<Instant> {
-        self.next
-    }
-
-    #[cfg(test)]
-    pub(super) fn last_expiry(&self) -> Option<Instant> {
-        self.deadlines.last().map(|entry| entry.0)
-    }
 }
 
 #[cfg(test)]

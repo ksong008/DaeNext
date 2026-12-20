@@ -4,6 +4,8 @@ use dae_geodata::paths::product_system_geodata_dirs;
 
 const DAED_PRODUCT_DIR_NAME: &str = "daed";
 
+const DAE_PRODUCT_DIR_NAME: &str = "dae";
+
 #[test]
 fn geodata_product_dirs_for_daed_prioritize_daed_scope() {
     assert_eq!(

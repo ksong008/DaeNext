@@ -229,11 +229,6 @@ pub struct VisionDuplexDriver {
 }
 
 impl VisionDuplexDriver {
-    #[cfg(test)]
-    pub fn new(user_uuid: [u8; 16], initial_payload: Vec<u8>) -> Result<Self, String> {
-        Self::new_with_response_prefix(user_uuid, initial_payload, Vec::new())
-    }
-
     pub fn new_with_response_prefix(
         user_uuid: [u8; 16],
         initial_payload: Vec<u8>,
@@ -286,32 +281,6 @@ impl VisionDuplexDriver {
 
     pub fn inbound_closed(&self) -> bool {
         self.inbound_closed
-    }
-
-    #[cfg(test)]
-    pub fn uplink_state(&self) -> VisionUplinkState {
-        self.uplink_state
-    }
-
-    #[cfg(test)]
-    pub fn downlink_direct(&self) -> bool {
-        self.downlink_state == VisionDownlinkState::DirectPass
-    }
-
-    #[cfg(test)]
-    pub fn pending_uplink_input_len(&self) -> usize {
-        self.pending_uplink_input.len()
-    }
-
-    #[cfg(test)]
-    pub fn force_uplink_decision(&mut self, decision: VisionTlsDecision) {
-        self.inner_tls.client_tls_observed = true;
-        self.inner_tls.decision = decision;
-    }
-
-    #[cfg(test)]
-    pub fn force_client_tls_filter_active(&mut self) {
-        self.inner_tls.client_tls_observed = true;
     }
 
     fn queue_uplink(&mut self) -> Result<(), String> {
@@ -701,3 +670,7 @@ impl VisionDuplexDriver {
 fn pending_uplink_limit_error(bytes: usize) -> String {
     format!("pending Vision uplink payload did not form complete TLS records: {bytes} bytes")
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/vless_relay/vision_duplex/driver/helpers.rs"]
+mod test_helpers;

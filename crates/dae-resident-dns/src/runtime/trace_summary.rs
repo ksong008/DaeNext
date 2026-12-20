@@ -33,32 +33,6 @@ pub struct ResidentDnsTraceSummary {
 }
 
 impl ResidentDnsTraceSummary {
-    #[cfg(all(test, feature = "dns-runtime-tests"))]
-    pub fn new_for_test(qname: String, qtype: u16, qclass: u16) -> Self {
-        Self {
-            qname,
-            qtype,
-            qclass,
-            cache: DNS_TRACE_CACHE_UNRESOLVED.to_owned(),
-            request_routing: DNS_TRACE_ROUTING_UNRESOLVED.to_owned(),
-            response_routing: DNS_TRACE_ROUTING_UNRESOLVED.to_owned(),
-            upstream: None,
-            upstream_scheme: None,
-            upstream_chain: Vec::new(),
-            reroutes: 0,
-            fallback: false,
-            rcode: None,
-            reason: String::new(),
-            total_ms: 0,
-            cache_ms: 0,
-            routing_ms: 0,
-            upstream_ms: 0,
-            transport_attempts: Vec::new(),
-            started_at: Instant::now(),
-            upstream_started_at: None,
-        }
-    }
-
     pub fn from_request(
         plan: &ResidentDnsPlan,
         request: &DnsPacketView<'_>,
@@ -224,3 +198,7 @@ fn elapsed_ms(started_at: Instant) -> u64 {
 #[cfg(test)]
 #[path = "../../tests/unit/runtime/trace_summary/lazy_tests.rs"]
 mod lazy_tests;
+
+#[cfg(all(test, feature = "dns-runtime-tests"))]
+#[path = "../../tests/unit/runtime/trace_summary/helpers.rs"]
+mod test_helpers;

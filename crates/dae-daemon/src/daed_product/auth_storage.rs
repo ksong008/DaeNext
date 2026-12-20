@@ -49,21 +49,6 @@ pub(crate) fn verify_password_hash(stored_hash: &str, salt: &[u8], password: &st
 }
 
 #[cfg(test)]
-pub(crate) fn begin_password_execution_probe(password: &str) {
-    password::begin_password_execution_probe(password);
-}
-
-#[cfg(test)]
-pub(crate) fn finish_password_execution_probe() -> Vec<String> {
-    password::finish_password_execution_probe()
-}
-
-#[cfg(test)]
-fn record_password_execution_thread(password: &str) {
-    password::record_password_execution_thread(password);
-}
-
-#[cfg(test)]
 pub(crate) use dae_product_control::identity::legacy_password_hash_for_test;
 
 #[cfg(test)]
@@ -110,3 +95,13 @@ mod password {
             .push(thread::current().name().unwrap_or("unnamed").to_owned());
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/daed_product/auth_storage/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+use self::test_helpers::record_password_execution_thread;
+#[cfg(test)]
+pub(crate) use self::test_helpers::{
+    begin_password_execution_probe, finish_password_execution_probe,
+};

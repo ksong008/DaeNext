@@ -1,6 +1,5 @@
 use super::*;
 
-#[cfg(test)]
 pub(crate) fn refresh_log_policy_and_reset_runtime_cycle_logs(
     config_dir: &Path,
     state: &Path,
@@ -15,7 +14,6 @@ pub(crate) fn refresh_log_policy_and_reset_runtime_cycle_logs(
     Ok(())
 }
 
-#[cfg(test)]
 pub(crate) fn clear_resident_event_product_log_sink() {
     set_resident_event_log_sink(None);
     set_resident_event_log_policies(None, None);

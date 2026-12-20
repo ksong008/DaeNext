@@ -31,3 +31,9 @@ fn closing_lifecycle_rejects_old_generation_and_new_reservations() {
     drop(lease);
     assert_eq!(lifecycle.opening(), 0);
 }
+
+impl XhttpXmuxOpeningLease {
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+}

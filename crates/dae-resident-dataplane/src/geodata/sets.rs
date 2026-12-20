@@ -128,15 +128,6 @@ impl GeodataResolver {
         Ok(())
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn shared_domain_set_for_test(
-        &self,
-        key: &str,
-        values: Vec<String>,
-    ) -> Result<SharedDomainSet, String> {
-        self.shared_domain_set(key, values)
-    }
-
     pub(crate) fn shared_prefix_set(
         &self,
         prefixes: Vec<IpPrefix>,
@@ -196,20 +187,8 @@ impl GeodataResolver {
         );
         Ok(())
     }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn shared_domain_set_count(&self) -> usize {
-        self.shared_domain_sets
-            .lock()
-            .expect("shared domain set cache lock")
-            .len()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn shared_prefix_set_count(&self) -> usize {
-        self.shared_prefix_sets
-            .lock()
-            .expect("shared prefix set cache lock")
-            .len()
-    }
 }
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../../tests/support/geodata/sets/helpers.rs"]
+mod test_support;

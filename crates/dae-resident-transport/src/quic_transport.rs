@@ -305,20 +305,6 @@ impl quinn::AsyncUdpSocket for Hysteria2SalamanderUdpSocket {
     }
 }
 
-#[cfg(test)]
-fn salamander_obfuscate_packet_into(
-    key: &[u8],
-    payload: &[u8],
-    salt: &[u8; HYSTERIA2_SALAMANDER_UDP_PACKET_OVERHEAD],
-    out: &mut Vec<u8>,
-) {
-    out.clear();
-    out.extend_from_slice(salt);
-    out.extend_from_slice(payload);
-    let hash = salamander_hash(key, salt);
-    salamander_xor_in_place(&mut out[HYSTERIA2_SALAMANDER_UDP_PACKET_OVERHEAD..], &hash);
-}
-
 fn salamander_deobfuscate_received(
     key: &[u8],
     bufs: &mut [IoSliceMut<'_>],
@@ -366,15 +352,6 @@ fn salamander_xor_in_place(payload: &mut [u8], hash: &[u8; HYSTERIA2_SALAMANDER_
     for (index, byte) in remainder.iter_mut().enumerate() {
         *byte ^= hash[index];
     }
-}
-
-#[cfg(test)]
-fn salamander_obfuscate_packet(key: &[u8], payload: &[u8]) -> Vec<u8> {
-    let mut salt = [0_u8; HYSTERIA2_SALAMANDER_UDP_PACKET_OVERHEAD];
-    dae_resident_core::fill_wire_random(&mut salt).expect("test salt entropy");
-    let mut out = Vec::with_capacity(HYSTERIA2_SALAMANDER_UDP_PACKET_OVERHEAD + payload.len());
-    salamander_obfuscate_packet_into(key, payload, &salt, &mut out);
-    out
 }
 
 fn salamander_hash(key: &[u8], salt: &[u8; HYSTERIA2_SALAMANDER_UDP_PACKET_OVERHEAD]) -> [u8; 32] {
@@ -755,8 +732,6 @@ async fn connect_hysteria2_quic_candidate_async(
     }
 }
 
-#[cfg(test)]
-const TLS_ALERT_UNKNOWN_CA: u8 = 48;
 const TLS_ALERT_ACCESS_DENIED: u8 = 49;
 
 #[cfg(test)]
@@ -774,3 +749,11 @@ mod gro_tests;
 #[cfg(test)]
 #[path = "../tests/unit/quic_transport_send_tests.rs"]
 mod send_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/quic_transport/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+use self::test_helpers::{
+    TLS_ALERT_UNKNOWN_CA, salamander_obfuscate_packet, salamander_obfuscate_packet_into,
+};

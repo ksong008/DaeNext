@@ -128,16 +128,6 @@ pub struct AyaUserspaceLoadedObject {
     pub(crate) pin_guard: Option<AyaTestPinGuard>,
 }
 
-#[cfg(test)]
-pub(crate) struct AyaTestPinGuard(pub(crate) PathBuf);
-
-#[cfg(test)]
-impl Drop for AyaTestPinGuard {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AyaTraceConfig {
@@ -384,3 +374,9 @@ pub struct AyaCgroupAttachPreflightReport {
     pub compatible: bool,
     pub lines: Vec<AyaCgroupAttachPreflightLine>,
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/aya_loader/types/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+pub(crate) use self::test_helpers::AyaTestPinGuard;

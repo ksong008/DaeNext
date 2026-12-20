@@ -34,34 +34,6 @@ struct FallbackDnsAnswers {
     min_ttl: Option<u32>,
 }
 
-#[cfg(test)]
-pub(crate) async fn resolve_host_with_configured_fallback_dns(
-    host: &str,
-    port: u16,
-    fallback_resolver: SocketAddr,
-    mark: u32,
-    context: &str,
-) -> Result<SocketAddr, String> {
-    if let Ok(ip) = host.parse::<IpAddr>() {
-        return Ok(SocketAddr::new(ip, port));
-    }
-
-    let authority = authority_from_host_port(host, port);
-    match resolve_host_with_system_dns(&authority).await {
-        Ok(addr) => Ok(addr),
-        Err(system_err) => {
-            let fallback = resolve_host_with_fallback_dns(host, port, fallback_resolver, mark, context)
-                .await
-                .map_err(|fallback_err| {
-                    format!(
-                        "{context} {authority}: system resolver failed ({system_err}); fallback resolver failed ({fallback_err})"
-                    )
-                })?;
-            Ok(fallback)
-        }
-    }
-}
-
 pub async fn resolve_host_addrs_with_configured_fallback_dns_ttl(
     host: &str,
     port: u16,
@@ -136,12 +108,6 @@ pub async fn resolve_host_addrs_with_bootstrap_dns_ttl(
     .await
 }
 
-#[cfg(test)]
-async fn resolve_host_with_system_dns(authority: &str) -> Result<SocketAddr, String> {
-    let addrs = resolve_host_addrs_with_system_dns(authority).await?;
-    select_first_socket_addr(addrs).ok_or_else(|| format!("resolve {authority}: no IP address"))
-}
-
 async fn resolve_host_addrs_with_system_dns(authority: &str) -> Result<Vec<SocketAddr>, String> {
     let addrs = time::timeout(
         RESIDENT_UDP_RESPONSE_TIMEOUT,
@@ -157,13 +123,6 @@ async fn resolve_host_addrs_with_system_dns(authority: &str) -> Result<Vec<Socke
     Ok(addrs)
 }
 
-#[cfg(test)]
-pub(crate) fn select_first_socket_addr(
-    addrs: impl IntoIterator<Item = SocketAddr>,
-) -> Option<SocketAddr> {
-    addrs.into_iter().next()
-}
-
 fn unique_socket_addrs(addrs: impl IntoIterator<Item = SocketAddr>) -> Vec<SocketAddr> {
     let mut unique = Vec::new();
     for addr in addrs {
@@ -172,35 +131,6 @@ fn unique_socket_addrs(addrs: impl IntoIterator<Item = SocketAddr>) -> Vec<Socke
         }
     }
     unique
-}
-
-#[cfg(test)]
-async fn resolve_host_with_fallback_dns(
-    host: &str,
-    port: u16,
-    fallback_resolver: SocketAddr,
-    mark: u32,
-    context: &str,
-) -> Result<SocketAddr, String> {
-    let mut failures = Vec::new();
-    for qtype in [DNS_QTYPE_A, DNS_QTYPE_AAAA] {
-        match resolve_host_qtype_with_fallback_dns(host, fallback_resolver, mark, qtype).await {
-            Ok(answers) if !answers.ips.is_empty() => {
-                return Ok(SocketAddr::new(answers.ips[0], port));
-            }
-            Ok(_) => {}
-            Err(err) => failures.push(err),
-        }
-    }
-
-    let mut message = format!(
-        "{context} {host}:{port} using fallback resolver {fallback_resolver} returned no IP address"
-    );
-    if !failures.is_empty() {
-        message.push_str(": ");
-        message.push_str(&failures.join("; "));
-    }
-    Err(message)
 }
 
 async fn resolve_host_addrs_with_fallback_dns(
@@ -368,6 +298,16 @@ fn build_dns_query_packet(id: u16, host: &str, qtype: u16) -> Result<Vec<u8>, St
     query.extend_from_slice(&DNS_QCLASS_IN.to_be_bytes());
     Ok(query)
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/resolver/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+use self::test_helpers::resolve_host_with_fallback_dns;
+#[cfg(test)]
+pub(crate) use self::test_helpers::{
+    resolve_host_with_configured_fallback_dns, select_first_socket_addr,
+};
 
 #[cfg(test)]
 #[path = "../tests/unit/resolver/tests.rs"]

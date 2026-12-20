@@ -151,3 +151,9 @@ fn udp_associate_domain_response_is_rejected_for_a_fixed_socket_target() {
         UdpFixedTargetValidation::Dropped(UdpResponseDropReason::MalformedIdentity)
     );
 }
+
+impl Socks5UdpAssociateSession {
+    pub(super) fn decode_response(&self, response: &[u8]) -> Result<UdpExchangeResult, String> {
+        decode_socks5_response(response)
+    }
+}

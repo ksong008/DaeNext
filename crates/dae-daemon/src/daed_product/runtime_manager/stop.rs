@@ -34,12 +34,6 @@ impl ProductRuntimeManager {
         })
     }
 
-    #[cfg(test)]
-    pub(in crate::daed_product) fn stop(&self) -> Result<Value, String> {
-        self.prepare_stop()
-            .map(PreparedProductRuntimeStop::commit_background)
-    }
-
     pub(in crate::daed_product) fn stop_and_wait_for_cleanup(
         &self,
         cleanup_mode: &str,
@@ -235,3 +229,7 @@ fn stop_report(
 #[cfg(test)]
 #[path = "../../../tests/unit/daed_product/runtime_manager/stop/poison_tests.rs"]
 mod poison_tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/daed_product/runtime_manager/stop/helpers.rs"]
+mod test_helpers;

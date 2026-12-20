@@ -123,55 +123,6 @@ where
     HealthCheckRoundStatus::Completed
 }
 
-#[cfg(test)]
-pub(crate) async fn run_resident_group_health_checks_async(
-    group: &plan::ResidentProxyGroupPlan,
-    candidates: &[plan::ResidentProxyProbePlan],
-) {
-    let stop = ResidentStopSignal::shared();
-    let admission = Arc::new(tokio::sync::Semaphore::new(candidates.len().max(1)));
-    let dns = Arc::new(dns::ResidentDnsPlan::asis(0));
-    let _ = run_resident_group_health_checks_until_stopped(
-        group,
-        candidates,
-        stop,
-        admission,
-        dns,
-        ResidentTransportOwnerRegistries::default(),
-    )
-    .await;
-}
-
-#[cfg(test)]
-async fn run_resident_group_health_checks_until_stopped(
-    group: &plan::ResidentProxyGroupPlan,
-    candidates: &[plan::ResidentProxyProbePlan],
-    stop: SharedResidentStopSignal,
-    candidate_admission: Arc<tokio::sync::Semaphore>,
-    dns: Arc<dns::ResidentDnsPlan>,
-    owners: ResidentTransportOwnerRegistries,
-) -> HealthCheckRoundStatus {
-    for candidate in candidates {
-        if stop.load(Ordering::Relaxed) {
-            return HealthCheckRoundStatus::Cancelled;
-        }
-        if run_resident_candidate_health_check_until_stopped(
-            group,
-            candidate,
-            Arc::clone(&stop),
-            Arc::clone(&candidate_admission),
-            Arc::clone(&dns),
-            owners.clone(),
-        )
-        .await
-            == HealthCheckRoundStatus::Cancelled
-        {
-            return HealthCheckRoundStatus::Cancelled;
-        }
-    }
-    HealthCheckRoundStatus::Completed
-}
-
 async fn run_resident_candidate_health_check_until_stopped(
     group: &plan::ResidentProxyGroupPlan,
     candidate: &plan::ResidentProxyProbePlan,
@@ -211,40 +162,10 @@ async fn acquire_health_candidate_permit_until_stopped(
     }
 }
 
-#[cfg(test)]
-fn record_resident_candidate_health_result(
-    group: &plan::ResidentProxyGroupPlan,
-    node_tag: &str,
-    network_type: Option<NetworkType>,
-    latency_ms: Option<i64>,
-    checked_at_unix: i64,
-) -> bool {
-    let Some(network_type) = network_type else {
-        return false;
-    };
-    let _ = group.record_check_result(node_tag, network_type, latency_ms, checked_at_unix);
-    true
-}
-
 async fn wait_until_stopped_async(stop: SharedResidentStopSignal) {
     while !stop.load(Ordering::Relaxed) {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-}
-
-#[cfg(test)]
-pub(crate) fn run_resident_group_health_checks(
-    group: &plan::ResidentProxyGroupPlan,
-    candidates: &[plan::ResidentProxyProbePlan],
-) {
-    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-        .enable_io()
-        .enable_time()
-        .build()
-    else {
-        return;
-    };
-    runtime.block_on(run_resident_group_health_checks_async(group, candidates));
 }
 
 async fn probe_resident_candidate_tcp_latency_snapshot_scoped(
@@ -488,16 +409,6 @@ pub(crate) struct ResidentTcpProbeResult {
     family_results: Vec<ResidentTcpFamilyProbeResult>,
 }
 
-#[cfg(test)]
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct ResidentTcpTargetProbeResult {
-    index: usize,
-    target: String,
-    network_type: Option<NetworkType>,
-    latency_ms: Option<i64>,
-    message: Option<String>,
-}
-
 pub(crate) async fn probe_resident_candidate_tcp_endpoint_async(
     candidate: &plan::ResidentProxyProbePlan,
     owners: ResidentTransportOwnerRegistries,
@@ -518,68 +429,6 @@ pub(crate) async fn probe_resident_candidate_tcp_endpoint_async(
                     .then(|| "all TCP health family probes were cancelled".to_owned())
             }),
         family_results,
-    }
-}
-
-#[cfg(test)]
-fn preferred_tcp_probe_result(
-    results: &[ResidentTcpTargetProbeResult],
-) -> Option<ResidentTcpProbeResult> {
-    let preferred = results.iter().reduce(|current, next| {
-        if prefer_tcp_probe_target(next, current) {
-            next
-        } else {
-            current
-        }
-    })?;
-    let message = if preferred.latency_ms.is_some() {
-        None
-    } else {
-        tcp_probe_failure_message(results)
-    };
-    Some(ResidentTcpProbeResult {
-        network_type: preferred.network_type,
-        latency_ms: preferred.latency_ms,
-        message,
-        family_results: Vec::new(),
-    })
-}
-
-#[cfg(test)]
-fn prefer_tcp_probe_target(
-    next: &ResidentTcpTargetProbeResult,
-    current: &ResidentTcpTargetProbeResult,
-) -> bool {
-    match (next.latency_ms, current.latency_ms) {
-        (Some(next_latency), Some(current_latency)) => {
-            next_latency < current_latency
-                || (next_latency == current_latency && next.index < current.index)
-        }
-        (Some(_), None) => true,
-        (None, Some(_)) => false,
-        (None, None) => next.index < current.index,
-    }
-}
-
-#[cfg(test)]
-fn tcp_probe_failure_message(results: &[ResidentTcpTargetProbeResult]) -> Option<String> {
-    let mut failures = results
-        .iter()
-        .filter_map(|result| {
-            result
-                .message
-                .as_ref()
-                .map(|message| format!("{}: {message}", result.target))
-        })
-        .collect::<Vec<_>>();
-    failures.sort();
-    match failures.len() {
-        0 => None,
-        1 => failures.pop(),
-        _ => Some(format!(
-            "all TCP check targets failed: {}",
-            failures.join("; ")
-        )),
     }
 }
 
@@ -617,6 +466,17 @@ pub(crate) fn unix_now_secs() -> i64 {
         .map(|duration| duration.as_secs().min(i64::MAX as u64) as i64)
         .unwrap_or(0)
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/runtime/health_checks/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+pub(crate) use self::test_helpers::run_resident_group_health_checks;
+#[cfg(test)]
+use self::test_helpers::{
+    ResidentTcpTargetProbeResult, preferred_tcp_probe_result,
+    record_resident_candidate_health_result,
+};
 
 #[cfg(test)]
 #[path = "../../tests/unit/runtime/health_checks/tests.rs"]

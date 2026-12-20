@@ -254,14 +254,6 @@ fn apply_and_persist_runtime_latency_results(
     (results.len(), alive)
 }
 
-#[cfg(test)]
-pub(crate) fn node_latency_results_for_runtime_snapshots_only(
-    nodes: &[LatencyProbeNode],
-    runtime_snapshots: &[Value],
-) -> Vec<NodeLatencyWrite> {
-    runtime_node_latency_results_for_nodes(nodes, runtime_snapshots).0
-}
-
 pub(crate) fn current_node_latency_job_value(jobs: &LatencyJobManager) -> Value {
     json!({"job": jobs.current_value()})
 }
@@ -269,6 +261,12 @@ pub(crate) fn current_node_latency_job_value(jobs: &LatencyJobManager) -> Value 
 pub(crate) fn add_node_latency_job_value(value: &mut Value, jobs: &LatencyJobManager) {
     value["job"] = jobs.current_value();
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/daed_product/latency/jobs/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+pub(crate) use self::test_helpers::node_latency_results_for_runtime_snapshots_only;
 
 #[cfg(test)]
 #[path = "../../../tests/unit/daed_product/latency/jobs_tests.rs"]

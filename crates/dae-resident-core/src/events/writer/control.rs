@@ -10,15 +10,6 @@ impl ResidentEventWriterHandle {
         self.control_until(build, deadline_after(RESIDENT_EVENT_WRITER_CONTROL_TIMEOUT))
     }
 
-    #[cfg(test)]
-    pub(super) fn control_with_timeout(
-        &self,
-        build: impl FnOnce(ResidentEventWriterAck) -> ResidentEventWriterCommand,
-        timeout: Duration,
-    ) -> std::io::Result<()> {
-        self.control_until(build, deadline_after(timeout))
-    }
-
     pub(super) fn control_until(
         &self,
         build: impl FnOnce(ResidentEventWriterAck) -> ResidentEventWriterCommand,
@@ -109,3 +100,7 @@ fn receive_control_ack(
         )),
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/events/writer/control/helpers.rs"]
+mod test_helpers;

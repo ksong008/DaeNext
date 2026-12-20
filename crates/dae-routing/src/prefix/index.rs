@@ -28,11 +28,6 @@ impl IpPrefixLookup {
             Self::Indexed(index) => index.contains(addr),
         }
     }
-
-    #[cfg(test)]
-    fn is_indexed(&self) -> bool {
-        matches!(self, Self::Indexed(_))
-    }
 }
 
 #[derive(Clone, Debug)]

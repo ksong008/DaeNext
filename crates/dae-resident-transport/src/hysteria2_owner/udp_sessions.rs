@@ -257,21 +257,6 @@ impl Hysteria2UdpSessionManager {
             .closed
     }
 
-    #[cfg(test)]
-    fn queued_payload_snapshot(&self) -> Value {
-        self.owner_payload_admission.snapshot()
-    }
-
-    #[cfg(test)]
-    fn quarantine_len(&self) -> usize {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.expire_quarantine(&mut state, Instant::now());
-        state.quarantine.len()
-    }
-
     /*
      * Session removal is synchronous so a dropped logical lease cannot leave a
      * stale SessionID occupying the transport registry while the owner is idle.

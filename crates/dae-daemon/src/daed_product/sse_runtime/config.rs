@@ -35,15 +35,8 @@ impl ProductSseRuntimeConfig {
             shutdown_timeout: PRODUCT_SSE_RUNTIME_SHUTDOWN_TIMEOUT,
         }
     }
-
-    #[cfg(test)]
-    pub(super) fn for_test() -> Self {
-        Self {
-            connection_limit: 4,
-            per_user_limit: 2,
-            queue_capacity: 4,
-            worker_stack_bytes: PRODUCT_HTTP_LOW_MEMORY_WORKER_STACK_BYTES_DEFAULT,
-            shutdown_timeout: Duration::from_millis(200),
-        }
-    }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/daed_product/sse_runtime/config/helpers.rs"]
+mod test_helpers;

@@ -72,30 +72,6 @@ impl Drop for ResidentProxyDnsUdpActorLoadGuard<'_> {
 }
 
 impl ResidentProxyDnsUdpForwarder {
-    #[cfg(test)]
-    pub(crate) fn new(
-        proxy: Arc<ResidentProxyPlan>,
-        original_dst: SocketAddr,
-        runtime_config: ResidentDnsUdpRuntimeConfig,
-        metrics: Arc<ResidentDataplaneMetrics>,
-        actor_executor: Arc<ResidentDnsUdpActorExecutor>,
-    ) -> Result<Self, String> {
-        let generation = proxy.execution_plan().runtime_generation();
-        let binding = if generation.get() == 0 {
-            ResidentProxyBinding::control_plane(proxy)
-        } else {
-            ResidentProxyBinding::resident(proxy, generation)
-        }?;
-        Self::new_with_optional_transport_owner(
-            binding,
-            original_dst,
-            runtime_config,
-            metrics,
-            actor_executor,
-            ResidentTransportOwnerRegistries::default(),
-        )
-    }
-
     pub(crate) fn new_with_optional_transport_owner(
         binding: ResidentProxyBinding,
         original_dst: SocketAddr,
@@ -146,16 +122,6 @@ impl ResidentProxyDnsUdpForwarder {
             request_scoped_actor_pool,
             closing: AtomicBool::new(false),
         })
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn exchange(&self, payload: &[u8]) -> Result<Vec<u8>, String> {
-        self.exchange_with_context(
-            payload,
-            ProxyDnsRequestContext::from_timeout(RESIDENT_UDP_RESPONSE_TIMEOUT),
-        )
-        .await
-        .map_err(|error| error.to_string())
     }
 
     pub(crate) async fn exchange_with_context(

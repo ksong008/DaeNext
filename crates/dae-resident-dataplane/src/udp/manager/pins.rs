@@ -13,13 +13,6 @@ pub(super) struct UdpGenerationPins {
     pressure: Option<ExpiryIndex>,
 }
 
-#[cfg(test)]
-impl Default for UdpGenerationPins {
-    fn default() -> Self {
-        Self::for_profile("low-memory")
-    }
-}
-
 impl UdpGenerationPins {
     pub(super) fn for_profile(profile: &str) -> Self {
         let limit = match profile {
@@ -33,11 +26,6 @@ impl UdpGenerationPins {
             next_expiry: None,
             pressure: None,
         }
-    }
-
-    #[cfg(test)]
-    pub(super) fn get(&self, key: &UdpGenerationPinKey) -> Option<&UdpGenerationPin> {
-        self.entries.get(key)
     }
 
     pub(super) fn get_mut(&mut self, key: &UdpGenerationPinKey) -> Option<PinUpdate<'_>> {

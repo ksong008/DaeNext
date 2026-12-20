@@ -12,6 +12,10 @@ pub(super) fn event_test_guard() -> std::sync::MutexGuard<'static, ()> {
         .unwrap()
 }
 
+fn set_event_log_policy(policy: Option<ResidentEventLogPolicy>) {
+    set_event_log_policies(policy, None);
+}
+
 #[test]
 fn resident_event_log_policy_filters_and_dispatches_to_sink() {
     let _guard = event_test_guard();

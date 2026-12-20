@@ -86,13 +86,6 @@ pub(crate) struct ResidentHealthTargetResolver {
     test_refresh: Option<Arc<TestHealthTargetRefreshHook>>,
 }
 
-#[cfg(test)]
-#[derive(Default, Debug)]
-struct TestHealthTargetRefreshHook {
-    calls: std::sync::atomic::AtomicUsize,
-    release: tokio::sync::Notify,
-}
-
 impl ResidentHealthTargetResolver {
     pub(crate) fn new(
         host: String,
@@ -116,18 +109,6 @@ impl ResidentHealthTargetResolver {
             #[cfg(test)]
             test_refresh: None,
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_test_result(mut self, result: ResidentHealthTargetFamilies) -> Self {
-        self.test_result = Some(result);
-        self
-    }
-
-    #[cfg(test)]
-    fn with_test_refresh(mut self, hook: Arc<TestHealthTargetRefreshHook>) -> Self {
-        self.test_refresh = Some(hook);
-        self
     }
 
     pub(crate) async fn resolve(&self) -> ResidentHealthTargetFamilies {
@@ -312,6 +293,12 @@ fn classify_resident_health_target_addrs(addrs: Vec<SocketAddr>) -> ResidentHeal
         },
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/plan/health_target/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+use self::test_helpers::TestHealthTargetRefreshHook;
 
 #[cfg(test)]
 #[path = "../../tests/unit/plan/health_target/tests.rs"]

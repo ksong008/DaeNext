@@ -29,8 +29,6 @@ pub(crate) use self::rules::{
     expand_resident_dns_response_qname_rules_with_resolver,
 };
 
-#[cfg(test)]
-const DAE_PRODUCT_DIR_NAME: &str = "dae";
 const PRODUCT_BINARY_NAME: &str = "daed";
 
 /// Upper bounds for the per-resolver geodata caches.

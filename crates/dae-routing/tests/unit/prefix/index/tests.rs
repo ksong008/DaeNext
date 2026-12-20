@@ -84,3 +84,9 @@ fn prefix_sequence(count: usize) -> Vec<IpPrefix> {
         })
         .collect()
 }
+
+impl IpPrefixLookup {
+    pub(super) fn is_indexed(&self) -> bool {
+        matches!(self, Self::Indexed(_))
+    }
+}
