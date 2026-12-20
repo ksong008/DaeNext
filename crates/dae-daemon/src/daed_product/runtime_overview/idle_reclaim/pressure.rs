@@ -201,5 +201,5 @@ fn json_u64(value: Option<&Value>) -> Option<u64> {
 }
 
 #[cfg(test)]
-#[path = "pressure_tests.rs"]
+#[path = "../../../../tests/unit/daed_product/runtime_overview/idle_reclaim/pressure_tests.rs"]
 mod tests;

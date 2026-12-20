@@ -715,4 +715,5 @@ fn classify_wan_egress(skb: *mut __sk_buff, link_h_len: u32, info: &ParsedPacket
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/tproxy/tests.rs"]
 mod tests;

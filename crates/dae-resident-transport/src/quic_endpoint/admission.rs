@@ -150,4 +150,5 @@ fn admission_metrics_json(metrics: OwnerAdmissionMetrics) -> Value {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/quic_endpoint/admission/tests.rs"]
 mod tests;

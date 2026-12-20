@@ -367,5 +367,5 @@ fn socket_addr_to_storage(addr: SocketAddr) -> (libc::sockaddr_storage, libc::so
 }
 
 #[cfg(test)]
-#[path = "syscall_batch/tests.rs"]
+#[path = "../../tests/unit/udp_io/syscall_batch/tests.rs"]
 mod tests;

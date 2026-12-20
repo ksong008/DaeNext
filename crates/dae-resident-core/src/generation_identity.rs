@@ -51,4 +51,5 @@ impl GenerationToken {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/generation_identity/tests.rs"]
 mod tests;

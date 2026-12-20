@@ -796,4 +796,5 @@ fn io_other(message: impl Into<String>) -> io::Error {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/vless/encryption/stream/tests.rs"]
 mod tests;

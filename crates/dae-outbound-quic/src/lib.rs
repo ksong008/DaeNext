@@ -2,6 +2,7 @@ pub mod congestion;
 pub mod hysteria2;
 pub mod juicity;
 #[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/quic_h3.rs"]
 pub mod quic_h3;
 pub mod receive_budget;
 pub mod runtime_tls;
@@ -22,12 +23,15 @@ pub const XHTTP_H3_KEEPALIVE_SECS: u64 = 10;
 pub const XHTTP_H3_MAX_IDLE_TIMEOUT_SECS: u64 = 300;
 
 #[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/test_support.rs"]
 pub mod test_support;
 
 pub use congestion::{QuicCongestionController, QuicCongestionControllerError};
 
 #[cfg(test)]
+#[path = "../tests/unit/datagram_tests.rs"]
 mod datagram_tests;
 
 #[cfg(test)]
+#[path = "../tests/unit/receive_budget_tests.rs"]
 mod receive_budget_tests;

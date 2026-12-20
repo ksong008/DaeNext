@@ -495,4 +495,5 @@ where
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/dns_listener/tcp/tests.rs"]
 mod tests;

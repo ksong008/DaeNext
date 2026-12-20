@@ -432,4 +432,5 @@ fn push_hpack_string(out: &mut Vec<u8>, value: &[u8]) {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/grpc_http2/hpack_tests.rs"]
 mod hpack_tests;

@@ -427,5 +427,5 @@ fn response_with_source_and_protocol_identity(
 }
 
 #[cfg(test)]
-#[path = "shadowsocks_tests.rs"]
+#[path = "../../../tests/unit/udp/session_executor/shadowsocks_tests.rs"]
 mod tests;

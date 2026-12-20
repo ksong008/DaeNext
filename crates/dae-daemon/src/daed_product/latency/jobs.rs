@@ -271,5 +271,5 @@ pub(crate) fn add_node_latency_job_value(value: &mut Value, jobs: &LatencyJobMan
 }
 
 #[cfg(test)]
-#[path = "jobs_tests.rs"]
+#[path = "../../../tests/unit/daed_product/latency/jobs_tests.rs"]
 mod tests;

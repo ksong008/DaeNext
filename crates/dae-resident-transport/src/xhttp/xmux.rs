@@ -341,6 +341,7 @@ where
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/xhttp/xmux/test_support.rs"]
 mod test_support;
 
 pub struct XhttpXmuxUsage {
@@ -569,4 +570,5 @@ pub struct XhttpXmuxManagerClearReport {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/xhttp/xmux/tests.rs"]
 mod tests;

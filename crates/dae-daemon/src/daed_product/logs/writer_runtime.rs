@@ -19,10 +19,13 @@ mod writer;
 use self::writer::*;
 mod fallback;
 #[cfg(test)]
+#[path = "../../../tests/unit/daed_product/logs/writer_runtime/recovery_tests.rs"]
 mod recovery_tests;
 #[cfg(test)]
+#[path = "../../../tests/unit/daed_product/logs/writer_runtime/tests.rs"]
 mod tests;
 #[cfg(test)]
+#[path = "../../../tests/unit/daed_product/logs/writer_runtime/worker_lifetime_tests.rs"]
 mod worker_lifetime_tests;
 #[cfg(test)]
 pub(crate) use tests::start_product_log_runtime_for_test;

@@ -363,4 +363,5 @@ pub(super) fn shutdown_resident_runtime_owner(
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/runtime_owner/shutdown/tests.rs"]
 mod tests;

@@ -27,18 +27,25 @@ pub mod temporary_program;
 pub mod tproxy_listener;
 
 #[cfg(test)]
+#[path = "../tests/unit/admission_tests.rs"]
 mod admission_tests;
 #[cfg(test)]
+#[path = "../tests/unit/cgroup_tests.rs"]
 mod cgroup_tests;
 #[cfg(test)]
+#[path = "../tests/unit/kernel_program_packet_tests.rs"]
 mod kernel_program_packet_tests;
 #[cfg(test)]
+#[path = "../tests/unit/kernel_program_tests.rs"]
 mod kernel_program_tests;
 #[cfg(test)]
+#[path = "../tests/unit/kernel_program_trace_tests.rs"]
 mod kernel_program_trace_tests;
 #[cfg(test)]
+#[path = "../tests/unit/runtime_decision_tests.rs"]
 mod runtime_decision_tests;
 #[cfg(test)]
+#[path = "../tests/unit/tests.rs"]
 mod tests;
 
 pub use abi::{

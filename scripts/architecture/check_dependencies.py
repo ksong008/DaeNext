@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Enforce the workspace's declared architecture dependency policy."""
 
 from __future__ import annotations
@@ -11,7 +10,6 @@ import subprocess
 import sys
 from collections import defaultdict
 from typing import Any
-
 
 DEPENDENCY_KINDS = ("normal", "build", "dev")
 FORBIDDEN_DEFAULT_FEATURES = frozenset(
@@ -310,26 +308,13 @@ def source_files(package: dict[str, Any]) -> list[tuple[pathlib.Path, str]]:
     manifest = pathlib.Path(package["manifest_path"])
     root = manifest.parent
     files: list[tuple[pathlib.Path, str]] = []
-    source_root = root / "src"
-    source_roots = ((source_root, "normal"),)
-    for path_root, default_kind in source_roots:
-        if not path_root.is_dir():
-            continue
-        for path in sorted(path_root.rglob("*.rs")):
-            relative = path.relative_to(path_root)
-            is_test_path = (
-                "tests" in relative.parts
-                or any(part.endswith("_tests") for part in relative.parts)
-                or path.name in {"tests.rs", "benchmarks.rs"}
-                or path.name.endswith(("_tests.rs", "_benchmarks.rs"))
-            )
-            files.append((path, "dev" if is_test_path else default_kind))
-    for directory_name in ("tests", "examples", "benches"):
-        path_root = root / directory_name
-        if not path_root.is_dir():
-            continue
-        for path in sorted(path_root.rglob("*.rs")):
-            files.append((path, "dev"))
+    for directory in ("src", "tests", "examples", "benches"):
+        for path in sorted((root / directory).rglob("*.rs")):
+            relative = path.relative_to(root)
+            # Shared support is also compiled into libraries with test-support enabled.
+            library = directory == "src" or relative.parts[:2] == ("tests", "support")
+            benchmark = path.name == "benchmarks.rs" or path.name.endswith("_benchmarks.rs")
+            files.append((path, "normal" if library and not benchmark else "dev"))
     build_script = root / "build.rs"
     if build_script.is_file():
         files.append((build_script, "build"))
@@ -349,35 +334,70 @@ def path_attribute_is_test_only(attributes: list[str]) -> bool:
     ) and not bool(re.search(r"\bany\s*\([^\n]*\btest\b", cfg))
 
 
+def permits_test_module(attributes: list[str], support: bool) -> bool:
+    # Accept a required test condition, optionally combined with other conditions.
+    conditions = {"test"}
+    if support:
+        conditions.update({'feature="test-support"', 'any(test,feature="test-support")'})
+    for attribute in attributes:
+        cfg = "".join(attribute.split())
+        if cfg in conditions or any(cfg.startswith(f"all({c},") for c in conditions):
+            return True
+    return False
+
+
 def validate_source_path_attributes(
     package: dict[str, Any], path: pathlib.Path, source: str
 ) -> list[str]:
     package_root = pathlib.Path(package["manifest_path"]).parent.resolve()
     errors: list[str] = []
-    pending_attributes: list[str] = []
-    for line_number, line in enumerate(source.splitlines(), start=1):
+    relative = path.relative_to(package_root)
+    in_src = relative.parts[0] == "src"
+    if in_src and (
+        path.name in {"tests.rs", "test.rs"}
+        or path.name.endswith(("_test.rs", "_tests.rs"))
+        or any(part == "tests" or part.endswith("_tests") for part in relative.parts)
+    ):
+        errors.append(f"{relative}: place test modules under the crate's tests/unit/ directory")
+    # Rust accepts cfg and path in either order. Read the whole attribute group.
+    conditions: list[str] = []
+    paths: list[tuple[int, str]] = []
+    multiline_cfg = ""
+    for line_number, line in enumerate(source.splitlines() + [";"], start=1):
         stripped = line.strip()
-        cfg_match = CFG_ATTRIBUTE.fullmatch(stripped)
-        path_match = PATH_ATTRIBUTE.fullmatch(stripped)
-        if cfg_match:
-            pending_attributes.append(cfg_match.group(1))
+        if not stripped:
             continue
-        if path_match:
-            target = (path.parent / path_match.group(1)).resolve()
-            try:
-                target.relative_to(package_root)
-            except ValueError:
-                if not path_attribute_is_test_only(pending_attributes):
+        if in_src and re.match(r"#\[\s*(?:tokio::)?test\s*(?:\(|\])", stripped):
+            errors.append(f"{relative}:{line_number}: move test cases to tests/unit/ or tests/")
+        if multiline_cfg or stripped.startswith("#[cfg("):
+            stripped = multiline_cfg + stripped
+            multiline_cfg = ""
+            if "]" not in stripped:
+                multiline_cfg = stripped
+                continue
+        if stripped.startswith("#["):
+            if cfg := CFG_ATTRIBUTE.fullmatch(stripped):
+                conditions.append(cfg.group(1))
+            if module := PATH_ATTRIBUTE.fullmatch(stripped):
+                paths.append((line_number, module.group(1)))
+            continue
+        for number, name in paths:
+            target = (path.parent / name).resolve()
+            if in_src and target.is_relative_to(package_root / "tests"):
+                support = target.is_relative_to(package_root / "tests/support")
+                if not permits_test_module(conditions, support):
                     errors.append(
-                        "production source embeds an external crate with #[path]: "
-                        f"{package['name']} {path.relative_to(package_root)}:{line_number} "
-                        f"uses {path_match.group(1)!r}; external paths require a test-only cfg"
+                        f"{package['name']} {relative}:{number}: {name} requires a test cfg"
+                        + (" or the test-support feature" if support else "")
                     )
-            pending_attributes.clear()
-            continue
-        if stripped.startswith("#"):
-            continue
-        pending_attributes.clear()
+            if not target.is_relative_to(package_root) and not path_attribute_is_test_only(conditions):
+                errors.append(
+                    "production source embeds an external crate with #[path]: "
+                    f"{package['name']} {relative}:{number} "
+                    f"uses {name!r}; external paths require a test-only cfg"
+                )
+        conditions.clear()
+        paths.clear()
     return errors
 
 

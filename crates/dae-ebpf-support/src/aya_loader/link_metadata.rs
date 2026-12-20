@@ -75,4 +75,5 @@ fn collect_program_links(
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/aya_loader/link_metadata/tests.rs"]
 mod tests;

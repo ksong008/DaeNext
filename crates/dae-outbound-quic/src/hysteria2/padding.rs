@@ -107,4 +107,5 @@ fn observed_max(value: &AtomicUsize) -> Option<usize> {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/hysteria2/padding/tests.rs"]
 mod tests;

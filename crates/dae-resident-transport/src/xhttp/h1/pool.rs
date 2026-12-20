@@ -261,6 +261,8 @@ async fn bounded_line<T: AsyncRead + Unpin>(
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/xhttp/h1/pool/poison_tests.rs"]
 mod poison_tests;
 #[cfg(test)]
+#[path = "../../../tests/unit/xhttp/h1/pool/ttl_tests.rs"]
 mod ttl_tests;

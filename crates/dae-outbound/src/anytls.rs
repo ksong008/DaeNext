@@ -3,10 +3,13 @@ pub use dae_outbound_core::anytls::{contract, link};
 pub use dae_outbound_stream::anytls::{AnyTLSLink, AnyTlsFrame, AnyTlsPaddingScheme};
 
 #[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/anytls/dataplane.rs"]
 mod dataplane;
 #[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/anytls/session_reuse_dataplane.rs"]
 mod session_reuse_dataplane;
 #[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/anytls/udp_packet_dataplane.rs"]
 mod udp_packet_dataplane;
 
 #[cfg(any(test, feature = "test-support"))]

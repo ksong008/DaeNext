@@ -196,4 +196,5 @@ pub(crate) fn wait_for_network_before_subscriptions_until(
     }
 }
 #[cfg(test)]
+#[path = "../tests/unit/service_contract/tests.rs"]
 mod tests;

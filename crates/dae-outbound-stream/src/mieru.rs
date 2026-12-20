@@ -110,4 +110,5 @@ fn invalid(message: &'static str) -> io::Error {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/mieru/tests.rs"]
 mod tests;

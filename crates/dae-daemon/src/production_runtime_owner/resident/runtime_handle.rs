@@ -542,4 +542,5 @@ fn evidence_phase_ok(status: &str) -> bool {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/production_runtime_owner/resident/runtime_handle/tests.rs"]
 mod tests;

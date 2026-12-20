@@ -383,4 +383,5 @@ async fn run_tuic_owner_build(
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/tuic_owner/registry/tests.rs"]
 mod tests;

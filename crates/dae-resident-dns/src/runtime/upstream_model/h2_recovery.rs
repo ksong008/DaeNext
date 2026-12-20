@@ -27,4 +27,5 @@ impl ResidentDnsH2Recovery {
 }
 
 #[cfg(all(test, feature = "dns-runtime-tests"))]
+#[path = "../../../tests/unit/runtime/upstream_model/h2_recovery/tests.rs"]
 mod tests;

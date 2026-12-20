@@ -75,4 +75,5 @@ impl Drop for ResidentDnsUdpActorPool {
 }
 
 #[cfg(test)]
+#[path = "../../../../../tests/unit/runtime/transport/udp_multiplex/executor/pool/tests.rs"]
 mod tests;

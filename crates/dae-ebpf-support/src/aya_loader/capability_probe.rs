@@ -148,4 +148,5 @@ fn probe_kernel() -> AyaCapabilityProbeReport {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/aya_loader/capability_probe/tests.rs"]
 mod tests;

@@ -75,5 +75,5 @@ pub(super) fn maybe_reclaim(
 }
 
 #[cfg(test)]
-#[path = "native_heap_tests.rs"]
+#[path = "../../../../tests/unit/daed_product/runtime_overview/idle_reclaim/native_heap_tests.rs"]
 mod tests;

@@ -85,4 +85,5 @@ pub fn subscription_import_response_value(
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/import_result/tests.rs"]
 mod tests;

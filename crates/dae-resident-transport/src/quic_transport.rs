@@ -760,17 +760,17 @@ const TLS_ALERT_UNKNOWN_CA: u8 = 48;
 const TLS_ALERT_ACCESS_DENIED: u8 = 49;
 
 #[cfg(test)]
-#[path = "quic_transport_tests.rs"]
+#[path = "../tests/unit/quic_transport_tests.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "quic_helpers_port_hopping_tests.rs"]
+#[path = "../tests/unit/quic_helpers_port_hopping_tests.rs"]
 mod port_hopping_live_tests;
 
 #[cfg(all(test, target_os = "linux"))]
-#[path = "quic_transport_gro_tests.rs"]
+#[path = "../tests/unit/quic_transport_gro_tests.rs"]
 mod gro_tests;
 
 #[cfg(test)]
-#[path = "quic_transport_send_tests.rs"]
+#[path = "../tests/unit/quic_transport_send_tests.rs"]
 mod send_tests;

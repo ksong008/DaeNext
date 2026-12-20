@@ -42,4 +42,5 @@ impl XhttpXmuxStateWait {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/xhttp/xmux/state_signal/tests.rs"]
 mod tests;

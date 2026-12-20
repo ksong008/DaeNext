@@ -127,4 +127,5 @@ impl fmt::Display for ResidentDnsTransportError {
 impl std::error::Error for ResidentDnsTransportError {}
 
 #[cfg(all(test, feature = "dns-runtime-tests"))]
+#[path = "../../../tests/unit/runtime/transport/error/tests.rs"]
 mod tests;

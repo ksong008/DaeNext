@@ -56,4 +56,5 @@ impl LatenciesN {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/latency/tests.rs"]
 mod tests;

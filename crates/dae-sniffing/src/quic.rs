@@ -451,4 +451,5 @@ fn read_length(input: &[u8], offset: &mut usize) -> Result<usize, SniffingError>
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/quic/tests.rs"]
 mod tests;

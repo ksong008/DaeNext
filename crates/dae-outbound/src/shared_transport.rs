@@ -7,6 +7,7 @@ pub mod runtime_tls {
 }
 pub use dae_outbound_stream::shared_transport::contract;
 #[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/shared_transport/dataplane.rs"]
 pub mod dataplane;
 pub mod ech {
     pub use dae_outbound_stream::shared_transport::ech::*;
@@ -49,8 +50,10 @@ pub mod reality_aead {
     pub use dae_outbound_stream::shared_transport::reality_aead::*;
 }
 #[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/shared_transport/test_support.rs"]
 pub mod test_support;
 #[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/shared_transport/tls.rs"]
 pub mod tls;
 pub mod tls_fragment {
     pub use dae_outbound_stream::shared_transport::tls_fragment::*;
@@ -77,6 +80,7 @@ pub mod xhttp {
     pub use dae_outbound_stream::xhttp::*;
 }
 #[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/shared_transport/xhttp_h3.rs"]
 pub mod xhttp_h3;
 
 #[cfg(any(test, feature = "test-support"))]

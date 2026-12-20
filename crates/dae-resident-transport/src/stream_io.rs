@@ -247,4 +247,5 @@ impl CursorBytes {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/stream_io/tests.rs"]
 mod tests;

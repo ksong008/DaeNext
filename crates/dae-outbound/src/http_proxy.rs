@@ -7,6 +7,7 @@ pub mod request {
 }
 
 #[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/http_proxy/tls_dataplane.rs"]
 mod tls_dataplane;
 
 pub use dae_outbound_core::http_proxy::{EffectiveHttpProxyApplicationProtocol, HTTP_1_1_ALPN};

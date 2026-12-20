@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 mod ipv4_addresses;
 mod procfs;
 #[cfg(test)]
+#[path = "../../../../tests/unit/production_runtime_owner/resident/interface_monitor/network_state/tests.rs"]
 mod tests;
 
 use ipv4_addresses::ipv4_interface_addresses;

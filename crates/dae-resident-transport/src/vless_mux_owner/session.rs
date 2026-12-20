@@ -675,4 +675,5 @@ async fn write_vless_mux_physical_until(
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/vless_mux_owner/session/tests.rs"]
 mod tests;

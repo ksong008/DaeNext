@@ -162,4 +162,5 @@ fn ensure_allocator_startup_configuration_impl() -> io::Result<()> {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/allocator_bootstrap/tests.rs"]
 mod tests;

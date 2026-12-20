@@ -13,6 +13,7 @@ mod plan;
 mod types;
 
 #[cfg(test)]
+#[path = "../../tests/unit/production_runtime_owner/resident_routing/tests.rs"]
 mod tests;
 
 pub(super) use dae_resident_dataplane::facade::ResidentGeodataStore;

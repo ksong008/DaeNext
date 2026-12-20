@@ -198,4 +198,5 @@ impl ResidentUdpExecutionAgreement {
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/model/execution/udp/agreement/tests.rs"]
 mod tests;

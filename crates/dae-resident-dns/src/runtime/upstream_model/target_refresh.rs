@@ -152,4 +152,5 @@ async fn run_resident_dns_target_refresh_owner(
 }
 
 #[cfg(all(test, feature = "dns-runtime-tests"))]
+#[path = "../../../tests/unit/runtime/upstream_model/target_refresh/tests.rs"]
 mod tests;

@@ -6,8 +6,10 @@ pub mod dataplane {
     pub use dae_outbound_stream::vless::dataplane::*;
 }
 #[cfg(test)]
+#[path = "../tests/unit/vless/test_tls_transports.rs"]
 mod test_tls_transports;
 #[cfg(test)]
+#[path = "../tests/unit/vless/test_xhttp_h3.rs"]
 mod test_xhttp_h3;
 
 pub use dae_outbound_core::vless::key::password_to_key;

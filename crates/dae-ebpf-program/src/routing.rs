@@ -771,7 +771,9 @@ pub fn outbound_alive(info: *const ParsedPacket, outbound: u8) -> bool {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/routing/cache_tests.rs"]
 mod cache_tests;
 
 #[cfg(test)]
+#[path = "../tests/unit/routing/tests.rs"]
 mod tests;

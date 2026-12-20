@@ -75,4 +75,5 @@ impl XhttpResolvedEndpointIdentity {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/xhttp/resolved_endpoint/tests.rs"]
 mod tests;

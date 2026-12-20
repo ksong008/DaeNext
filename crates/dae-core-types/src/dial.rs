@@ -95,4 +95,5 @@ impl fmt::Display for DialerSelectionPolicy {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/dial/tests.rs"]
 mod tests;

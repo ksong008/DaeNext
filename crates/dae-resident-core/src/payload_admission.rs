@@ -145,4 +145,5 @@ impl fmt::Debug for ResidentUdpPayloadAdmission {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/payload_admission/tests.rs"]
 mod tests;

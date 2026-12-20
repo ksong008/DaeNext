@@ -314,4 +314,5 @@ impl Drop for ProductUiRequestLease {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/ui_runtime/tests.rs"]
 mod tests;

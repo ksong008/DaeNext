@@ -758,13 +758,17 @@ fn with_prepared_routing<Owner, Context, Output>(
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/production_runtime_owner/resident/start_flow/startup_routing_tests.rs"]
 mod startup_routing_tests;
 
 #[cfg(all(test, feature = "native-ebpf"))]
+#[path = "../../../tests/unit/production_runtime_owner/resident/start_flow/startup_routing_kernel_tests.rs"]
 mod startup_routing_kernel_tests;
 
 #[cfg(all(test, feature = "native-ebpf"))]
+#[path = "../../../tests/unit/production_runtime_owner/resident/start_flow/cleanup_retry_tests.rs"]
 mod cleanup_retry_tests;
 
 #[cfg(all(test, feature = "native-ebpf"))]
+#[path = "../../../tests/unit/production_runtime_owner/resident/start_flow/startup_listener_kernel_tests.rs"]
 mod startup_listener_kernel_tests;

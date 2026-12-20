@@ -71,5 +71,5 @@ impl ResidentDnsPlan {
 }
 
 #[cfg(all(test, feature = "dns-runtime-tests"))]
-#[path = "resource_lifetime_tests.rs"]
+#[path = "../../tests/unit/runtime/resource_lifetime_tests.rs"]
 mod tests;

@@ -389,4 +389,5 @@ where
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/vless_handlers/meek/tests.rs"]
 mod tests;

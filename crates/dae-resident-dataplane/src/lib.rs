@@ -44,6 +44,7 @@ mod execution;
 pub mod facade;
 pub(crate) mod geodata;
 #[cfg(test)]
+#[path = "../tests/unit/group_fixture.rs"]
 mod group_fixture;
 pub(crate) mod host_routing_plan;
 #[cfg(feature = "benchmark-support")]
@@ -121,7 +122,7 @@ use self::generation::{
 mod generation_builder;
 use self::generation_builder::*;
 #[cfg(test)]
-#[path = "runtime/generation_tests.rs"]
+#[path = "../tests/unit/runtime/generation_tests.rs"]
 pub(crate) mod generation_tests;
 pub(crate) use dae_resident_runtime::{
     ResidentDrainControl, ResidentDrainableGeneration, ResidentGenerationDrain,
@@ -190,7 +191,7 @@ pub(crate) use self::h2_carrier_owner::{
 #[cfg(test)]
 pub(crate) use dae_resident_transport::H2CarrierLease;
 #[cfg(test)]
-#[path = "runtime/h2_carrier_owner_live_tests.rs"]
+#[path = "../tests/unit/runtime/h2_carrier_owner_live_tests.rs"]
 mod h2_carrier_owner_live_tests;
 #[path = "runtime/meek_transport_owner.rs"]
 mod meek_transport_owner;
@@ -200,7 +201,7 @@ pub(crate) use self::meek_transport_owner::{
     MeekTransportGenerationOwnerHandle, start_meek_transport_generation_owner_on,
 };
 #[cfg(test)]
-#[path = "runtime/meek_transport_owner_live_tests.rs"]
+#[path = "../tests/unit/runtime/meek_transport_owner_live_tests.rs"]
 mod meek_transport_owner_live_tests;
 #[path = "runtime/vless_mux_owner.rs"]
 mod vless_mux_owner;
@@ -209,25 +210,25 @@ pub(crate) use self::vless_mux_owner::{
     start_vless_mux_generation_owner_on,
 };
 #[cfg(test)]
-#[path = "runtime/vless_mux_owner_live_tests.rs"]
+#[path = "../tests/unit/runtime/vless_mux_owner_live_tests.rs"]
 mod vless_mux_owner_live_tests;
 pub(crate) use dae_resident_transport::ResidentTransportOwnerRegistries;
 #[cfg(test)]
-#[path = "runtime/anytls_owner_live_tests.rs"]
+#[path = "../tests/unit/runtime/anytls_owner_live_tests.rs"]
 mod anytls_owner_live_tests;
 #[path = "runtime/health_checks.rs"]
 mod health_checks;
 #[cfg(test)]
-#[path = "runtime/hysteria2_owner_live_tests.rs"]
+#[path = "../tests/unit/runtime/hysteria2_owner_live_tests.rs"]
 mod hysteria2_owner_live_tests;
 #[cfg(test)]
-#[path = "runtime/juicity_owner_live_tests.rs"]
+#[path = "../tests/unit/runtime/juicity_owner_live_tests.rs"]
 mod juicity_owner_live_tests;
 #[cfg(test)]
-#[path = "runtime/quic_owner_external_live_tests.rs"]
+#[path = "../tests/unit/runtime/quic_owner_external_live_tests.rs"]
 mod quic_owner_external_live_tests;
 #[cfg(test)]
-#[path = "runtime/tuic_owner_live_tests.rs"]
+#[path = "../tests/unit/runtime/tuic_owner_live_tests.rs"]
 mod tuic_owner_live_tests;
 pub(crate) use self::health_checks::*;
 #[path = "runtime/health_scheduler.rs"]
@@ -235,10 +236,11 @@ mod health_scheduler;
 pub(crate) use self::health_scheduler::*;
 #[path = "runtime/matrix.rs"]
 mod matrix;
-#[path = "runtime/remote_strategy_live_tests.rs"]
-mod remote_strategy_live_tests;
+#[path = "runtime/remote_strategy.rs"]
+mod remote_strategy;
 use self::matrix::*;
 pub(crate) use self::runtime_owner::*;
 
 #[cfg(all(test, feature = "dns-runtime-tests"))]
+#[path = "../tests/unit/dns_runtime_tests.rs"]
 mod dns_runtime_tests;

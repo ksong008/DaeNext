@@ -674,4 +674,5 @@ impl Hysteria2OwnerBuildError {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/hysteria2_owner/tests.rs"]
 mod tests;

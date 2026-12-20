@@ -423,7 +423,9 @@ pub fn dns_response_truncated(response: &[u8]) -> bool {
 }
 
 #[cfg(all(test, feature = "dns-runtime-tests"))]
+#[path = "../../../tests/unit/runtime/transport/wire/tests.rs"]
 mod tests;
 
 #[cfg(all(test, feature = "dns-runtime-tests"))]
+#[path = "../../../tests/unit/runtime/transport/wire/doh_limit_tests.rs"]
 mod doh_limit_tests;

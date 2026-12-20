@@ -18,4 +18,5 @@ use self::evidence::*;
 mod support;
 use self::support::*;
 #[cfg(test)]
+#[path = "../tests/unit/production_dataplane_harness/tests.rs"]
 mod tests;

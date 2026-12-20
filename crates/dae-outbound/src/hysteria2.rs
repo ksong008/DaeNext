@@ -1,8 +1,10 @@
 pub use dae_outbound_core::hysteria2::{contract, port_hopping};
 
 #[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/hysteria2/dataplane.rs"]
 mod dataplane;
 #[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/hysteria2/quic_loopback.rs"]
 mod quic_loopback;
 #[cfg(any(test, feature = "test-support"))]
 pub mod tls {

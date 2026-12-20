@@ -36,7 +36,7 @@ pub use super::plan::{
     resident_node_source_admissions, validate_resident_dns_config,
 };
 pub use super::read_view::ResidentDataplaneReadHandle;
-pub use super::remote_strategy_live_tests::{
+pub use super::remote_strategy::{
     resident_live_adapter_config_assessment, resident_live_adapter_udp_probe,
 };
 pub use super::runtime::ResidentDataplaneRuntime;

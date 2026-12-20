@@ -613,4 +613,5 @@ impl ResidentRealityUnderlayPlan {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/model/xhttp/tests.rs"]
 mod tests;

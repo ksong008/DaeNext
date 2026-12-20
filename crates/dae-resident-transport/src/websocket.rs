@@ -324,4 +324,5 @@ where
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/websocket/tests.rs"]
 mod tests;

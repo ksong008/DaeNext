@@ -138,4 +138,5 @@ pub(super) async fn recv_udp_batch_with_original_dst_async(
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/udp/manager/ingress/tests.rs"]
 mod tests;

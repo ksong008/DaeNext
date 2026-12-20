@@ -106,4 +106,5 @@ pub async fn relay_tcp_over_vmess_grpc_h2(
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/transport_helpers/vmess_grpc/tests.rs"]
 mod tests;

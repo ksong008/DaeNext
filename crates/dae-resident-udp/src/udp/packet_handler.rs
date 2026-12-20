@@ -289,4 +289,5 @@ fn udp_exchange_base_event(
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/udp/packet_handler/tests.rs"]
 mod tests;

@@ -3,6 +3,7 @@ pub mod config_api;
 pub mod dynamic;
 pub mod error;
 #[cfg(test)]
+#[path = "../tests/unit/fixtures.rs"]
 mod fixtures;
 pub mod marshal;
 pub mod merger;

@@ -460,4 +460,5 @@ fn update_hash_part(hasher: &mut Sha256, part: &str) {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/udp/session_key/tests.rs"]
 mod tests;

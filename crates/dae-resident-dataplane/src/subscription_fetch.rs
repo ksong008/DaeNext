@@ -3,6 +3,7 @@ use super::tcp::fetch_resident_proxy_http_response_async;
 use super::*;
 
 #[cfg(test)]
+#[path = "../tests/unit/subscription_fetch/tests.rs"]
 mod tests;
 
 pub async fn fetch_http_url_via_default_proxy_async<C>(

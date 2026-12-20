@@ -385,4 +385,5 @@ fn bitmap_has(bitmap: &[u32], bit: usize) -> bool {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/domain/tests.rs"]
 mod tests;

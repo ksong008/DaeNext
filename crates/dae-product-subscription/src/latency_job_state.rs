@@ -329,4 +329,5 @@ pub fn cancel_node_latency_job_value(
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/latency_job_state/poison_tests.rs"]
 mod poison_tests;

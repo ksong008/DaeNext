@@ -260,4 +260,5 @@ pub(super) unsafe fn wan_route(skb: *mut __sk_buff, info: &ParsedPacket) -> i64 
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/redirect_tcp/tests.rs"]
 mod tests;

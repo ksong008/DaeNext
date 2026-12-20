@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 pub mod proxied;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/runtime/transport/h3/rustls_tests.rs"]
 mod rustls_tests;
 
 use self::proxied::forward_dns_h3_to_proxy_async;

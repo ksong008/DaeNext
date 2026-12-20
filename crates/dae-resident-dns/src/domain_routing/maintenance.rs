@@ -191,4 +191,5 @@ fn report_maintenance_error(last_error: &mut Option<String>, error: String) {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/domain_routing/maintenance/tests.rs"]
 mod tests;

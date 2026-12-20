@@ -283,4 +283,5 @@ fn parse_digest(text: &str) -> Result<[u8; 32], String> {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/system_ca/trust_metadata/tests.rs"]
 mod tests;

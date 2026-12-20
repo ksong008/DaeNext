@@ -79,4 +79,5 @@ fn optional_string(value: &Value, key: &str) -> Option<String> {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/event_identity/tests.rs"]
 mod tests;

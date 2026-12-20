@@ -775,9 +775,12 @@ async fn cleanup_h2_carrier_owner(owner: &Arc<H2CarrierGenerationOwner>) {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/h2_carrier_owner/key_tests.rs"]
 mod key_tests;
 #[cfg(test)]
+#[path = "../tests/unit/h2_carrier_owner/poison_tests.rs"]
 mod poison_tests;
 
 #[cfg(test)]
+#[path = "../tests/unit/h2_carrier_owner/tests.rs"]
 mod tests;

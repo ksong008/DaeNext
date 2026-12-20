@@ -307,4 +307,5 @@ fn normalize_path(path: &str) -> String {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/websocket/tests.rs"]
 mod tests;

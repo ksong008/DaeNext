@@ -129,4 +129,5 @@ pub(super) fn allocator_reclaim_busy_snapshot_json() -> Value {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/allocator/activity/tests.rs"]
 mod tests;

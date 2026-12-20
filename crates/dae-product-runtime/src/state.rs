@@ -437,4 +437,5 @@ pub fn cleanup_start_blocker_from_report(report: Option<&Value>) -> Option<Strin
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/state/tests.rs"]
 mod tests;

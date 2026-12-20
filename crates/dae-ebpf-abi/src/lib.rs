@@ -412,6 +412,7 @@ pub const UDP_STATE_IDLE_TIMEOUT_NS_DEFAULT: u64 = 300_000_000_000;
 pub const REDIRECT_TRACK_ABI_VERSION: u8 = 3;
 
 #[cfg(test)]
+#[path = "../tests/unit/lpm_contract_tests.rs"]
 mod lpm_contract_tests;
 pub const LINK_HDR_LEN_NONE: u32 = 0;
 pub const LINK_HDR_LEN_ETHERNET: u32 = 14;
@@ -426,4 +427,5 @@ unsafe impl aya::Pod for BpfUdpStateMetrics {}
 unsafe impl aya::Pod for BpfTproxyMetrics {}
 
 #[cfg(test)]
+#[path = "../tests/unit/tests.rs"]
 mod tests;

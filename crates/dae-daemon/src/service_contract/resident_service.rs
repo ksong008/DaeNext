@@ -623,4 +623,5 @@ pub(super) fn wait_service_signal() -> Result<i32, String> {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/service_contract/resident_service/tests.rs"]
 mod tests;

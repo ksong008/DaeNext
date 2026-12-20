@@ -54,4 +54,5 @@ fn registry_guard() -> std::sync::MutexGuard<'static, LogRuntimes> {
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/daed_product/logs/writer_runtime/registry/poison_tests.rs"]
 mod poison_tests;

@@ -194,4 +194,5 @@ pub(super) fn charge_model_json() -> serde_json::Value {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/quic_endpoint/charge/tests.rs"]
 mod tests;

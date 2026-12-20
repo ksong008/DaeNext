@@ -150,7 +150,9 @@ fn normal_components(path: &Path) -> Vec<String> {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/path_safety/tests.rs"]
 mod tests;
 
 #[cfg(test)]
+#[path = "../tests/unit/path_safety/path_verification_tests.rs"]
 mod path_verification_tests;

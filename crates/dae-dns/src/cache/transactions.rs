@@ -41,4 +41,5 @@ impl DnsCacheStore {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/cache/transactions/tests.rs"]
 mod tests;

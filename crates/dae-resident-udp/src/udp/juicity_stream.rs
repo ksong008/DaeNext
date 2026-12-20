@@ -69,4 +69,5 @@ fn compact_juicity_response_buffer(response: &mut Vec<u8>, cursor: &mut usize) {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/udp/juicity_stream/tests.rs"]
 mod tests;

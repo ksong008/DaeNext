@@ -721,7 +721,7 @@ fn set_private_permissions(_path: &Path, _mode: u32) -> io::Result<()> {
 }
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../tests/unit/tests.rs"]
 mod tests;
 
 mod reverse_lines;

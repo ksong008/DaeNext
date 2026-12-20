@@ -18,4 +18,5 @@ impl StableNodeKey {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/node_identity/tests.rs"]
 mod tests;

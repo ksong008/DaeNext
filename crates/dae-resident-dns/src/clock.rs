@@ -59,4 +59,5 @@ pub(crate) fn cache_epoch() -> Instant {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/clock/tests.rs"]
 mod tests;

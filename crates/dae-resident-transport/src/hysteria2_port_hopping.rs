@@ -228,6 +228,7 @@ struct Hysteria2PortHoppingPaths {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/hysteria2_port_hopping/poison_tests.rs"]
 mod poison_tests;
 
 struct Hysteria2PortHoppingState {
@@ -547,4 +548,5 @@ impl quinn::UdpPoller for Hysteria2PortHoppingPoller {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/hysteria2_port_hopping/tests.rs"]
 mod tests;

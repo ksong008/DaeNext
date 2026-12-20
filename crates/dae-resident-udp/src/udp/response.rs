@@ -9,4 +9,5 @@ pub use self::fixed_target::{
 };
 
 #[cfg(test)]
+#[path = "../../tests/unit/udp/response/tests.rs"]
 mod tests;

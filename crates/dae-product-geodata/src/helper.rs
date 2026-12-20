@@ -366,4 +366,5 @@ impl Drop for GeodataHelperChild {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/helper/tests.rs"]
 mod tests;

@@ -4,6 +4,7 @@ use dae_resident_plan::resident_udp_chain_admission;
 use serde_json::{Value, json};
 
 #[cfg(test)]
+#[path = "../../../tests/unit/runtime/transport/cache/tests.rs"]
 mod tests;
 
 mod shutdown;

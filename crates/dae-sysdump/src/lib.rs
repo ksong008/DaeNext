@@ -3,6 +3,7 @@ pub mod collector;
 pub mod enums;
 
 #[cfg(test)]
+#[path = "../tests/unit/tests.rs"]
 mod tests;
 
 pub use archive::{

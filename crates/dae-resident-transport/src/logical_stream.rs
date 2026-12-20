@@ -96,4 +96,5 @@ impl Drop for SpawnedLogicalStream {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/logical_stream/tests.rs"]
 mod tests;

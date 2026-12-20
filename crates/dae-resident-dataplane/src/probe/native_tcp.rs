@@ -202,4 +202,5 @@ async fn open_native_tcp_tunnel(
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/probe/native_tcp/tests.rs"]
 mod tests;

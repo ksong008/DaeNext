@@ -70,6 +70,7 @@ fn request_headers_with_cache(
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/xhttp/request/browser/cache_tests.rs"]
 mod cache_tests;
 
 fn build_request_headers(
@@ -281,4 +282,5 @@ fn client_hints(version: usize, brand: &str) -> String {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/xhttp/request/browser/tests.rs"]
 mod tests;

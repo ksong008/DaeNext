@@ -279,4 +279,5 @@ impl fmt::Debug for Hysteria2TlsIdentity {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/hysteria2/tls_policy/tests.rs"]
 mod tests;

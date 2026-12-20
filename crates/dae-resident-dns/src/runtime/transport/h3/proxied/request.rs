@@ -1,6 +1,7 @@
 use super::*;
 
 #[cfg(all(test, feature = "dns-runtime-tests"))]
+#[path = "../../../../../tests/unit/runtime/transport/h3/proxied/request/body_limit_tests.rs"]
 mod body_limit_tests;
 
 pub async fn forward_proxied_dns_h3_request(

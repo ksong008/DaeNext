@@ -91,7 +91,7 @@ pub(crate) fn sse_response_events(events: &[(&str, Value)], retry_ms: Option<u64
 }
 
 #[cfg(test)]
-#[path = "runtime_sse_tests.rs"]
+#[path = "../../../tests/unit/daed_product/logs/runtime_sse_tests.rs"]
 mod test_helpers;
 #[cfg(test)]
 pub(crate) use test_helpers::*;

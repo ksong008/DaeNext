@@ -706,8 +706,9 @@ fn dns_packet_id(payload: &[u8]) -> Result<u16, String> {
 }
 
 #[cfg(all(test, feature = "dns-runtime-tests"))]
+#[path = "../../../tests/unit/runtime/transport/tcp_multiplex/tests.rs"]
 mod tests;
 
 #[cfg(all(test, feature = "dns-runtime-tests"))]
-#[path = "tcp_multiplex/stress_tests.rs"]
+#[path = "../../../tests/unit/runtime/transport/tcp_multiplex/stress_tests.rs"]
 mod stress_tests;

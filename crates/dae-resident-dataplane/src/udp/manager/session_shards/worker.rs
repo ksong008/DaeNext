@@ -720,8 +720,9 @@ fn reconcile_finished_direct_sessions(
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/udp/manager/session_shards/worker/tests.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "retirement_tests.rs"]
+#[path = "../../../../tests/unit/udp/manager/session_shards/retirement_tests.rs"]
 mod retirement_tests;

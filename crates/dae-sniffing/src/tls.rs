@@ -137,4 +137,5 @@ fn find_sni_extension(search: &[u8]) -> Result<&str, SniffingError> {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/tls/tests.rs"]
 mod tests;

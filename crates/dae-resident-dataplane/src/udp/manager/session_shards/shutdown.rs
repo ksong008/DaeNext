@@ -32,4 +32,5 @@ pub(super) async fn join_udp_tasks_until_deadline<T>(
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/udp/manager/session_shards/shutdown/tests.rs"]
 mod tests;

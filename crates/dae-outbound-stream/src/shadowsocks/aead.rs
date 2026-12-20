@@ -643,8 +643,9 @@ impl AeadCipher {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/shadowsocks/aead/in_place_tests.rs"]
 mod in_place_tests;
 
 #[cfg(test)]
-#[path = "aead_udp_tests.rs"]
+#[path = "../../tests/unit/shadowsocks/aead_udp_tests.rs"]
 mod udp_scratch_tests;

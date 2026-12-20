@@ -5,6 +5,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::time;
 
 #[cfg(all(test, not(feature = "test-anytls-legacy-frame-reader")))]
+#[path = "../tests/unit/anytls_frame/tests.rs"]
 mod tests;
 
 #[cfg(not(feature = "test-anytls-legacy-frame-reader"))]

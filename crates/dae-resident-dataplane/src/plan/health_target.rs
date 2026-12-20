@@ -314,4 +314,5 @@ fn classify_resident_health_target_addrs(addrs: Vec<SocketAddr>) -> ResidentHeal
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/plan/health_target/tests.rs"]
 mod tests;

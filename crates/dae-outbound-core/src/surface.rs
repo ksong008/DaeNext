@@ -9,4 +9,5 @@ use self::runtime_ownership::*;
 mod constructors;
 use self::constructors::*;
 #[cfg(test)]
+#[path = "../tests/unit/surface/tests.rs"]
 mod tests;

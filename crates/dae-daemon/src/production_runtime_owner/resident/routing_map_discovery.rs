@@ -430,4 +430,5 @@ pub(super) fn resident_actual_backend_values(start_report: &Value) -> Vec<&str> 
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/production_runtime_owner/resident/routing_map_discovery/tests.rs"]
 mod tests;

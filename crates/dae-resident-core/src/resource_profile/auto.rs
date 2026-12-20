@@ -68,7 +68,7 @@ impl ResidentMemoryHeadroom {
     }
 }
 #[cfg(test)]
-#[path = "auto/tests.rs"]
+#[path = "../../tests/unit/resource_profile/auto/tests.rs"]
 mod tests;
 
 pub(super) const RESIDENT_RUNTIME_PROFILE_AUTO: &str = "auto";

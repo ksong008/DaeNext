@@ -387,4 +387,5 @@ fn split_link_like_tag(value: &str) -> Option<(&str, &str)> {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/marshal/tests.rs"]
 mod tests;

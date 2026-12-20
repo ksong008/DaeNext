@@ -150,4 +150,5 @@ fn sqlite_data_version(connection: &Connection) -> io::Result<i64> {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/state/pool/tests.rs"]
 mod tests;

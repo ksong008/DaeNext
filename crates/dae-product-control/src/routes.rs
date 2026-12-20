@@ -125,4 +125,5 @@ fn collection_path(path: &str, prefix: &str) -> bool {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/routes/tests.rs"]
 mod tests;

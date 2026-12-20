@@ -252,5 +252,5 @@ fn map_capacity_row(row: &Value) -> Value {
 }
 
 #[cfg(test)]
-#[path = "resource_ledger_tests.rs"]
+#[path = "../../../tests/unit/daed_product/runtime_overview/resource_ledger_tests.rs"]
 mod tests;

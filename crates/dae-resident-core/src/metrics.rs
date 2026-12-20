@@ -608,4 +608,5 @@ impl Drop for ResidentTcpConnectionGuard {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/metrics/tests.rs"]
 mod tests;

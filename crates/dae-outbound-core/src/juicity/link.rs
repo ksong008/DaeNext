@@ -318,4 +318,5 @@ impl MagicNetwork {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/juicity/link/tests.rs"]
 mod tests;

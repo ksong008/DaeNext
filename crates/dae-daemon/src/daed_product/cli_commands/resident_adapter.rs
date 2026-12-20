@@ -180,4 +180,5 @@ fn decode_udp_live_payload_hex(value: &str) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/daed_product/cli_commands/resident_adapter/tests.rs"]
 mod tests;

@@ -161,4 +161,5 @@ fn parse_mldsa65_public_key(bytes: &[u8; MLDSA65_PUBLIC_KEY_BYTES]) -> Option<Pa
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/shared_transport/mldsa65/tests.rs"]
 mod tests;

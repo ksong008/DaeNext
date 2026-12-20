@@ -665,4 +665,5 @@ pub(super) fn allocator_reclaim_request_snapshot_json() -> Value {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/allocator/requests/tests.rs"]
 mod tests;

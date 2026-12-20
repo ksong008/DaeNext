@@ -120,4 +120,5 @@ impl Drop for ResponseRevision {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/domain_routing/revision/tests.rs"]
 mod tests;

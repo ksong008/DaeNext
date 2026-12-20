@@ -9,15 +9,19 @@ pub mod grpc_http2_dataplane {
     pub use dae_outbound_stream::trojan::grpc_http2_dataplane::*;
 }
 #[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/trojan/httpupgrade_tls_dataplane.rs"]
 mod httpupgrade_tls_dataplane;
 pub mod inner_shadowsocks_dataplane {
     pub use dae_outbound_stream::trojan::inner_shadowsocks_dataplane::*;
 }
 #[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/trojan/tls_dataplane.rs"]
 mod tls_dataplane;
 #[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/trojan/websocket_tls_dataplane.rs"]
 mod websocket_tls_dataplane;
 #[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/trojan/wss_inner_shadowsocks_dataplane.rs"]
 mod wss_inner_shadowsocks_dataplane;
 
 pub use dae_outbound_core::trojan::{

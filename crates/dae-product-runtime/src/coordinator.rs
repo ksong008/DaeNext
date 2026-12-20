@@ -324,4 +324,5 @@ impl Drop for RuntimeStopPermit<'_> {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/coordinator/tests.rs"]
 mod tests;

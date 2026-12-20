@@ -451,4 +451,5 @@ fn normalize_path(path: &Path) -> PathBuf {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/merger/tests.rs"]
 mod tests;

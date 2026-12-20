@@ -204,4 +204,5 @@ pub(crate) fn resident_tcp_probe_status_ok(path: &str, status: u16) -> bool {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/probe/http_check/tests.rs"]
 mod tests;

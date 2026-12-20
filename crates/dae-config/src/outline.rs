@@ -283,4 +283,5 @@ fn outline_json_template() -> &'static OutlineJsonTemplate {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/outline/tests.rs"]
 mod tests;

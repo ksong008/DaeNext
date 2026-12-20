@@ -1,18 +1,26 @@
 #[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/juicity/auth_lifecycle.rs"]
 pub mod auth_lifecycle;
 #[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/juicity/auth_stream_ekm.rs"]
 pub mod auth_stream_ekm;
 #[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/juicity/auth_stream_live.rs"]
 pub mod auth_stream_live;
 #[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/juicity/client_integration.rs"]
 pub mod client_integration;
 #[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/juicity/h3_loopback.rs"]
 pub mod h3_loopback;
 #[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/juicity/outbound_dataplane.rs"]
 pub mod outbound_dataplane;
 #[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/juicity/stream_packet_congestion.rs"]
 pub mod stream_packet_congestion;
 #[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/juicity/stream_packet_conn.rs"]
 pub mod stream_packet_conn;
 
 #[cfg(any(test, feature = "test-support"))]

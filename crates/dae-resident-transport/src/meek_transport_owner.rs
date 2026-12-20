@@ -755,9 +755,12 @@ fn try_reserve_meek_physical(
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/meek_transport_owner/key_tests.rs"]
 mod key_tests;
 #[cfg(test)]
+#[path = "../tests/unit/meek_transport_owner/poison_tests.rs"]
 mod poison_tests;
 
 #[cfg(test)]
+#[path = "../tests/unit/meek_transport_owner/tests.rs"]
 mod tests;

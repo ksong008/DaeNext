@@ -304,4 +304,5 @@ async fn drive(socket: UdpSocket, conversation: u16, io: DuplexStream) -> io::Re
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/vless_carrier/mkcp/tests.rs"]
 mod tests;

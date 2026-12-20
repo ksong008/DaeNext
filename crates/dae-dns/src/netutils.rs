@@ -54,4 +54,5 @@ pub fn forward_udp_with_retry(
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/netutils/tests.rs"]
 mod tests;

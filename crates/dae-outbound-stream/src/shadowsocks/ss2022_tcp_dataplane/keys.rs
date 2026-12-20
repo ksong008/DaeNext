@@ -101,6 +101,7 @@ pub(super) fn increment_nonce_le_12(nonce: &mut [u8; 12]) {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/shadowsocks/ss2022_tcp_dataplane/keys/tests.rs"]
 mod tests;
 
 pub(super) fn validate_salt_len(name: &str, salt: &[u8], want: usize) -> Result<(), OutboundError> {

@@ -4,6 +4,7 @@ use dae_tls::{SystemCaIdentity, SystemCaSnapshot};
 use rustls::ClientConfig;
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/runtime/transport/wire/quic_tls/tests.rs"]
 mod tests;
 
 #[derive(Clone, Default)]

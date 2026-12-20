@@ -23,5 +23,5 @@ pub(super) fn xhttp_h3_tls_policy(
 }
 
 #[cfg(test)]
-#[path = "h3_tls_tests.rs"]
+#[path = "../../tests/unit/xhttp/h3_tls_tests.rs"]
 pub mod tests;

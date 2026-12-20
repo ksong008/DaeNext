@@ -51,4 +51,5 @@ pub fn parse_port_range(input: &str) -> Result<[u16; 2], ParsePortRangeError> {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/port/tests.rs"]
 mod tests;

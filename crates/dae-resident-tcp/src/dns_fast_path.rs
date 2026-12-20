@@ -57,4 +57,5 @@ pub async fn handle_transparent_tcp_dns_fast_path_async(
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/dns_fast_path/tests.rs"]
 mod tests;

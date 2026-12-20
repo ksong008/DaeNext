@@ -35,4 +35,5 @@ impl ProductRuntimeManager {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/daed_product/runtime_manager/process_transition/tests.rs"]
 mod tests;

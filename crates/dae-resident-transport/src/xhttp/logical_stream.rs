@@ -156,5 +156,5 @@ impl XhttpUploadReader {
 }
 
 #[cfg(test)]
-#[path = "logical_stream_tests.rs"]
+#[path = "../../tests/unit/xhttp/logical_stream_tests.rs"]
 mod tests;

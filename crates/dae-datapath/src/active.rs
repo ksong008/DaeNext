@@ -101,4 +101,5 @@ pub const fn active_udp_endpoint_contract() -> ActiveUdpEndpointContract {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/active/tests.rs"]
 mod tests;

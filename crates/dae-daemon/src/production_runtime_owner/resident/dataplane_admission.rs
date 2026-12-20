@@ -30,4 +30,5 @@ pub(super) fn validate_started_dataplane(
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/production_runtime_owner/resident/dataplane_admission/tests.rs"]
 mod tests;

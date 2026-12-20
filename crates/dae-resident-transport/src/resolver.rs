@@ -370,4 +370,5 @@ fn build_dns_query_packet(id: u16, host: &str, qtype: u16) -> Result<Vec<u8>, St
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/resolver/tests.rs"]
 mod tests;

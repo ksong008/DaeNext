@@ -265,4 +265,5 @@ async fn send_udp_reply_when_writable(
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/udp/reply/actor/socket/tests.rs"]
 mod tests;

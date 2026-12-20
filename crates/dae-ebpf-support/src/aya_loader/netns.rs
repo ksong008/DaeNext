@@ -101,4 +101,5 @@ fn accept_existing_clsact(
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/aya_loader/netns/tests.rs"]
 mod tests;

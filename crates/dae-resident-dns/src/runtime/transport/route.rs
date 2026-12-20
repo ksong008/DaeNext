@@ -393,4 +393,5 @@ fn dns_upstream_proxy_network_type(target: SocketAddr, l4proto: L4Proto) -> Netw
 }
 
 #[cfg(all(test, feature = "dns-runtime-tests"))]
+#[path = "../../../tests/unit/runtime/transport/route/tests.rs"]
 mod tests;

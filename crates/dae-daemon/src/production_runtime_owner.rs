@@ -98,6 +98,6 @@ pub use self::owner_report::*;
 #[path = "production_runtime_owner/root/execute_smoke.rs"]
 mod execute_smoke;
 use self::execute_smoke::*;
-#[path = "production_runtime_owner/root/tests.rs"]
 #[cfg(test)]
+#[path = "../tests/unit/production_runtime_owner/root/tests.rs"]
 mod tests;

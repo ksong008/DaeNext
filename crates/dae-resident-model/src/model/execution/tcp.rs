@@ -93,4 +93,5 @@ impl ResidentTcpCarrierOwnership {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/model/execution/tcp/tests.rs"]
 mod tests;

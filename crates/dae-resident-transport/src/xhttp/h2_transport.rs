@@ -293,5 +293,5 @@ pub async fn drain_xhttp_h2_response_body(mut body: h2::RecvStream) -> Result<()
 }
 
 #[cfg(test)]
-#[path = "h2_transport/tests.rs"]
+#[path = "../../tests/unit/xhttp/h2_transport/tests.rs"]
 mod tests;

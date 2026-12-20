@@ -77,4 +77,5 @@ impl ResidentRealityConfigKey {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/tls_client/config/tests.rs"]
 mod tests;

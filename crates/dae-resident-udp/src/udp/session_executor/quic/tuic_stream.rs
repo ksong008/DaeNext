@@ -40,4 +40,5 @@ async fn send_encoded_tuic_udp_stream_packet(
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/udp/session_executor/quic/tuic_stream/tests.rs"]
 mod tests;

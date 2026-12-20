@@ -9,6 +9,7 @@ use self::state::*;
 mod worker;
 use self::worker::*;
 #[cfg(test)]
+#[path = "../../../tests/unit/daed_product/runtime_overview/sampler/tests.rs"]
 mod tests;
 
 pub(crate) struct ProductRuntimeSampler {

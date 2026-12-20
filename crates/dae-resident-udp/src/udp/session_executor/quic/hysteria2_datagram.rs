@@ -179,4 +179,5 @@ where
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/udp/session_executor/quic/hysteria2_datagram/tests.rs"]
 mod tests;

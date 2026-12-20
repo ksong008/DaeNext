@@ -39,4 +39,5 @@ pub fn from_return_packet(packet: &packet::ParsedPacket) -> BpfRedirectKey {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/redirect_key/tests.rs"]
 mod tests;
