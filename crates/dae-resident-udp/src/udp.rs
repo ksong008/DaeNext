@@ -93,7 +93,6 @@ use self::packet_handler::*;
 mod descriptors;
 pub use self::descriptors::{
     resident_udp_proxy_handler_name, udp_packet_semantics_for_destination,
-    udp_probe_packet_session_value,
 };
 mod shared_io;
 mod stream_helpers;
