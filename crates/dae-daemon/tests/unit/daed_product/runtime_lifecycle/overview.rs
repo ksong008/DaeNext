@@ -243,7 +243,16 @@ pub(crate) fn runtime_overview_reports_process_metrics_and_stream_retry_delta() 
         overview["runtime"]["running"]
     );
     assert!(telemetry["samples"].is_array());
-    for field in ["runtimeRevision", "totalResourceLedger", "productUi"] {
+    let pool = &overview["relayBufferPool"];
+    assert!(pool["idleBytes"].is_u64());
+    assert!(pool["trimmedBytes"].is_u64());
+    assert!((0.0..=1.0).contains(&pool["reuseRatio"].as_f64().unwrap()));
+    for field in [
+        "runtimeRevision",
+        "totalResourceLedger",
+        "productUi",
+        "relayBufferPool",
+    ] {
         assert!(overview.get(field).is_some());
         assert!(telemetry.get(field).is_none());
     }
@@ -265,6 +274,7 @@ pub(crate) fn runtime_overview_reports_process_metrics_and_stream_retry_delta() 
     assert!(delta["cgroupMemory"]["available"].as_bool().is_some());
     assert_eq!(delta["samples"].as_array().map(Vec::len), Some(1));
     assert!(delta["sequence"].as_u64().is_some());
+    assert!(delta.get("relayBufferPool").is_none());
     assert!(delta.get("resourcePools").is_none());
     assert!(delta.get("runtime").is_none());
 

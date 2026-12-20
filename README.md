@@ -378,6 +378,13 @@ An explicit `_RJEM_MALLOC_CONF` bypasses automatic arena selection. Omitted
 settings inherit the build defaults, including two automatic arenas. Add
 `,narenas:1` for a single effective CPU if needed.
 
+The shared relay buffer pool retains up to 4 MiB of idle capacity. After the
+low-traffic window (60 seconds by default) and the reclaim cooldown, periodic
+idle reclaim trims the pool to at most 512 KiB. A busy pool is retried on a
+later evaluation. The full runtime overview reports idle capacity, cumulative
+trimmed capacity and reuse ratio in `relayBufferPool`. Returning buffers to
+the allocator can precede a reduction in RSS.
+
 Setting `allocator_idle_reclaim_enabled: false` disables periodic idle reclaim;
 explicit lifecycle and control-plane requests still run through the coordinator's
 activity checks. A stopped runtime counts as zero traffic once cleanup finishes.

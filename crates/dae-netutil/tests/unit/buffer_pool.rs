@@ -272,3 +272,31 @@ fn production_acquire_and_drop_bypass_a_held_pool_lock() {
     assert!(CONTENDED_RETURNS.load(Ordering::Relaxed) > returns);
     drop(pool);
 }
+
+#[test]
+fn idle_trim_keeps_small_buffers_and_accounts_for_actual_capacity() {
+    let mut pool = Pool::default();
+    for n in [4096, 16391, 32768, 65536, 131072, 131072, 131072, 131072] {
+        return_unlocked(&mut pool, Vec::with_capacity(n));
+    }
+    let held = take_unlocked(&mut pool, 2).unwrap();
+    let before = pool.bytes;
+    let pool = Mutex::new(pool);
+    let guard = pool.lock().unwrap();
+    assert_eq!(trim_pool(&pool), 0);
+    drop(guard);
+    let trimmed = trim_pool(&pool);
+    assert!(trimmed > 0);
+    assert_eq!(trim_pool(&pool), 0);
+    let mut pool = pool.lock().unwrap();
+    assert_eq!(pool.bytes + trimmed, before);
+    assert_eq!(pool.trimmed_bytes, trimmed as u64);
+    assert!(pool.bytes <= QUIET_BUDGET);
+    assert_eq!(
+        pool.bytes,
+        pool.bins.iter().flatten().map(Vec::capacity).sum::<usize>()
+    );
+    assert_eq!(take_unlocked(&mut pool, 1).unwrap().capacity(), 16391);
+    assert_eq!(held.capacity(), 32768);
+    assert_eq!(pool.accepted_returns(), 8);
+}
