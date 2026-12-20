@@ -345,6 +345,23 @@ impl ProductRuntimeManager {
             .is_ok_and(|state| state.transition_identity == Some(identity))
     }
 
+    pub(super) fn reload_source(
+        &self,
+        prepared: &PreparedProductRuntime,
+    ) -> Option<ResidentActiveGenerationSnapshot> {
+        let runtime = {
+            let state = self.inner().lock().ok()?;
+            if prepared.transition_from(&state) != RuntimeTransitionClass::GenerationSwap {
+                return None;
+            }
+            let ProductRuntimeInstance::Resident(runtime) = state.runtime.as_ref()? else {
+                return None;
+            };
+            Arc::clone(runtime)
+        };
+        runtime.active_generation_snapshot()
+    }
+
     pub(super) fn transition_for_reload(
         &self,
         prepared: &PreparedProductRuntime,

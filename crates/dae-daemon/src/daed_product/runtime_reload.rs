@@ -62,10 +62,13 @@ fn runtime_reload_candidate(
 }
 
 impl PreparedRuntimeReload {
-    fn prepare_generation(&mut self) -> Result<(), RuntimeReloadPrepareError> {
+    fn prepare_generation(
+        &mut self,
+        previous: Option<&ResidentActiveGenerationSnapshot>,
+    ) -> Result<(), RuntimeReloadPrepareError> {
         let started = Instant::now();
         self.runtime_candidate
-            .prepare_generation()
+            .prepare_generation(previous)
             .map_err(RuntimeReloadPrepareError::Preflight)?;
         self.compile_elapsed_ns = elapsed_nanos(started);
         Ok(())
@@ -274,15 +277,22 @@ pub(in crate::daed_product) fn coordinate_runtime_reload_until<'a>(
     if cancelled() {
         return lead.finish(Err(RELOAD_CANCELLED.to_owned().into()));
     }
-    let mut prepared = runtime_reload_candidate(plan, config, system_ca_changed());
+    let trust_changed = system_ca_changed();
+    let mut prepared = runtime_reload_candidate(plan, config, trust_changed);
     let transition = match runtime.transition_for_reload(&prepared.runtime_candidate) {
         Ok(transition) => transition,
         Err(error) => return lead.finish(Err(error.into())),
     };
     let generation_prepared = transition_publishes_dataplane(transition);
-    if generation_prepared && let Err(error) = prepared.prepare_generation() {
+    let reusable = transition == RuntimeTransitionClass::GenerationSwap && !trust_changed;
+    let previous = reusable
+        .then(|| runtime.reload_source(&prepared.runtime_candidate))
+        .flatten();
+    let reused = previous.is_some();
+    if generation_prepared && let Err(error) = prepared.prepare_generation(previous.as_ref()) {
         return lead.finish(Err(CoordinatedRuntimeReloadError::Prepare(error)));
     }
+    drop(previous);
     if let Err(error) = lead.checkpoint("compiled") {
         return lead.finish(Err(error));
     }
@@ -323,9 +333,8 @@ pub(in crate::daed_product) fn coordinate_runtime_reload_until<'a>(
         permit.finish("cancelled");
         return lead.finish(Err(RELOAD_CANCELLED.to_owned().into()));
     }
-    prepared.runtime_candidate = prepared
-        .runtime_candidate
-        .with_trust_renewal(system_ca_changed());
+    let trust_changed = system_ca_changed();
+    prepared.runtime_candidate = prepared.runtime_candidate.with_trust_renewal(trust_changed);
     let commit_transition = match runtime.transition_for_reload(&prepared.runtime_candidate) {
         Ok(transition) => transition,
         Err(error) => {
@@ -333,9 +342,14 @@ pub(in crate::daed_product) fn coordinate_runtime_reload_until<'a>(
             return lead.finish(Err(error.into()));
         }
     };
+    let invalidate =
+        reused && (commit_transition == RuntimeTransitionClass::KernelRebind || trust_changed);
+    if invalidate {
+        prepared.runtime_candidate.discard_preparation();
+    }
     if transition_publishes_dataplane(commit_transition)
-        && !generation_prepared
-        && let Err(error) = prepared.prepare_generation()
+        && (!generation_prepared || invalidate)
+        && let Err(error) = prepared.prepare_generation(None)
     {
         permit.finish("failed");
         return lead.finish(Err(CoordinatedRuntimeReloadError::Prepare(error)));

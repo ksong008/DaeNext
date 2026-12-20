@@ -110,6 +110,7 @@ impl Fixture {
         let generation = Arc::new(ResidentDataplaneGeneration {
             dns_reload_handle: dns.reload_handle(),
             plan: crate::generation::GenerationPlan {
+                source: Arc::clone(config),
                 tcp_router,
                 tcp_admission_automatic: resources.tcp_admission_automatic(),
                 tcp_runtime_config: ResidentTcpRuntimeConfig::new(
