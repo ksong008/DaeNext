@@ -28,8 +28,8 @@ run_step "generation fence ownership" python3 scripts/architecture/check_generat
 run_step "generation fence ownership tests" python3 scripts/architecture/test_check_generation_fence.py
 run_step "recovery boundary" python3 scripts/architecture/check_recovery_boundaries.py
 run_step "recovery boundary checker tests" python3 scripts/architecture/test_check_recovery_boundaries.py
-run_step "large source boundary gate" python3 scripts/architecture/check_source_boundaries.py
-run_step "large source boundary checker tests" python3 scripts/architecture/test_check_source_boundaries.py
+run_step "Rust module layout and source size report" python3 scripts/architecture/check_source_boundaries.py
+run_step "Rust module layout and size report tests" python3 scripts/architecture/test_check_source_boundaries.py
 run_step "product physical boundaries" python3 scripts/architecture/check_product_boundaries.py
 run_step "product boundary checker tests" python3 scripts/architecture/test_check_product_boundaries.py
 run_step "product adapter boundary" python3 scripts/architecture/check_product_adapters.py

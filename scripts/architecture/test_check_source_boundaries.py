@@ -1,14 +1,15 @@
-#!/usr/bin/env python3
-
 from __future__ import annotations
 
 import importlib.util
-import pathlib
+import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
+from pathlib import Path
 
-
-MODULE_PATH = pathlib.Path(__file__).with_name("check_source_boundaries.py")
+MODULE_PATH = Path(__file__).with_name("check_source_boundaries.py")
 SPEC = importlib.util.spec_from_file_location("check_source_boundaries", MODULE_PATH)
 assert SPEC is not None and SPEC.loader is not None
 MODULE = importlib.util.module_from_spec(SPEC)
@@ -16,74 +17,148 @@ SPEC.loader.exec_module(MODULE)
 
 
 class SourceBoundaryGateTests(unittest.TestCase):
-    def root_with_sources(self, production: str, tests: str) -> pathlib.Path:
+    def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        root = pathlib.Path(temporary.name)
-        source = root / "crates" / "fixture" / "src"
-        (source / "tests").mkdir(parents=True)
-        (source / "lib.rs").write_text(production, encoding="utf-8")
-        (source / "tests" / "case.rs").write_text(tests, encoding="utf-8")
-        return root
+        # A parent named tests must not affect classification inside the checkout.
+        self.root = Path(temporary.name) / "tests" / "repo"
+        self.src = self.root / "crates/fixture/src"
+        (self.src / "tests").mkdir(parents=True)
+        self.lib = self.src / "lib.rs"
+        self.lib.write_text("mod tests;\n", encoding="utf-8")
+        self.case = self.src / "tests/case.rs"
+        self.case.write_text("// case\n", encoding="utf-8")
+        self.git_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        self.policy = {"required_packages": ["fixture"], "subtrees": []}
 
-    def test_accepts_sources_within_budget(self) -> None:
-        root = self.root_with_sources("one\ntwo\n", "test\n")
-        self.assertEqual(
-            MODULE.validate(root, {"packages": {"fixture": {"production": 2, "tests": 1}}}),
-            [],
+    def run_gate(self, *args: str) -> subprocess.CompletedProcess[str]:
+        policy = self.root / "policy.json"
+        policy.write_text(json.dumps(self.policy), encoding="utf-8")
+        return subprocess.run(
+            env=self.git_env,
+            args=[
+                sys.executable,
+                str(MODULE_PATH),
+                "--root",
+                str(self.root),
+                "--policy",
+                str(policy),
+                *args,
+            ],
+            text=True,
+            check=False,
+            capture_output=True,
+        )
+
+    def git(self, *args: str) -> None:
+        subprocess.run(
+            [
+                "git",
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                *args,
+            ],
+            cwd=self.root,
+            env=self.git_env,
+            check=True,
+            capture_output=True,
         )
 
     def test_file_module_with_children_is_valid(self) -> None:
-        root = self.root_with_sources("mod tests;", "test")
-        (root / "crates/fixture/src/tests.rs").write_text("mod case;", encoding="utf-8")
-        self.assertEqual(MODULE.validate(root, {"packages": {}}), [])
+        (self.src / "tests.rs").write_text("mod case;", encoding="utf-8")
+        self.assertEqual(MODULE.validate(self.root, self.policy), [])
 
-    def test_legacy_and_conflicting_paths_outside_budgeted_packages(self) -> None:
-        root = self.root_with_sources("", "")
-        source = root / "crates/fixture/src"
-        (source / "tests/mod.rs").touch()
-        errors = MODULE.validate(root, {"packages": {}})
+    def test_legacy_and_conflicting_paths_outside_required_packages(self) -> None:
+        self.policy["required_packages"] = []
+        (self.src / "tests/mod.rs").touch()
         self.assertEqual(
-            errors,
+            MODULE.validate(self.root, self.policy),
             ["crates/fixture/src/tests/mod.rs: move this module to crates/fixture/src/tests.rs"],
         )
-        (source / "tests.rs").touch()
-        errors = MODULE.validate(root, {"packages": {}})
-        self.assertEqual(
-            errors,
-            ["crates/fixture/src/tests/mod.rs: conflicts with crates/fixture/src/tests.rs"],
-        )
+        (self.src / "tests.rs").touch()
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("tests/mod.rs: conflicts with crates/fixture/src/tests.rs", result.stderr)
 
-    def test_rejects_production_growth(self) -> None:
-        root = self.root_with_sources("one\ntwo\n", "test\n")
-        errors = MODULE.validate(
-            root, {"packages": {"fixture": {"production": 1, "tests": 1}}}
-        )
-        self.assertTrue(any("production source boundary grew" in error for error in errors))
+    def test_missing_directories_and_invalid_paths_still_fail(self) -> None:
+        self.policy["subtrees"] = ["crates/fixture/src/owner"]
+        self.assertIn("missing", MODULE.validate(self.root, self.policy)[0])
+        (self.src / "owner").mkdir()
+        self.assertEqual(MODULE.validate(self.root, self.policy), [])
+        self.policy["required_packages"] = ["absent"]
+        self.assertIn("missing", MODULE.validate(self.root, self.policy)[0])
+        self.policy["required_packages"] = ["../outside"]
+        self.policy["subtrees"] = ["crates/../outside"]
+        self.assertEqual(len(MODULE.validate(self.root, self.policy)), 2)
 
-    def test_subtree_growth_cannot_hide_in_package_budget(self) -> None:
-        root = self.root_with_sources("one\ntwo\n", "test\n")
-        sub = root / "crates/fixture/src/hotspot"
-        sub.mkdir()
-        (sub / "owner.rs").write_text("one\ntwo\n")
-        policy = {"packages": {"fixture": {"production": 10, "tests": 1}},
-                  "subtrees": {"crates/fixture/src/hotspot": {"production": 1, "tests": 0}}}
-        self.assertTrue(any("hotspot" in error for error in MODULE.validate(root, policy)))
-        policy["subtrees"]["crates/fixture/src/hotspot"]["production"] = 2
-        self.assertEqual(MODULE.validate(root, policy), [])
-        (sub / "owner.rs").unlink()
-        sub.rmdir()
-        self.assertTrue(any("missing" in error for error in MODULE.validate(root, policy)))
+    def test_file_thresholds_are_strict_and_review_replaces_warning(self) -> None:
+        notice = MODULE.file_notice
+        self.assertIsNone(notice(Path("src/lib.rs"), 800))
+        for lines in (801, 1200):
+            self.assertTrue(notice(Path("src/lib.rs"), lines).startswith("WARN "))
+        self.assertTrue(notice(Path("src/lib.rs"), 1201).startswith("REVIEW "))
+        for path in (
+            "tests/demo.rs",
+            "src/tests.rs",
+            "src/x_test.rs",
+            "src/x_tests.rs",
+            "src/domain_tests/case.rs",
+        ):
+            self.assertIsNone(notice(Path(path), 1000))
+            self.assertTrue(notice(Path(path), 1001).startswith("WARN "))
+            self.assertIn("scenario", notice(Path(path), 1201))
 
-    def test_inline_tests_keep_the_legacy_counting_contract(self) -> None:
-        root = self.root_with_sources("#[cfg(test)]\nmod inline {}\n", "test\n")
-        self.assertEqual(MODULE.line_counts(root / "crates/fixture/src"), (2, 1))
-        self.assertTrue(MODULE.is_test_path(pathlib.Path("src/domain_tests/case.rs")))
-        self.assertTrue(MODULE.is_test_path(pathlib.Path("src/domain_tests.rs")))
+    def test_large_sources_and_tests_pass_without_git_history(self) -> None:
+        self.lib.write_text("// production\n" * 1201, encoding="utf-8")
+        self.case.write_text("// test\n" * 1001, encoding="utf-8")
+        integration = self.root / "crates/extra/tests/public.rs"
+        integration.parent.mkdir(parents=True)
+        integration.write_text("// API\n" * 1001, encoding="utf-8")
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("growth unavailable", result.stdout)
+        self.assertIn("REVIEW crates/fixture/src/lib.rs", result.stdout)
+        self.assertIn("WARN crates/fixture/src/tests/case.rs", result.stdout)
+        self.assertIn("WARN crates/extra/tests/public.rs", result.stdout)
+        self.assertRegex(result.stdout, r"fixture\s+1201\s+1001\b")
 
-    def test_rejects_subtree_escape(self) -> None:
-        root = self.root_with_sources("one\n", "test\n")
-        self.assertTrue(MODULE.validate(root, {"packages": {}, "subtrees": {"../outside": {}}}))
+    def test_inline_tests_count_with_their_file(self) -> None:
+        self.lib.write_text("#[cfg(test)]\nmod inline {}\n", encoding="utf-8")
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"fixture\s+2\s+1\b")
+
+    def test_overlapping_subtrees_count_once_in_package(self) -> None:
+        source = Path("crates/fixture/src")
+        paths = {
+            source / "lib.rs": 2,
+            source / "owner.rs": 10,
+            source / "owner/pool.rs": 5,
+            source / "owner/tests.rs": 7,
+        }
+        counts = MODULE.summarize(paths, {source / "owner"})
+        self.assertEqual(counts[source.parent], {"production": 17, "tests": 7})
+        self.assertEqual(counts[source / "owner"], {"production": 5, "tests": 7})
+
+    def test_growth_includes_new_files_and_respects_moves_across_categories(self) -> None:
+        self.git("init", "-q")
+        self.git("add", "crates")
+        self.git("commit", "-qm", "initial")
+        self.git("mv", "crates/fixture/src/lib.rs", "crates/fixture/src/tests/moved.rs")
+        self.git("commit", "-qm", "move")
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"fixture\s+0\s+2\s+-1 / \+1")
+        self.assertNotIn("WARN", result.stdout)
+        self.lib.write_text("// new\n" * 2, encoding="utf-8")
+        self.case.write_text("// extra\n" * 5, encoding="utf-8")
+        result = self.run_gate("--base", "HEAD")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"fixture\s+2\s+6\s+\+2 / \+4\s+WARN non-test growth")
 
 
 if __name__ == "__main__":

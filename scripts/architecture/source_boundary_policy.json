@@ -1,121 +1,27 @@
 {
-  "version": 1,
-  "packages": {
-    "dae-product-control": {
-      "production": 7006,
-      "tests": 874
-    },
-    "dae-product-core": {
-      "production": 1189,
-      "tests": 39
-    },
-    "dae-product-identity": {
-      "production": 301,
-      "tests": 0
-    },
-    "dae-product-geodata": {
-      "production": 3463,
-      "tests": 146
-    },
-    "dae-product-http": {
-      "production": 2838,
-      "tests": 632
-    },
-    "dae-product-persistence": {
-      "production": 2345,
-      "tests": 342
-    },
-    "dae-product-runtime": {
-      "production": 6092,
-      "tests": 1099
-    },
-    "dae-product-subscription": {
-      "production": 6564,
-      "tests": 1271
-    },
-    "dae-daemon": {
-      "production": 48304,
-      "tests": 27537
-    },
-    "dae-outbound": {
-      "production": 9181,
-      "tests": 13783
-    },
-    "dae-outbound-core": {
-      "production": 14069,
-      "tests": 576
-    },
-    "dae-outbound-quic": {
-      "production": 5813,
-      "tests": 1193
-    },
-    "dae-outbound-stream": {
-      "production": 24449,
-      "tests": 2563
-    },
-    "dae-resident-dataplane": {
-      "production": 30610,
-      "tests": 41209
-    },
-    "dae-resident-transport": {
-      "production": 33820,
-      "tests": 14831
-    },
-    "dae-resident-tcp": {
-      "production": 12833,
-      "tests": 2379
-    },
-    "dae-resident-udp": {
-      "production": 12725,
-      "tests": 5307
-    },
-    "dae-resident-dns": {
-      "production": 18951,
-      "tests": 6671
-    }
-  },
-  "counting": "production means non-test-named Rust LOC, including inline tests, comments and blanks; overlapping subtrees are not summed",
-  "baseline_date": "2026-09-05",
-  "resident_admission_rationale": "2026-12-02: account for the measured resident TCP and UDP admission implementation and regression-test growth without additional allowance.",
-  "resident_idle_buffer_rationale": "2026-12-03: account for relay buffer release, AnyTLS frame preservation, and UDP queue regression coverage at measured line counts.",
-  "allocator_reclaim_rationale": "2026-12-04: account for measured growth from bounded reclaim retries, activity diagnostics, and allocator threshold regression coverage.",
-  "rationale": "Freeze reviewed baseline with at most 5% growth; preserve stricter existing limits; never rebase automatically in CI.",
-  "subtrees": {
-    "crates/dae-daemon/src/daed_product": {
-      "production": 19803,
-      "tests": 19121
-    },
-    "crates/dae-daemon/src/production_runtime_owner": {
-      "production": 16588,
-      "tests": 5307
-    }
-  },
-  "mieru_and_udp_fragment_rationale": "2026-12-17. Account for Mieru MTU, peer status, probe stages, source matrix witnesses fragment capability and command-only postflight tests at measured sizes.",
-  "dns_audit_regression_rationale": "2026-10-17: account only for new DNS audit regression test lines; production limits unchanged.",
-  "dns_send_scheduling_rationale": "2026-10-17: account for owned DNS send operations and per-poll IO sharing in resident UDP, payload ownership transfer in transport, and controlled backpressure/external protocol regressions in dataplane; only measured overages are adjusted, without extra growth allowance.",
-  "dns_domain_routing_dispatch_rationale": "2026-10-18: account only for domain-routing expiry, FIFO admission, worker progress, cancellation and queued-commit regression tests; production limits unchanged, no extra growth allowance.",
-  "tcp_udp_lifecycle_regression_rationale": "2026-10-24: account only for measured overages from cancellation/publication, H2 incarnation, pool shutdown, UDP queued-batch accounting and independent TCP lifetime/FIFO-budget regressions. No extra growth allowance; existing production budgets stay unchanged except the resident UDP lifecycle/accounting implementation.",
-  "carrier_key_idle_ttl_rationale": "2026-10-26: account only for measured source growth from explicit carrier entry pins, bounded empty-key reclamation, shared weak H1 idle maintenance and their lifecycle/real-transport regression tests; no extra growth allowance.",
-  "listener_adoption_regression_rationale": "2026-11-01: account only for the measured 17-line test-budget overage from distinct TCP/UDP adoption acknowledgements and failure/timeout regressions; production budgets unchanged, no growth allowance.",
-  "startup_routing_regression_rationale": "2026-11-03: account only for the measured 136-line test-budget overage from startup routing order, failure admission, owner borrowing and cleanup regressions; production budgets unchanged, no extra growth allowance.",
-  "startup_routing_callsite_rationale": "2026-11-03: account only for measured test overages (daemon +233, runtime owner subtree +209) from isolated real resident startup and frozen kernel-map cache regressions; production budgets unchanged.",
-  "native_cleanup_recovery_rationale": "2026-11-03: account only for the measured 67-line test-budget overage for real cleanup failure retention and explicit retry; production budgets unchanged.",
-  "host_attach_identity_rationale": "2026-11-03: account only for measured 55-line test overage for exact physical-role identity and real listener-cookie ordering assertions; production budgets unchanged.",
-  "listener_startup_failure_rationale": "2026-11-03: account only for measured test overages from real startup listener snapshot/corruption failure, exact rollback and foreign resource preservation regressions; no extra growth allowance or production budget changes.",
-  "listener_duplicate_slot_rationale": "2026-11-03: account only for measured test growth covering live same-type replacement of every resident listener slot and paired TCP/UDP cookie consistency; production budgets unchanged, no extra growth allowance.",
-  "resident_worker_park_regression_rationale": "2026-11-17: account only for production allocator adapter and distinct scheduler park/unpark wiring regression tests; no production limit changes or spare test allowance.",
-  "direct_udp_receive_buffer_rationale": "2026-11-24: cover the measured 13-line overage after adding 18 inline buffer reuse test lines and removing three runtime lines.",
-  "stale_native_pins_rationale": "2026-11-25: account for the measured 51-line test overage covering TC filters on omitted interfaces, obsolete retry markers and pending cleanup.",
-  "allocator_test_isolation_rationale": "2026-11-25: account for the measured test overages from isolating process-wide allocator state in daemon library tests.",
-  "interface_recovery_rationale": "2026-12-08: account for measured interface recovery regression coverage.",
-  "dns_validation_rationale": "2026-12-08: account for the shared DNS compiler entry and measured DNS regression coverage.",
-  "webui_memory_regression_rationale": "Measured 20-line test-budget overage for default-resource change reporting and latency seed loading on unchanged reload.",
-  "webui_telemetry_rationale": "Measured source growth for the telemetry view, user ID authentication, and regressions for response compatibility, SSE cache isolation, and heartbeat token rotation.",
-  "general_state_read_snapshot_rationale": "Measured source growth for live SQLite read transactions and validated compact general state reports.",
-  "webui_idle_memory_rationale": "Measured source growth for bounded parsed-log caching, UI drain and expiry, releasing serialized overview snapshots, and using live read-only SQLite connections.",
-  "udp_sniff_timeout_rationale": "Measured source growth for deadline-based UDP sniffing, route-aware SNI requirements, reclaim before overload admission, and regressions for incremental QUIC reassembly and per-flow resource limits.",
-  "udp_reachability_rationale": "Measured source growth for reply-based UDP availability, upload completion metrics, and their regression coverage.",
-  "vision_xudp_retry_rationale": "Measured coverage for the first datagram on a newly opened Vision XUDP carrier.",
-  "resident_runtime_regression_rationale": "Measured Mieru support, transport handling, node admission, cleanup and shutdown, UDP pin expiry, DNS cache recovery, and listener handoff tests for the BoringSSL build.",
-  "test_layout_rationale": "2026-12-20. Transfer measured test lines out of production. Where a migrated test suite had no headroom, share existing slack in proportion to source size, leaving at least one line on each side. Preserve all combined package and subtree limits."
+  "version": 2,
+  "required_packages": [
+    "dae-product-control",
+    "dae-product-core",
+    "dae-product-identity",
+    "dae-product-geodata",
+    "dae-product-http",
+    "dae-product-persistence",
+    "dae-product-runtime",
+    "dae-product-subscription",
+    "dae-daemon",
+    "dae-outbound",
+    "dae-outbound-core",
+    "dae-outbound-quic",
+    "dae-outbound-stream",
+    "dae-resident-dataplane",
+    "dae-resident-transport",
+    "dae-resident-tcp",
+    "dae-resident-udp",
+    "dae-resident-dns"
+  ],
+  "subtrees": [
+    "crates/dae-daemon/src/daed_product",
+    "crates/dae-daemon/src/production_runtime_owner"
+  ]
 }

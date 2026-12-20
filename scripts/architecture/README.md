@@ -15,7 +15,6 @@ The checker validates:
 - bare, visibility-qualified, grouped, and `extern crate` workspace imports;
 - product domain crates cannot directly depend on another product domain crate;
 - external `#[path]` source embedding, except for explicit test-only compatibility paths.
-- production/test line budgets for the large daemon, resident assembly, and outbound boundaries.
 - daemon access to resident implementations is restricted to the resident façade.
 
 The product adapter policy also assigns every remaining daemon product path to
@@ -40,18 +39,41 @@ re-exports; adding a public domain symbol does not automatically expose it to
 the daemon. `OwnerGeneration` belongs to `dae-core-types`; runtime-control
 retains a compatibility re-export of that same type.
 
-`source_boundary_policy.json` keeps the v1 `production` field's historical
-meaning: lines in non-test-named Rust files, including inline tests, comments,
-and blank lines. Package and subtree limits overlap and are checked separately,
-never added together. Reviewed baselines are fixed; CI does not refresh them
-automatically. This source count is not evidence about selected release features.
+## Rust module layout and size
+
+The release gate runs `check_source_boundaries.py`. Missing source directories
+listed in `source_boundary_policy.json`, legacy `mod.rs` files and conflicting
+module paths fail the check. Size messages are advisory. Adding code or
+tests does not require updating a line budget.
+
+| File | Physical lines | Review guidance |
+|---|---:|---|
+| Non-test | 801–1,200 | Check whether the module has distinct responsibilities. |
+| Non-test | 1,201 or more | Split cohesive pieces or explain the decision to keep them together during review. |
+| Test | 1,001 or more | Consider grouping scenarios into separate test modules. |
+
+The report scans all Rust files under `crates/`, including examples, build
+scripts and integration tests. It counts comments and blank lines. Paths
+under `tests/` or a directory ending in `_tests`, and files named `tests.rs`,
+`*_test.rs` or `*_tests.rs` count as tests. Inline tests count with their file.
+These counts describe the source tree, independent of release features.
+Subtree totals overlap their package rows.
+
+Each positive non-test delta gets a warning. Test deltas are informational.
+The default compares the working tree with `HEAD^`, including staged changes
+and new, unignored files. Use `--base HEAD` for local edits or specify a
+revision to review a series of commits. When Git history is unavailable,
+the layout checks, current totals and per-file guidance still run.
+
+```sh
+python3 scripts/architecture/check_source_boundaries.py --base HEAD
+```
 
 Use file modules throughout `crates/`. For example, declare `mod pool;` in
 `src/lib.rs`, put the module in `src/pool.rs`, and keep its children in
-`src/pool/`. The source boundary check rejects `mod.rs` even in packages
-without a line budget. Keep implementation modules private. Re-export public
-items from their original module with `pub use` and limit internal access to
-`pub(super)` or `pub(crate)` as needed.
+`src/pool/`. Keep implementation modules private. Re-export public items from their
+original module with `pub use` and limit internal access to `pub(super)` or
+`pub(crate)` as needed.
 
 Keep tests of private state in a child module declared with `#[cfg(test)]`
 and `mod tests;`. Rust resolves `src/foo/tests.rs` for `src/foo.rs` without a
@@ -63,7 +85,9 @@ target as a separate crate, so the library's `cfg(test)` helpers are unavailable
 Group related scenarios under `tests/<target>/main.rs` to share a test binary.
 Add the target to `scripts/release_gate.sh` with `--test <target>` so it runs
 alongside the library suites. The dependency checker treats these files as dev
-sources. The source line budgets cover `src/` only.
+sources.
+
+## Release features
 
 `check_release_features.py` checks the default `dae-daemon` normal/build graph
 independently of workspace tests and benchmarks. It compares complete feature

@@ -1,20 +1,17 @@
-#!/usr/bin/env python3
-"""Bound non-test-named Rust LOC (including inline tests, comments and blanks).
-
-The legacy 'production' field retains its v1 meaning. Subtree budgets overlap
-package budgets and are checked independently, never added to a grand total.
-"""
+"""Enforce Rust module layout and report first-party source size for review."""
 
 from __future__ import annotations
 
 import argparse
 import json
-import pathlib
+import subprocess
 import sys
+from collections import Counter, defaultdict
+from pathlib import Path
 from typing import Any
 
 
-def is_test_path(path: pathlib.Path) -> bool:
+def is_test_path(path: Path) -> bool:
     return (
         "tests" in path.parts
         or path.name == "tests.rs"
@@ -24,90 +21,146 @@ def is_test_path(path: pathlib.Path) -> bool:
     )
 
 
-def line_counts(source_root: pathlib.Path) -> tuple[int, int]:
-    production = 0
-    tests = 0
-    for path in sorted(source_root.rglob("*.rs")):
-        lines = len(path.read_text(encoding="utf-8").splitlines())
-        if is_test_path(path):
-            tests += lines
-        else:
-            production += lines
-    return production, tests
-
-
-def validate(root: pathlib.Path, policy: dict[str, Any]) -> list[str]:
+def validate(root: Path, policy: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    # Check every first-party crate, including ones without a line budget.
     for legacy in sorted((root / "crates").rglob("mod.rs")):
         parent = legacy.parent
         modern = parent.with_name(parent.name + ".rs")
         detail = "conflicts with" if modern.exists() else "move this module to"
         errors.append(f"{legacy.relative_to(root)}: {detail} {modern.relative_to(root)}")
-    packages = policy.get("packages")
-    if not isinstance(packages, dict):
-        return ["source boundary policy packages must be an object"]
-    for package, limits in sorted(packages.items()):
-        if not isinstance(limits, dict):
-            errors.append(f"{package}: source boundary limits must be an object")
+
+    for key in ("required_packages", "subtrees"):
+        entries = policy.get(key)
+        if not isinstance(entries, list) or not all(isinstance(e, str) for e in entries):
+            errors.append(f"{key} must be a list of strings")
             continue
-        source_root = root / "crates" / package / "src"
-        if not source_root.is_dir():
-            errors.append(f"{package}: source directory is missing")
-            continue
-        production, tests = line_counts(source_root)
-        for kind, actual in (("production", production), ("tests", tests)):
-            maximum = limits.get(kind)
-            if not isinstance(maximum, int) or maximum < 0:
-                errors.append(f"{package}: {kind} limit must be a non-negative integer")
-            elif actual > maximum:
-                errors.append(
-                    f"{package}: {kind} source boundary grew to {actual} lines; "
-                    f"limit is {maximum}"
-                )
-    subtrees = policy.get("subtrees", {})
-    if not isinstance(subtrees, dict):
-        return errors + ["source boundary policy subtrees must be an object"]
-    for relative, limits in sorted(subtrees.items()):
-        path = pathlib.Path(relative)
-        if path.is_absolute() or ".." in path.parts or not relative.startswith("crates/"):
-            errors.append(f"{relative}: subtree must be a repository-relative crates path")
-            continue
-        source_root = root / path
-        if not source_root.is_dir():
-            errors.append(f"{relative}: subtree source directory is missing")
-            continue
-        if not isinstance(limits, dict):
-            errors.append(f"{relative}: subtree limits must be an object")
-            continue
-        for kind, actual in zip(("production", "tests"), line_counts(source_root)):
-            maximum = limits.get(kind)
-            if not isinstance(maximum, int) or isinstance(maximum, bool) or maximum < 0:
-                errors.append(f"{relative}: {kind} limit must be a non-negative integer")
-            elif actual > maximum:
-                errors.append(f"{relative}: {kind} source boundary grew to {actual} lines; limit is {maximum}")
+        for entry in entries:
+            path = Path(entry)
+            if key == "required_packages":
+                if not entry or path.name != entry or entry == "..":
+                    errors.append(f"invalid package name: {entry!r}")
+                    continue
+                path = Path("crates") / entry / "src"
+            elif ".." in path.parts or not entry.startswith("crates/"):
+                errors.append(f"{entry}: subtree must be a repository-relative crates path")
+                continue
+            if not (root / path).is_dir():
+                errors.append(f"{path}: source directory is missing")
     return errors
+
+
+def file_notice(path: Path, lines: int) -> str | None:
+    if is_test_path(path):
+        if lines > 1000:
+            return f"WARN {path} ({lines} lines) consider grouping tests by scenario"
+    elif lines > 1200:
+        return f"REVIEW {path} ({lines} lines) split by responsibility or explain in review"
+    elif lines > 800:
+        return f"WARN {path} ({lines} lines) check module responsibilities"
+    return None
+
+
+def changes(root: Path, base: str, sizes: dict[Path, int]) -> dict[Path, int] | None:
+    """Use net changes per path so moves across crates and test boundaries count."""
+    if not (root / ".git").exists():
+        return None
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", *args], cwd=root, stderr=subprocess.PIPE, text=True)
+
+    try:
+        commit = git("rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").strip()
+        diff = git(
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+            "--numstat",
+            "-z",
+            commit,
+            "--",
+            "crates/*.rs",
+        )
+        untracked = git("ls-files", "--others", "--exclude-standard", "-z", "--", "crates/*.rs")
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    delta = {}
+    for record in diff.split("\0"):
+        if record:
+            added, removed, name = record.split("\t", 2)
+            if added == "-":  # No line counts for binary files.
+                return None
+            delta[Path(name)] = int(added) - int(removed)
+    for name in untracked.split("\0"):
+        if name:
+            path = Path(name)
+            delta[path] = sizes.get(path, 0)
+    return delta
+
+
+def summarize(sizes: dict[Path, int], subtrees: set[Path]) -> dict[Path, Counter[str]]:
+    totals: dict[Path, Counter[str]] = defaultdict(Counter)
+    for path, lines in sizes.items():
+        kind = "tests" if is_test_path(path) else "production"
+        package = Path(*path.parts[:2])
+        totals[package][kind] += lines
+        for subtree in subtrees:
+            if path.is_relative_to(subtree):
+                totals[subtree][kind] += lines
+    return totals
+
+
+def report(root: Path, subtrees: set[Path], base: str) -> None:
+    sizes = {
+        path.relative_to(root): len(path.read_text(encoding="utf-8").splitlines())
+        for path in sorted((root / "crates").rglob("*.rs"))
+    }
+    totals = summarize(sizes, subtrees)
+    delta = changes(root, base, sizes)
+    growth = summarize(delta or {}, subtrees)
+    if delta is None:
+        print(f"Source growth unavailable for {base}. Reporting current sizes only.")
+    else:
+        print(f"Source growth against {base} includes working tree changes.")
+    print(f"{'Rust lines':<49} {'non-test':>9} {'tests':>9}   change (non-test / tests)")
+    for path in sorted(totals.keys() | growth.keys() | subtrees):
+        values = totals.get(path, Counter())
+        label = f"  {path}" if path in subtrees else path.name
+        row = f"{label:<49} {values['production']:>9} {values['tests']:>9}"
+        if delta is not None:
+            change = growth.get(path, Counter())
+            prod = change["production"]
+            row += f"   {prod:+d} / {change['tests']:+d}"
+            if prod > 0:
+                row += "   WARN non-test growth"
+        print(row)
+    for path, lines in sizes.items():
+        notice = file_notice(path, lines)
+        if notice:
+            print(notice)
+    print(f"Scanned {len(sizes)} Rust files. Subtree rows overlap package totals.")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=pathlib.Path, default=pathlib.Path(__file__).parents[2])
+    parser.add_argument("--root", type=Path, default=Path(__file__).parents[2])
     parser.add_argument(
-        "--policy",
-        type=pathlib.Path,
-        default=pathlib.Path(__file__).with_name("source_boundary_policy.json"),
+        "--policy", type=Path, default=Path(__file__).with_name("source_boundary_policy.json")
+    )
+    parser.add_argument(
+        "--base", default="HEAD^", help="Git revision for growth reporting (default: HEAD^)"
     )
     args = parser.parse_args()
     root = args.root.resolve()
-    with args.policy.resolve().open(encoding="utf-8") as source:
-        policy = json.load(source)
+    policy = json.loads(args.policy.read_text(encoding="utf-8"))
     errors = validate(root, policy)
     if errors:
         print("source boundary gate: FAILED", file=sys.stderr)
         for error in errors:
             print(f"- {error}", file=sys.stderr)
         return 1
-    print(f"source boundary gate: PASS ({len(policy['packages'])} packages, {len(policy.get('subtrees', {}))} overlapping subtrees; non-test-named LOC, not release feature evidence)")
+    report(root, set(map(Path, policy["subtrees"])), args.base)
+    print("source boundary gate: PASS (layout enforced, size advisory)")
     return 0
 
 
