@@ -24,6 +24,7 @@ use super::*;
 static NEXT_MEEK_TEST_GENERATION: AtomicU64 = AtomicU64::new(90_000);
 
 enum MeekTestReply {
+    Probe,
     Echo,
     Close,
     LyingLength,
@@ -156,6 +157,21 @@ async fn serve_meek_test_connection(
             .pop_front()
             .unwrap_or(MeekTestReply::Echo);
         match reply {
+            MeekTestReply::Probe => {
+                let response: &[u8] = if body.starts_with(&[0]) {
+                    &[0, 0]
+                } else if body.starts_with(b"GET ") {
+                    b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n"
+                } else {
+                    &[]
+                };
+                if write_meek_test_response(&mut stream, response, false)
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+            }
             MeekTestReply::Echo => {
                 if write_meek_test_response(&mut stream, &body, false)
                     .await
@@ -751,4 +767,53 @@ fn meek_transport_enforces_owner_and_physical_capacity() {
             assert_meek_owner_released(&owner);
             server.stop().await;
         });
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn repeated_meek_probes_to_one_target_open_separate_sessions() {
+    let server = MeekTestServer::start((0..12).map(|_| MeekTestReply::Probe).collect()).await;
+    let generation = NEXT_MEEK_TEST_GENERATION.fetch_add(1, Ordering::Relaxed);
+    let proxy = meek_test_proxy(server.address, generation, "sha256:meek-probes");
+    let stop = ResidentStopSignal::shared();
+    let (_owner, owner_thread) = start_meek_transport_generation_owner(
+        generation,
+        Arc::clone(&stop),
+        RESIDENT_TCP_FLOW_STACK_BYTES_DEFAULT,
+        2,
+    )
+    .unwrap();
+    for _ in 0..2 {
+        crate::probe::probe_native_proxy_tcp_async(
+            proxy.clone(),
+            "http",
+            "example.org:80",
+            "example.org",
+            "/generate_204",
+            "GET",
+            Duration::from_secs(4),
+            None,
+            None,
+            None,
+            None,
+            crate::tcp::QuicEndpointCallerClass::ManualProbe,
+        )
+        .await
+        .unwrap();
+    }
+    stop_meek_owner(stop, owner_thread).await;
+    let ids = server.session_ids.lock().unwrap().clone();
+    let bodies = server.bodies.lock().unwrap().clone();
+    server.stop().await;
+    let requests: Vec<_> = ids
+        .iter()
+        .zip(&bodies)
+        .filter(|(_, body)| !body.is_empty())
+        .collect();
+    assert_eq!(requests.len(), 4);
+    for [initial, request] in requests.as_chunks::<2>().0 {
+        assert_eq!(initial.1[0], 0);
+        assert!(request.1.starts_with(b"GET "));
+        assert_eq!(initial.0, request.0);
+    }
+    assert_ne!(requests[0].0, requests[2].0);
 }

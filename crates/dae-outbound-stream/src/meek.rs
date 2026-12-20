@@ -27,6 +27,21 @@ pub struct MeekRoundTripReport {
 }
 
 impl MeekRoundTripOptions {
+    /// Allocate one V2Fly Meek session per logical stream. Keep the same tag for
+    /// every poll, even when the HTTP connection changes. TCP endpoints can recur.
+    pub fn new_session(host: &str, path: &str) -> Result<Self, OutboundError> {
+        let mut session_tag = vec![0; 16];
+        getrandom::fill(&mut session_tag).map_err(|err| {
+            OutboundError::BadSharedTransport(format!("generate Meek session ID: {err}"))
+        })?;
+        Ok(Self {
+            url: format!("https://{host}{path}"),
+            host: host.to_owned(),
+            path: path.to_owned(),
+            session_tag,
+        })
+    }
+
     pub fn from_https_url(url: &str, session_tag: Vec<u8>) -> Result<Self, OutboundError> {
         let parsed =
             Url::parse(url).map_err(|err| OutboundError::BadSharedTransport(err.to_string()))?;
@@ -172,3 +187,7 @@ fn bounded_http_message_length(length: usize) -> Result<usize, OutboundError> {
     }
     Ok(length)
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/meek.rs"]
+mod tests;

@@ -29,22 +29,6 @@ struct MeekBodyReader<'a, R> {
     wire_limit: usize,
 }
 
-pub fn meek_options_from_proxy(
-    selection: &TcpProxySelection,
-    peer: SocketAddr,
-    original_dst: SocketAddr,
-) -> MeekRoundTripOptions {
-    MeekRoundTripOptions {
-        url: format!(
-            "https://{}{}",
-            selection.proxy.stream_host, selection.proxy.stream_path
-        ),
-        host: selection.proxy.stream_host.clone(),
-        path: selection.proxy.stream_path.clone(),
-        session_tag: format!("{}|{}|{}", selection.proxy.graph_id, peer, original_dst).into_bytes(),
-    }
-}
-
 pub async fn meek_round_trip_async(
     binding: &ResidentProxyBinding,
     options: &MeekRoundTripOptions,
