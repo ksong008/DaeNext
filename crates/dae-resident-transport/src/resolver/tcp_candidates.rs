@@ -142,5 +142,5 @@ fn interleave_address_families(candidates: &[SocketAddr]) -> Vec<SocketAddr> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/resolver/tcp_candidates/tests.rs"]
+#[path = "../../tests/unit/resolver/tcp_candidates.rs"]
 mod tests;

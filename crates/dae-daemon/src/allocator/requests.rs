@@ -618,5 +618,5 @@ use self::test_helpers::{
 };
 
 #[cfg(test)]
-#[path = "../../tests/unit/allocator/requests/tests.rs"]
+#[path = "../../tests/unit/allocator/requests.rs"]
 mod tests;

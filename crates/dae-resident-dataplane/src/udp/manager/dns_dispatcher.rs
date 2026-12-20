@@ -259,5 +259,5 @@ async fn run_resident_dns_fast_path_request(
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/udp/manager/dns_dispatcher/tests.rs"]
+#[path = "../../../tests/unit/udp/manager/dns_dispatcher.rs"]
 mod tests;

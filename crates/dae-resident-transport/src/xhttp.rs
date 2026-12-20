@@ -12,7 +12,7 @@ mod resolved_endpoint;
 use self::resolved_endpoint::XhttpResolvedEndpoint;
 
 #[cfg(test)]
-#[path = "../tests/unit/xhttp/cancellation_tests.rs"]
+#[path = "../tests/unit/xhttp/cancellation.rs"]
 mod cancellation_tests;
 
 mod xmux;

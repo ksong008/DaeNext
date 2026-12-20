@@ -48,5 +48,5 @@ pub fn runtime_health_seed_snapshots(values: impl IntoIterator<Item = Value>) ->
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/health_seed/tests.rs"]
+#[path = "../tests/unit/health_seed.rs"]
 mod tests;

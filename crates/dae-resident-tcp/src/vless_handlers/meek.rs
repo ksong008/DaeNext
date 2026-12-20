@@ -381,5 +381,5 @@ mod test_helpers;
 use self::test_helpers::read_meek_http_response_body_async;
 
 #[cfg(test)]
-#[path = "../../tests/unit/vless_handlers/meek/tests.rs"]
+#[path = "../../tests/unit/vless_handlers/meek.rs"]
 mod tests;

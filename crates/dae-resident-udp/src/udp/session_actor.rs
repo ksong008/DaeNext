@@ -520,7 +520,7 @@ async fn run_udp_session_actor(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/udp/session_actor/packet_up_tests.rs"]
+#[path = "../../tests/unit/udp/session_actor/packet_up.rs"]
 mod packet_up_tests;
 
 pub(super) async fn finish_udp_actor_queue<T>(
@@ -572,9 +572,9 @@ impl Drop for UdpManagedSessionGuard {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/udp/session_actor/layout_tests.rs"]
+#[path = "../../tests/unit/udp/session_actor/layout.rs"]
 mod layout_tests;
 
 #[cfg(test)]
-#[path = "../../tests/unit/udp/session_actor/close_tests.rs"]
+#[path = "../../tests/unit/udp/session_actor/close.rs"]
 mod close_tests;

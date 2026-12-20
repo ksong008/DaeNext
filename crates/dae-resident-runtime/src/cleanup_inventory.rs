@@ -154,5 +154,5 @@ impl Drop for ResidentRuntimeCleanupReporter {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/cleanup_inventory/tests.rs"]
+#[path = "../tests/unit/cleanup_inventory.rs"]
 mod tests;

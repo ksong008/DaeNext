@@ -77,5 +77,5 @@ fn panic_payload_message(payload: &(dyn std::any::Any + Send)) -> String {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/latency_executor/tests.rs"]
+#[path = "../tests/unit/latency_executor.rs"]
 mod tests;

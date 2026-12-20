@@ -53,10 +53,10 @@ mod map_metrics;
 pub use self::map_metrics::*;
 
 #[cfg(test)]
-#[path = "../tests/unit/aya_loader/object_contract_tests.rs"]
+#[path = "../tests/unit/aya_loader/object_contract.rs"]
 mod object_contract_tests;
 #[cfg(test)]
-#[path = "../tests/unit/aya_loader/upgrade_tests.rs"]
+#[path = "../tests/unit/aya_loader/upgrade.rs"]
 mod upgrade_tests;
 
 mod capability_probe;
@@ -66,19 +66,19 @@ mod link_metadata;
 pub use self::link_metadata::*;
 
 #[cfg(test)]
-#[path = "../tests/unit/aya_loader/listener_lifecycle_tests.rs"]
+#[path = "../tests/unit/aya_loader/listener_lifecycle.rs"]
 mod listener_lifecycle_tests;
 
 #[cfg(test)]
-#[path = "../tests/unit/aya_loader/udp_direction_tests.rs"]
+#[path = "../tests/unit/aya_loader/udp_direction.rs"]
 mod udp_direction_tests;
 
 #[cfg(test)]
-#[path = "../tests/unit/aya_loader/redirect_pressure_tests.rs"]
+#[path = "../tests/unit/aya_loader/redirect_pressure.rs"]
 mod redirect_pressure_tests;
 
 #[cfg(test)]
-#[path = "../tests/unit/aya_loader/udp_timer_capacity_tests.rs"]
+#[path = "../tests/unit/aya_loader/udp_timer_capacity.rs"]
 mod udp_timer_capacity_tests;
 
 pub fn attach_reassembled_udp_lookup(

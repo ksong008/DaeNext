@@ -205,5 +205,5 @@ pub(super) async fn stream_log_events_async(
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/daed_product/sse_runtime/streams/tests.rs"]
+#[path = "../../../tests/unit/daed_product/sse_runtime/streams.rs"]
 mod tests;

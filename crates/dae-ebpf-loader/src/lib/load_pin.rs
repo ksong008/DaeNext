@@ -175,5 +175,5 @@ pub(super) fn run_load_pin(_options: BpfLoaderLoadPinOptions) -> LoaderOutput {
 }
 
 #[cfg(all(test, feature = "native-ebpf"))]
-#[path = "../../tests/unit/lib/load_pin/tests.rs"]
+#[path = "../../tests/unit/lib/load_pin.rs"]
 mod tests;

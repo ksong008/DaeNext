@@ -182,5 +182,5 @@ impl ProductRuntimeReadSnapshot {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/read_view/tests.rs"]
+#[path = "../tests/unit/read_view.rs"]
 mod tests;

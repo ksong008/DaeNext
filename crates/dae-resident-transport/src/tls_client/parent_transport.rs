@@ -79,5 +79,5 @@ mod test_helpers;
 pub(super) use self::test_helpers::open_proxy_tcp_stream_through_configured_parent_async;
 
 #[cfg(test)]
-#[path = "../../tests/unit/tls_client/parent_transport/tests.rs"]
+#[path = "../../tests/unit/tls_client/parent_transport.rs"]
 mod tests;

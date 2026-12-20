@@ -605,7 +605,7 @@ pub fn validate_dns_response_for_request(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/runtime/cache_tests.rs"]
+#[path = "../tests/unit/runtime/cache.rs"]
 mod cache_tests;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -619,5 +619,5 @@ mod shared_helpers;
 pub use self::shared_helpers::build_resident_dns_plan;
 
 #[cfg(test)]
-#[path = "../tests/unit/runtime/tests.rs"]
+#[path = "../tests/unit/runtime.rs"]
 mod tests;

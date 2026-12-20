@@ -125,5 +125,5 @@ pub fn save_json_storage(state: &Path, user_id: i64, storage: &str) -> io::Resul
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/json_storage/tests.rs"]
+#[path = "../tests/unit/json_storage.rs"]
 mod tests;

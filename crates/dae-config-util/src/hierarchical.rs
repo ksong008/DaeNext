@@ -204,5 +204,5 @@ pub fn set_value_hierarchical_struct(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/hierarchical/tests.rs"]
+#[path = "../tests/unit/hierarchical.rs"]
 mod tests;

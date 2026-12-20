@@ -202,5 +202,5 @@ impl Drop for ProductSseJobCompletion {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/daed_product/sse_runtime/worker/tests.rs"]
+#[path = "../../../tests/unit/daed_product/sse_runtime/worker.rs"]
 mod tests;

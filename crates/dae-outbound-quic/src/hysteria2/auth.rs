@@ -136,5 +136,5 @@ fn bad_auth(message: impl Into<String>) -> OutboundError {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/hysteria2/auth/tests.rs"]
+#[path = "../../tests/unit/hysteria2/auth.rs"]
 mod tests;

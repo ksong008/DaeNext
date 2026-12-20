@@ -148,5 +148,5 @@ pub async fn relay_tcp_over_shadowsocks_aead_async(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/shadowsocks_relay/aead/tests.rs"]
+#[path = "../../tests/unit/shadowsocks_relay/aead.rs"]
 mod tests;

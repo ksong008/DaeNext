@@ -707,10 +707,10 @@ async fn cleanup_h2_carrier_owner(owner: &Arc<H2CarrierGenerationOwner>) {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/h2_carrier_owner/key_tests.rs"]
+#[path = "../tests/unit/h2_carrier_owner/key.rs"]
 mod key_tests;
 #[cfg(test)]
-#[path = "../tests/unit/h2_carrier_owner/poison_tests.rs"]
+#[path = "../tests/unit/h2_carrier_owner/poison.rs"]
 mod poison_tests;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -720,5 +720,5 @@ mod test_support;
 pub use self::test_support::start_h2_carrier_generation_owner;
 
 #[cfg(test)]
-#[path = "../tests/unit/h2_carrier_owner/tests.rs"]
+#[path = "../tests/unit/h2_carrier_owner.rs"]
 mod tests;

@@ -81,5 +81,5 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for UdpSharedIo<T> {
 mod test_support;
 
 #[cfg(test)]
-#[path = "../../tests/unit/udp/shared_io/tests.rs"]
+#[path = "../../tests/unit/udp/shared_io.rs"]
 mod tests;

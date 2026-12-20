@@ -85,5 +85,5 @@ where
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/vless_relay/vision_duplex/tests.rs"]
+#[path = "../../tests/unit/vless_relay/vision_duplex.rs"]
 mod tests;

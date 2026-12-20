@@ -284,5 +284,5 @@ impl Dialer {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/dialer/tests.rs"]
+#[path = "../tests/unit/dialer.rs"]
 mod tests;

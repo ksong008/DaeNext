@@ -145,5 +145,5 @@ pub fn webui_route_patterns() -> Vec<(&'static str, &'static str)> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/route_audit/tests.rs"]
+#[path = "../tests/unit/route_audit.rs"]
 mod tests;

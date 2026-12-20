@@ -15,7 +15,7 @@ use self::parser_core::*;
 mod error;
 use self::error::*;
 #[cfg(test)]
-#[path = "../tests/unit/parser/tests.rs"]
+#[path = "../tests/unit/parser.rs"]
 mod tests;
 
 const MAX_CONFIG_BYTES: usize = 8 * 1024 * 1024;

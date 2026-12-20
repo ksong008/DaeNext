@@ -210,9 +210,9 @@ fn serve_pprof_connection(mut stream: TcpStream) {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/pprof/poison_tests.rs"]
+#[path = "../tests/unit/pprof/poison.rs"]
 mod poison_tests;
 
 #[cfg(test)]
-#[path = "../tests/unit/pprof/tests.rs"]
+#[path = "../tests/unit/pprof.rs"]
 mod tests;

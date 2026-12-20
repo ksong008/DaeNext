@@ -155,5 +155,5 @@ fn equivalent_without_generation_publication(active: &Config, desired: &Config) 
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/transition/tests.rs"]
+#[path = "../tests/unit/transition.rs"]
 mod tests;

@@ -247,5 +247,5 @@ impl VlessStandardUdpOverStreamSession {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/udp/session_executor/vless_standard/tests.rs"]
+#[path = "../../../tests/unit/udp/session_executor/vless_standard.rs"]
 mod tests;

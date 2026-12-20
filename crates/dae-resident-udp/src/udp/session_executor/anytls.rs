@@ -181,5 +181,5 @@ mod test_support;
 pub use self::test_support::exercise_anytls_udp_stream_session;
 
 #[cfg(test)]
-#[path = "../../../tests/unit/udp/session_executor/anytls/tests.rs"]
+#[path = "../../../tests/unit/udp/session_executor/anytls.rs"]
 mod tests;

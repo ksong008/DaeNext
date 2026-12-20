@@ -603,5 +603,5 @@ fn bad_wire(message: impl Into<String>) -> OutboundError {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/tuic/wire/tests.rs"]
+#[path = "../../tests/unit/tuic/wire.rs"]
 mod tests;

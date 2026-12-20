@@ -20,5 +20,5 @@ mod task_scope;
 pub use self::task_scope::*;
 
 #[cfg(test)]
-#[path = "../tests/unit/physical_owner/tests.rs"]
+#[path = "../tests/unit/physical_owner.rs"]
 mod tests;

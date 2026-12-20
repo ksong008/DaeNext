@@ -287,5 +287,5 @@ mod test_helpers;
 pub(crate) use self::test_helpers::RESIDENT_TCP_LATENCY_PROBE_TIMEOUT;
 
 #[cfg(test)]
-#[path = "../../tests/unit/runtime/defaults/tests.rs"]
+#[path = "../../tests/unit/runtime/defaults.rs"]
 mod tests;

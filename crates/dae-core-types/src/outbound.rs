@@ -48,9 +48,9 @@ impl fmt::Display for OutboundIndex {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/outbound/tests.rs"]
+#[path = "../tests/unit/outbound.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "../tests/unit/outbound/outbound_index_tests.rs"]
+#[path = "../tests/unit/outbound/outbound_index.rs"]
 mod outbound_index_tests;

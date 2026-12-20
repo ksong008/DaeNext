@@ -38,10 +38,10 @@ fn lock_tls_context_cache(
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/runtime/transport/tls_https/poison_tests.rs"]
+#[path = "../../../tests/unit/runtime/transport/tls_https/poison.rs"]
 mod poison_tests;
 #[cfg(all(test, feature = "dns-runtime-tests"))]
-#[path = "../../../tests/unit/runtime/transport/tls_https/rustls_tests.rs"]
+#[path = "../../../tests/unit/runtime/transport/tls_https/rustls.rs"]
 mod rustls_tests;
 
 pub async fn forward_dns_tls_async(
@@ -542,9 +542,9 @@ async fn forward_dns_https_over_reusable_stream_async(
 }
 
 #[cfg(all(test, feature = "dns-runtime-tests"))]
-#[path = "../../../tests/unit/runtime/transport/tls_https/tests.rs"]
+#[path = "../../../tests/unit/runtime/transport/tls_https.rs"]
 pub(super) mod tests;
 
 #[cfg(all(test, feature = "dns-runtime-tests"))]
-#[path = "../../../tests/unit/runtime/transport/tls_https/h2_lifecycle_tests.rs"]
+#[path = "../../../tests/unit/runtime/transport/tls_https/h2_lifecycle.rs"]
 mod h2_lifecycle_tests;

@@ -58,5 +58,5 @@ pub(super) async fn acquire<'a>(
 }
 
 #[cfg(all(test, feature = "dns-runtime-tests"))]
-#[path = "../../tests/unit/runtime/flight_tests.rs"]
+#[path = "../../tests/unit/runtime/flight.rs"]
 mod tests;

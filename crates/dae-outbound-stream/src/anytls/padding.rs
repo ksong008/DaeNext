@@ -156,5 +156,5 @@ fn md5_hex(raw: &[u8]) -> String {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/anytls/padding/tests.rs"]
+#[path = "../../tests/unit/anytls/padding.rs"]
 mod tests;

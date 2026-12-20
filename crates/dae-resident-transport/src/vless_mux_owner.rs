@@ -709,12 +709,12 @@ async fn cleanup_vless_mux_owner(owner: &Arc<VlessMuxGenerationOwner>) {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/vless_mux_owner/key_tests.rs"]
+#[path = "../tests/unit/vless_mux_owner/key.rs"]
 mod key_tests;
 #[cfg(test)]
-#[path = "../tests/unit/vless_mux_owner/poison_tests.rs"]
+#[path = "../tests/unit/vless_mux_owner/poison.rs"]
 pub(crate) mod poison_tests;
 
 #[cfg(test)]
-#[path = "../tests/unit/vless_mux_owner/tests.rs"]
+#[path = "../tests/unit/vless_mux_owner.rs"]
 mod tests;

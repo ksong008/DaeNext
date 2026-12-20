@@ -20,5 +20,5 @@ mod match_set;
 mod matcher;
 use self::fixture::*;
 #[cfg(test)]
-#[path = "../tests/unit/userspace/tests.rs"]
+#[path = "../tests/unit/userspace.rs"]
 mod tests;

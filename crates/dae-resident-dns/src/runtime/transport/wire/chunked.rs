@@ -110,5 +110,5 @@ fn find_crlf(raw: &[u8], offset: usize) -> Option<usize> {
 }
 
 #[cfg(all(test, feature = "dns-runtime-tests"))]
-#[path = "../../../../tests/unit/runtime/transport/wire/chunked/tests.rs"]
+#[path = "../../../../tests/unit/runtime/transport/wire/chunked.rs"]
 mod tests;

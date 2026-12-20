@@ -76,5 +76,5 @@ fn tcp_liveness_option_error(option: &str, err: io::Error) -> io::Error {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/tcp_liveness/tests.rs"]
+#[path = "../tests/unit/tcp_liveness.rs"]
 mod tests;

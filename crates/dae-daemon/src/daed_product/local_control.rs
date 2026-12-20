@@ -389,5 +389,5 @@ fn local_control_peer_uid(stream: &UnixStream) -> io::Result<u32> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/daed_product/tests/local_control.rs"]
+#[path = "../../tests/unit/daed_product/local_control.rs"]
 mod tests;

@@ -109,5 +109,5 @@ impl fmt::Display for DnsResponseOutboundIndex {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/dns/tests.rs"]
+#[path = "../tests/unit/dns.rs"]
 mod tests;

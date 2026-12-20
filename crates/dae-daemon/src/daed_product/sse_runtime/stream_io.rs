@@ -104,5 +104,5 @@ async fn write_sse_bytes(stream: &mut tokio::net::TcpStream, bytes: &[u8]) -> io
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/daed_product/sse_runtime/stream_io/tests.rs"]
+#[path = "../../../tests/unit/daed_product/sse_runtime/stream_io.rs"]
 mod tests;

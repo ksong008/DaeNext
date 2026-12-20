@@ -143,5 +143,5 @@ impl QuicUdpPacketIdAllocator {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/unit/udp/session_executor/quic/packet_id/tests.rs"]
+#[path = "../../../../tests/unit/udp/session_executor/quic/packet_id.rs"]
 mod tests;

@@ -445,5 +445,5 @@ fn duration_millis(duration: Duration) -> u64 {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/production_runtime_owner/host_ops/tests.rs"]
+#[path = "../../tests/unit/production_runtime_owner/host_ops.rs"]
 mod tests;

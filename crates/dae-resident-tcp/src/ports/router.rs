@@ -370,7 +370,7 @@ impl TcpSniffReport {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/ports/router/sniff_report_tests.rs"]
+#[path = "../../tests/unit/ports/router/sniff_report.rs"]
 mod sniff_report_tests;
 
 #[cfg(feature = "test-support")]

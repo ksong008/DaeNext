@@ -74,5 +74,5 @@ mod test_helpers;
 pub(crate) use self::test_helpers::refresh_due_subscriptions_for_scheduler;
 
 #[cfg(test)]
-#[path = "../../../tests/unit/daed_product/nodes_subscriptions_groups/scheduler/tests.rs"]
+#[path = "../../../tests/unit/daed_product/nodes_subscriptions_groups/scheduler.rs"]
 mod tests;

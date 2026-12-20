@@ -549,5 +549,5 @@ mod test_helpers;
 use self::test_helpers::begin_xhttp_h1_packet_up_request_on_client;
 
 #[cfg(test)]
-#[path = "../../tests/unit/xhttp/h1/tests.rs"]
+#[path = "../../tests/unit/xhttp/h1.rs"]
 mod tests;

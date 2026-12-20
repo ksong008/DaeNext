@@ -413,7 +413,7 @@ fn validated_ech_retry_config(bytes: Vec<u8>) -> Result<EchConfigList, String> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/tls_client/open_client/rustls_tests.rs"]
+#[path = "../../tests/unit/tls_client/open_client/rustls.rs"]
 mod rustls_tests;
 
 #[cfg(test)]

@@ -483,5 +483,5 @@ fn bad_congestion(message: impl Into<String>) -> OutboundError {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/hysteria2/congestion/tests.rs"]
+#[path = "../../tests/unit/hysteria2/congestion.rs"]
 mod tests;

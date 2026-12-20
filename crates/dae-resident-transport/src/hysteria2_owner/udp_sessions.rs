@@ -299,5 +299,5 @@ impl Drop for Hysteria2UdpSessionRegistration {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/hysteria2_owner/udp_sessions/tests.rs"]
+#[path = "../../tests/unit/hysteria2_owner/udp_sessions.rs"]
 mod tests;

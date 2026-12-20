@@ -88,5 +88,5 @@ use self::routing_map_discovery::*;
 mod artifact_env;
 use self::artifact_env::*;
 #[cfg(test)]
-#[path = "../../tests/unit/production_runtime_owner/resident/tests.rs"]
+#[path = "../../tests/unit/production_runtime_owner/resident.rs"]
 mod tests;

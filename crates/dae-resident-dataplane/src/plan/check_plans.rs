@@ -297,5 +297,5 @@ pub(super) fn duration_nanos_to_millis(nanos: i64) -> i64 {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/plan/check_plans/duration_tests.rs"]
+#[path = "../../tests/unit/plan/check_plans/duration.rs"]
 mod duration_tests;

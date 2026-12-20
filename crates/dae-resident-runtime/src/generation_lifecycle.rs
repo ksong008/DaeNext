@@ -267,9 +267,9 @@ impl ResidentDrainControl for ResidentGenerationDrainControl {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/generation_lifecycle/tests.rs"]
+#[path = "../tests/unit/generation_lifecycle.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "../tests/unit/generation_lifecycle/admission_tests.rs"]
+#[path = "../tests/unit/generation_lifecycle/admission.rs"]
 mod admission_tests;

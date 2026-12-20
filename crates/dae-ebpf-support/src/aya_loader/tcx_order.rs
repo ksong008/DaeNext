@@ -55,5 +55,5 @@ fn select_tcx_attach_anchor(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/aya_loader/tcx_order/tests.rs"]
+#[path = "../../tests/unit/aya_loader/tcx_order.rs"]
 mod tests;

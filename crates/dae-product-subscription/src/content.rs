@@ -199,5 +199,5 @@ fn format_host_port(host: &str, port: u16) -> String {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/content/tests.rs"]
+#[path = "../tests/unit/content.rs"]
 mod tests;

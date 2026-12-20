@@ -388,5 +388,5 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for MieruStream<S> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/mieru/stream/tests.rs"]
+#[path = "../../tests/unit/mieru/stream.rs"]
 mod tests;

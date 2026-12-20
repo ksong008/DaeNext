@@ -36,5 +36,5 @@ pub async fn relay_tcp_over_vless_tls_async(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/vless_relay/async_tls/tests.rs"]
+#[path = "../../tests/unit/vless_relay/async_tls.rs"]
 mod tests;

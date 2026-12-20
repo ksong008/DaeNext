@@ -211,5 +211,5 @@ fn latency_sqlite_io_error(error: rusqlite::Error) -> io::Error {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/latency_persistence/tests.rs"]
+#[path = "../tests/unit/latency_persistence.rs"]
 mod tests;

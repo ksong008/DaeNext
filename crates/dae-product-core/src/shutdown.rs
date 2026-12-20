@@ -128,5 +128,5 @@ impl ProductShutdown {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/shutdown/tests.rs"]
+#[path = "../tests/unit/shutdown.rs"]
 mod tests;

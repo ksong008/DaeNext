@@ -766,9 +766,9 @@ pub fn unload_aya_sched_classifier_in_netns(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/aya_loader/tc_attach/retained_netns_tests.rs"]
+#[path = "../../tests/unit/aya_loader/tc_attach/retained_netns.rs"]
 mod retained_netns_tests;
 
 #[cfg(test)]
-#[path = "../../tests/unit/aya_loader/tc_attach/tests.rs"]
+#[path = "../../tests/unit/aya_loader/tc_attach.rs"]
 mod tests;

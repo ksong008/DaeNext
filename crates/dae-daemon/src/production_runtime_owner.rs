@@ -99,5 +99,5 @@ pub use self::owner_report::*;
 mod execute_smoke;
 use self::execute_smoke::*;
 #[cfg(test)]
-#[path = "../tests/unit/production_runtime_owner/root/tests.rs"]
+#[path = "../tests/unit/production_runtime_owner/root.rs"]
 mod tests;

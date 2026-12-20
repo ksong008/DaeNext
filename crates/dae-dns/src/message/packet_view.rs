@@ -310,5 +310,5 @@ fn packet_validation_error_to_dns_error(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/message/packet_view/tests.rs"]
+#[path = "../../tests/unit/message/packet_view.rs"]
 mod tests;

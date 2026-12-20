@@ -6,7 +6,7 @@ mod manual_probe_index;
 mod shutdown;
 
 #[cfg(test)]
-#[path = "../tests/unit/runtime_owner/allocator_reclaim_tests.rs"]
+#[path = "../tests/unit/runtime_owner/allocator_reclaim.rs"]
 mod allocator_reclaim_tests;
 
 use self::manual_probe_execution::{ManualProbeExecution, ManualProbeRuntime};
@@ -749,5 +749,5 @@ fn duration_millis(duration: Duration) -> u64 {
 mod test_helpers;
 
 #[cfg(test)]
-#[path = "../tests/unit/runtime_owner/tests.rs"]
+#[path = "../tests/unit/runtime_owner.rs"]
 mod tests;

@@ -135,5 +135,5 @@ fn set_socket_buffer_bytes(fd: i32, option: i32, bytes: usize) -> std::io::Resul
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/socket/tests.rs"]
+#[path = "../tests/unit/socket.rs"]
 mod tests;

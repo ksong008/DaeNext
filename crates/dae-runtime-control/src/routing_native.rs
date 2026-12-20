@@ -568,5 +568,5 @@ fn mac_to_bpf_lpm_key(mac: [u8; 6]) -> BpfLpmKey {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/routing_native/tests.rs"]
+#[path = "../tests/unit/routing_native.rs"]
 mod tests;

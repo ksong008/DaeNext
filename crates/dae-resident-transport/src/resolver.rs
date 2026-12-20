@@ -310,5 +310,5 @@ pub(crate) use self::test_helpers::{
 };
 
 #[cfg(test)]
-#[path = "../tests/unit/resolver/tests.rs"]
+#[path = "../tests/unit/resolver.rs"]
 mod tests;

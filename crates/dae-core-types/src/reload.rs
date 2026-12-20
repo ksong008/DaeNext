@@ -4,5 +4,5 @@ pub const RELOAD_DONE: u8 = b'2';
 pub const RELOAD_ERROR: u8 = b'3';
 
 #[cfg(test)]
-#[path = "../tests/unit/reload/tests.rs"]
+#[path = "../tests/unit/reload.rs"]
 mod tests;

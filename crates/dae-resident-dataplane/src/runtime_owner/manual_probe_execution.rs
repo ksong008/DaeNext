@@ -4,7 +4,7 @@ use super::super::control_transport_owners::{
 use super::*;
 
 #[cfg(test)]
-#[path = "../../tests/unit/runtime_owner/manual_probe_execution/tests.rs"]
+#[path = "../../tests/unit/runtime_owner/manual_probe_execution.rs"]
 mod tests;
 
 const MANUAL_PROBE_RUNTIME_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);

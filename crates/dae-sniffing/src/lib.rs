@@ -39,5 +39,5 @@ pub fn sniff_tcp_cow(data: &[u8]) -> Result<Cow<'_, str>, SniffingError> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/tests.rs"]
+#[path = "../tests/unit/sniffing.rs"]
 mod tests;

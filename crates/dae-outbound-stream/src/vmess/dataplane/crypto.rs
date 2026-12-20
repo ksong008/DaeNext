@@ -287,5 +287,5 @@ pub fn hex_encode(bytes: &[u8]) -> String {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/vmess/dataplane/crypto/tests.rs"]
+#[path = "../../../tests/unit/vmess/dataplane/crypto.rs"]
 mod tests;

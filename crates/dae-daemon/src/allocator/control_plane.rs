@@ -113,5 +113,5 @@ fn control_plane_arena() -> Result<u32, String> {
 }
 
 #[cfg(all(test, feature = "allocator-jemalloc"))]
-#[path = "../../tests/unit/allocator/control_plane/tests.rs"]
+#[path = "../../tests/unit/allocator/control_plane.rs"]
 mod tests;

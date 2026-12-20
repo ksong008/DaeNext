@@ -296,5 +296,5 @@ impl GrpcHunkReadBuffer {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/grpc_common/tests.rs"]
+#[path = "../tests/unit/grpc_common.rs"]
 mod tests;

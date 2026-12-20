@@ -448,5 +448,5 @@ fn grpc_len_as_usize(value: u64) -> Result<usize, OutboundError> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/grpc/tests.rs"]
+#[path = "../tests/unit/grpc.rs"]
 mod tests;

@@ -53,7 +53,7 @@ mod drive;
 mod reality_rustls;
 pub(crate) mod rustls_tcp;
 #[cfg(test)]
-#[path = "../tests/unit/tls_client/test_fixtures.rs"]
+#[path = "../tests/unit/tls_client/fixtures.rs"]
 mod test_fixtures;
 pub use self::drive::{async_resident_tls_underlay_name, async_tls_underlay_name};
 mod tls_fragment;

@@ -78,5 +78,5 @@ impl Drop for ProductControlAdmissionPermit {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/admission/tests.rs"]
+#[path = "../tests/unit/admission.rs"]
 mod tests;

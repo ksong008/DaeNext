@@ -411,5 +411,5 @@ fn finish_open_observed_quic_endpoint(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/quic_endpoint/tests.rs"]
+#[path = "../tests/unit/quic_endpoint.rs"]
 mod tests;

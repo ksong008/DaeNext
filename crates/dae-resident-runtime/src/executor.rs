@@ -227,5 +227,5 @@ fn record_async_task_completion(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/executor/tests.rs"]
+#[path = "../tests/unit/executor.rs"]
 mod tests;

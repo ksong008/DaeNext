@@ -153,5 +153,5 @@ pub(super) fn listener_handoff_token() -> Result<String, String> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/lib/fd_handoff/ready_tests.rs"]
+#[path = "../../tests/unit/lib/fd_handoff/ready.rs"]
 mod ready_tests;

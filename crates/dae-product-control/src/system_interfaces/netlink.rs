@@ -121,5 +121,5 @@ fn scope_name(scope: u8) -> String {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/system_interfaces/netlink/tests.rs"]
+#[path = "../../tests/unit/system_interfaces/netlink.rs"]
 mod tests;

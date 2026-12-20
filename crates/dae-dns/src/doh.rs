@@ -95,5 +95,5 @@ pub fn validate_doh_response(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/doh/tests.rs"]
+#[path = "../tests/unit/doh.rs"]
 mod tests;

@@ -70,5 +70,5 @@ fn unique_socket_addr_candidates(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/resolver/candidates/tests.rs"]
+#[path = "../../tests/unit/resolver/candidates.rs"]
 mod tests;

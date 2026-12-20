@@ -228,5 +228,5 @@ async fn cancel_and_drain_candidate_attempts<T, E>(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/quic_candidate_race/tests.rs"]
+#[path = "../tests/unit/quic_candidate_race.rs"]
 mod tests;

@@ -55,9 +55,9 @@ pub(super) fn effective_materialized_runtime_ownership(
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/runtime/matrix/ownership/real_plan_tests.rs"]
+#[path = "../../../tests/unit/runtime/matrix/ownership/real_plan.rs"]
 mod real_plan_tests;
 
 #[cfg(test)]
-#[path = "../../../tests/unit/runtime/matrix/ownership/tests.rs"]
+#[path = "../../../tests/unit/runtime/matrix/ownership.rs"]
 mod tests;

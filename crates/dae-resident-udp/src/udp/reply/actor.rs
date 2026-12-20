@@ -465,5 +465,5 @@ mod test_helpers;
 pub(in crate::udp) use self::test_helpers::test_reply_handle;
 
 #[cfg(test)]
-#[path = "../../../tests/unit/udp/reply/actor_tests.rs"]
+#[path = "../../../tests/unit/udp/reply/actor.rs"]
 mod tests;

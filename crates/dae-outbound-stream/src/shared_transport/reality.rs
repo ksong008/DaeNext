@@ -294,5 +294,5 @@ fn set_timeout(stream: &TcpStream, timeout: Duration) -> Result<(), OutboundErro
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/shared_transport/reality/tests.rs"]
+#[path = "../../tests/unit/shared_transport/reality.rs"]
 mod tests;

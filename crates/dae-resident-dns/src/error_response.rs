@@ -58,5 +58,5 @@ fn build_empty_dns_response(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/error_response/tests.rs"]
+#[path = "../tests/unit/error_response.rs"]
 mod tests;

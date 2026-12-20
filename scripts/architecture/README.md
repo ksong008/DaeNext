@@ -79,12 +79,15 @@ original module with `pub use` and limit internal access to `pub(super)` or
 
 Each crate keeps test code beside `src/`. Put private unit tests in
 `tests/unit/` and shared fixtures required by the `test-support` feature in
-`tests/support/`. Mirror the owning module's path. For example, use the
-following declaration in `src/pool.rs` to keep private access through `super`.
+`tests/support/`. Use the owner's name once. Put unit tests for
+`src/pool.rs` in `tests/unit/pool.rs`, with larger suites grouped by behavior
+in files such as `tests/unit/pool/recovery.rs`. A crate-wide suite uses a
+descriptive name such as `tests/unit/cli.rs`. Keep private access through
+`super` by declaring the module in `src/pool.rs` as follows.
 
 ```rust
 #[cfg(test)]
-#[path = "../tests/unit/pool/tests.rs"]
+#[path = "../tests/unit/pool.rs"]
 mod tests;
 ```
 

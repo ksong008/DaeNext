@@ -67,5 +67,5 @@ pub fn restore_dns_response_for_request(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/reuse/tests.rs"]
+#[path = "../tests/unit/reuse.rs"]
 mod tests;

@@ -594,5 +594,5 @@ fn vmess_udp_pending_session_result(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/udp/vmess_session/fixed_target_tests.rs"]
+#[path = "../../tests/unit/udp/vmess_session/fixed_target.rs"]
 mod fixed_target_tests;

@@ -215,7 +215,7 @@ pub(super) fn prefix_to_lpm_key(prefix: &IpPrefix) -> [u8; 20] {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/production_runtime_owner/resident_routing/maps/batch_tests.rs"]
+#[path = "../../../tests/unit/production_runtime_owner/resident_routing/maps/batch.rs"]
 mod batch_tests;
 
 pub(super) fn ensure_map_contract(

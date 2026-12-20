@@ -208,5 +208,5 @@ pub fn parse_optional_ech_config_list(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/shared_transport/ech/tests.rs"]
+#[path = "../../tests/unit/shared_transport/ech.rs"]
 mod tests;

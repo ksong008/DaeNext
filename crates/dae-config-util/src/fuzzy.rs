@@ -132,5 +132,5 @@ fn split_base0_numeric(input: &str) -> Option<(bool, &str, u32)> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/fuzzy/tests.rs"]
+#[path = "../tests/unit/fuzzy.rs"]
 mod tests;

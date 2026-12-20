@@ -121,5 +121,5 @@ fn h2_body_request(uri: String, context: &str) -> Result<http::Request<()>, Stri
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/h2_stream/tests.rs"]
+#[path = "../tests/unit/h2_stream.rs"]
 mod tests;

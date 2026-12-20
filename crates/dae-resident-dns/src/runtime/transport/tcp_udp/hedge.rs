@@ -158,5 +158,5 @@ fn unpack_latency(value: u64) -> (u32, u32) {
 }
 
 #[cfg(all(test, feature = "dns-runtime-tests"))]
-#[path = "../../../../tests/unit/runtime/transport/tcp_udp/hedge/tests.rs"]
+#[path = "../../../../tests/unit/runtime/transport/tcp_udp/hedge.rs"]
 mod tests;

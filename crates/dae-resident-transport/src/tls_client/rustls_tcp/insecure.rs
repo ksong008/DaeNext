@@ -44,5 +44,5 @@ impl ServerCertVerifier for InsecureVerifier {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/tls_client/rustls_tcp/insecure/tests.rs"]
+#[path = "../../../tests/unit/tls_client/rustls_tcp/insecure.rs"]
 mod tests;

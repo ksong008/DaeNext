@@ -110,5 +110,5 @@ pub(super) fn spawn_bounded_stderr_reader(
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/unit/daed_product/latency/helper/process/tests.rs"]
+#[path = "../../../../tests/unit/daed_product/latency/helper/process.rs"]
 mod tests;

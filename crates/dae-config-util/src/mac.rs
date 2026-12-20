@@ -49,5 +49,5 @@ pub fn parse_mac(input: &str) -> Result<[u8; 6], ParseMacError> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/mac/tests.rs"]
+#[path = "../tests/unit/mac.rs"]
 mod tests;

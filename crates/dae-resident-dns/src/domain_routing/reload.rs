@@ -111,5 +111,5 @@ pub(super) fn build_resident_dns_domain_routing_update_plan_from_entry(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/domain_routing/reload/tests.rs"]
+#[path = "../../tests/unit/domain_routing/reload.rs"]
 mod tests;

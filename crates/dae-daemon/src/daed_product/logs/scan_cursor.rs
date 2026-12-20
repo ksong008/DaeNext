@@ -214,7 +214,7 @@ fn scan_log_entries_from_cursor_limited(
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/daed_product/logs/scan_cursor_tests.rs"]
+#[path = "../../../tests/unit/daed_product/logs/scan_cursor.rs"]
 mod test_helpers;
 #[cfg(test)]
 pub(crate) use test_helpers::*;

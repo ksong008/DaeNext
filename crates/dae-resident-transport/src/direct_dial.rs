@@ -123,5 +123,5 @@ async fn resolve_direct_tcp_targets_async(dial_target: &str) -> Result<Vec<Socke
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/direct_dial/tests.rs"]
+#[path = "../tests/unit/direct_dial.rs"]
 mod tests;

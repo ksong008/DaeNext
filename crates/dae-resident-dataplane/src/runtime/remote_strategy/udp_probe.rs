@@ -220,5 +220,5 @@ fn one_shot_udp_probe_binding(
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/runtime/remote_strategy/udp_probe/tests.rs"]
+#[path = "../../../tests/unit/runtime/remote_strategy/udp_probe.rs"]
 mod tests;

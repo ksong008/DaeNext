@@ -426,5 +426,5 @@ pub(super) fn path_string(path: &Path) -> String {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/production_runtime_owner/command/tests.rs"]
+#[path = "../../tests/unit/production_runtime_owner/command.rs"]
 mod tests;

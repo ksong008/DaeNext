@@ -99,5 +99,5 @@ pub(super) fn record_idle_reclaim_outcome(reclaim: &Value, pressure_threshold_by
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/unit/daed_product/runtime_overview/idle_reclaim/adaptive_tests.rs"]
+#[path = "../../../../tests/unit/daed_product/runtime_overview/idle_reclaim/adaptive.rs"]
 mod tests;

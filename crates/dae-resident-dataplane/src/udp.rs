@@ -61,5 +61,5 @@ mod probe_dns;
 pub(super) use self::probe_dns::*;
 
 #[cfg(test)]
-#[path = "../tests/unit/udp/tests.rs"]
+#[path = "../tests/unit/udp.rs"]
 mod tests;

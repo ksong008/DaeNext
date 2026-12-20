@@ -657,5 +657,5 @@ pub fn geodata_report_json(report: &GeodataResolutionReport) -> Value {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/geodata/tests.rs"]
+#[path = "../tests/unit/geodata.rs"]
 mod tests;

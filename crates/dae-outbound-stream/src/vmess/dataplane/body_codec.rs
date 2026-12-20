@@ -258,7 +258,7 @@ impl BodyCodec {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/vmess/dataplane/body_codec/tests.rs"]
+#[path = "../../../tests/unit/vmess/dataplane/body_codec.rs"]
 mod tests;
 
 mod open_in_place;

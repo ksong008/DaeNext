@@ -728,7 +728,7 @@ pub(crate) fn prune_log_file(config_dir: &Path, conn: &Connection) -> io::Result
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/daed_product/logs/file_io_tests.rs"]
+#[path = "../../../tests/unit/daed_product/logs/file_io.rs"]
 mod test_helpers;
 #[cfg(test)]
 pub(crate) use test_helpers::*;

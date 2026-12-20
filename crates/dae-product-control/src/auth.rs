@@ -22,7 +22,7 @@ use self::metrics::*;
 mod worker;
 use self::worker::*;
 #[cfg(test)]
-#[path = "../tests/unit/auth/tests.rs"]
+#[path = "../tests/unit/auth.rs"]
 mod tests;
 
 type ProductAuthAction = Box<dyn FnOnce() -> ProductAuthJobOutcome + Send + 'static>;

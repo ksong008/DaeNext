@@ -14,7 +14,7 @@ pub mod udp_io;
 pub mod udp_task;
 
 #[cfg(test)]
-#[path = "../tests/unit/tests.rs"]
+#[path = "../tests/unit/datapath.rs"]
 mod tests;
 
 pub use active::{

@@ -14,7 +14,7 @@ mod types;
 mod utils;
 
 #[cfg(test)]
-#[path = "../tests/unit/schema/tests.rs"]
+#[path = "../tests/unit/schema.rs"]
 mod tests;
 
 pub use build::{build_config, build_config_owned};

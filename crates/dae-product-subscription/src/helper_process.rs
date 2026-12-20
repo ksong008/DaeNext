@@ -257,5 +257,5 @@ impl Drop for SubscriptionHelperChild {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/helper_process/tests.rs"]
+#[path = "../tests/unit/helper_process.rs"]
 mod tests;

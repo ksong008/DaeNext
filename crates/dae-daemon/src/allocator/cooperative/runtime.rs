@@ -269,9 +269,9 @@ fn flush_runtime_workers_blocking(
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/allocator/cooperative/runtime/cache_tests.rs"]
+#[path = "../../../tests/unit/allocator/cooperative/runtime/cache.rs"]
 mod cache_tests;
 
 #[cfg(test)]
-#[path = "../../../tests/unit/allocator/cooperative/runtime/tests.rs"]
+#[path = "../../../tests/unit/allocator/cooperative/runtime.rs"]
 mod tests;

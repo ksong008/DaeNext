@@ -84,5 +84,5 @@ impl RuntimeOverview {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/overview/tests.rs"]
+#[path = "../tests/unit/overview.rs"]
 mod tests;

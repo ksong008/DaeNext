@@ -98,5 +98,5 @@ fn completed_task_shutdown<T>(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/udp/task_shutdown/tests.rs"]
+#[path = "../../tests/unit/udp/task_shutdown.rs"]
 mod tests;

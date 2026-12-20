@@ -38,5 +38,5 @@ pub(crate) fn tls_relay_buffer_limit() -> usize {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/tls_download/tests.rs"]
+#[path = "../tests/unit/tls_download.rs"]
 mod tests;

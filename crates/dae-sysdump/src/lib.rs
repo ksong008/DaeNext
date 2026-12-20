@@ -3,7 +3,7 @@ pub mod collector;
 pub mod enums;
 
 #[cfg(test)]
-#[path = "../tests/unit/tests.rs"]
+#[path = "../tests/unit/sysdump.rs"]
 mod tests;
 
 pub use archive::{

@@ -35,5 +35,5 @@ pub fn parse_bool(value: &str) -> Option<bool> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/tls_options/tests.rs"]
+#[path = "../tests/unit/tls_options.rs"]
 mod tests;

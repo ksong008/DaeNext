@@ -200,5 +200,5 @@ pub fn tls_plain_flush_deadline(deadline: Option<Instant>) -> time::Instant {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/transport_helpers/resident_tls_plain/tests.rs"]
+#[path = "../../tests/unit/transport_helpers/resident_tls_plain.rs"]
 mod tests;

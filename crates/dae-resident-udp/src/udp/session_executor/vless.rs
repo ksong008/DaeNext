@@ -466,13 +466,13 @@ fn vless_udp_frame_length(payload: &[u8]) -> Result<[u8; 2], String> {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/udp/session_executor/vless/fixed_target_tests.rs"]
+#[path = "../../../tests/unit/udp/session_executor/vless/fixed_target.rs"]
 mod fixed_target_tests;
 
 #[cfg(test)]
-#[path = "../../../tests/unit/udp/session_executor/vless/packet_up_tests.rs"]
+#[path = "../../../tests/unit/udp/session_executor/vless/packet_up.rs"]
 mod packet_up_tests;
 
 #[cfg(test)]
-#[path = "../../../tests/unit/udp/session_executor/vless/tests.rs"]
+#[path = "../../../tests/unit/udp/session_executor/vless.rs"]
 mod tests;

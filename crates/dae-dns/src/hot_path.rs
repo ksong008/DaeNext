@@ -265,5 +265,5 @@ fn read_u16(packet: &[u8], offset: usize) -> Result<u16, DnsError> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/hot_path/tests.rs"]
+#[path = "../tests/unit/hot_path.rs"]
 mod tests;

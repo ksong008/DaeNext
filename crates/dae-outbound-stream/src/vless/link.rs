@@ -408,5 +408,5 @@ fn format_authority(host: &str, port: &str) -> String {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/vless/link/transport_alias_tests.rs"]
+#[path = "../../tests/unit/vless/link/transport_alias.rs"]
 mod transport_alias_tests;

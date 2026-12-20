@@ -95,5 +95,5 @@ pub(super) async fn open_basic_native_tcp_tunnel(
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/probe/native_tcp/basic_tcp_tests.rs"]
+#[path = "../../../tests/unit/probe/native_tcp/basic_tcp.rs"]
 mod tests;

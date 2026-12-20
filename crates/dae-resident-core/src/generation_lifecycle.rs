@@ -133,5 +133,5 @@ impl ResidentGenerationLifecycle {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/generation_lifecycle/tests.rs"]
+#[path = "../tests/unit/generation_lifecycle.rs"]
 mod tests;

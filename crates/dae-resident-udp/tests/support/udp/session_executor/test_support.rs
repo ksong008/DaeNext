@@ -137,5 +137,5 @@ pub async fn exercise_proxy_udp_packet_session(
 }
 
 #[cfg(test)]
-#[path = "../../../unit/udp/session_executor/test_support/tests.rs"]
+#[path = "../../../unit/udp/session_executor/test_support.rs"]
 mod tests;

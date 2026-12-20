@@ -4,5 +4,5 @@ pub(crate) use dae_resident_transport::{
 };
 
 #[cfg(test)]
-#[path = "../../tests/unit/runtime/hysteria2_owner/tests.rs"]
+#[path = "../../tests/unit/runtime/hysteria2_owner.rs"]
 mod tests;

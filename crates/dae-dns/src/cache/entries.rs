@@ -396,5 +396,5 @@ impl Equivalent<DnsCacheKey> for DnsPacketQuestionCacheKey<'_> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/cache/entries/tests.rs"]
+#[path = "../../tests/unit/cache/entries.rs"]
 mod tests;

@@ -136,5 +136,5 @@ mod test_helpers;
 pub(super) use self::test_helpers::build_resident_health_runtime;
 
 #[cfg(test)]
-#[path = "../../../tests/unit/runtime/health_scheduler/executor/tests.rs"]
+#[path = "../../../tests/unit/runtime/health_scheduler/executor.rs"]
 mod tests;

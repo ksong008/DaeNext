@@ -51,5 +51,5 @@ pub async fn relay_tcp_direct_async(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/direct/tests.rs"]
+#[path = "../tests/unit/direct.rs"]
 mod tests;

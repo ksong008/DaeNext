@@ -418,5 +418,5 @@ pub fn summarize_answer_ips(answers: &[DnsAnswer]) -> (Vec<IpAddr>, bool) {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/cache/tests.rs"]
+#[path = "../tests/unit/cache.rs"]
 mod tests;

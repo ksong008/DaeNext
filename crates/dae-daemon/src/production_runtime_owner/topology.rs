@@ -30,7 +30,7 @@ mod param_image;
 pub(super) use self::param_image::*;
 mod attach_show;
 #[cfg(test)]
-#[path = "../../tests/unit/production_runtime_owner/topology/tests.rs"]
+#[path = "../../tests/unit/production_runtime_owner/topology.rs"]
 mod tests;
 pub(super) use self::attach_show::*;
 mod cleanup;

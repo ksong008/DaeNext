@@ -98,5 +98,5 @@ fn dns_question_end(packet: &[u8]) -> Result<usize, String> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/active/tests.rs"]
+#[path = "../tests/unit/active.rs"]
 mod tests;

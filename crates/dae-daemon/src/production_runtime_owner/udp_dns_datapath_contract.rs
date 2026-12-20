@@ -81,5 +81,5 @@ mod test_helpers;
 pub(super) use self::test_helpers::classify_udp_packet_for_contract;
 
 #[cfg(test)]
-#[path = "../../tests/unit/production_runtime_owner/udp_dns_datapath_contract/tests.rs"]
+#[path = "../../tests/unit/production_runtime_owner/udp_dns_datapath_contract.rs"]
 mod tests;

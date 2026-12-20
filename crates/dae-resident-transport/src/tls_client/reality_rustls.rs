@@ -8,7 +8,7 @@ use rustls::{DigitallySignedStruct, Error, NamedGroup, SignatureScheme};
 use zeroize::Zeroizing;
 
 #[cfg(test)]
-#[path = "../../tests/unit/tls_client/reality_rustls/tests.rs"]
+#[path = "../../tests/unit/tls_client/reality_rustls.rs"]
 mod tests;
 
 pub(super) fn supports(proxy: &ResidentProxyPlan, policy: &ResidentTlsPolicy) -> bool {

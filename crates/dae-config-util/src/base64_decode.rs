@@ -60,5 +60,5 @@ fn base64_decode_error_message(source: base64::DecodeError) -> String {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/base64_decode/tests.rs"]
+#[path = "../tests/unit/base64_decode.rs"]
 mod tests;

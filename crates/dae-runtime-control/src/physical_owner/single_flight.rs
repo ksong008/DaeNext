@@ -255,5 +255,5 @@ impl<T> SingleFlightInner<T> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/physical_owner/single_flight/poison_tests.rs"]
+#[path = "../../tests/unit/physical_owner/single_flight/poison.rs"]
 mod poison_tests;

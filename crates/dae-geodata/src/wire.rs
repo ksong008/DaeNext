@@ -169,5 +169,5 @@ fn read_varint_reader(reader: &mut impl Read) -> Result<Option<u64>, GeoDataErro
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/wire/tests.rs"]
+#[path = "../tests/unit/wire.rs"]
 mod tests;

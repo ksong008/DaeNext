@@ -14,7 +14,7 @@ use self::location::*;
 mod snapshot;
 use self::snapshot::*;
 #[cfg(test)]
-#[path = "../tests/unit/cgroup_memory/tests.rs"]
+#[path = "../tests/unit/cgroup_memory.rs"]
 mod tests;
 
 const CGROUP_MEMORY_SNAPSHOT_TTL: Duration = Duration::from_secs(1);
