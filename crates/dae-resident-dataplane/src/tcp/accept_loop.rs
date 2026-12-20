@@ -45,6 +45,7 @@ pub(crate) async fn resident_tcp_accept_loop_async(
     event["proxyExecutionDescriptor"] = tcp_execution_descriptor("async-proxy-tls").to_value();
     drop(initial_generation);
     append_event(&event_file, &event_lock, event);
+    let event_file: Arc<std::path::Path> = event_file.into();
     if ready.send("tcp").is_err() {
         return;
     }
@@ -177,7 +178,7 @@ pub(crate) async fn resident_tcp_accept_loop_async(
                     stream,
                     peer,
                     generation,
-                    event_file.clone(),
+                    Arc::clone(&event_file),
                     Arc::clone(&event_lock),
                     lease,
                 );
@@ -240,7 +241,7 @@ fn spawn_async_tcp_flow(
     stream: TokioTcpStream,
     peer: SocketAddr,
     generation: Arc<ResidentDataplaneGeneration>,
-    event_file: PathBuf,
+    event_file: Arc<std::path::Path>,
     event_lock: Arc<Mutex<()>>,
     lease: super::flow_registry::ResidentTcpFlowLease,
 ) {
