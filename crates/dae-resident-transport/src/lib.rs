@@ -129,9 +129,9 @@ pub use quic_endpoint::{
     inherit_quic_endpoint_observation, open_marked_quic_endpoint_for_remote,
     open_observed_quic_endpoint, open_observed_quic_endpoint_waiting,
     quic_endpoint_drain_deadlines, quic_endpoint_metrics_snapshot, scope_quic_endpoint_observation,
-    shutdown_quic_endpoints_until, wait_quic_endpoint_idle_after_close,
-    wait_quic_endpoint_idle_after_close_for, wait_quic_endpoints_idle_or_released_until,
-    wait_quic_endpoints_idle_until,
+    shutdown_quic_endpoints_until, update_quic_endpoint_admission,
+    wait_quic_endpoint_idle_after_close, wait_quic_endpoint_idle_after_close_for,
+    wait_quic_endpoints_idle_or_released_until, wait_quic_endpoints_idle_until,
 };
 pub use quic_transport::connect_quic_endpoint_candidates_async;
 pub use resolver::{

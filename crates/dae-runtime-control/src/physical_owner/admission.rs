@@ -80,6 +80,7 @@ pub enum OwnerAdmissionRejection {
 
 #[derive(Debug)]
 struct OwnerAdmissionCounters {
+    budget: OwnerResourceBudget,
     state: OwnerAdmissionState,
     active_owners: usize,
     active_charged_bytes: usize,
@@ -101,7 +102,6 @@ struct OwnerAdmissionWaiter {
 
 #[derive(Debug)]
 struct OwnerAdmissionInner {
-    budget: OwnerResourceBudget,
     counters: Mutex<OwnerAdmissionCounters>,
     state_changed: watch::Sender<u64>,
     admission_state_changed: watch::Sender<u64>,
@@ -118,8 +118,8 @@ impl PhysicalOwnerAdmission {
         let (admission_state_changed, _) = watch::channel(0);
         Self {
             inner: Arc::new(OwnerAdmissionInner {
-                budget,
                 counters: Mutex::new(OwnerAdmissionCounters {
+                    budget,
                     state: OwnerAdmissionState::Open,
                     active_owners: 0,
                     active_charged_bytes: 0,
@@ -140,7 +140,18 @@ impl PhysicalOwnerAdmission {
 
     pub fn metrics(&self) -> OwnerAdmissionMetrics {
         let counters = self.inner.lock_counters();
-        metrics_from_counters(self.inner.budget, &counters)
+        metrics_from_counters(&counters)
+    }
+
+    /// Preserve outstanding reservations when switching resource limits.
+    /// A lower budget blocks new admissions until usage falls below it.
+    pub fn update_budget(&self, budget: OwnerResourceBudget) {
+        let mut counters = self.inner.lock_counters();
+        if counters.budget != budget {
+            counters.budget = budget;
+            drop(counters);
+            notify_state_changed(&self.inner.admission_state_changed);
+        }
     }
 
     pub fn try_reserve(
@@ -169,12 +180,12 @@ impl PhysicalOwnerAdmission {
             }
         }
 
-        let count_exceeded = counters.active_owners >= self.inner.budget.max_active_owners.get();
+        let count_exceeded = counters.active_owners >= counters.budget.max_active_owners.get();
         let next_charged_bytes = counters
             .active_charged_bytes
             .checked_add(charged_bytes.get());
-        let charged_bytes_exceeded = next_charged_bytes
-            .is_none_or(|value| value > self.inner.budget.max_charged_bytes.get());
+        let charged_bytes_exceeded =
+            next_charged_bytes.is_none_or(|value| value > counters.budget.max_charged_bytes.get());
         if count_exceeded || charged_bytes_exceeded {
             if count_exceeded {
                 counters.rejected_by_count = counters.rejected_by_count.saturating_add(1);
@@ -230,7 +241,7 @@ impl PhysicalOwnerAdmission {
                     return Err(OwnerAdmissionRejection::Closed(reason));
                 }
             }
-            if charged_bytes.get() > self.inner.budget.max_charged_bytes.get() {
+            if charged_bytes.get() > counters.budget.max_charged_bytes.get() {
                 counters.rejected_by_charged_bytes =
                     counters.rejected_by_charged_bytes.saturating_add(1);
                 return Err(OwnerAdmissionRejection::LimitsExceeded {
@@ -273,18 +284,28 @@ impl PhysicalOwnerAdmission {
                     }
                 }
                 if rejection.is_none()
+                    && charged_bytes.get() > counters.budget.max_charged_bytes.get()
+                {
+                    counters.rejected_by_charged_bytes =
+                        counters.rejected_by_charged_bytes.saturating_add(1);
+                    rejection = Some(OwnerAdmissionRejection::LimitsExceeded {
+                        count: false,
+                        charged_bytes: true,
+                    });
+                }
+                if rejection.is_none()
                     && counters
                         .waiters
                         .front()
                         .is_some_and(|waiter| waiter.ticket == registration.ticket)
                 {
                     let count_available =
-                        counters.active_owners < self.inner.budget.max_active_owners.get();
+                        counters.active_owners < counters.budget.max_active_owners.get();
                     let next_charged_bytes = counters
                         .active_charged_bytes
                         .checked_add(charged_bytes.get());
                     let charged_bytes_available = next_charged_bytes
-                        .is_some_and(|value| value <= self.inner.budget.max_charged_bytes.get());
+                        .is_some_and(|value| value <= counters.budget.max_charged_bytes.get());
                     if count_available && charged_bytes_available {
                         counters.waiters.pop_front();
                         counters.active_owners += 1;
@@ -346,7 +367,7 @@ impl PhysicalOwnerAdmission {
         } else {
             false
         };
-        let metrics = metrics_from_counters(self.inner.budget, &counters);
+        let metrics = metrics_from_counters(&counters);
         drop(counters);
         if transitioned {
             notify_state_changed(&self.inner.state_changed);
@@ -392,16 +413,16 @@ impl PhysicalOwnerAdmission {
         let mut counters = self.inner.lock_counters();
         if counters.active_owners != 0 {
             return Err(OwnerAdmissionCloseError::OwnersStillActive(
-                metrics_from_counters(self.inner.budget, &counters),
+                metrics_from_counters(&counters),
             ));
         }
         if !matches!(counters.state, OwnerAdmissionState::Draining(_)) {
             return Err(OwnerAdmissionCloseError::NotDraining(
-                metrics_from_counters(self.inner.budget, &counters),
+                metrics_from_counters(&counters),
             ));
         }
         counters.state = OwnerAdmissionState::Closed(reason);
-        let metrics = metrics_from_counters(self.inner.budget, &counters);
+        let metrics = metrics_from_counters(&counters);
         drop(counters);
         notify_state_changed(&self.inner.state_changed);
         notify_state_changed(&self.inner.admission_state_changed);
@@ -492,10 +513,7 @@ fn notify_state_changed(state_changed: &watch::Sender<u64>) {
     state_changed.send_modify(|revision| *revision = revision.wrapping_add(1));
 }
 
-fn metrics_from_counters(
-    budget: OwnerResourceBudget,
-    counters: &OwnerAdmissionCounters,
-) -> OwnerAdmissionMetrics {
+fn metrics_from_counters(counters: &OwnerAdmissionCounters) -> OwnerAdmissionMetrics {
     OwnerAdmissionMetrics {
         state: counters.state,
         active_owners: counters.active_owners,
@@ -506,7 +524,7 @@ fn metrics_from_counters(
         rejected_by_count: counters.rejected_by_count,
         rejected_by_charged_bytes: counters.rejected_by_charged_bytes,
         rejected_while_draining: counters.rejected_while_draining,
-        budget,
+        budget: counters.budget,
     }
 }
 

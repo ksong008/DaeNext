@@ -31,7 +31,9 @@ pub use self::model::{
     scope_quic_endpoint_observation,
 };
 
-pub use self::admission::{QuicEndpointAdmissionContext, configure_quic_endpoint_admission};
+pub use self::admission::{
+    QuicEndpointAdmissionContext, configure_quic_endpoint_admission, update_quic_endpoint_admission,
+};
 use self::charge::QuicEndpointCharge;
 use self::metrics::QuicEndpointObservation;
 use self::runtime::{EndpointDriverReleaseHandle, EndpointDriverTrackingRuntime};
