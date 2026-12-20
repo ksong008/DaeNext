@@ -11,16 +11,18 @@ impl ResidentUdpSessionShardHandle {
         let (shard, message) = match route {
             ResidentUdpPinnedRoute::Proxy {
                 session_key,
-                force_proxy_packet,
+                upstream,
                 ..
             } => {
                 // Forced DNS has multiple request lanes and its own short TTL.
-                if *force_proxy_packet && resident_udp_dns_fast_path_applies(tuple.original_dst) {
+                if upstream.force_proxy_packet
+                    && resident_udp_dns_fast_path_applies(tuple.original_dst)
+                {
                     return;
                 }
                 (
                     stable_udp_shard_index(session_key, self.senders.len()),
-                    ResidentUdpShardPacket::RetireProxy(session_key.clone()),
+                    ResidentUdpShardPacket::RetireProxy(session_key.as_ref().clone()),
                 )
             }
             ResidentUdpPinnedRoute::Direct { route, .. } => {
@@ -40,7 +42,8 @@ impl ResidentUdpSessionShardHandle {
 
     pub(in super::super) fn try_dispatch_proxy(
         &self,
-        key: UdpSessionKey,
+        key: Arc<UdpSessionKey>,
+        upstream: Arc<UdpSessionUpstream>,
         mut managed: ManagedUdpPacket,
         route: ResidentUdpRouteSelection,
         sniffed_domain: SharedUdpSniffedDomain,
@@ -52,6 +55,7 @@ impl ResidentUdpSessionShardHandle {
         let shard_index = stable_udp_shard_index(&key, self.senders.len());
         let packet = ResidentUdpShardPacket::Proxy(ResidentUdpProxyShardPacket {
             key,
+            upstream,
             managed,
             route,
             sniffed_domain,
@@ -110,10 +114,10 @@ impl ResidentUdpSessionShardHandle {
                 ResidentEventMetadata::new(ResidentEventKind::UdpRouteChosen),
                 || {
                     udp_route_chosen_event(
-                        packet.managed.packet.peer,
-                        packet.managed.original_dst,
+                        packet.key.peer(),
+                        packet.key.original_destination(),
                         &packet.route,
-                        Some(&packet.managed.proxy),
+                        Some(&packet.upstream.proxy),
                         Some(&packet.key),
                         packet.sniffed_domain.as_deref().unwrap_or_default(),
                         packet.managed.dscp,
@@ -128,8 +132,8 @@ impl ResidentUdpSessionShardHandle {
                 ResidentEventMetadata::new(ResidentEventKind::UdpRouteChosen),
                 || {
                     udp_direct_route_chosen_event(
-                        packet.managed.packet.peer,
-                        packet.managed.original_dst,
+                        packet.key.peer(),
+                        packet.key.original_destination(),
                         &packet.route,
                         &packet.key,
                         packet.sniffed_domain.as_deref().unwrap_or_default(),

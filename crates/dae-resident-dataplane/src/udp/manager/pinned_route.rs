@@ -1,5 +1,4 @@
 use super::*;
-use dae_outbound_core::NetworkType;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct ResidentUdpRetainedResources {
@@ -8,24 +7,13 @@ pub(super) struct ResidentUdpRetainedResources {
     pub(super) dns_runtime: bool,
 }
 
-// The proxy route keeps its reusable session key inline. Boxing it would add a
-// heap allocation and pointer indirection to every pinned proxy route without
-// changing ownership or the packet dispatch contract. Keep the existing
-// bounded layout explicit while retaining the strict Clippy gate elsewhere.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "pinned proxy route intentionally keeps the reusable session key inline"
-)]
 #[derive(Clone)]
 pub(super) enum ResidentUdpPinnedRoute {
     ResidentDns,
     Proxy {
-        proxy: ResidentProxyBinding,
-        session_key: UdpSessionKey,
-        selected_network_type: NetworkType,
-        force_proxy_packet: bool,
+        session_key: Arc<UdpSessionKey>,
+        upstream: Arc<UdpSessionUpstream>,
         route: ResidentUdpRouteSelection,
-        data_udp_availability: ResidentDataUdpAvailabilityHandle,
         sniffed_domain: SharedUdpSniffedDomain,
         dscp: u8,
     },
@@ -96,40 +84,47 @@ impl ResidentUdpPinnedRoute {
                 }
             }
             Self::Proxy {
-                proxy,
                 session_key,
-                selected_network_type,
-                force_proxy_packet,
+                upstream,
                 route,
-                data_udp_availability,
                 sniffed_domain,
                 dscp,
             } => {
-                let key = if *force_proxy_packet && resident_udp_dns_fast_path_applies(original_dst)
+                // A pinned decision belongs to exactly one original tuple. DNS
+                // is the exception to a single lane, never to the tuple.
+                if session_key.peer() != packet.peer
+                    || session_key.original_destination() != original_dst
                 {
-                    let dispatch_lane =
-                        dns_request_dispatch_lane(&packet.payload, forced_dns_session_lanes);
-                    session_key.with_dispatch_lane_for_session(dispatch_lane)
+                    append_udp_route_selection_failed(
+                        event_file,
+                        event_lock,
+                        packet.peer,
+                        original_dst,
+                        Some(*dscp),
+                        "UDP route tuple changed".to_owned(),
+                    );
+                    return;
+                }
+                let key = if upstream.force_proxy_packet
+                    && resident_udp_dns_fast_path_applies(original_dst)
+                {
+                    let lane = dns_request_dispatch_lane(&packet.payload, forced_dns_session_lanes);
+                    Arc::new(session_key.with_dispatch_lane_for_session(lane))
                 } else {
-                    session_key.clone()
+                    Arc::clone(session_key)
                 };
                 let managed = ManagedUdpPacket {
                     work: None,
-                    packet,
-                    original_dst,
-                    proxy: proxy.clone(),
-                    data_udp_network_type: if *force_proxy_packet {
-                        None
-                    } else if selected_network_type.is_data_udp() {
-                        Some(*selected_network_type)
-                    } else {
-                        Some(resident_data_udp_network_type(original_dst))
-                    },
-                    data_udp_availability: data_udp_availability.clone(),
-                    force_proxy_packet: *force_proxy_packet,
+                    payload: packet.payload,
                     dscp: *dscp,
                 };
-                session_shards.try_dispatch_proxy(key, managed, *route, sniffed_domain.clone());
+                session_shards.try_dispatch_proxy(
+                    key,
+                    Arc::clone(upstream),
+                    managed,
+                    *route,
+                    sniffed_domain.clone(),
+                );
             }
             Self::Direct {
                 route,
@@ -139,8 +134,7 @@ impl ResidentUdpPinnedRoute {
                 let key = UdpDirectSessionKey::new(packet.peer, original_dst, route.final_mark);
                 let managed = ManagedDirectUdpPacket {
                     work: None,
-                    packet,
-                    original_dst,
+                    payload: packet.payload,
                     dscp: *dscp,
                 };
                 session_shards.try_dispatch_direct(key, managed, *route, sniffed_domain.clone());

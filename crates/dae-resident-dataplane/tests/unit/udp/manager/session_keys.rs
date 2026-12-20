@@ -150,3 +150,28 @@ fn udp_would_block_classifier_uses_typed_io_errors() {
             .is_would_block()
     );
 }
+
+#[test]
+fn udp_identity_distinguishes_socket_policy_destination_and_dns_lane() {
+    let proxy = test_udp_proxy(ResidentProxyProtocolPlan::Socks5Tcp {
+        username: String::new(),
+        password: String::new(),
+    });
+    let peer = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 50001);
+    let dst = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 53);
+    let a = UdpSessionKey::new(&proxy, peer, dst).with_socket_mark(1);
+    let b = a.clone().with_socket_mark(2);
+    assert_eq!(a.to_value(), b.to_value());
+    let lane = a.with_dispatch_lane_for_session(3);
+    let other =
+        UdpSessionKey::new(&proxy, peer, SocketAddr::new(dst.ip(), 443)).with_socket_mark(1);
+    let keys = std::collections::HashSet::from([
+        a.clone(),
+        b.clone(),
+        lane,
+        b.with_dispatch_lane_for_session(3),
+        a.with_dispatch_lane_for_session(4),
+        other,
+    ]);
+    assert_eq!(keys.len(), 6);
+}

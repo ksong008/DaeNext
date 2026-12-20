@@ -102,12 +102,7 @@ impl Hash for UdpDirectSessionKey {
     }
 }
 
-pub struct ManagedDirectUdpPacket {
-    pub work: Option<ResidentUdpWorkGuard>,
-    pub packet: UdpOriginalDstPacket,
-    pub original_dst: SocketAddr,
-    pub dscp: u8,
-}
+pub type ManagedDirectUdpPacket = ManagedUdpPacket;
 
 pub struct UdpDirectSessionEntry {
     pub sender: mpsc::Sender<ManagedDirectUdpPacket>,
@@ -203,7 +198,7 @@ async fn run_udp_direct_session_actor(
                             stop_reason = "generation-stop".to_owned();
                             break 'session;
                         }
-                        opened = DirectUdpSession::open(managed.original_dst, key.mark()) => opened,
+                        opened = DirectUdpSession::open(key.original_destination(), key.mark()) => opened,
                     };
                     match opened {
                         Ok(opened) => session = Some(opened),
@@ -211,8 +206,8 @@ async fn run_udp_direct_session_actor(
                             append_udp_direct_exchange_failed(
                                 &context,
                                 &key,
-                                managed.original_dst,
-                                managed.packet.payload.len(),
+                                key.original_destination(),
+                                managed.payload.len(),
                                 Some(managed.dscp),
                                 err,
                             );
@@ -225,11 +220,11 @@ async fn run_udp_direct_session_actor(
                 let batch: SmallVec<[_; 1]> = batch.into_iter().map(|mut packet| {
                     let mut work = packet.work.take();
                     if let Some(work) = work.as_mut() { work.transition(ResidentUdpWorkStage::Processing); }
-                    let queued = super::session_actor::UdpQueuedPacketGuard::new(&context.metrics, packet.packet.payload.len());
+                    let queued = super::session_actor::UdpQueuedPacketGuard::new(&context.metrics, packet.payload.len());
                     (packet, work, queued)
                 }).collect();
                 let datagrams: SmallVec<[_; 1]> = batch.iter().map(|(managed, _, _)| UdpSendMessage {
-                    payload: &managed.packet.payload, peer: Some(managed.original_dst),
+                    payload: &managed.payload, peer: Some(key.original_destination()),
                 }).collect();
                 let Some(session_ref) = session.as_ref() else { stop_reason = "direct-session-missing".to_owned(); break 'session; };
                 let send_results = tokio::select! {
@@ -242,9 +237,9 @@ async fn run_udp_direct_session_actor(
                 let send_results = send_results.unwrap_or_else(|_| (0..batch.len()).map(|_| Err("direct UDP batch send timed out".to_owned())).collect());
                 for ((managed, _work, mut queued), result) in batch.into_iter().zip(send_results) {
                     match result {
-                        Ok(()) => context.metrics.add_upload(managed.packet.payload.len()),
-                        Err(error) => append_udp_direct_exchange_failed(&context, &key, managed.original_dst,
-                            managed.packet.payload.len(), Some(managed.dscp), error),
+                        Ok(()) => context.metrics.add_upload(managed.payload.len()),
+                        Err(error) => append_udp_direct_exchange_failed(&context, &key, key.original_destination(),
+                            managed.payload.len(), Some(managed.dscp), error),
                     }
                     queued.complete();
                 }
@@ -302,7 +297,7 @@ async fn run_udp_direct_session_actor(
     let queued_dropped = super::session_actor::finish_udp_actor_queue(
         &mut receiver,
         &context.metrics,
-        |packet| packet.packet.payload.len(),
+        |packet| packet.payload.len(),
         async {},
     )
     .await;

@@ -65,7 +65,16 @@ impl PacketUpActor {
         });
         let key = UdpSessionKey::new(&proxy, PEER.parse().unwrap(), TARGET.parse().unwrap());
         let (sender, receiver) = mpsc::channel(16);
-        let actor = tokio::spawn(run_udp_session_actor(key, Arc::clone(&context), receiver));
+        let actor = tokio::spawn(run_udp_session_actor(
+            key,
+            Arc::new(UdpSessionUpstream {
+                proxy: proxy.clone(),
+                force_proxy_packet: true,
+                availability: None,
+            }),
+            Arc::clone(&context),
+            receiver,
+        ));
         Self {
             sender,
             replies,
@@ -90,12 +99,7 @@ impl PacketUpActor {
             self.sender
                 .try_send(ManagedUdpPacket {
                     work: None,
-                    packet,
-                    original_dst: target,
-                    proxy: self.proxy.clone(),
-                    data_udp_network_type: None,
-                    data_udp_availability: ResidentDataUdpAvailabilityHandle::new(|_, _| {}),
-                    force_proxy_packet: true,
+                    payload: packet.payload,
                     dscp: 0,
                 })
                 .is_ok()

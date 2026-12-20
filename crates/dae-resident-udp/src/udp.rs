@@ -53,7 +53,9 @@ use dae_resident_transport::*;
 use serde_json::json;
 use tokio::time;
 
-use dae_datapath::udp_io::{UdpOriginalDstPacket, UdpSendMessage, try_sendmmsg};
+#[cfg(test)]
+use dae_datapath::udp_io::UdpOriginalDstPacket;
+use dae_datapath::udp_io::{UdpSendMessage, try_sendmmsg};
 use dae_resident_core::events::{
     ResidentEventKind, ResidentEventMetadata, append_event_with_metadata,
 };

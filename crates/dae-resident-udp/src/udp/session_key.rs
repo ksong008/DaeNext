@@ -38,6 +38,7 @@ pub struct UdpSessionKey {
     wire_identity: ResidentUdpWireIdentityContract,
     dispatch_lane: Option<u16>,
     hash: u64,
+    socket_mark: u32,
 }
 
 impl UdpSessionKey {
@@ -77,6 +78,11 @@ impl UdpSessionKey {
             original_dst,
             Some(dispatch_lane),
         )
+    }
+
+    pub fn with_socket_mark(mut self, mark: u32) -> Self {
+        self.socket_mark = mark;
+        self
     }
 
     pub fn with_dispatch_lane_for_session(&self, dispatch_lane: u16) -> Self {
@@ -143,6 +149,7 @@ impl UdpSessionKey {
             wire_identity: source_contract.wire_identity(),
             dispatch_lane,
             hash,
+            socket_mark: proxy.mark,
         }
     }
 
@@ -210,6 +217,7 @@ impl PartialEq for UdpSessionKey {
             && self.original_destination == other.original_destination
             && self.packet_semantics == other.packet_semantics
             && self.dispatch_lane == other.dispatch_lane
+            && self.socket_mark == other.socket_mark
     }
 }
 
@@ -218,6 +226,7 @@ impl Eq for UdpSessionKey {}
 impl Hash for UdpSessionKey {
     fn hash<H: Hasher>(&self, state: &mut H) {
         state.write_u64(self.hash);
+        self.socket_mark.hash(state);
     }
 }
 

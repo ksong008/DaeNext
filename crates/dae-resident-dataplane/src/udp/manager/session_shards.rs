@@ -19,7 +19,8 @@ use self::worker::run_resident_udp_session_shard;
 pub(super) type SharedUdpSniffedDomain = Option<Arc<str>>;
 
 struct ResidentUdpProxyShardPacket {
-    key: UdpSessionKey,
+    key: Arc<UdpSessionKey>,
+    upstream: Arc<UdpSessionUpstream>,
     managed: ManagedUdpPacket,
     route: ResidentUdpRouteSelection,
     sniffed_domain: SharedUdpSniffedDomain,
