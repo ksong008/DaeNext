@@ -13,7 +13,8 @@ impl ResidentDnsRuntimeCache {
             stale_hits: AtomicU64::new(0),
             upstream_exchanges: AtomicU64::new(0),
             stale_retention: 0,
-            inflight: Mutex::new(BTreeMap::new()),
+            inflight: Default::default(),
+            registered_flights: AtomicUsize::new(0),
             cache_entry_limit: cache_entry_limit.max(1),
             flight_entry_limit: resources.flight_entry_limit(),
             flight_follower_limit: resources.flight_followers_per_entry(),
@@ -48,7 +49,8 @@ impl ResidentDnsRuntimeCache {
             stale_hits: AtomicU64::new(0),
             upstream_exchanges: AtomicU64::new(0),
             stale_retention: 0,
-            inflight: Mutex::new(BTreeMap::new()),
+            inflight: Default::default(),
+            registered_flights: AtomicUsize::new(0),
             cache_entry_limit: resources.dns_cache_entry_limit(),
             flight_entry_limit: flight_entry_limit.max(1),
             flight_follower_limit: flight_follower_limit.max(1),
@@ -59,17 +61,21 @@ impl ResidentDnsRuntimeCache {
     }
 
     pub fn flight_follower_count(&self) -> usize {
-        self.lock_flights()
-            .values()
-            .map(|state| state.followers.load(Ordering::Acquire))
+        self.inflight
+            .iter()
+            .map(|shard| {
+                shard
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .values()
+                    .map(|state| state.followers.load(Ordering::Acquire))
+                    .sum::<usize>()
+            })
             .sum()
     }
 
     pub fn inflight_len(&self) -> usize {
-        self.inflight
-            .lock()
-            .map(|inflight| inflight.len())
-            .unwrap_or(0)
+        self.registered_flights.load(Ordering::Relaxed)
     }
 
     pub fn flight_retained_bytes(&self) -> usize {
