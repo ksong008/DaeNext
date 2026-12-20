@@ -181,4 +181,5 @@ where
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/udp/session_executor/quic/tuic_datagram/tests.rs"]
 mod tests;

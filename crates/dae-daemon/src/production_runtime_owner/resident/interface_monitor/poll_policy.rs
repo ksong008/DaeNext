@@ -57,4 +57,5 @@ pub(super) fn sleep_interruptibly(stop: &AtomicBool, duration: Duration) {
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/production_runtime_owner/resident/interface_monitor/poll_policy/tests.rs"]
 mod tests;

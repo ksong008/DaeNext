@@ -11,4 +11,5 @@ pub fn compile_time_version() -> Option<&'static str> {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/version/tests.rs"]
 mod tests;

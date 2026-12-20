@@ -145,4 +145,5 @@ impl DecapsulationKey {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/vless/encryption/boring_mlkem/tests.rs"]
 mod tests;

@@ -318,5 +318,5 @@ where
 }
 
 #[cfg(test)]
-#[path = "xhttp_relay/tests.rs"]
+#[path = "../tests/unit/xhttp_relay/tests.rs"]
 mod tests;

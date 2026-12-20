@@ -25,5 +25,5 @@ pub(super) fn xhttp_h3_boring_policy(
 }
 
 #[cfg(test)]
-#[path = "h3_boring_tls_tests.rs"]
+#[path = "../../tests/unit/xhttp/h3_boring_tls_tests.rs"]
 pub mod tests;

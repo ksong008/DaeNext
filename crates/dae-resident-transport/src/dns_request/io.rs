@@ -84,4 +84,5 @@ where
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/dns_request/io/tests.rs"]
 mod tests;

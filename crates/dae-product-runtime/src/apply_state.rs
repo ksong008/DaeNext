@@ -69,4 +69,5 @@ impl RuntimeApplyState {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/apply_state/tests.rs"]
 mod tests;

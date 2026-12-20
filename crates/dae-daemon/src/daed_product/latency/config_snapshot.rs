@@ -73,4 +73,5 @@ impl ManualProbeConfigSnapshot {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/daed_product/latency/config_snapshot/tests.rs"]
 mod tests;

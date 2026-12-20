@@ -18,6 +18,7 @@ use self::streams::*;
 mod worker;
 use self::worker::*;
 #[cfg(test)]
+#[path = "../../tests/unit/daed_product/sse_runtime/tests.rs"]
 mod tests;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -473,4 +473,5 @@ fn product_test_control_runtime() -> Arc<ProductControlRuntime> {
     .unwrap()
 }
 #[cfg(test)]
+#[path = "../tests/unit/daed_product/tests.rs"]
 mod tests;

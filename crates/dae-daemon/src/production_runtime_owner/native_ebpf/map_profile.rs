@@ -59,4 +59,5 @@ fn parsed_selection(
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/production_runtime_owner/native_ebpf/map_profile/tests.rs"]
 mod tests;

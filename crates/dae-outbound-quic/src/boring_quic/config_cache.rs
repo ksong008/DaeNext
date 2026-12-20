@@ -91,4 +91,5 @@ pub(super) fn client_config(
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/boring_quic/config_cache/tests.rs"]
 mod tests;

@@ -210,4 +210,5 @@ fn is_debug_section(name: &str) -> bool {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/native_object/tests.rs"]
 mod tests;

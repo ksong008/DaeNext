@@ -9,6 +9,7 @@ pub mod sip003_tls_dataplane {
     pub use dae_outbound_stream::shadowsocks::sip003_tls_dataplane::*;
 }
 #[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/shadowsocks/sip003_v2ray_plugin_dataplane.rs"]
 mod sip003_v2ray_plugin_dataplane;
 pub mod ss2022 {
     pub use dae_outbound_stream::shadowsocks::ss2022::*;

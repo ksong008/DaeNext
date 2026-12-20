@@ -176,4 +176,5 @@ impl ProductControlRuntimeConfig {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/config/tests.rs"]
 mod tests;

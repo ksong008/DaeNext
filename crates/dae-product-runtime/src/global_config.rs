@@ -65,4 +65,5 @@ impl GlobalNormalizeResult {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/global_config/tests.rs"]
 mod tests;

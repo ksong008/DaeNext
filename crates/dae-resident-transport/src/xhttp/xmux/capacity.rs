@@ -32,4 +32,5 @@ pub fn can_release_retiring_owner(open_usage: i32) -> bool {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/xhttp/xmux/capacity/tests.rs"]
 mod tests;

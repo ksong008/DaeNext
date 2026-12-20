@@ -210,4 +210,5 @@ where
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/quic_endpoint/drain/tests.rs"]
 mod tests;

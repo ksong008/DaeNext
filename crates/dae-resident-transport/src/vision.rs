@@ -27,4 +27,5 @@ pub use self::uplink::*;
 mod helpers;
 pub use self::helpers::*;
 #[cfg(test)]
+#[path = "../tests/unit/vision/tests.rs"]
 mod tests;

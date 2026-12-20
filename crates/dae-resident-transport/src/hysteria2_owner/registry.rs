@@ -418,4 +418,5 @@ fn publish_hysteria2_owner_build_failure(
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/hysteria2_owner/registry/tests.rs"]
 mod tests;

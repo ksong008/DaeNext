@@ -263,4 +263,5 @@ fn mark_exceeds_i32_compat(_mark: u32) -> bool {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/magic_network/tests.rs"]
 mod tests;

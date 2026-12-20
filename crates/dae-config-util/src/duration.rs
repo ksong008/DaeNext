@@ -228,4 +228,5 @@ fn write_seconds_fraction(f: &mut fmt::Formatter<'_>, seconds: i128, nanos: i128
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/duration/tests.rs"]
 mod tests;

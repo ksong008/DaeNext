@@ -434,4 +434,5 @@ where
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/xhttp/xmux/h3_manager/tests.rs"]
 mod tests;

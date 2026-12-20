@@ -676,4 +676,5 @@ struct BpfMapInfo {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/runtime_maps/tests.rs"]
 mod tests;

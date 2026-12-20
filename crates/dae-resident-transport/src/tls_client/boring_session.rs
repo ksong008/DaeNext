@@ -367,4 +367,5 @@ fn resident_boring_tls_session_key_index()
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/tls_client/boring_session/tests.rs"]
 mod tests;

@@ -110,5 +110,5 @@ impl ProductLogQueue {
 }
 
 #[cfg(test)]
-#[path = "queue_tests.rs"]
+#[path = "../../../../tests/unit/daed_product/logs/writer_runtime/queue_tests.rs"]
 mod tests;

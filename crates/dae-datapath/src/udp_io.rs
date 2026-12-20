@@ -527,4 +527,5 @@ fn sockaddr_storage_to_addr(storage: &libc::sockaddr_storage) -> Option<SocketAd
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/udp_io/tests.rs"]
 mod tests;

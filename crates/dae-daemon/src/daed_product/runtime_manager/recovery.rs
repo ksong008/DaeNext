@@ -260,5 +260,5 @@ fn sleep_interface_recovery_poll(stop: &AtomicBool) {
 }
 
 #[cfg(test)]
-#[path = "recovery_tests.rs"]
+#[path = "../../../tests/unit/daed_product/runtime_manager/recovery_tests.rs"]
 mod tests;

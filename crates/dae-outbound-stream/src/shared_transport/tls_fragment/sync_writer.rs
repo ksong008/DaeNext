@@ -86,4 +86,5 @@ where
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/shared_transport/tls_fragment/sync_writer/tests.rs"]
 mod tests;

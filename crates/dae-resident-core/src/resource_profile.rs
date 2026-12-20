@@ -6,6 +6,7 @@ mod dns;
 mod quic;
 mod stream;
 #[cfg(test)]
+#[path = "../tests/unit/resource_profile/tests.rs"]
 mod tests;
 
 use self::auto::*;

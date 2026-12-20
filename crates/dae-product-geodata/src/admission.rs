@@ -105,4 +105,5 @@ impl Drop for ProductGeodataUpdateLease {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/admission/tests.rs"]
 mod tests;

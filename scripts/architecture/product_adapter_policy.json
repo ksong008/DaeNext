@@ -36,9 +36,7 @@
     "runtime_reload.rs",
     "service_metadata.rs",
     "sse_runtime",
-    "sse_runtime.rs",
-    "tests",
-    "tests.rs"
+    "sse_runtime.rs"
   ],
   "adapter_roles": {
     "control-adapter": [
@@ -81,10 +79,6 @@
       "service_metadata.rs",
       "sse_runtime",
       "sse_runtime.rs"
-    ],
-    "tests": [
-      "tests",
-      "tests.rs"
     ]
   },
   "role_product_imports": {
@@ -95,9 +89,6 @@
       "dae_product_control"
     ],
     "host-io": [
-      "dae_product_control"
-    ],
-    "tests": [
       "dae_product_control"
     ]
   }

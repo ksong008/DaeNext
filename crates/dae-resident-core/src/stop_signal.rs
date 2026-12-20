@@ -75,4 +75,5 @@ where
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/stop_signal/tests.rs"]
 mod tests;

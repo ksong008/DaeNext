@@ -234,4 +234,5 @@ pub fn take_boring_tls_io_profile_snapshot() -> ResidentBoringTlsIoProfileSnapsh
 }
 
 #[cfg(all(test, feature = "test-boringssl-tls-profile"))]
+#[path = "../../tests/unit/tls_client/boring_tls_profile/tests.rs"]
 mod tests;

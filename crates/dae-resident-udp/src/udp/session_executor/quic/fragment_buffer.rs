@@ -400,4 +400,5 @@ impl QuicUdpFragmentBuffer {
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/udp/session_executor/quic/fragment_buffer/tests.rs"]
 mod tests;

@@ -9,4 +9,5 @@ pub fn guard_synthetic_asis_lookup(request_fallback: &str) -> Result<(), DnsErro
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/resolve/tests.rs"]
 mod tests;

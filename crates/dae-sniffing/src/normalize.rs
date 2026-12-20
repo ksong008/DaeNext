@@ -43,4 +43,5 @@ fn split_host_port(host: &str) -> Option<&str> {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/normalize/tests.rs"]
 mod tests;

@@ -6,4 +6,5 @@ pub const TASK_COMM_LEN: usize = 16;
 pub const BPF_PIN_ROOT: &str = "/sys/fs/bpf";
 
 #[cfg(test)]
+#[path = "../tests/unit/tproxy/tests.rs"]
 mod tests;

@@ -94,7 +94,9 @@ impl ResidentDnsRuntimeCache {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/cache/reload/tests.rs"]
 mod tests;
 
 #[cfg(test)]
+#[path = "../../tests/unit/cache/reload/epoch_tests.rs"]
 mod epoch_tests;

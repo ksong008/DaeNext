@@ -408,9 +408,11 @@ fn hpack_error(message: impl Into<String>) -> OutboundError {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/hpack_decode/tests.rs"]
 mod tests;
 
 #[cfg(test)]
+#[path = "../tests/unit/hpack_decode/huffman_tests.rs"]
 mod huffman_tests;
 
 pub fn semantic_headers_match(decoded: &[HpackHeader], expected: &[(&str, &str)]) -> bool {
@@ -426,4 +428,5 @@ pub fn semantic_headers_match(decoded: &[HpackHeader], expected: &[(&str, &str)]
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/hpack_decode/semantic_tests.rs"]
 mod semantic_tests;

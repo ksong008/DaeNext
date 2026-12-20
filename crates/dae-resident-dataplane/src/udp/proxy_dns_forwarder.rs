@@ -449,4 +449,5 @@ impl ResidentDnsProxyUdpTransport for ResidentDataplaneDnsProxyUdpTransport {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/udp/proxy_dns_forwarder/tests.rs"]
 mod tests;

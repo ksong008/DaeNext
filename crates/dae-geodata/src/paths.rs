@@ -69,4 +69,5 @@ pub fn find_geodata_asset(dirs: &[PathBuf], filename: &str) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/paths/tests.rs"]
 mod tests;

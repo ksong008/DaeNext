@@ -9,6 +9,7 @@ use crate::runtime::{
 use dae_resident_core::ResidentOwnedTaskShutdownCompletion;
 
 #[cfg(feature = "test-support")]
+#[path = "../../../../../tests/support/runtime/transport/h3/proxied/lifecycle/cleanup.rs"]
 mod cleanup;
 mod model;
 mod tasks;

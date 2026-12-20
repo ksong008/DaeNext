@@ -1,8 +1,10 @@
 pub use dae_outbound_core::tuic::contract;
 
 #[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/tuic/dataplane.rs"]
 mod dataplane;
 #[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/tuic/quic_loopback.rs"]
 mod quic_loopback;
 #[cfg(any(test, feature = "test-support"))]
 pub mod runtime {

@@ -25,5 +25,5 @@ fn resident_usize_from_env(name: &'static str, default: usize, min: usize, max: 
 }
 
 #[cfg(test)]
-#[path = "socket_buffers/tests.rs"]
+#[path = "../../tests/unit/runtime/socket_buffers/tests.rs"]
 mod tests;

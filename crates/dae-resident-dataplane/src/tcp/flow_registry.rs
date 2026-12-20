@@ -120,5 +120,5 @@ impl Drop for Lease {
 }
 
 #[cfg(test)]
-#[path = "flow_registry_tests.rs"]
+#[path = "../../tests/unit/tcp/flow_registry_tests.rs"]
 mod tests;

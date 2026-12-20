@@ -743,4 +743,5 @@ impl ResidentDnsRuntimeCache {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/cache/poison_tests.rs"]
 mod poison_tests;

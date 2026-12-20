@@ -3,8 +3,10 @@ pub mod dataplane {
     pub use dae_outbound_stream::vmess::dataplane::*;
 }
 #[cfg(test)]
+#[path = "../tests/unit/vmess/test_tls_transports.rs"]
 mod test_tls_transports;
 #[cfg(test)]
+#[path = "../tests/unit/vmess/test_xhttp_h3.rs"]
 mod test_xhttp_h3;
 
 pub use dae_outbound_core::vmess::VMessBodySecurity;

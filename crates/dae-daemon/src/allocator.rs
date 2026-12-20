@@ -488,4 +488,5 @@ fn allocator_stats_bytes() -> Option<BTreeMap<&'static str, u64>> {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/allocator/tests.rs"]
 mod tests;

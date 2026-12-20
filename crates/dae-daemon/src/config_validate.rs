@@ -30,5 +30,5 @@ pub fn load_config_file(path: impl AsRef<Path>) -> Result<Config, String> {
 }
 
 #[cfg(test)]
-#[path = "config_validate_tests.rs"]
+#[path = "../tests/unit/config_validate_tests.rs"]
 mod tests;

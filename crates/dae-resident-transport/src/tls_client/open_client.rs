@@ -678,8 +678,9 @@ fn validated_ech_retry_config(bytes: Vec<u8>) -> Result<EchConfigList, String> {
 }
 
 #[cfg(test)]
-#[path = "open_client/ech_tests.rs"]
+#[path = "../../tests/unit/tls_client/open_client/ech_tests.rs"]
 mod ech_tests;
 
 #[cfg(test)]
+#[path = "../../tests/unit/tls_client/open_client/trust_anchor_tests.rs"]
 mod trust_anchor_tests;

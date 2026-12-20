@@ -61,4 +61,5 @@ fn can_adopt_current_state(policy: &WanMonitorPolicy, current: &WanNetworkState)
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/production_runtime_owner/resident/interface_monitor/baseline_state/tests.rs"]
 mod tests;

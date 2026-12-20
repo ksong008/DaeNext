@@ -21,4 +21,5 @@ impl DnsCacheStore {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/cache/removal/tests.rs"]
 mod tests;

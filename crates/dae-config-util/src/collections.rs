@@ -41,4 +41,5 @@ pub fn map_keys<T>(map: &BTreeMap<String, T>) -> Vec<String> {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/collections/tests.rs"]
 mod tests;

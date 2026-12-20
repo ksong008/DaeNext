@@ -307,4 +307,5 @@ fn replay_error() -> OutboundError {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/shadowsocks/ss2022_udp_dataplane/replay/tests.rs"]
 mod tests;

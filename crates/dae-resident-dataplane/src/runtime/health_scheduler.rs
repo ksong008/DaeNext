@@ -289,5 +289,5 @@ pub(crate) async fn resident_health_scheduler_async(
 }
 
 #[cfg(test)]
-#[path = "health_scheduler/tests.rs"]
+#[path = "../../tests/unit/runtime/health_scheduler/tests.rs"]
 mod tests;

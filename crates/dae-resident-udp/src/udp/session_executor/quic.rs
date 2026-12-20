@@ -379,7 +379,9 @@ pub async fn exercise_juicity_udp_stream_session(
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/udp/session_executor/quic/tests.rs"]
 mod tests;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/udp/session_executor/quic/datagram_tests.rs"]
 mod datagram_tests;

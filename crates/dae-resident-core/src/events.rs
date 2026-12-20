@@ -263,4 +263,5 @@ fn persist_resident_event_direct(
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/events/tests.rs"]
 mod tests;

@@ -75,4 +75,5 @@ fn duration_to_poll_timeout(duration: Duration) -> libc::c_int {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/listener_readiness/tests.rs"]
 mod tests;

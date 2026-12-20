@@ -99,4 +99,5 @@ fn file(base_name: &str, relative_path: &str, content: &'static str) -> ArchiveE
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/archive/tests.rs"]
 mod tests;

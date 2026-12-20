@@ -129,4 +129,5 @@ struct BpfAttrProgQuery {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/cgroup_query/tests.rs"]
 mod tests;

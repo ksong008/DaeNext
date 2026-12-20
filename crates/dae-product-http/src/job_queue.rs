@@ -96,4 +96,5 @@ impl<T> ProductHttpJobQueue<T> {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/job_queue/tests.rs"]
 mod tests;

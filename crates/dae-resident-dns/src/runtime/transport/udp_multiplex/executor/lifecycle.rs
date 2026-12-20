@@ -44,4 +44,5 @@ pub async fn join_dns_udp_actor_tasks(
 }
 
 #[cfg(all(test, feature = "dns-runtime-tests"))]
+#[path = "../../../../../tests/unit/runtime/transport/udp_multiplex/executor/lifecycle/tests.rs"]
 mod tests;

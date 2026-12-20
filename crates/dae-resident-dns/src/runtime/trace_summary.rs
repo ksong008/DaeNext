@@ -222,4 +222,5 @@ fn elapsed_ms(started_at: Instant) -> u64 {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/runtime/trace_summary/lazy_tests.rs"]
 mod lazy_tests;

@@ -24,5 +24,5 @@ impl<const N: usize> ProtocolIdentityCache<N> {
 }
 
 #[cfg(test)]
-#[path = "identity_cache_tests.rs"]
+#[path = "../../../tests/unit/udp/session_executor/identity_cache_tests.rs"]
 mod tests;

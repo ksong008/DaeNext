@@ -102,4 +102,5 @@ pub fn unix_timestamp_now() -> u64 {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/shadowsocks/ss2022_udp_dataplane/public_api/replay_api_tests.rs"]
 mod replay_api_tests;

@@ -197,7 +197,9 @@ impl UpstreamResolver {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/upstream/tests.rs"]
 mod tests;
 
 #[cfg(test)]
+#[path = "../tests/unit/upstream/poison_tests.rs"]
 mod poison_tests;

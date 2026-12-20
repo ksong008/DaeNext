@@ -547,4 +547,5 @@ fn lock_registry(
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/quic_endpoint/metrics/registry_tests.rs"]
 mod registry_tests;

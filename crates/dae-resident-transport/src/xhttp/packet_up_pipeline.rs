@@ -282,5 +282,5 @@ async fn coalesce_until_ready(
 }
 
 #[cfg(test)]
-#[path = "packet_up_pipeline/tests.rs"]
+#[path = "../../tests/unit/xhttp/packet_up_pipeline/tests.rs"]
 mod tests;

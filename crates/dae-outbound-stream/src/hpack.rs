@@ -20,4 +20,5 @@ pub fn push_hpack_string(out: &mut Vec<u8>, value: &[u8]) {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/hpack/tests.rs"]
 mod tests;

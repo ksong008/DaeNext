@@ -418,4 +418,5 @@ impl TcpSniffReport {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/ports/router/sniff_report_tests.rs"]
 mod sniff_report_tests;

@@ -455,6 +455,7 @@ impl Default for ResidentDnsResolvedTargetCache {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/runtime/upstream_model/target_cache/tests.rs"]
 mod tests;
 
 struct RefreshAttemptGuard<'a> {

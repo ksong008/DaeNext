@@ -151,5 +151,5 @@ pub(super) fn resident_health_runtime_contract() -> Value {
 }
 
 #[cfg(test)]
-#[path = "executor/tests.rs"]
+#[path = "../../../tests/unit/runtime/health_scheduler/executor/tests.rs"]
 mod tests;

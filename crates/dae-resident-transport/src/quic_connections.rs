@@ -355,4 +355,5 @@ fn quic_receive_budget() -> dae_outbound_quic::receive_budget::QuicReceiveBudget
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/quic_connections/tests.rs"]
 mod tests;

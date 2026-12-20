@@ -67,4 +67,5 @@ impl<Id: Copy + Hash + Ord> IdQuarantine<Id> {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/id_quarantine/tests.rs"]
 mod tests;

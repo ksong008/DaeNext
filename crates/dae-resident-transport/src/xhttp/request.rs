@@ -724,5 +724,5 @@ pub fn xhttp_h3_request(
 }
 
 #[cfg(test)]
-#[path = "request/tests.rs"]
+#[path = "../../tests/unit/xhttp/request/tests.rs"]
 mod tests;

@@ -421,4 +421,5 @@ fn percent_encode_uri_component(input: &str) -> String {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/hysteria2/link/tests.rs"]
 mod tests;

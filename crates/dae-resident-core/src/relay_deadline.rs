@@ -12,4 +12,5 @@ pub fn reset_resident_relay_idle_deadline(deadline: Pin<&mut Sleep>, timeout: Du
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/relay_deadline/tests.rs"]
 mod tests;

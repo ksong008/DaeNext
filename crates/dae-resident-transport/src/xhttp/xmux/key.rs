@@ -488,5 +488,5 @@ fn update_identity_part(hasher: &mut Sha256, part: &[u8]) {
 }
 
 #[cfg(test)]
-#[path = "key/tests.rs"]
+#[path = "../../../tests/unit/xhttp/xmux/key/tests.rs"]
 mod tests;

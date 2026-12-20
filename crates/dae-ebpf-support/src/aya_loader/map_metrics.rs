@@ -155,4 +155,5 @@ fn sum_tproxy_metrics<'a>(
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/aya_loader/map_metrics/tproxy_tests.rs"]
 mod tproxy_tests;

@@ -718,4 +718,5 @@ impl VlessStandardUdpUnderlay {
 pub(super) trait AsyncReadWrite: AsyncRead + AsyncWrite {}
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/udp/session_executor/vless_standard/underlay/tests.rs"]
 mod tests;

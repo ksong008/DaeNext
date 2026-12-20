@@ -3,6 +3,7 @@ pub mod ringbuf;
 pub mod tracker;
 
 #[cfg(test)]
+#[path = "../tests/unit/tests.rs"]
 mod tests;
 
 pub use cli::{

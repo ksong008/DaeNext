@@ -73,4 +73,5 @@ impl ProductGeodataPaths {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/paths/tests.rs"]
 mod tests;

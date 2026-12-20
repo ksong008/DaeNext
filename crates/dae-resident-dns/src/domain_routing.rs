@@ -23,6 +23,7 @@ mod maintenance;
 mod reload;
 mod revision;
 #[cfg(test)]
+#[path = "../tests/unit/domain_routing/tests.rs"]
 mod tests;
 pub use self::maintenance::ResidentDnsDomainRoutingMaintenanceHandle;
 #[cfg(test)]

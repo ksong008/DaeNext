@@ -220,4 +220,5 @@ pub async fn exercise_anytls_udp_stream_session(
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/udp/session_executor/anytls/tests.rs"]
 mod tests;

@@ -670,4 +670,5 @@ fn update_direct_hash_part(hasher: &mut sha2::Sha256, part: &str) {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/udp/direct_session/tests.rs"]
 mod tests;

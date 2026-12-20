@@ -262,6 +262,7 @@ fn contains_ascii_ignore_case(haystack: &str, needle: &str) -> bool {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/events/model/tests.rs"]
 mod tests;
 
 #[derive(Clone, Debug)]

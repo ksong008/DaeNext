@@ -120,4 +120,5 @@ impl<M> Clone for XhttpXmuxManagerHandle<M> {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/xhttp/xmux/lifecycle/tests.rs"]
 mod tests;

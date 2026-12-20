@@ -98,5 +98,5 @@ pub(super) fn reset_idle_reclaim_allocated_high_water(allocated: u64) {
 }
 
 #[cfg(test)]
-#[path = "activity/tests.rs"]
+#[path = "../../../../tests/unit/daed_product/runtime_overview/idle_reclaim/activity/tests.rs"]
 mod tests;

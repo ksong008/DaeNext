@@ -682,6 +682,8 @@ pub fn validate_dns_response_for_request(
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/runtime/cache_tests.rs"]
 mod cache_tests;
 #[cfg(test)]
+#[path = "../tests/unit/runtime/tests.rs"]
 mod tests;

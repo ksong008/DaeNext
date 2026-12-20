@@ -242,6 +242,7 @@ fn bind_loopback_listener_pair(
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/listener_ebpf_preflight/port_pair_tests.rs"]
 mod port_pair_tests;
 
 #[derive(Debug, Clone, Copy)]

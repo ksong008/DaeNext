@@ -14,4 +14,5 @@ pub use self::readiness::*;
 mod entries;
 pub use self::entries::*;
 #[cfg(test)]
+#[path = "../tests/unit/adapter_matrix/tests.rs"]
 mod tests;

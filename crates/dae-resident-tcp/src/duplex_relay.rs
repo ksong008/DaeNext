@@ -167,4 +167,5 @@ pub async fn run_resident_duplex_relay_borrowed(
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/duplex_relay/tests.rs"]
 mod tests;

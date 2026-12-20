@@ -134,9 +134,9 @@ pub(crate) fn resident_chain_child_supported(child: &ResidentProxyPlan) -> bool 
 }
 
 #[cfg(test)]
-#[path = "entry_chain/tests.rs"]
+#[path = "../../../tests/unit/plan/proxy_builders/entry_chain/tests.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "entry_chain/udp_passthrough_tests.rs"]
+#[path = "../../../tests/unit/plan/proxy_builders/entry_chain/udp_passthrough_tests.rs"]
 mod udp_passthrough_tests;

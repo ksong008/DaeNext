@@ -65,4 +65,5 @@ where
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/dns_listener/tcp_admission/tests.rs"]
 mod tests;

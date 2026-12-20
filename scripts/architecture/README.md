@@ -75,17 +75,33 @@ Use file modules throughout `crates/`. For example, declare `mod pool;` in
 original module with `pub use` and limit internal access to `pub(super)` or
 `pub(crate)` as needed.
 
-Keep tests of private state in a child module declared with `#[cfg(test)]`
-and `mod tests;`. Rust resolves `src/foo/tests.rs` for `src/foo.rs` without a
-`#[path]` attribute. Use `#[path]` when the module layout requires a different
-location. Child modules can access private items through `super`.
+## Test layout
 
-Place public API scenarios in the crate's `tests/` directory. Cargo builds each
-target as a separate crate, so the library's `cfg(test)` helpers are unavailable.
-Group related scenarios under `tests/<target>/main.rs` to share a test binary.
-Add the target to `scripts/release_gate.sh` with `--test <target>` so it runs
-alongside the library suites. The dependency checker treats these files as dev
-sources.
+Each crate keeps test code beside `src/`. Put private unit tests in
+`tests/unit/` and shared fixtures required by the `test-support` feature in
+`tests/support/`. Mirror the owning module's path. For example, use the
+following declaration in `src/pool.rs` to keep private access through `super`.
+
+```rust
+#[cfg(test)]
+#[path = "../tests/unit/pool/tests.rs"]
+mod tests;
+```
+
+The dependency checker rejects test files and direct test cases under `src/`.
+Paths from `src/` into `tests/unit/` require a test condition. Shared fixtures
+can also use `#[cfg(any(test, feature = "test-support"))]` or a dedicated
+`#[cfg(feature = "test-support")]` gate. Keep test-only methods in the unit
+module or a gated helper module. Use the narrowest visibility needed by the
+owner. The release feature check verifies the default product graph.
+
+Cargo discovers integration targets at `tests/name.rs` and `tests/name/main.rs`.
+They exercise public APIs and need no test guard at the entry point. Group
+related scenarios under one target with ordinary child modules. Cargo builds
+the library as a dependency of these targets without its unit-test cfg.
+Reserve `unit/` and `support/` for child modules and avoid placing `main.rs`
+at either directory root. Add each public target to `scripts/release_gate.sh`
+with `--test <name>`. Run both kinds locally with `cargo test -p <crate> --tests`.
 
 ## Release features
 

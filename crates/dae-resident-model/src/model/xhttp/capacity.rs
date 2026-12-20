@@ -17,5 +17,5 @@ fn xhttp_physical_connection_limit(profile: ResidentRuntimeProfile) -> usize {
 }
 
 #[cfg(test)]
-#[path = "capacity/tests.rs"]
+#[path = "../../../tests/unit/model/xhttp/capacity/tests.rs"]
 mod tests;

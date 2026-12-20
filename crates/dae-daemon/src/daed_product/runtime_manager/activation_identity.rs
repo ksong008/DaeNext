@@ -10,4 +10,5 @@ pub(super) fn persist_recovered_runtime_identity(
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/daed_product/runtime_manager/activation_identity/tests.rs"]
 mod tests;

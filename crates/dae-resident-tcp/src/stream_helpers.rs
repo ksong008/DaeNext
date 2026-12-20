@@ -229,4 +229,5 @@ where
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/stream_helpers/tests.rs"]
 mod tests;

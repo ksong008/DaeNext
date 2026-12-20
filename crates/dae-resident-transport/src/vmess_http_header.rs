@@ -138,4 +138,5 @@ where
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/vmess_http_header/tests.rs"]
 mod tests;

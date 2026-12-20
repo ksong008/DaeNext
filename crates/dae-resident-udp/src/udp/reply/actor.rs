@@ -491,5 +491,5 @@ pub(in crate::udp) fn test_reply_handle(
 }
 
 #[cfg(test)]
-#[path = "actor_tests.rs"]
+#[path = "../../../tests/unit/udp/reply/actor_tests.rs"]
 mod tests;

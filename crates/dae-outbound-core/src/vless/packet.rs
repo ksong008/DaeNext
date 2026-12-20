@@ -85,4 +85,5 @@ fn write_varint(mut value: u64, out: &mut Vec<u8>) {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/vless/packet/tests.rs"]
 mod tests;

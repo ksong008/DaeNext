@@ -112,4 +112,5 @@ fn config_api_error(error: impl fmt::Display) -> ConfigApiError {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/config_api/tests.rs"]
 mod tests;

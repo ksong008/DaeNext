@@ -36,4 +36,5 @@ impl LatencyProbeSeenLinks {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/latency_seen/tests.rs"]
 mod tests;

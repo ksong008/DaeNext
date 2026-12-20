@@ -722,12 +722,15 @@ async fn drain_xhttp_h3_response_body(
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/xhttp/h3_transport/request_error_tests.rs"]
 mod request_error_tests;
 
 #[cfg(test)]
+#[path = "../../tests/unit/xhttp/h3_transport/owner_live_tests.rs"]
 mod owner_live_tests;
 
 #[cfg(test)]
+#[path = "../../tests/unit/xhttp/h3_transport/packet_up_tests.rs"]
 mod packet_up_tests;
 
 #[cfg(test)]

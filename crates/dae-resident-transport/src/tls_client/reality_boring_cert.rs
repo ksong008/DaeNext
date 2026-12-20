@@ -126,4 +126,5 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/tls_client/reality_boring_cert/tests.rs"]
 mod tests;

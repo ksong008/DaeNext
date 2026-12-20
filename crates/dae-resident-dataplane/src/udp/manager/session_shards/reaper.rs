@@ -97,4 +97,5 @@ impl Drop for UdpSessionReaper {
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/udp/manager/session_shards/reaper/tests.rs"]
 mod tests;

@@ -150,6 +150,7 @@ mod admission;
 pub(crate) use self::admission::ResidentTcpAdmission;
 
 #[cfg(test)]
+#[path = "../tests/unit/tcp/tests.rs"]
 mod tests;
 
 mod flow_registry;

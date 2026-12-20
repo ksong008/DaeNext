@@ -530,4 +530,5 @@ impl OwnerAdmissionInner {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/physical_owner/admission/poison_tests.rs"]
 mod poison_tests;

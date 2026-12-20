@@ -37,4 +37,5 @@ pub fn resource_pool_policy_json() -> Value {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/resource_pools/tests.rs"]
 mod tests;

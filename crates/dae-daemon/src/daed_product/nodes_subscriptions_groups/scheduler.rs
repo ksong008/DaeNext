@@ -152,4 +152,5 @@ impl SubscriptionSchedulerCallbacks for OwnedDaemonSubscriptionSchedulerCallback
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/daed_product/nodes_subscriptions_groups/scheduler/tests.rs"]
 mod tests;

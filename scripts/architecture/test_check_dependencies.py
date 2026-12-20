@@ -1,12 +1,9 @@
-#!/usr/bin/env python3
-
 from __future__ import annotations
 
 import importlib.util
 import pathlib
 import tempfile
 import unittest
-
 
 MODULE_PATH = pathlib.Path(__file__).with_name("check_dependencies.py")
 SPEC = importlib.util.spec_from_file_location("check_dependencies", MODULE_PATH)
@@ -229,6 +226,43 @@ class ArchitectureDependencyCheckerTests(unittest.TestCase):
         self.assertTrue(
             any("source import crosses forbidden architecture edge" in error for error in errors)
         )
+
+    def test_unit_modules_require_test_cfg_and_support_has_a_separate_gate(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory).resolve()
+            package = {"name": "a", "manifest_path": str(root / "Cargo.toml")}
+            source = root / "src/lib.rs"
+
+            def validate(cfg: str, folder: str) -> list[str]:
+                code = f'{cfg}\n#[path = "../tests/{folder}/fixture.rs"]\nmod fixture;'
+                return CHECKER.validate_source_path_attributes(package, source, code)
+
+            for folder in ("unit", "support"):
+                self.assertTrue(validate("", folder))
+                self.assertTrue(validate("#[cfg(not(test))]", folder))
+                self.assertTrue(validate("#[cfg(any(test, unix))]", folder))
+                self.assertFalse(validate("#[cfg(test)]", folder))
+                self.assertFalse(validate("#[cfg(all(test, unix))]", folder))
+            cfg = '#[cfg(any(test, feature = "test-support"))]'
+            self.assertTrue(validate(cfg, "unit"))
+            self.assertFalse(validate(cfg, "support"))
+            multiline = '#[cfg(all(\n    any(test, feature = "test-support"),\n    unix\n))]'
+            self.assertFalse(validate(multiline, "support"))
+
+            reversed_order = '#[path = "../tests/unit/fixture.rs"]\n#[cfg(test)]\nmod fixture;'
+            check = CHECKER.validate_source_path_attributes
+            self.assertFalse(check(package, source, reversed_order))
+            self.assertTrue(validate("#[cfg(test)]\nmod unrelated;", "unit"))
+
+    def test_unit_files_and_test_cases_are_outside_src(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory).resolve()
+            package = {"name": "a", "manifest_path": str(root / "Cargo.toml")}
+            check = CHECKER.validate_source_path_attributes
+            self.assertTrue(check(package, root / "src/pool/tests.rs", ""))
+            for attr in ("#[test]", "#[tokio::test(flavor = \"current_thread\")]"):
+                self.assertTrue(check(package, root / "src/lib.rs", attr))
+                self.assertFalse(check(package, root / "tests/unit/worker.rs", attr))
 
     def test_external_path_embedding_requires_test_only_cfg(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

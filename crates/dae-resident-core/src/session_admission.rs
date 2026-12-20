@@ -283,4 +283,5 @@ fn denormalize_limit(limit: usize) -> Option<usize> {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/session_admission/tests.rs"]
 mod tests;

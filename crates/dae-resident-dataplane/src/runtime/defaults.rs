@@ -284,5 +284,5 @@ pub(crate) fn resident_tcp_health_probe_timeout() -> Duration {
 }
 
 #[cfg(test)]
-#[path = "defaults/tests.rs"]
+#[path = "../../tests/unit/runtime/defaults/tests.rs"]
 mod tests;

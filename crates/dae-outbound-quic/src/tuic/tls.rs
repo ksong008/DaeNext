@@ -130,4 +130,5 @@ fn bad_tls(message: impl Into<String>) -> OutboundError {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/tuic/tls/tests.rs"]
 mod tests;

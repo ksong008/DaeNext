@@ -50,5 +50,5 @@ pub(super) fn cleanup_abandoned_snapshots(config_dir: &Path) -> io::Result<usize
 }
 
 #[cfg(all(test, unix))]
-#[path = "snapshot_cleanup_tests.rs"]
+#[path = "../../../tests/unit/daed_product/logs/snapshot_cleanup_tests.rs"]
 mod tests;

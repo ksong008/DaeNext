@@ -453,4 +453,5 @@ fn encode_hex(bytes: &[u8]) -> String {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/system_ca/tests.rs"]
 mod tests;

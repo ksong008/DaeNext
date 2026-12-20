@@ -220,4 +220,5 @@ pub enum ProxyDnsRequestOutcome {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/dns_request/tests.rs"]
 mod tests;

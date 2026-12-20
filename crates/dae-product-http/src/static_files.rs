@@ -176,4 +176,5 @@ pub fn mime_for_path(path: &Path) -> &'static str {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/static_files/tests.rs"]
 mod tests;

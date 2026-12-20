@@ -15,7 +15,7 @@ const PRODUCT_LOG_SEGMENT_MAX_ENTRIES: usize = 512;
 const PRODUCT_LOG_VISIBILITY_BUDGET_BYTES: u64 = 2 * PRODUCT_LOG_VISIBILITY_JOURNAL_MAX_BYTES;
 
 #[cfg(test)]
-#[path = "writer_tests.rs"]
+#[path = "../../../../tests/unit/daed_product/logs/writer_runtime/writer_tests.rs"]
 mod test_helpers;
 #[cfg(test)]
 pub(super) use test_helpers::*;

@@ -180,4 +180,5 @@ impl Ss2022TcpServerStreamDecoder {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/shadowsocks/ss2022_tcp_dataplane/types/tests.rs"]
 mod tests;

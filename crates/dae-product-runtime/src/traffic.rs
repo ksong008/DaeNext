@@ -286,4 +286,5 @@ fn evenly_downsample(
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/traffic/tests.rs"]
 mod tests;

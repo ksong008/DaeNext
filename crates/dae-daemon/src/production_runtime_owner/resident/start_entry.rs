@@ -163,4 +163,5 @@ fn cleanup_runtime_artifact_entry(
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/production_runtime_owner/resident/start_entry/tests.rs"]
 mod tests;

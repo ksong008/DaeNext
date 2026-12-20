@@ -200,4 +200,5 @@ pub(super) unsafe fn first_wakeup(tuple: *const BpfTuplesKey) {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/redirect_udp/tests.rs"]
 mod tests;

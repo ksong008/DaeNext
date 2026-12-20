@@ -147,4 +147,5 @@ fn push_mismatch(
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/aya_loader/report/tests.rs"]
 mod tests;

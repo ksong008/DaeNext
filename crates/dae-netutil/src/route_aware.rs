@@ -60,4 +60,5 @@ fn parse_uint16_decimal(raw: &str) -> Result<u16, RouteAwareTargetError> {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/route_aware/tests.rs"]
 mod tests;

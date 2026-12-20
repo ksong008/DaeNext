@@ -240,4 +240,5 @@ async fn read_shadowsocks_2022_proxy_plain_async(
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/shadowsocks_relay/ss2022/tests.rs"]
 mod tests;

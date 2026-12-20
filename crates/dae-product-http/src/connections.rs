@@ -97,7 +97,9 @@ impl Drop for ProductHttpConnectionLease {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/connections/poison_tests.rs"]
 mod poison_tests;
 
 #[cfg(test)]
+#[path = "../tests/unit/connections/tests.rs"]
 mod tests;

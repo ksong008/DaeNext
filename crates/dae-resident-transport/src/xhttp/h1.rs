@@ -554,5 +554,5 @@ impl XhttpH1DownloadBody {
 }
 
 #[cfg(test)]
-#[path = "h1/tests.rs"]
+#[path = "../../tests/unit/xhttp/h1/tests.rs"]
 mod tests;

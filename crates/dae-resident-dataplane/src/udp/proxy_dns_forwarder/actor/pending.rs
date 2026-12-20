@@ -3,6 +3,7 @@ use crate::udp::proxy_dns_forwarder::actor::transaction::ProxyDnsRequestRelease;
 use crate::{ProxyDnsRequestError, ProxyDnsRequestFailure, ProxyDnsRequestStage};
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/udp/proxy_dns_forwarder/actor/pending/tests.rs"]
 mod tests;
 
 pub(super) fn insert_proxy_dns_udp_deadline(

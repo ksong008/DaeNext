@@ -110,4 +110,5 @@ pub(super) fn reality_boring_transcript(ssl: &SslRef) -> Option<RealityBoringTra
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/tls_client/reality_boring_ffi/tests.rs"]
 mod tests;

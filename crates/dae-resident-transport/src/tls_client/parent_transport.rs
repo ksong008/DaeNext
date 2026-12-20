@@ -112,5 +112,5 @@ async fn connect_plain_parent_to_target_async(
 }
 
 #[cfg(test)]
-#[path = "parent_transport/tests.rs"]
+#[path = "../../tests/unit/tls_client/parent_transport/tests.rs"]
 mod tests;

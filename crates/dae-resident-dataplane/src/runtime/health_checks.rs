@@ -619,5 +619,5 @@ pub(crate) fn unix_now_secs() -> i64 {
 }
 
 #[cfg(test)]
-#[path = "health_checks/tests.rs"]
+#[path = "../../tests/unit/runtime/health_checks/tests.rs"]
 mod tests;

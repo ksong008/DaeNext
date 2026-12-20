@@ -218,6 +218,7 @@ mod dns_send;
 pub use self::dns_send::{ProxyDnsUdpSend, ProxyDnsUdpSendCompletion};
 mod selection;
 #[cfg(any(test, feature = "test-support"))]
+#[path = "../../tests/support/udp/session_executor/test_support.rs"]
 mod test_support;
 mod wait;
 pub use self::connect_udp::{
@@ -253,7 +254,9 @@ use self::vless::{VlessXhttpH2UdpSession, VlessXhttpH3UdpSession, VlessXudpStrea
 use self::vless_standard::VlessStandardUdpOverStreamSession;
 
 #[cfg(test)]
+#[path = "../../tests/unit/udp/session_executor/datagram_udp_pending_tests.rs"]
 mod datagram_udp_pending_tests;
 
 #[cfg(test)]
+#[path = "../../tests/unit/udp/session_executor/tests.rs"]
 mod tests;

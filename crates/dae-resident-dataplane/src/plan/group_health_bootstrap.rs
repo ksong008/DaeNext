@@ -112,4 +112,5 @@ impl ResidentGroupHealthBootstrap {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/plan/group_health_bootstrap/tests.rs"]
 mod tests;

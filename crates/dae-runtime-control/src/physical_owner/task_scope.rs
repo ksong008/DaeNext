@@ -384,4 +384,5 @@ impl GenerationOwnerInner {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/physical_owner/task_scope/poison_tests.rs"]
 mod poison_tests;

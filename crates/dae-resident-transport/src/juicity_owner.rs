@@ -763,4 +763,5 @@ fn handle_juicity_acquire(
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/juicity_owner/tests.rs"]
 mod tests;

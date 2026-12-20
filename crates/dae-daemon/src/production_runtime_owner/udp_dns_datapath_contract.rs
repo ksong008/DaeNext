@@ -99,4 +99,5 @@ pub(super) fn udp_dns_datapath_contract_json() -> Value {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/production_runtime_owner/udp_dns_datapath_contract/tests.rs"]
 mod tests;

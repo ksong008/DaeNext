@@ -273,7 +273,7 @@ fn record_resident_proxy_udp_bridge_error(last_error: &Arc<Mutex<Option<String>>
 }
 
 #[cfg(test)]
-#[path = "probe_dns/shutdown_tests.rs"]
+#[path = "../../tests/unit/udp/probe_dns/shutdown_tests.rs"]
 mod shutdown_tests;
 
 pub const RESIDENT_UDP_PROBE_PUBLIC_ERROR: &str =
@@ -526,6 +526,7 @@ pub fn skip_dns_name(packet: &[u8], offset: &mut usize) -> Result<(), String> {
 }
 
 #[cfg(all(test, feature = "dns-runtime-tests"))]
+#[path = "../../tests/unit/udp/probe_dns/test_support.rs"]
 mod test_support;
 #[cfg(all(test, feature = "dns-runtime-tests"))]
 pub use test_support::*;

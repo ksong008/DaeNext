@@ -95,4 +95,5 @@ pub fn validate_doh_response(
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/doh/tests.rs"]
 mod tests;

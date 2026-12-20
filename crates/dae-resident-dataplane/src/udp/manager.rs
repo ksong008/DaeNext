@@ -713,4 +713,5 @@ fn udp_session_manager_event(event: &'static str, report: &Value) -> Value {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/udp/manager/tests.rs"]
 mod tests;

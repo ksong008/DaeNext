@@ -543,4 +543,5 @@ pub(super) fn attach_resident_wan_programs(
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/production_runtime_owner/resident_interfaces/tests.rs"]
 mod tests;

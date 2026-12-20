@@ -301,6 +301,7 @@ pub(crate) fn try_commit_tcp_flow(
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/tcp/accept_loop/accept_loop_tests.rs"]
 mod accept_loop_tests;
 
 pub(super) fn resident_tcp_accepted_endpoint(addr: SocketAddr) -> SocketAddr {

@@ -69,4 +69,5 @@ impl<T> IndexedCache<T> {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/indexed_cache/tests.rs"]
 mod tests;

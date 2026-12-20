@@ -10,6 +10,7 @@ pub(crate) mod userspace_runner;
 pub mod validate;
 
 #[cfg(test)]
+#[path = "../tests/unit/tests.rs"]
 mod tests;
 
 pub use completion::get_completion;

@@ -619,4 +619,5 @@ fn encrypted_xhttp_executor_label(version: ResidentXhttpHttpVersion) -> &'static
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/vless_handlers/http/tests.rs"]
 mod tests;

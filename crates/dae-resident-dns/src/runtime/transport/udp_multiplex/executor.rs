@@ -431,4 +431,5 @@ impl Drop for ResidentDnsUdpActorExecutor {
 }
 
 #[cfg(all(test, feature = "dns-runtime-tests"))]
+#[path = "../../../../tests/unit/runtime/transport/udp_multiplex/executor/tests.rs"]
 mod tests;

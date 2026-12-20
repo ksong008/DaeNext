@@ -96,4 +96,5 @@ use self::selection_policy::*;
 mod link_parsing;
 use self::link_parsing::*;
 #[cfg(test)]
+#[path = "../tests/unit/plan/tests.rs"]
 mod tests;

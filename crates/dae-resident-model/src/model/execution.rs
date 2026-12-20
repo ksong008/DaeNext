@@ -69,4 +69,5 @@ impl ResidentExecutionPlan {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/model/execution/tests.rs"]
 mod tests;

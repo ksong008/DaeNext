@@ -40,4 +40,5 @@ pub fn cleanup_subscription_persist_files(
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/subscription_persist/tests.rs"]
 mod tests;

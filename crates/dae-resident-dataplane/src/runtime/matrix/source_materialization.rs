@@ -232,5 +232,5 @@ fn source_matrix_builder_calls() -> usize {
 }
 
 #[cfg(test)]
-#[path = "source_materialization/tests.rs"]
+#[path = "../../../tests/unit/runtime/matrix/source_materialization/tests.rs"]
 mod tests;

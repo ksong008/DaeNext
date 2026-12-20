@@ -162,4 +162,5 @@ fn deep_area_surface_json(surface: &DeepAreaSurface) -> Value {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/production_runtime_owner/deep_area/tests.rs"]
 mod tests;

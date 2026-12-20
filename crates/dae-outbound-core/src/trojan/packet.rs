@@ -69,5 +69,5 @@ fn hex_encode(bytes: &[u8]) -> String {
 }
 
 #[cfg(test)]
-#[path = "packet_tests.rs"]
+#[path = "../../tests/unit/trojan/packet_tests.rs"]
 mod tests;

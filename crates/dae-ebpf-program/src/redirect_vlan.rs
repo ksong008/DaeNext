@@ -105,4 +105,5 @@ pub unsafe fn restore(
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/redirect_vlan/tests.rs"]
 mod tests;

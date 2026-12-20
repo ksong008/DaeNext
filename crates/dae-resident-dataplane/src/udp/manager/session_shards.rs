@@ -178,4 +178,5 @@ impl Drop for ResidentUdpSessionShardPool {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/udp/manager/session_shards/tests.rs"]
 mod tests;

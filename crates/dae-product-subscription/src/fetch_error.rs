@@ -203,4 +203,5 @@ fn tls_client_error(error: &io::Error) -> Option<&dae_tls::TlsClientError> {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/fetch_error/tests.rs"]
 mod tests;
