@@ -174,6 +174,8 @@ fn kernel_public_staging_and_parity_preserve_ready_and_socket_identity() {
     }
     assert_eq!(cookies(), vec![None; 5]);
     let live = stage_tproxy_listener_set_by_id(id, 0).unwrap();
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    assert_tproxy_backlog(&live.listeners.tcp_listener);
     live.publish().unwrap();
     assert!(live.is_published().unwrap());
     let before = cookies();
@@ -200,4 +202,32 @@ fn kernel_public_staging_and_parity_preserve_ready_and_socket_identity() {
         update_listen_socket_map_by_id(id, live.tcp_listener_fd, None, live.udp_socket_fd, None)
             .unwrap();
     assert_eq!(update.publication, ListenerPublicationOutcome::Published);
+}
+
+// On a listening Linux socket TCP_INFO reports the effective maximum
+// accept queue in tcpi_sacked. The GNU libc bindings expose tcp_info.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn assert_tproxy_backlog(listener: &std::net::TcpListener) {
+    let limit: u32 = std::fs::read_to_string("/proc/sys/net/core/somaxconn")
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let mut info = std::mem::MaybeUninit::<libc::tcp_info>::zeroed();
+    let mut len = size_of::<libc::tcp_info>() as libc::socklen_t;
+    // SAFETY: the live listener owns the fd. The output buffer is zeroed,
+    // contains only integer fields, and is sized for the advertised length.
+    let status = unsafe {
+        libc::getsockopt(
+            listener.as_raw_fd(),
+            libc::IPPROTO_TCP,
+            libc::TCP_INFO,
+            info.as_mut_ptr().cast(),
+            &mut len,
+        )
+    };
+    assert_eq!(status, 0, "{}", io::Error::last_os_error());
+    // SAFETY: the zeroed integer fields remain valid on short kernel writes.
+    let info = unsafe { info.assume_init() };
+    assert_eq!(info.tcpi_sacked, limit.min(512));
 }
