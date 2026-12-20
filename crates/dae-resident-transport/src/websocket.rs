@@ -276,6 +276,7 @@ where
                 .extend(&leftover)
                 .map_err(|error| format!("decode websocket leftover frame: {error}"))?;
         }
+        drop(leftover);
         let mut buffer = [0_u8; RESIDENT_WEBSOCKET_RELAY_BUFFER_SIZE];
         loop {
             let read = client_read
