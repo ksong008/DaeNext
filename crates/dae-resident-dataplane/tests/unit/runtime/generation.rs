@@ -315,3 +315,73 @@ async fn repeated_failed_candidates_preserve_active_tcp_and_do_not_leak_owners()
     assert_eq!(admission.snapshot()["used"], 0);
     assert_eq!(fixture.owner.shutdown()["status"], "pass");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tcp_pending_permit_needs_a_fresh_epoch_after_republishing_the_same_generation() {
+    let mut fixture = Fixture::new();
+    let admission = fixture.owner.tcp_admission();
+    admission.set_limit(1);
+    let held = admission.acquire().await.unwrap();
+    let (stale, first) = fixture.coordinator.load_versioned();
+    let mut waiting = std::pin::pin!(admission.acquire());
+    // Poll the actual waiter before switching. A task-start signal can race
+    // with acquisition and miss the publication window entirely.
+    assert!(futures_util::poll!(waiting.as_mut()).is_pending());
+    assert_eq!(admission.snapshot()["waiters"], 1);
+
+    let other = fixture.next();
+    fixture.coordinator.publish(other.token(), other);
+    fixture
+        .coordinator
+        .publish(first.token(), Arc::clone(&first));
+    drop(held);
+    let mut permit = Some(waiting.await.unwrap());
+    assert!(
+        tcp::try_commit_tcp_flow(&fixture.coordinator, stale, &first, "tcp", &mut permit).is_none()
+    );
+    assert!(permit.is_some());
+    assert_eq!(fixture.owner.tcp_flows().snapshot()["active"], 0);
+    assert_eq!(admission.snapshot()["used"], 1);
+
+    let (fresh, active) = fixture.coordinator.load_versioned();
+    assert!(Arc::ptr_eq(&first, &active));
+    assert_ne!(fresh, stale);
+    let lease = tcp::try_commit_tcp_flow(&fixture.coordinator, fresh, &active, "tcp", &mut permit)
+        .unwrap()
+        .unwrap();
+    assert!(permit.is_none());
+    let flows = fixture.owner.tcp_flows();
+    assert_eq!(
+        flows.snapshot()["byGeneration"][first.id.get().to_string()],
+        1
+    );
+    drop(lease);
+    assert_eq!(flows.snapshot()["releasedTotal"], 1);
+    assert_eq!(admission.snapshot()["used"], 0);
+    assert_eq!(admission.snapshot()["waiters"], 0);
+    assert_eq!(fixture.owner.shutdown()["status"], "pass");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tcp_stop_between_grant_and_commit_returns_the_unclaimed_permit() {
+    let mut fixture = Fixture::new();
+    let admission = fixture.owner.tcp_admission();
+    admission.set_limit(1);
+    let (epoch, current) = fixture.coordinator.load_versioned();
+    let mut permit = Some(admission.acquire().await.unwrap());
+    current.request_stop();
+    // No publication occurred. The generation's own admission gate must
+    // reject the otherwise current snapshot before it consumes the permit.
+    assert_eq!(fixture.coordinator.load_versioned().0, epoch);
+    assert!(
+        tcp::try_commit_tcp_flow(&fixture.coordinator, epoch, &current, "tcp", &mut permit)
+            .is_none()
+    );
+    assert!(permit.is_some());
+    assert_eq!(fixture.owner.tcp_flows().snapshot()["active"], 0);
+    assert_eq!(admission.snapshot()["used"], 1);
+    drop(permit);
+    assert_eq!(admission.snapshot()["used"], 0);
+    assert_eq!(admission.snapshot()["waiters"], 0);
+    assert_eq!(fixture.owner.shutdown()["status"], "pass");
+}
