@@ -34,11 +34,11 @@ pub(crate) async fn resident_tcp_accept_loop_async(
     let initial_generation = active_generation.load();
     let mut event = json!({
             "event": "tcp_worker_started",
-            "proxy_count": initial_generation.tcp_router.proxy_count(),
-            "dial_mode": initial_generation.tcp_router.dial_mode_name(),
-            "flowStackBytes": initial_generation.tcp_runtime_config.worker_stack_bytes,
+            "proxy_count": initial_generation.plan.tcp_router.proxy_count(),
+            "dial_mode": initial_generation.plan.tcp_router.dial_mode_name(),
+            "flowStackBytes": initial_generation.plan.tcp_runtime_config.worker_stack_bytes,
             "flowStackScope": "resident shared data-plane runtime OS threads; not Tokio task stacks",
-            "runtime": initial_generation.tcp_runtime_config.json(),
+            "runtime": initial_generation.plan.tcp_runtime_config.json(),
             "generationAdmission": "active-generation-at-admission-commit",
     });
     append_tcp_execution_fields(&mut event, "async-accept-direct");
@@ -246,7 +246,7 @@ fn spawn_async_tcp_flow(
     lease: super::flow_registry::ResidentTcpFlowLease,
 ) {
     let peer = resident_tcp_accepted_endpoint(peer);
-    let router = Arc::clone(&generation.tcp_router);
+    let router = Arc::clone(&generation.plan.tcp_router);
     let metrics = Arc::clone(&generation.metrics);
     let flow_stop = lease.stop_handle();
     drop(generation);

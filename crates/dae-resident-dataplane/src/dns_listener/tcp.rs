@@ -102,7 +102,7 @@ pub(super) async fn run_resident_dns_tcp_bind_listener_async(
             continue;
         };
         let dns_resources = generation.dns_resources.clone();
-        let dns = Arc::clone(&generation.dns);
+        let dns = Arc::clone(&generation.plan.dns);
         let metrics = Arc::clone(&generation.metrics);
         let flow_stop = lease.stop_handle();
         drop(generation);

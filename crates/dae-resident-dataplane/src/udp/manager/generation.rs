@@ -12,7 +12,7 @@ impl ResidentUdpGenerationRuntime {
         generation
             .drain_control
             .set_udp_maintenance_notify(maintenance_notify);
-        let plan = &generation.udp;
+        let plan = &generation.plan.udp;
         let config = plan.runtime_config.clone();
         session_admission.set_limit(config.session_admission_limit);
         session_admission.set_resource_budget(config.session_resource_budget_bytes());
@@ -56,7 +56,7 @@ impl ResidentUdpGenerationRuntime {
             router: Some(Arc::clone(&plan.router)),
             runtime_config: config,
             sniffers: UdpSnifferTable::new(
-                generation.tcp_router.sniffing_timeout(),
+                generation.plan.tcp_router.sniffing_timeout(),
                 Arc::clone(&generation.metrics),
             ),
             reply_dispatcher,

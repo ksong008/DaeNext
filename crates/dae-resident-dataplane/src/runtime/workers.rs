@@ -170,6 +170,7 @@ pub fn start_resident_dataplane_workers(
     if let Err(error) = built_generation.generation.activate().and_then(|()| {
         built_generation
             .generation
+            .plan
             .dns
             .activate_domain_routing_generation()
     }) {
@@ -214,14 +215,19 @@ pub fn start_resident_dataplane_workers(
     let dns_reload_restore = built_generation.dns_reload_restore.clone();
     let tcp_flow_stack_bytes = built_generation.tcp_flow_stack_bytes;
     let udp_runtime_config = built_generation.udp_runtime_config.clone();
-    let tcp_runtime_config = built_generation.generation.tcp_runtime_config;
+    let tcp_runtime_config = built_generation.generation.plan.tcp_runtime_config;
     let tcp_dial_mode_name = built_generation
         .generation
+        .plan
         .tcp_router
         .dial_mode_name()
         .to_owned();
-    let tcp_sniffing_timeout = built_generation.generation.tcp_router.sniffing_timeout();
-    let proxy_count = built_generation.generation.tcp_router.proxy_count();
+    let tcp_sniffing_timeout = built_generation
+        .generation
+        .plan
+        .tcp_router
+        .sniffing_timeout();
+    let proxy_count = built_generation.generation.plan.tcp_router.proxy_count();
     let udp_session_admission_limit = udp_runtime_config.session_admission_limit;
     let udp_session_soft_watermark = udp_runtime_config.session_soft_watermark;
     let udp_session_queue_depth = udp_runtime_config.session_queue_depth;

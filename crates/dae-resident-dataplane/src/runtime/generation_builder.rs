@@ -279,17 +279,19 @@ pub(super) fn build_resident_dataplane_generation(
         );
     });
     let generation = Arc::new(ResidentDataplaneGeneration {
+        plan: crate::generation::GenerationPlan {
+            tcp_router,
+            tcp_runtime_config,
+            tcp_admission_automatic: resource_config.tcp_admission_automatic(),
+            dns: Arc::clone(&dns),
+            udp: udp_generation_plan,
+        },
         _lifetime: ResidentDataplaneGenerationLifetime::register(),
         id: generation_id,
         reload_generation: physical_runtime_id,
-        tcp_router,
         tcp_admission: owner.tcp_admission(),
         tcp_flows: owner.tcp_flows(),
-        tcp_runtime_config,
-        tcp_admission_automatic: resource_config.tcp_admission_automatic(),
-        dns: Arc::clone(&dns),
         dns_resources,
-        udp: udp_generation_plan,
         drain_control: generation_drain_control,
         metrics,
         groups: runtime_groups,
