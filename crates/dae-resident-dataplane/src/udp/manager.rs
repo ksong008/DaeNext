@@ -151,6 +151,16 @@ struct UdpGenerationPin {
 }
 
 impl UdpGenerationPin {
+    fn follows_active_generation(&self) -> bool {
+        self.route
+            .as_ref()
+            .is_some_and(ResidentUdpPinnedRoute::follows_active_generation)
+    }
+
+    fn can_reuse_retired_owner(&self, owner: &ResidentUdpGenerationRuntime) -> bool {
+        !self.follows_active_generation() && !owner.drain_control.udp_stop_is_requested()
+    }
+
     fn route_for_payload(&self, payload: &[u8]) -> Option<&ResidentUdpPinnedRoute> {
         self.route
             .as_ref()
@@ -375,35 +385,46 @@ pub(super) async fn run_resident_udp_session_manager_async(
                                     retire_expired_udp_route(key, &pin, active.id.get(), &generations);
                                     return None;
                                 }
-                                udp_generation_pin_is_eligible(&pin, active.id.get()).then_some(pin)
+                                Some(pin)
                             });
-                            // Only unpinned packets require fresh coordinator admission.
-                            // Keep the batch snapshot intact even if admission selects a newer one.
-                            let admitted;
-                            let current = if pinned.is_some() {
-                                &active
-                            } else {
-                                let Some(candidate) = admit_new_udp_generation(&coordinator) else {
-                                    active.metrics.udp_generation_admission_rejected();
-                                    continue;
-                                };
-                                admitted = candidate;
-                                &admitted
-                            };
-                            let current_id = current.id.get();
-                            let generation_id = pinned.as_ref().map_or(current_id, |pin| pin.generation);
-                            let generation = if generation_id == current_id {
-                                generations.entry(current_id).or_insert_with(|| start_generation(current))
-                            } else if let Some(retired) = generations.get_mut(&generation_id) {
-                                retired
-                            } else {
-                                current.metrics.udp_generation_pin_unavailable();
-                                continue;
-                            };
-                            if generation.drain_control.udp_stop_is_requested() {
-                                current.metrics.udp_generation_admission_rejected();
-                                continue;
+                            let active_id = active.id.get();
+                            let mut requires_sni = false;
+                            let mut retired = None;
+                            if let Some(pin) = pinned.as_ref().filter(|pin| pin.generation != active_id) {
+                                let owner = generations.get_mut(&pin.generation);
+                                if owner.is_none() && !pin.follows_active_generation() {
+                                    active.metrics.udp_generation_pin_unavailable();
+                                }
+                                retired = owner.filter(|owner| pin.can_reuse_retired_owner(owner));
+                                if retired.is_none() {
+                                    // Never transfer an old decision to the newly admitted owner.
+                                    requires_sni = pin.requires_sni;
+                                    pinned = None;
+                                }
                             }
+                            let (generation, current_id) = if let Some(owner) = retired {
+                                (owner, active_id)
+                            } else {
+                                // Keep the batch snapshot intact if admission selects a newer publication.
+                                let admitted;
+                                let current = if pinned.is_some() {
+                                    &active
+                                } else {
+                                    let Some(candidate) = admit_new_udp_generation(&coordinator) else {
+                                        active.metrics.udp_generation_admission_rejected();
+                                        continue;
+                                    };
+                                    admitted = candidate;
+                                    &admitted
+                                };
+                                let id = current.id.get();
+                                let runtime = generations.entry(id).or_insert_with(|| start_generation(current));
+                                if runtime.drain_control.udp_stop_is_requested() {
+                                    current.metrics.udp_generation_admission_rejected();
+                                    continue;
+                                }
+                                (runtime, id)
+                            };
                             if admit_udp_payload(
                                 &mut packet.payload,
                                 &generation.runtime_config.payload_admission,
@@ -417,7 +438,7 @@ pub(super) async fn run_resident_udp_session_manager_async(
                                     None => continue,
                                     Some(recheck) => recheck,
                                 },
-                                None => (packet, false),
+                                None => (packet, requires_sni),
                             };
                             drop(pinned); // Publish any expiry change before rebinding this tuple.
                             generation.bind_packet(
@@ -620,14 +641,6 @@ pub(super) async fn run_resident_udp_session_manager_async(
     report
 }
 
-fn udp_generation_pin_is_eligible(pin: &UdpGenerationPin, active_generation: u64) -> bool {
-    pin.generation == active_generation
-        || !pin
-            .route
-            .as_ref()
-            .is_some_and(ResidentUdpPinnedRoute::follows_active_generation)
-}
-
 fn refresh_udp_generation_pin_expiry(
     pin: &mut UdpGenerationPin,
     now: Instant,
@@ -639,13 +652,12 @@ fn refresh_udp_generation_pin_expiry(
     }
 }
 
-fn udp_generation_pin_is_required(
-    active_generation: bool,
+fn retired_udp_pin_is_required(
     route_is_bound: bool,
     retirement_started: bool,
     sniff_is_pending: bool,
 ) -> bool {
-    active_generation || route_is_bound || !retirement_started || sniff_is_pending
+    route_is_bound || !retirement_started || sniff_is_pending
 }
 
 fn udp_session_manager_start_failure(stage: &'static str, error: String) -> Value {
@@ -674,8 +686,7 @@ fn udp_session_manager_event(event: &'static str, report: &Value) -> Value {
 mod test_helpers;
 #[cfg(test)]
 use self::test_helpers::{
-    UDP_ROUTE_REASON_DNS_FAST_PATH, UdpGenerationChoice, request_udp_generation_reclaim,
-    udp_generation_choice, udp_generation_pin_for_packet,
+    UDP_ROUTE_REASON_DNS_FAST_PATH, request_udp_generation_reclaim, udp_generation_pin_for_packet,
 };
 
 #[cfg(test)]

@@ -184,63 +184,77 @@ fn resident_dns_pin_follows_the_active_generation_after_reload() {
 
     let reloaded = udp_generation_pin_for_packet(&pins, key, now, 8);
     assert!(reloaded.is_none());
-    assert_eq!(
-        udp_generation_choice(reloaded.map(|pin| pin.generation), 8, |_| false),
-        UdpGenerationChoice::Available(8)
-    );
 }
 
-#[test]
-fn ordinary_udp_pin_remains_fail_closed_when_its_generation_is_unavailable() {
+#[tokio::test]
+async fn retired_udp_routes_need_a_live_owner_and_dns_always_rebinds() {
+    let mut fixture = crate::generation_tests::Fixture::new();
+    let generation = fixture.next();
+    let runtime = ResidentUdpGenerationRuntime::start(
+        &generation,
+        &fixture.owner.event_file(),
+        &fixture.owner.event_lock(),
+        &Arc::new(AtomicUsize::new(0)),
+        &Arc::new(ResidentUdpSessionAdmission::new(None)),
+        &Arc::new(tokio::sync::Notify::new()),
+    );
     let key = UdpGenerationPinKey {
         peer: SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 53000),
         original_dst: SocketAddr::new(Ipv4Addr::new(192, 0, 2, 1).into(), 443),
     };
     let now = Instant::now();
-    let mut pins = HashMap::new();
-    pins.insert(
-        key,
-        UdpGenerationPin {
-            requires_sni: false,
-            recheck_quic: false,
-            generation: 7,
-            expires_at: now + RESIDENT_UDP_SESSION_IDLE_TIMEOUT_MAX,
-            route: Some(ResidentUdpPinnedRoute::Direct {
-                route: ResidentUdpRouteSelection {
-                    initial_outbound: OUTBOUND_DIRECT,
-                    final_outbound: OUTBOUND_DIRECT,
-                    final_mark: 0,
-                    userspace_route_executed: false,
-                    userspace_route_must: false,
-                },
-                sniffed_domain: None,
-                dscp: 0,
-            }),
-        },
+    let mut pin = UdpGenerationPin {
+        requires_sni: false,
+        recheck_quic: false,
+        generation: generation.id.get(),
+        expires_at: now + RESIDENT_UDP_SESSION_IDLE_TIMEOUT_MAX,
+        route: Some(ResidentUdpPinnedRoute::Direct {
+            route: ResidentUdpRouteSelection {
+                initial_outbound: OUTBOUND_DIRECT,
+                final_outbound: OUTBOUND_DIRECT,
+                final_mark: 0,
+                userspace_route_executed: false,
+                userspace_route_must: false,
+            },
+            sniffed_domain: None,
+            dscp: 0,
+        }),
+    };
+    assert!(pin.can_reuse_retired_owner(&runtime));
+    let route = pin.route.replace(ResidentUdpPinnedRoute::ResidentDns);
+    assert!(!pin.can_reuse_retired_owner(&runtime));
+    pin.route = route;
+    generation.drain_control.request_force_stop();
+    assert!(!pin.can_reuse_retired_owner(&runtime));
+    let active = fixture.next();
+    let slot = ActiveGenerationSlot::new(active);
+    let mut pins = UdpGenerationPins::default();
+    let missing = UdpGenerationPinKey {
+        peer: "127.0.0.1:53001".parse().unwrap(),
+        ..key
+    };
+    let mut orphan = pin.clone();
+    orphan.generation = u64::MAX;
+    pins.insert(missing, orphan);
+    pins.insert(key, pin);
+    let mut generations = HashMap::from([(generation.id.get(), runtime)]);
+    let mut shutdowns = JoinSet::new();
+    retire_idle_udp_generations(
+        &slot,
+        &mut pins,
+        &mut generations,
+        &mut shutdowns,
+        &mut JoinSet::new(),
+        &fixture.owner.event_file(),
+        &fixture.owner.event_lock(),
     );
-
-    let pinned = udp_generation_pin_for_packet(&pins, key, now, 8);
-    assert_eq!(pinned.map(|pin| pin.generation), Some(7));
+    assert!(pins.as_map().is_empty());
+    assert!(generations.is_empty());
     assert_eq!(
-        udp_generation_choice(pinned.map(|pin| pin.generation), 8, |_| false),
-        UdpGenerationChoice::PinUnavailable
+        shutdowns.join_next().await.unwrap().unwrap()["status"],
+        "pass"
     );
-}
-
-#[test]
-fn unavailable_udp_generation_pin_does_not_fall_back_to_active_generation() {
-    assert_eq!(
-        udp_generation_choice(Some(7), 8, |generation| generation == 8),
-        UdpGenerationChoice::PinUnavailable
-    );
-    assert_eq!(
-        udp_generation_choice(Some(7), 8, |generation| generation == 7),
-        UdpGenerationChoice::Available(7)
-    );
-    assert_eq!(
-        udp_generation_choice(None, 8, |_| false),
-        UdpGenerationChoice::Available(8)
-    );
+    assert_eq!(fixture.owner.shutdown()["status"], "pass");
 }
 
 #[test]
@@ -331,9 +345,8 @@ fn pinned_route_idle_timeout_preserves_dns_and_direct_lifecycle_classes() {
 
 #[test]
 fn retired_unbound_udp_pin_lasts_only_while_rollback_or_sniffing_can_use_it() {
-    assert!(udp_generation_pin_is_required(true, false, true, false));
-    assert!(udp_generation_pin_is_required(false, true, true, false));
-    assert!(udp_generation_pin_is_required(false, false, false, false));
-    assert!(udp_generation_pin_is_required(false, false, true, true));
-    assert!(!udp_generation_pin_is_required(false, false, true, false));
+    assert!(retired_udp_pin_is_required(true, true, false));
+    assert!(retired_udp_pin_is_required(false, false, false));
+    assert!(retired_udp_pin_is_required(false, true, true));
+    assert!(!retired_udp_pin_is_required(false, true, false));
 }
