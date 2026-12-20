@@ -76,21 +76,23 @@ pub(crate) fn list_nodes_by_scope_with_connection(
             items.push(row.map_err(sqlite_io_error)?);
         }
     }
-    Ok(json!({
-        "items": items,
-        "totalCount": items.len(),
-        "nextAfterId": Value::Null,
-    }))
+    let mut response = json!({"totalCount": items.len(), "nextAfterId": null});
+    response["items"] = Value::Array(items);
+    Ok(response)
 }
 
 pub fn get_node_value(state: &Path, id: i64) -> io::Result<Option<Value>> {
     let conn = open_state_connection(state)?;
-    conn.query_row(
+    get_node_value_with_connection(&conn, id)
+}
+
+pub fn get_node_value_with_connection(conn: &Connection, id: i64) -> io::Result<Option<Value>> {
+    conn.prepare_cached(
         "SELECT id, link, name, address, protocol, tag, subscription_id
          FROM nodes WHERE id = ?1",
-        params![id],
-        subscription_node_row_value,
     )
+    .map_err(sqlite_io_error)?
+    .query_row(params![id], subscription_node_row_value)
     .optional()
     .map_err(sqlite_io_error)
 }

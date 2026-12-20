@@ -239,3 +239,47 @@ pub(crate) fn inactive_manual_node_changes_advance_external_input_once_per_trans
     assert_eq!(current_runtime_external_input_version(&conn).unwrap(), 3);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn mixed_node_import_preserves_order_tags_and_one_version_per_batch() {
+    let dir = std::env::temp_dir().join(format!("daed-product-test-{}", fastrand::u64(..)));
+    let state = dir.join("daed.db");
+    ensure_state_schema(&state).unwrap();
+    let import = |body: Value| {
+        let req = HttpRequest {
+            method: "POST".to_owned(),
+            path: "/api/nodes".to_owned(),
+            query: HashMap::new(),
+            headers: HashMap::new(),
+            body: serde_json::to_vec(&body).unwrap(),
+        };
+        let response = import_nodes(&state, &req, None);
+        assert_eq!(response.status, 200);
+        serde_json::from_slice::<Value>(&response.body).unwrap()
+    };
+    let first = "http://127.0.0.1:9/a#one";
+    let last = "http://127.0.0.2:9/b#two";
+    let result = import(json!({"args": [
+        {"link":first,"tag":"example"}, {}, {"link":"mierus://"}, {"link":last}
+    ]}));
+    let items = result["items"].as_array().unwrap();
+    assert_eq!(items.len(), 4);
+    assert_eq!(items[0]["link"], first);
+    assert_eq!(items[0]["node"]["tag"], "example");
+    assert_eq!(
+        items[1],
+        json!({"link":"","node":null,"error":"link is required"})
+    );
+    assert!(items[2]["error"].is_string() && items[2]["node"].is_null());
+    assert_eq!(items[3]["node"]["link"], last);
+    assert!(items[3]["error"].is_null() && items[3]["node"]["tag"].is_null());
+    assert_eq!(import(json!({"args":[]})), json!({"items":[]}));
+    assert!(import(json!({}))["items"][0]["error"].is_string());
+    let version =
+        || current_runtime_external_input_version(&open_state_connection(&state).unwrap()).unwrap();
+    assert_eq!(version(), 1);
+    let single = import(json!({"link":"http://127.0.0.3:9/c#three"}));
+    assert_eq!(single["items"][0]["node"]["name"], "three");
+    assert_eq!(version(), 2);
+    fs::remove_dir_all(dir).unwrap();
+}
