@@ -1,3 +1,4 @@
+use super::acquire::tuic_single_flight_error;
 use super::*;
 
 use super::io::{run_tuic_control_writer, run_tuic_transport_reader};

@@ -1,3 +1,4 @@
+use super::request::handle_resident_dns_request_without_preference_trace;
 use super::*;
 use std::time::Duration;
 

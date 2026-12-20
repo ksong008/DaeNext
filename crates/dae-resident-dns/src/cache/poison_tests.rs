@@ -1,3 +1,4 @@
+use super::flight::restore_flight_response_id;
 use super::*;
 
 fn key(name: &str) -> ResidentDnsResponseCacheKey {

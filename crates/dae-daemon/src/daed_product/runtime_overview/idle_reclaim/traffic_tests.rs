@@ -1,3 +1,7 @@
+use super::observation::{
+    idle_reclaim_low_traffic_window_from_since, idle_reclaim_traffic_rate_from_samples,
+    idle_reclaim_traffic_rate_from_state, idle_reclaim_wait_remaining_since,
+};
 use super::*;
 
 #[test]

@@ -1,3 +1,4 @@
+use super::manual_probe::{latency_snapshot_group_latency_ms, latency_snapshot_group_network_type};
 use super::*;
 
 #[test]

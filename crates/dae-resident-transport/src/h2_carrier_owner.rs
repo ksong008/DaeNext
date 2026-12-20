@@ -30,6 +30,11 @@ use dae_resident_model::{
     ResidentProxyBinding, ResidentSecurityUnderlayPlan, ResidentStreamWrapperPlan,
 };
 
+mod build;
+use self::build::{abort_h2_build, spawn_h2_carrier_build};
+mod capacity;
+use self::capacity::{try_acquire_h2_pending_open, try_reserve_h2_physical};
+
 const H2_CARRIER_IDENTITY_DOMAIN: &[u8] = b"dae/h2-carrier-owner/v1";
 
 enum H2CarrierIo {
@@ -398,99 +403,14 @@ struct H2PendingOpenPermit {
     metrics: Arc<H2CarrierMetrics>,
 }
 
-fn try_acquire_h2_pending_open(
-    admission: &Arc<tokio::sync::Semaphore>,
-    metrics: &Arc<H2CarrierMetrics>,
-    context: &str,
-) -> Result<H2PendingOpenPermit, String> {
-    let permit = Arc::clone(admission).try_acquire_owned().map_err(|_| {
-        metrics
-            .pending_open_limit_rejections
-            .fetch_add(1, Ordering::Relaxed);
-        format!("{context} HTTP/2 pending-open capacity is full")
-    })?;
-    let current = metrics.active_pending_opens.fetch_add(1, Ordering::Relaxed) + 1;
-    update_high_water(&metrics.high_water_pending_opens, current);
-    Ok(H2PendingOpenPermit {
-        _permit: permit,
-        metrics: Arc::clone(metrics),
-    })
-}
-
 pub struct H2CarrierResponseFuture {
     _key_pin: OwnerKeyPin,
     response: Pin<Box<h2::client::ResponseFuture>>,
     pending_open: Option<H2PendingOpenPermit>,
 }
 
-impl std::future::Future for H2CarrierResponseFuture {
-    type Output = Result<http::Response<h2::RecvStream>, h2::Error>;
-
-    fn poll(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Self::Output> {
-        let result = self.response.as_mut().poll(context);
-        if result.is_ready() {
-            self.pending_open.take();
-        }
-        result
-    }
-}
-
-impl Drop for H2PendingOpenPermit {
-    fn drop(&mut self) {
-        self.metrics
-            .active_pending_opens
-            .fetch_sub(1, Ordering::Relaxed);
-    }
-}
-
-impl Drop for H2CarrierLease {
-    fn drop(&mut self) {
-        self.metrics.logical_closed();
-    }
-}
-
 struct H2PhysicalPermit {
     metrics: Arc<H2CarrierMetrics>,
-}
-
-impl Drop for H2PhysicalPermit {
-    fn drop(&mut self) {
-        self.metrics
-            .reserved_physical
-            .fetch_sub(1, Ordering::Relaxed);
-    }
-}
-
-fn try_reserve_h2_physical(
-    owner: &Arc<H2CarrierGenerationOwner>,
-) -> Result<H2PhysicalPermit, String> {
-    let limit = owner.resources.physical_connection_limit();
-    let mut current = owner.metrics.reserved_physical.load(Ordering::Relaxed);
-    loop {
-        if current >= limit {
-            owner
-                .metrics
-                .physical_limit_rejections
-                .fetch_add(1, Ordering::Relaxed);
-            return Err(format!(
-                "HTTP/2 carrier physical connection budget is full ({limit})"
-            ));
-        }
-        match owner.metrics.reserved_physical.compare_exchange_weak(
-            current,
-            current + 1,
-            Ordering::AcqRel,
-            Ordering::Relaxed,
-        ) {
-            Ok(_) => {
-                update_high_water(&owner.metrics.high_water_reserved_physical, current + 1);
-                return Ok(H2PhysicalPermit {
-                    metrics: Arc::clone(&owner.metrics),
-                });
-            }
-            Err(observed) => current = observed,
-        }
-    }
 }
 
 struct H2BuildMetricGuard {
@@ -499,36 +419,14 @@ struct H2BuildMetricGuard {
     build_id: u64,
 }
 
-impl Drop for H2BuildMetricGuard {
-    fn drop(&mut self) {
-        self.owner
-            .metrics
-            .active_builds
-            .fetch_sub(1, Ordering::Relaxed);
-        cleanup_lock(&self.owner.builds).remove(&self.build_id);
-    }
-}
-
 struct H2PhysicalMetricGuard {
     metrics: Arc<H2CarrierMetrics>,
-}
-
-impl Drop for H2PhysicalMetricGuard {
-    fn drop(&mut self) {
-        self.metrics.physical_closed();
-    }
 }
 
 struct H2DriverInventoryGuard {
     _key_pin: OwnerKeyPin,
     owner: Arc<H2CarrierGenerationOwner>,
     instance_id: u64,
-}
-
-impl Drop for H2DriverInventoryGuard {
-    fn drop(&mut self) {
-        cleanup_lock(&self.owner.drivers).remove(&self.instance_id);
-    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -801,274 +699,6 @@ pub async fn acquire_h2_carrier(
         time::timeout(remaining, notified.as_mut())
             .await
             .map_err(|_| "HTTP/2 carrier acquisition deadline elapsed".to_owned())?;
-    }
-}
-
-fn spawn_h2_carrier_build(
-    owner: &Arc<H2CarrierGenerationOwner>,
-    manager: &Arc<H2CarrierManager>,
-    binding: ResidentProxyBinding,
-    deadline: AbsoluteDeadline,
-    physical: H2PhysicalPermit,
-    key_pin: OwnerKeyPin,
-) -> Result<(u64, tokio::sync::oneshot::Sender<()>), String> {
-    let mut builds = owner
-        .builds
-        .lock()
-        .map_err(|_| "HTTP/2 carrier build inventory lock poisoned".to_owned())?;
-    if owner.closing.load(Ordering::Acquire) {
-        return Err(format!(
-            "HTTP/2 carrier generation {} is closing",
-            owner.generation.get()
-        ));
-    }
-    let build_id = loop {
-        let candidate = owner.next_build_id.fetch_add(1, Ordering::Relaxed);
-        if candidate != 0 && !builds.contains_key(&candidate) {
-            break candidate;
-        }
-    };
-    owner.metrics.active_builds.fetch_add(1, Ordering::Relaxed);
-    owner
-        .metrics
-        .cumulative_builds
-        .fetch_add(1, Ordering::Relaxed);
-    let guard = H2BuildMetricGuard {
-        key_pin,
-        owner: Arc::clone(owner),
-        build_id,
-    };
-    let build_owner = Arc::clone(owner);
-    let build_manager = Arc::clone(manager);
-    let (start, start_rx) = tokio::sync::oneshot::channel();
-    let task = owner.runtime.spawn(async move {
-        let guard = guard;
-        if start_rx.await.is_err() {
-            return;
-        }
-        complete_h2_carrier_build(
-            build_owner,
-            build_manager,
-            binding,
-            deadline,
-            physical,
-            &guard,
-        )
-        .await;
-    });
-    builds.insert(build_id, task.abort_handle());
-    Ok((build_id, start))
-}
-
-fn abort_h2_build(owner: &H2CarrierGenerationOwner, build_id: u64) {
-    let abort = cleanup_lock(&owner.builds).remove(&build_id);
-    if let Some(abort) = abort {
-        abort.abort();
-    }
-}
-
-async fn complete_h2_carrier_build(
-    owner: Arc<H2CarrierGenerationOwner>,
-    manager: Arc<H2CarrierManager>,
-    binding: ResidentProxyBinding,
-    deadline: AbsoluteDeadline,
-    physical: H2PhysicalPermit,
-    guard: &H2BuildMetricGuard,
-) {
-    let build_id = guard.build_id;
-    let result = build_h2_carrier(
-        &owner,
-        &manager,
-        &binding,
-        deadline,
-        physical,
-        &guard.key_pin,
-    )
-    .await;
-    let mut state = manager.state.lock().await;
-    if state.opening_build != Some(build_id) {
-        drop(state);
-        if let Ok((instance_id, _, _, _, _, _)) = result {
-            abort_h2_driver(&owner, instance_id);
-        }
-        manager.changed.notify_waiters();
-        return;
-    }
-    state.opening_build = None;
-    match result {
-        Ok((
-            instance_id,
-            sender,
-            pending_open_admission,
-            request_gate,
-            tls_underlay,
-            driver_start,
-        )) if !owner.closing.load(Ordering::Acquire) => {
-            state.instance_id = instance_id;
-            state.instance_acquisitions = 0;
-            state.sender = Some(sender);
-            state.pending_open_admission = Some(pending_open_admission);
-            state.request_gate = Some(request_gate);
-            state.tls_underlay = tls_underlay;
-            state.last_failure = None;
-            let _ = driver_start.send(());
-        }
-        Ok((instance_id, _, _, _, _, _)) => {
-            abort_h2_driver(&owner, instance_id);
-            state.failure_revision = state.failure_revision.wrapping_add(1).max(1);
-            state.last_failure = Some(format!(
-                "HTTP/2 carrier generation {} is closing",
-                owner.generation.get()
-            ));
-        }
-        Err(error) => {
-            owner
-                .metrics
-                .cumulative_build_failures
-                .fetch_add(1, Ordering::Relaxed);
-            state.failure_revision = state.failure_revision.wrapping_add(1).max(1);
-            state.last_failure = Some(error);
-        }
-    }
-    drop(state);
-    manager.changed.notify_waiters();
-}
-
-async fn build_h2_carrier(
-    owner: &Arc<H2CarrierGenerationOwner>,
-    manager: &Arc<H2CarrierManager>,
-    binding: &ResidentProxyBinding,
-    deadline: AbsoluteDeadline,
-    physical: H2PhysicalPermit,
-    key_pin: &OwnerKeyPin,
-) -> Result<
-    (
-        u64,
-        h2::client::SendRequest<Bytes>,
-        Arc<tokio::sync::Semaphore>,
-        Arc<tokio::sync::Semaphore>,
-        &'static str,
-        tokio::sync::oneshot::Sender<()>,
-    ),
-    String,
-> {
-    let proxy = binding.plan();
-    let execution = proxy.execution_plan();
-    let cleartext_grpc = execution.wrapper == ResidentStreamWrapperPlan::Grpc
-        && execution.security == ResidentSecurityUnderlayPlan::None;
-    let (client, tls_underlay) = if cleartext_grpc {
-        let remaining = deadline
-            .remaining_at(Instant::now())
-            .ok_or_else(|| "HTTP/2 carrier connect deadline elapsed".to_owned())?;
-        let stream = time::timeout(
-            remaining,
-            open_proxy_tcp_stream_with_binding(binding, proxy.mptcp),
-        )
-        .await
-        .map_err(|_| "HTTP/2 carrier connect deadline elapsed".to_owned())??;
-        (H2CarrierIo::Plain(stream), "plain-h2c")
-    } else {
-        let remaining = deadline
-            .remaining_at(Instant::now())
-            .ok_or_else(|| "HTTP/2 carrier TLS deadline elapsed".to_owned())?;
-        let client = time::timeout(
-            remaining,
-            open_async_resident_tls_client_with_binding(binding, proxy.mptcp),
-        )
-        .await
-        .map_err(|_| "HTTP/2 carrier TLS deadline elapsed".to_owned())??;
-        let alpn = client.negotiated_alpn();
-        // Xray's authenticated REALITY listener may serve gRPC without ALPN.
-        let reality_grpc = execution.wrapper == ResidentStreamWrapperPlan::Grpc
-            && matches!(
-                execution.security,
-                ResidentSecurityUnderlayPlan::RealityBoring
-                    | ResidentSecurityUnderlayPlan::RealityFingerprint
-            );
-        if !(alpn == Some(b"h2") || (alpn.is_none() && reality_grpc)) {
-            return Err(format!(
-                "HTTP/2 carrier negotiated unsupported ALPN {}",
-                alpn.map(|alpn| String::from_utf8_lossy(alpn).into_owned())
-                    .unwrap_or_else(|| "<none>".to_owned())
-            ));
-        }
-        let tls_underlay = async_resident_tls_underlay_name(&client);
-        (H2CarrierIo::Tls(Box::new(client)), tls_underlay)
-    };
-    let remaining = deadline
-        .remaining_at(Instant::now())
-        .ok_or_else(|| "HTTP/2 carrier handshake deadline elapsed".to_owned())?;
-    let mut h2_builder = h2::client::Builder::new();
-    h2_builder
-        .initial_window_size(owner.resources.stream_receive_window_bytes())
-        .initial_connection_window_size(owner.resources.connection_receive_window_bytes());
-    let (sender, connection) = time::timeout(remaining, h2_builder.handshake(client))
-        .await
-        .map_err(|_| "HTTP/2 carrier handshake deadline elapsed".to_owned())?
-        .map_err(|error| format!("HTTP/2 carrier client handshake: {error}"))?;
-    let pending_open_admission = Arc::new(tokio::sync::Semaphore::new(
-        owner.resources.pending_open_limit(),
-    ));
-    let request_gate = Arc::new(tokio::sync::Semaphore::new(1));
-    let mut drivers = owner
-        .drivers
-        .lock()
-        .map_err(|_| "HTTP/2 carrier driver inventory lock poisoned".to_owned())?;
-    if owner.closing.load(Ordering::Acquire) {
-        return Err("HTTP/2 carrier owner closed during handshake".to_owned());
-    }
-    let instance_id = loop {
-        let candidate = owner.next_instance_id.fetch_add(1, Ordering::Relaxed);
-        if candidate != 0 && !drivers.contains_key(&candidate) {
-            break candidate;
-        }
-    };
-    owner.metrics.physical_opened();
-    let physical_guard = H2PhysicalMetricGuard {
-        metrics: Arc::clone(&owner.metrics),
-    };
-    let completion_owner = Arc::clone(owner);
-    let completion_manager = Arc::clone(manager);
-    let inventory_guard = H2DriverInventoryGuard {
-        _key_pin: key_pin.clone(),
-        owner: Arc::clone(owner),
-        instance_id,
-    };
-    let (driver_start, driver_start_rx) = tokio::sync::oneshot::channel();
-    let driver = tokio::spawn(async move {
-        let _inventory_guard = inventory_guard;
-        let _physical = physical;
-        let _physical_guard = physical_guard;
-        if driver_start_rx.await.is_err() {
-            return;
-        }
-        let _ = connection.await;
-        let mut state = completion_manager.state.lock().await;
-        if state.instance_id == instance_id {
-            state.sender = None;
-            state.pending_open_admission = None;
-            state.request_gate = None;
-            state.instance_acquisitions = 0;
-        }
-        drop(state);
-        completion_manager.changed.notify_waiters();
-        drop(completion_owner);
-    });
-    drivers.insert(instance_id, driver.abort_handle());
-    Ok((
-        instance_id,
-        sender,
-        pending_open_admission,
-        request_gate,
-        tls_underlay,
-        driver_start,
-    ))
-}
-
-fn abort_h2_driver(owner: &H2CarrierGenerationOwner, instance_id: u64) {
-    let abort = cleanup_lock(&owner.drivers).remove(&instance_id);
-    if let Some(abort) = abort {
-        abort.abort();
     }
 }
 

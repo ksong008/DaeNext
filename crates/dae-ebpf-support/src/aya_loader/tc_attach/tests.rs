@@ -1,4 +1,4 @@
-use super::*;
+use super::recovery::recovery_identity_matches;
 
 #[test]
 fn tc_recovery_identity_requires_id_and_tag() {

@@ -1,3 +1,5 @@
+use super::*;
+
 #[tokio::test]
 async fn tcp_dns_leader_rst_does_not_cancel_live_udp_follower() {
     let upstream = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

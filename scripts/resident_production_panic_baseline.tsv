@@ -13,9 +13,10 @@ crates/dae-resident-model/src/model.rs	1	InternalInvariant	Validated proxy plans
 crates/dae-resident-tcp/src/vless_relay/vision_duplex/driver.rs	1	InternalInvariant	A completed Vision write remains at the queue front in the same poll cycle.
 crates/dae-resident-transport/src/anytls_owner/identity.rs	1	InternalInvariant	Published AnyTLS bindings have a materialized proxy chain for the owner key.
 crates/dae-resident-transport/src/dns_request/bytes.rs	2	InternalInvariant	Move-only DNS byte owners retain their admitted permit and payload until consumption.
-crates/dae-resident-transport/src/hysteria2_owner.rs	2	InternalInvariant	Static Hysteria2 identity and fixed logical lease limit are valid.
+crates/dae-resident-transport/src/hysteria2_owner.rs	1	InternalInvariant	The static Hysteria2 identity namespace is valid.
+crates/dae-resident-transport/src/hysteria2_owner/leases.rs	1	InternalInvariant	The fixed logical lease limit is present.
 crates/dae-resident-transport/src/hysteria2_owner/udp_sessions.rs	2	InternalInvariant	Validated owner limits and queued messages remain present during one owner turn.
-crates/dae-resident-transport/src/juicity_owner.rs	1	InternalInvariant	An elected Juicity build has a queued waiter.
+crates/dae-resident-transport/src/juicity_owner/build.rs	1	InternalInvariant	An elected Juicity build has a queued waiter.
 crates/dae-resident-transport/src/meek_transport_owner.rs	1	InternalInvariant	A live Meek lease owns its physical connection.
 crates/dae-resident-transport/src/quic_endpoint.rs	2	InternalInvariant	Validated resource profiles use nonzero QUIC limits.
 crates/dae-resident-transport/src/quic_endpoint/metrics.rs	16	InternalInvariant	Observation IDs and registry locks are process-local invariants.

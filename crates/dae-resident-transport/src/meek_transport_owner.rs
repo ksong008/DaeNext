@@ -21,6 +21,14 @@ use dae_resident_core::{
 };
 use dae_resident_model::ResidentProxyBinding;
 
+mod build;
+use self::build::spawn_meek_transport_build;
+mod cleanup;
+use self::cleanup::{
+    cleanup_meek_transport_owner, prune_empty_meek_keys, prune_expired_meek_idle,
+    prune_pool_expired_idle,
+};
+
 const MEEK_TRANSPORT_IDENTITY_DOMAIN: &[u8] = b"dae/meek-transport-owner/v1";
 
 static MEEK_TRANSPORT_GENERATIONS: OnceLock<
@@ -743,190 +751,6 @@ fn try_reserve_meek_physical(
             }
             Err(observed) => global_count = observed,
         }
-    }
-}
-
-fn spawn_meek_transport_build(
-    owner: &Arc<MeekTransportGenerationOwner>,
-    binding: ResidentProxyBinding,
-    deadline: AbsoluteDeadline,
-    slot: MeekPhysicalSlot,
-) -> Result<tokio::sync::oneshot::Receiver<Result<MeekPhysicalConnection, String>>, String> {
-    let mut builds = owner
-        .builds
-        .lock()
-        .map_err(|_| "Meek transport build inventory lock poisoned".to_owned())?;
-    if owner.closing.load(Ordering::Acquire) {
-        return Err(format!(
-            "Meek transport generation {} is closing",
-            owner.generation.get()
-        ));
-    }
-    let build_id = loop {
-        let candidate = owner.next_build_id.fetch_add(1, Ordering::Relaxed);
-        if candidate != 0 && !builds.contains_key(&candidate) {
-            break candidate;
-        }
-    };
-    owner.metrics.active_builds.fetch_add(1, Ordering::Relaxed);
-    owner
-        .metrics
-        .cumulative_builds
-        .fetch_add(1, Ordering::Relaxed);
-    let guard = MeekBuildGuard {
-        _key_pin: slot.key_pin.clone(),
-        owner: Arc::clone(owner),
-        build_id,
-    };
-    let build_owner = Arc::clone(owner);
-    let (result_sender, result_receiver) = tokio::sync::oneshot::channel();
-    let (start_sender, start_receiver) = tokio::sync::oneshot::channel();
-    let task = owner.runtime.spawn(async move {
-        let _guard = guard;
-        if start_receiver.await.is_err() {
-            return;
-        }
-        let result = build_meek_transport(&build_owner, &binding, deadline, slot).await;
-        if result.is_err() {
-            build_owner
-                .metrics
-                .cumulative_build_failures
-                .fetch_add(1, Ordering::Relaxed);
-        }
-        let _ = result_sender.send(result);
-    });
-    builds.insert(build_id, task.abort_handle());
-    if start_sender.send(()).is_err() {
-        task.abort();
-        return Err("Meek transport build stopped before startup".to_owned());
-    }
-    Ok(result_receiver)
-}
-
-async fn build_meek_transport(
-    owner: &Arc<MeekTransportGenerationOwner>,
-    binding: &ResidentProxyBinding,
-    deadline: AbsoluteDeadline,
-    slot: MeekPhysicalSlot,
-) -> Result<MeekPhysicalConnection, String> {
-    let proxy = binding.plan();
-    let remaining = deadline
-        .remaining_at(Instant::now())
-        .ok_or_else(|| "Meek transport TLS deadline elapsed".to_owned())?;
-    let client = time::timeout(
-        remaining,
-        open_async_resident_tls_client_with_binding(binding, proxy.mptcp),
-    )
-    .await
-    .map_err(|_| "Meek transport TLS deadline elapsed".to_owned())??;
-    match client.negotiated_alpn() {
-        None | Some(b"http/1.1") => {}
-        Some(protocol) => {
-            return Err(format!(
-                "Meek HTTP/1.1 transport negotiated unsupported ALPN {}",
-                String::from_utf8_lossy(protocol)
-            ));
-        }
-    }
-    owner.metrics.physical_opened();
-    Ok(MeekPhysicalConnection {
-        client,
-        _slot: slot,
-        metrics: Arc::clone(&owner.metrics),
-    })
-}
-
-// Registry lock alone serializes root pins and final removal. Pool slots pin
-// the entry through build, use, recycle and idle destruction; no idle/state
-// lock is acquired while pruning the registry.
-fn prune_empty_meek_keys(pools: &mut HashMap<MeekTransportKey, Arc<MeekTransportPool>>) {
-    pools.retain(|_, pool| !pool.usage.is_quiescent());
-}
-
-fn prune_expired_meek_idle(owner: &Arc<MeekTransportGenerationOwner>) {
-    let pools = cleanup_lock(&owner.pools)
-        .values()
-        .cloned()
-        .collect::<Vec<_>>();
-    let now = Instant::now();
-    for pool in pools {
-        prune_pool_expired_idle(owner, &pool, now);
-    }
-    prune_empty_meek_keys(&mut cleanup_lock(&owner.pools));
-}
-
-fn prune_pool_expired_idle(
-    owner: &Arc<MeekTransportGenerationOwner>,
-    pool: &Arc<MeekTransportPool>,
-    now: Instant,
-) {
-    let mut expired = Vec::new();
-    {
-        let mut idle = cleanup_lock(&pool.idle);
-        while idle.front().is_some_and(|entry| {
-            pool.idle.is_poisoned()
-                || now.saturating_duration_since(entry.idle_since)
-                    >= owner.resources.idle_connection_timeout()
-        }) {
-            if let Some(entry) = idle.pop_front() {
-                expired.push(entry.physical);
-            }
-        }
-    }
-    if expired.is_empty() {
-        return;
-    }
-    owner
-        .metrics
-        .idle_physical
-        .fetch_sub(expired.len(), Ordering::Relaxed);
-    owner
-        .metrics
-        .cumulative_idle_expirations
-        .fetch_add(expired.len() as u64, Ordering::Relaxed);
-    drop(expired);
-}
-
-async fn cleanup_meek_transport_owner(owner: &Arc<MeekTransportGenerationOwner>) {
-    owner.closing.store(true, Ordering::Release);
-    owner.changed.notify_waiters();
-    let pools = cleanup_lock(&owner.pools)
-        .drain()
-        .map(|(_, pool)| pool)
-        .collect::<Vec<_>>();
-    let cleanup = async {
-        let build_aborts = cleanup_lock(&owner.builds)
-            .drain()
-            .map(|(_, abort)| abort)
-            .collect::<Vec<_>>();
-        for abort in build_aborts {
-            abort.abort();
-        }
-        for pool in pools {
-            let idle = cleanup_lock(&pool.idle).drain(..).collect::<Vec<_>>();
-            owner
-                .metrics
-                .idle_physical
-                .fetch_sub(idle.len(), Ordering::Relaxed);
-            drop(idle);
-        }
-        owner.changed.notify_waiters();
-        while owner.metrics.active_physical.load(Ordering::Relaxed) != 0
-            || owner.metrics.active_leases.load(Ordering::Relaxed) != 0
-            || owner.metrics.active_builds.load(Ordering::Relaxed) != 0
-            || owner.metrics.reserved_physical.load(Ordering::Relaxed) != 0
-        {
-            tokio::task::yield_now().await;
-        }
-    };
-    if time::timeout(RESIDENT_RUNTIME_RESOURCE_DRAIN_GRACE, cleanup)
-        .await
-        .is_err()
-    {
-        owner
-            .metrics
-            .shutdown_timed_out
-            .store(true, Ordering::Relaxed);
     }
 }
 

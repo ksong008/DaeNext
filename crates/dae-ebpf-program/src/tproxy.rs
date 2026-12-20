@@ -12,6 +12,11 @@ use crate::packet::{
 };
 use crate::{fragments, helpers, maps, redirect_key, redirect_vlan, routing, udp_state};
 
+mod redirect;
+use self::redirect::{prepare_peer_frame, redirect_to_control_plane, track_forward_udp};
+mod reply;
+pub use self::reply::dae0_ingress;
+
 const TC_ACT_UNSPEC: i32 = -1;
 const TCX_NEXT: i32 = TC_ACT_UNSPEC;
 const TC_ACT_OK: i32 = 0;
@@ -269,54 +274,6 @@ unsafe fn current_dae_netns_tcp_state(
     Some(state)
 }
 
-#[inline(always)]
-unsafe fn prepare_peer_frame(
-    skb: *mut __sk_buff,
-    link_h_len: u32,
-    info: *const ParsedPacket,
-) -> bool {
-    let skb_void = skb.cast::<c_void>();
-    if link_h_len == 0 {
-        let l3proto = unsafe { (*info).h_proto as u16 };
-        if unsafe { helpers::bpf_skb_change_head(skb_void, ETH_HLEN, 0) } != 0 {
-            return false;
-        }
-        if unsafe {
-            helpers::bpf_skb_store_bytes(
-                skb_void,
-                ETH_PROTO_OFFSET,
-                ptr::addr_of!(l3proto).cast::<c_void>(),
-                2,
-                0,
-            )
-        } != 0
-        {
-            increment_tproxy_metric(METRIC_REDIRECT_PREP_STORE_FAILURE);
-            return false;
-        }
-    }
-    if !unsafe { redirect_vlan::strip(skb, info) } {
-        return false;
-    }
-
-    let dae0peer_mac = crate::abi::param_dae0peer_mac();
-    if unsafe {
-        helpers::bpf_skb_store_bytes(
-            skb_void,
-            packet::ETH_DST_OFFSET,
-            dae0peer_mac.as_ptr().cast::<c_void>(),
-            6,
-            0,
-        )
-    } != 0
-    {
-        increment_tproxy_metric(METRIC_REDIRECT_PREP_STORE_FAILURE);
-        return false;
-    }
-
-    true
-}
-
 // Sample arrival once for both records. Keeping the initial timestamps
 // equal also lets idle flows with equal TTLs expire on one callback.
 #[derive(Clone, Copy, Default)]
@@ -324,102 +281,6 @@ struct ForwardUdp {
     state: *mut BpfUdpConnState,
     created: bool,
     seen_ns: u64,
-}
-
-#[inline(always)]
-fn track_forward_udp(key: &mut BpfTuplesKey) -> Result<ForwardUdp, i32> {
-    let seen_ns = crate::udp_timer::now();
-    let (state, created) = unsafe { udp_state::refresh_udp_conn_state(key, false, seen_ns) };
-    if state.is_null() {
-        return Err(udp_state_unavailable_action());
-    }
-    if unsafe { (*state).is_wan_ingress_direction } != 0 {
-        return Err(chain_next());
-    }
-    Ok(ForwardUdp {
-        state,
-        created,
-        seen_ns,
-    })
-}
-
-#[inline(always)]
-unsafe fn prep_redirect_to_control_plane(
-    skb: *mut __sk_buff,
-    link_h_len: u32,
-    info: *const ParsedPacket,
-    key: *const BpfTuplesKey,
-    wan_route: Option<(u8, u32)>,
-    udp: ForwardUdp,
-) -> bool {
-    if !unsafe { prepare_peer_frame(skb, link_h_len, info) } {
-        return false;
-    }
-
-    unsafe {
-        let mut redirect_key_value = BpfRedirectKey::zeroed();
-        let redirect_track_key = ptr::addr_of_mut!(redirect_key_value);
-        let mut entry_value = BpfRedirectEntry::zeroed();
-        let redirect_entry = ptr::addr_of_mut!(entry_value);
-        redirect_key::from_forward_tuple(key, redirect_track_key);
-        ptr::addr_of_mut!((*redirect_entry).ifindex).write((*skb).ifindex);
-        packet::copy_mac(
-            (*redirect_entry).smac.as_mut_ptr(),
-            (*info).eth_src.as_ptr(),
-        );
-        packet::copy_mac(
-            (*redirect_entry).dmac.as_mut_ptr(),
-            (*info).eth_dst.as_ptr(),
-        );
-        ptr::addr_of_mut!((*redirect_entry).from_wan).write(wan_route.is_some() as u8);
-        ptr::addr_of_mut!((*redirect_entry).link_layer)
-            .write(redirect_link_layer_for_header_len(link_h_len));
-        ptr::addr_of_mut!((*redirect_entry).abi_version).write(REDIRECT_TRACK_ABI_VERSION);
-        if !redirect_vlan::capture(info, redirect_entry) {
-            return false;
-        }
-        let stored = if (*redirect_track_key).l4proto == IPPROTO_UDP {
-            crate::redirect_udp::store(
-                redirect_track_key,
-                redirect_entry,
-                if udp.created {
-                    udp.state
-                } else {
-                    ptr::null_mut()
-                },
-                udp.seen_ns,
-            )
-        } else {
-            let (outbound, mark) = wan_route.unwrap_or_default();
-            crate::redirect_tcp::store(
-                redirect_track_key,
-                redirect_entry,
-                outbound,
-                mark,
-                is_new_tcp(info),
-            )
-        };
-        if !stored {
-            increment_tproxy_metric(METRIC_REDIRECT_TRACK_UPDATE_FAILURE);
-            return false;
-        }
-    }
-    true
-}
-
-#[inline(always)]
-unsafe fn redirect_to_control_plane(
-    skb: *mut __sk_buff,
-    link_h_len: u32,
-    info: *const ParsedPacket,
-    key: *const BpfTuplesKey,
-    wan_route: Option<(u8, u32)>,
-    udp: ForwardUdp,
-) -> i32 {
-    if !unsafe { prep_redirect_to_control_plane(skb, link_h_len, info, key, wan_route, udp) } {
-        return TC_ACT_SHOT;
-    }
-    unsafe { helpers::bpf_redirect(crate::abi::param_dae0_ifindex(), 0) as i32 }
 }
 
 #[inline(always)]
@@ -524,127 +385,6 @@ pub fn reassembled_udp_lookup(ctx: *mut bpf_sk_lookup) -> u32 {
         }
     }
     SK_PASS
-}
-
-#[inline(always)]
-pub fn dae0_ingress(skb: *mut __sk_buff) -> i32 {
-    let mut info = ParsedPacket::zeroed();
-    let parsed = unsafe { packet::parse_transport(skb, ETH_HLEN, ptr::addr_of_mut!(info)) };
-    let later_fragment = info.ipv4_udp_fragment() && info.ipv4_later_fragment();
-    if later_fragment {
-        let route = match unsafe { fragments::lookup(skb, &info, fragments::PROXY_REPLY) } {
-            Ok(route) => route,
-            Err(error) => {
-                increment_tproxy_metric(match error {
-                    fragments::RouteError::Miss => METRIC_FRAGMENT_REPLY_MISS,
-                    fragments::RouteError::Expired => METRIC_FRAGMENT_REPLY_EXPIRED,
-                });
-                return TC_ACT_OK;
-            }
-        };
-        if unsafe { (*route).action } != TC_ACT_REDIRECT {
-            return TC_ACT_OK;
-        }
-        unsafe {
-            info.sport = (*route).sport;
-            info.dport = (*route).dport;
-        }
-    } else if parsed != 0 {
-        return TC_ACT_OK;
-    }
-    let redirect_track_key = redirect_key::from_return_packet(&info);
-
-    let mut snapshot = BpfRedirectEntry::zeroed();
-    let entry = if info.l4proto == IPPROTO_UDP {
-        if unsafe { crate::redirect_udp::reply(&redirect_track_key, &mut snapshot) } {
-            ptr::addr_of_mut!(snapshot)
-        } else {
-            ptr::null_mut()
-        }
-    } else {
-        unsafe {
-            crate::redirect_tcp::lookup(skb, &info, &redirect_track_key, false, &mut snapshot)
-        }
-    };
-    let valid = !entry.is_null() && unsafe { (*entry).abi_version } == REDIRECT_TRACK_ABI_VERSION;
-    if info.ipv4_udp_fragment()
-        && !later_fragment
-        && !unsafe {
-            fragments::remember(
-                skb,
-                &info,
-                fragments::PROXY_REPLY,
-                if valid { TC_ACT_REDIRECT } else { TC_ACT_OK },
-            )
-        }
-    {
-        increment_tproxy_metric(METRIC_FRAGMENT_UPDATE_FAILURE);
-        return TC_ACT_SHOT;
-    }
-    if !valid {
-        increment_tproxy_metric(if entry.is_null() {
-            METRIC_REDIRECT_RETURN_LOOKUP_MISS
-        } else {
-            METRIC_REDIRECT_RETURN_ABI_MISMATCH
-        });
-        return TC_ACT_OK;
-    }
-    unsafe { restore_proxy_reply(skb, &info, entry) }
-}
-
-#[inline(always)]
-unsafe fn restore_proxy_reply(
-    skb: *mut __sk_buff,
-    info: &ParsedPacket,
-    entry: *const BpfRedirectEntry,
-) -> i32 {
-    unsafe {
-        if redirect_entry_requires_l2_restore(entry) {
-            if !redirect_vlan::restore(skb, entry, info.h_proto as u16) {
-                return TC_ACT_SHOT;
-            }
-            if helpers::bpf_skb_store_bytes(
-                skb.cast::<c_void>(),
-                ETH_SRC_OFFSET,
-                ptr::addr_of!((*entry).dmac).cast::<c_void>(),
-                6,
-                0,
-            ) != 0
-            {
-                increment_tproxy_metric(METRIC_REDIRECT_RESTORE_STORE_FAILURE);
-                return TC_ACT_SHOT;
-            }
-            if helpers::bpf_skb_store_bytes(
-                skb.cast::<c_void>(),
-                packet::ETH_DST_OFFSET,
-                ptr::addr_of!((*entry).smac).cast::<c_void>(),
-                6,
-                0,
-            ) != 0
-            {
-                increment_tproxy_metric(METRIC_REDIRECT_RESTORE_STORE_FAILURE);
-                return TC_ACT_SHOT;
-            }
-        } else if !redirect_entry_uses_l3_no_mac_redirect(entry) {
-            return TC_ACT_SHOT;
-        }
-        // L3 devices such as PPP are handled by bpf_redirect() through the
-        // kernel's no-MAC redirect path. BPF_ADJ_ROOM_MAC changes the room
-        // between L2 and L3; using it here would remove bytes from the L3
-        // header instead of removing the temporary Ethernet header.
-        let packet_type = if (*entry).from_wan != 0 {
-            PACKET_HOST
-        } else {
-            PACKET_OTHERHOST
-        };
-        let _ = helpers::bpf_skb_change_type(skb.cast::<c_void>(), packet_type);
-        let flags = if (*entry).from_wan != 0 {
-            BPF_F_INGRESS
-        } else {
-            0
-        };
-        helpers::bpf_redirect((*entry).ifindex, flags) as i32
-    }
 }
 
 #[inline(always)]

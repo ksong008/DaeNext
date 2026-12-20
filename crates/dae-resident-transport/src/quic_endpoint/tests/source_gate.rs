@@ -115,8 +115,8 @@ fn quic_fixture_modules_stay_behind_test_support() {
     }
 }
 
-fn assert_registry_owned(protocol: &str, name: &str) {
-    let owner = format!("crates/dae-resident-transport/src/{protocol}_owner.rs");
+fn assert_registry_owned(protocol: &str, name: &str, owner_file: &str) {
+    let owner = format!("crates/dae-resident-transport/src/{owner_file}");
     let allowed = [
         "crates/dae-resident-transport/src/quic_connections.rs",
         &owner,
@@ -152,17 +152,17 @@ fn assert_registry_owned(protocol: &str, name: &str) {
 
 #[test]
 fn production_hysteria2_transport_construction_is_registry_owned() {
-    assert_registry_owned("hysteria2", "Hysteria2");
+    assert_registry_owned("hysteria2", "Hysteria2", "hysteria2_owner/connect.rs");
 }
 
 #[test]
 fn production_tuic_transport_construction_is_registry_owned() {
-    assert_registry_owned("tuic", "TUIC");
+    assert_registry_owned("tuic", "TUIC", "tuic_owner.rs");
 }
 
 #[test]
 fn production_juicity_transport_construction_is_registry_owned() {
-    assert_registry_owned("juicity", "Juicity");
+    assert_registry_owned("juicity", "Juicity", "juicity_owner/build.rs");
 }
 
 fn collect_resident_production_files(repo: &Path) -> Vec<PathBuf> {

@@ -1,3 +1,4 @@
+use super::padding::{hpack_huffman_len, random_ascii, xhttp_generate_padding};
 use super::*;
 use std::collections::BTreeMap;
 

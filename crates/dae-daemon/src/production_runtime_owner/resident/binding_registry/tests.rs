@@ -20,6 +20,26 @@ fn tc_binding(order: &str) -> ResidentTcBinding {
     }
 }
 
+#[test]
+fn startup_postflight_distinguishes_missing_native_bindings_and_command_checks() {
+    let mut registry = ResidentDatapathBindingRegistry::empty(7);
+    assert_eq!(
+        registry.startup_postflight(&[], true, true)["status"],
+        "fail"
+    );
+    assert_eq!(
+        registry.startup_postflight(&[], true, false)["status"],
+        "skipped"
+    );
+    let report = registry.startup_postflight(&[], false, true);
+    assert_eq!(report["status"], "pass");
+    assert_eq!(report["skipped"], true);
+    assert_eq!(
+        registry.startup_postflight(&[], false, false)["status"],
+        "skipped"
+    );
+}
+
 #[cfg(not(feature = "native-ebpf"))]
 #[test]
 fn command_only_postflight_skips_empty_registry_and_fails_on_unverifiable_bindings() {

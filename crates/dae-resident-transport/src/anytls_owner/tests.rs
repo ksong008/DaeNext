@@ -23,27 +23,27 @@ fn sid_allocator_is_nonzero_wrap_aware_and_quarantines_retired_ids() {
 
 #[test]
 fn production_anytls_callers_cannot_reopen_physical_tls_directly() {
-    let owner = include_str!("../anytls_owner.rs");
+    let physical = include_str!("physical.rs");
     let tcp = include_str!("../../../dae-resident-tcp/src/proxy_dispatch/anytls.rs");
     let udp = include_str!("../../../dae-resident-udp/src/udp/session_executor/anytls.rs");
     let native_probe =
         include_str!("../../../dae-resident-dataplane/src/probe/native_tcp/frame_tls.rs");
-    let manual_runtime = include_str!("../../../dae-resident-dataplane/src/runtime_owner.rs");
+    let manual_runtime =
+        include_str!("../../../dae-resident-dataplane/src/runtime_owner/manual_probe.rs");
     let health_checks =
         include_str!("../../../dae-resident-dataplane/src/runtime/health_checks.rs");
     let constructor = "open_async_resident_tls_client_with_binding";
-    let owner_production = owner
-        .split_once("#[cfg(test)]\nmod tests")
-        .map_or(owner, |(production, _)| production);
     for child in [
+        include_str!("../anytls_owner.rs"),
+        include_str!("registry.rs"),
         include_str!("identity.rs"),
         include_str!("stream.rs"),
         include_str!("padding.rs"),
     ] {
-        assert!(!child.contains(constructor));
+        assert!(!child.contains("open_async_resident_tls_client_with_binding("));
     }
-    assert!(owner_production.contains(constructor));
-    assert!(owner_production.contains("anytls_link::handshake_auth_bytes"));
+    assert!(physical.contains(constructor));
+    assert!(physical.contains("anytls_link::handshake_auth_bytes"));
     assert!(!tcp.contains(constructor));
     assert!(!udp.contains(constructor));
     assert!(!native_probe.contains(constructor));

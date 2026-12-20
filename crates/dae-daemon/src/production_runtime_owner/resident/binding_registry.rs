@@ -131,6 +131,51 @@ impl ResidentDatapathBindingRegistry {
         self.tc.is_empty() && self.cgroup.is_empty()
     }
 
+    pub(super) fn startup_postflight(
+        &mut self,
+        steps: &[Value],
+        native: bool,
+        ready: bool,
+    ) -> Value {
+        let name = "resident-datapath-binding-postflight";
+        let generation = self.generation;
+        if !native {
+            if !ready {
+                return json!({
+                    "status": "skipped", "generation": generation,
+                    "reason": "resident startup has not reached datapath binding postflight",
+                });
+            }
+            return json!({
+                "name": name, "status": "pass", "generation": generation, "skipped": true,
+                "reason": "native eBPF backend is not active; command-backend postflight remains owned by existing TC show checks",
+            });
+        }
+        let failure = |error: &str| {
+            json!({
+                "name": name, "status": "fail", "generation": generation, "error": error,
+            })
+        };
+        // Preserve partial bindings for rollback even if another startup step failed.
+        match Self::from_startup_steps(generation, steps) {
+            Ok(registry) => *self = registry,
+            Err(error) => return failure(&error),
+        }
+        if !ready {
+            return json!({
+                "name": name, "status": "skipped", "generation": generation,
+                "bindingCount": self.tc.len() + self.cgroup.len(),
+                "reason": "a previous resident startup step failed; registered bindings remain available for rollback verification",
+            });
+        }
+        if self.is_empty() {
+            return failure("native eBPF startup produced no generation-owned binding records");
+        }
+        let mut report = self.active_postflight();
+        report["name"] = json!(name);
+        report
+    }
+
     pub(super) fn active_postflight(&self) -> Value {
         observe::active_postflight(self)
     }

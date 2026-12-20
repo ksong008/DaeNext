@@ -1,3 +1,4 @@
+use super::entries::remove_expired_batch;
 use super::*;
 use std::{mem::DropGuard, sync::MutexGuard, time::Duration};
 

@@ -1,5 +1,8 @@
 use super::*;
 
+mod checks;
+mod params;
+
 pub(super) struct ResidentRuntimeArtifactPaths {
     pub(super) artifact_dir: PathBuf,
     pub(super) start_file: PathBuf,
@@ -48,39 +51,7 @@ pub(super) fn start_with_options(
     let config_owner = config;
     let config = config_owner.as_ref();
     let mut prepared_dataplane = Some(prepared_dataplane);
-    let mut checks = preflight_checks(&options);
-    checks.extend(resident_interface_validation_checks(
-        &lan_ifaces,
-        &wan_ifaces,
-    ));
-    checks.extend(resident_kernel_feature_checks(&lan_ifaces, &wan_ifaces));
-    checks.push(resident_cgroup_preflight_check(&options, &wan_ifaces));
-    let non_owner_blockers = preflight_blockers(&checks, false);
-    if !non_owner_blockers.is_empty() {
-        let blockers = preflight_blockers(&checks, true);
-        return Err(format!(
-            "resident production runtime preflight failed: {}",
-            blockers.join("; ")
-        ));
-    }
-    let names_in_use = production_names_check_failed(&checks);
-    if options.execute && (options.native_ebpf_requested || names_in_use) {
-        cleanup_stale_production_owner_after_crash(
-            &lan_ifaces,
-            &wan_ifaces,
-            options.native_ebpf_requested,
-        )?;
-        if names_in_use {
-            refresh_production_names_check(&mut checks, &options);
-        }
-    }
-    let blockers = preflight_blockers(&checks, true);
-    if !blockers.is_empty() {
-        return Err(format!(
-            "resident production runtime preflight failed: {}",
-            blockers.join("; ")
-        ));
-    }
+    let checks = checks::check_startup(&options, &lan_ifaces, &wan_ifaces)?;
 
     let runtime_generation = next_resident_runtime_generation();
 
@@ -95,11 +66,6 @@ pub(super) fn start_with_options(
     let mut interface_monitor = None;
     let mut native_runtime = NativeEbpfRuntimeState::new();
     let mut binding_registry = ResidentDatapathBindingRegistry::empty(runtime_generation);
-    let mut binding_registry_postflight = json!({
-        "status": "skipped",
-        "generation": runtime_generation,
-        "reason": "resident startup has not reached datapath binding postflight",
-    });
     let mut discovered_map_id = None;
     let mut discovered_routing_map_ids = Vec::new();
     let mut native_lan_ifaces = Vec::new();
@@ -113,70 +79,28 @@ pub(super) fn start_with_options(
         ok &= setup_runtime_topology(&mut executed_steps, &options);
         let (topology_values, dae0_ifindex, dae0_mac, dae0peer_mac, dae_netns_id) =
             read_topology_values(&mut executed_steps, &options);
-        let topology_readiness = resident_topology_readiness(dae0_ifindex, dae0_mac, dae0peer_mac);
+        let topology_readiness =
+            checks::resident_topology_readiness(dae0_ifindex, dae0_mac, dae0peer_mac);
         ok &= topology_readiness["status"].as_str() == Some("pass");
         if let (true, Some(dae0_mac)) = (ok, dae0_mac) {
             ok &= setup_production_ip_datapath(&mut executed_steps, dae0_mac);
         }
-        let param_image = if options.native_ebpf_requested {
-            json!({
-                "status": "skipped",
-                "path": path_string(&param_object),
-                "reason": "native Aya object is selected; external PARAM object image is not used by Rust resident",
-                "source_object": path_string(&options.source_object),
-            })
-        } else {
-            match (dae0_ifindex, dae0peer_mac) {
-                (Some(dae0_ifindex), Some(dae0peer_mac)) => write_param_image(
-                    &options,
-                    &param_object,
-                    dae0_ifindex,
-                    dae0peer_mac,
-                    dae_netns_id,
-                ),
-                _ => json!({
-                    "status": "skipped",
-                    "path": path_string(&param_object),
-                    "reason": "topology runtime PARAM values were not available",
-                }),
-            }
-        };
-        if !options.native_ebpf_requested {
-            ok &= param_image["status"].as_str() == Some("pass")
-                && param_image["rewritten_param_matches"]
-                    .as_bool()
-                    .unwrap_or(false);
-        }
-        let native_preparation = match (dae0_ifindex, dae0peer_mac) {
-            (Some(dae0_ifindex), Some(dae0peer_mac)) => prepare_native_param_object(
-                &options,
-                &param_object,
-                dae0_ifindex,
-                dae0peer_mac,
-                dae_netns_id,
-            ),
-            _ => NativeParamObjectPreparation {
-                selected_param_object: param_object.clone(),
-                report: json!({
-                    "status": "skipped",
-                    "path": path_string(&param_object),
-                    "reason": "topology runtime PARAM values were not available",
-                    "selected_param_object": path_string(&param_object),
-                    "command_param_object": path_string(&param_object),
-                }),
-                load_input: None,
-            },
-        };
+        let (param_image, native_preparation) = params::prepare_param_images(
+            &options,
+            &param_object,
+            dae0_ifindex,
+            dae0peer_mac,
+            dae_netns_id,
+        );
         let selected_native_param_object = native_preparation.selected_param_object.clone();
         let native_param_image = native_preparation.report;
         native_runtime.set_load_input(native_preparation.load_input);
-        if options.native_ebpf_requested {
-            ok &= native_param_image["status"].as_str() == Some("pass")
-                && native_param_image["rewritten_param_matches"]
-                    .as_bool()
-                    .unwrap_or(false);
-        }
-
+        let active_image = if options.native_ebpf_requested {
+            &native_param_image
+        } else {
+            &param_image
+        };
+        ok &= active_image["status"] == "pass" && active_image["rewritten_param_matches"] == true;
         if ok {
             ok &= attach_peer_program(
                 &mut executed_steps,
@@ -626,66 +550,15 @@ pub(super) fn start_with_options(
         };
         let resident_reusable_maps =
             resident_reusable_maps_evidence(&native_runtime, live_handoff.as_ref());
-        let peer_output = peer_attach_show["stdout"].as_str().unwrap_or_default();
-        let host_output = host_attach_show["stdout"].as_str().unwrap_or_default();
-        let attach_outputs_passed = peer_attach_show["status"].as_str() == Some("pass")
-            && peer_output.contains(&options.peer_section)
-            && peer_output.contains("tproxy_dae0peer")
-            && host_attach_show["status"].as_str() == Some("pass")
-            && host_output.contains(&options.host_section)
-            && host_output.contains("tproxy_dae0_ing");
-        let attach_outputs_passed = attach_outputs_passed
-            || (native_runtime.peer_attached() && native_runtime.host_attached());
-        ok &= attach_outputs_passed;
-        if options.native_ebpf_requested {
-            match ResidentDatapathBindingRegistry::from_startup_steps(
-                runtime_generation,
-                &executed_steps,
-            ) {
-                Ok(registry) => {
-                    binding_registry = registry;
-                    if ok && binding_registry.is_empty() {
-                        ok = false;
-                        binding_registry_postflight = json!({
-                            "name": "resident-datapath-binding-postflight",
-                            "status": "fail",
-                            "generation": runtime_generation,
-                            "error": "native eBPF startup produced no generation-owned binding records",
-                        });
-                    } else if ok {
-                        binding_registry_postflight = binding_registry.active_postflight();
-                        binding_registry_postflight["name"] =
-                            json!("resident-datapath-binding-postflight");
-                        ok &= binding_registry_postflight["status"].as_str() == Some("pass");
-                    } else {
-                        binding_registry_postflight = json!({
-                            "name": "resident-datapath-binding-postflight",
-                            "status": "skipped",
-                            "generation": runtime_generation,
-                            "bindingCount": binding_registry.to_value()["bindingCount"],
-                            "reason": "a previous resident startup step failed; registered bindings remain available for rollback verification",
-                        });
-                    }
-                }
-                Err(error) => {
-                    ok = false;
-                    binding_registry_postflight = json!({
-                        "name": "resident-datapath-binding-postflight",
-                        "status": "fail",
-                        "generation": runtime_generation,
-                        "error": error,
-                    });
-                }
-            }
-        } else if ok {
-            binding_registry_postflight = json!({
-                "name": "resident-datapath-binding-postflight",
-                "status": "pass",
-                "generation": runtime_generation,
-                "skipped": true,
-                "reason": "native eBPF backend is not active; command-backend postflight remains owned by existing TC show checks",
-            });
-        }
+        ok &= checks::attach_verified(
+            &options,
+            &native_runtime,
+            &peer_attach_show,
+            &host_attach_show,
+        );
+        let binding_registry_postflight =
+            binding_registry.startup_postflight(&executed_steps, options.native_ebpf_requested, ok);
+        ok &= binding_registry_postflight["status"] == "pass";
         executed_steps.push(binding_registry_postflight.clone());
         let resident_interface_monitor = if ok {
             let monitor = start_resident_interface_monitor(
@@ -867,36 +740,6 @@ pub(super) fn start_with_options(
         start_evidence_writer,
         reload_conflict_cleanup: None,
         cleaned: false,
-    })
-}
-
-fn resident_topology_readiness(
-    dae0_ifindex: Option<u32>,
-    dae0_mac: Option<[u8; 6]>,
-    dae0peer_mac: Option<[u8; 6]>,
-) -> Value {
-    let mut missing = Vec::new();
-    if dae0_ifindex.is_none() {
-        missing.push("dae0_ifindex");
-    }
-    if dae0_mac.is_none() {
-        missing.push("dae0_mac");
-    }
-    if dae0peer_mac.is_none() {
-        missing.push("dae0peer_mac");
-    }
-    json!({
-        "status": if missing.is_empty() { "pass" } else { "fail" },
-        "dae0_ifindex_present": dae0_ifindex.is_some(),
-        "dae0_mac_present": dae0_mac.is_some(),
-        "dae0peer_mac_present": dae0peer_mac.is_some(),
-        "missing": missing,
-        "fatal": !missing.is_empty(),
-        "reason": if missing.is_empty() {
-            "production dae0/dae0peer topology values are ready"
-        } else {
-            "production dae0/dae0peer topology values are required before PARAM rewrite and native attach"
-        },
     })
 }
 
