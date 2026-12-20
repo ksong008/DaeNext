@@ -123,37 +123,6 @@ impl ResidentTcpRouter {
         })
     }
 
-    #[cfg(feature = "test-support")]
-    pub fn new_for_test(
-        proxies: SharedResidentTcpProxySelector,
-        dns: SharedResidentTcpDnsResolver,
-        routing_matcher: RoutingMatcher,
-        dial_mode: TcpDialMode,
-        sniffing_timeout: Duration,
-        so_mark_from_dae: u32,
-        mptcp: bool,
-    ) -> Result<Self, String> {
-        let routing_tuple_map_fd: OwnedFd = std::fs::File::open("/dev/null")
-            .map_err(|err| format!("open /dev/null for resident TCP router test fd: {err}"))?
-            .into();
-        Self::from_open_routing_tuple_map(
-            proxies,
-            1,
-            routing_tuple_map_fd,
-            routing_matcher,
-            dns,
-            dial_mode,
-            sniffing_timeout,
-            so_mark_from_dae,
-            mptcp,
-            None,
-            None,
-            None,
-            None,
-            None,
-        )
-    }
-
     pub fn proxy_count(&self) -> usize {
         self.proxies.proxy_count()
     }
@@ -202,23 +171,6 @@ impl ResidentTcpRouter {
             sniffed_domain,
             initial,
             domain_is_real,
-        )
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn select_from_routing_result(
-        &self,
-        peer: SocketAddr,
-        original_dst: SocketAddr,
-        sniffed_domain: &str,
-        initial: BpfRoutingResult,
-    ) -> Result<TcpSelection, String> {
-        self.select_from_routing_result_with_domain_real(
-            peer,
-            original_dst,
-            sniffed_domain,
-            initial,
-            false,
         )
     }
 
@@ -420,3 +372,11 @@ impl TcpSniffReport {
 #[cfg(test)]
 #[path = "../../tests/unit/ports/router/sniff_report_tests.rs"]
 mod sniff_report_tests;
+
+#[cfg(feature = "test-support")]
+#[path = "../../tests/support/ports/router/helpers.rs"]
+mod test_support;
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../../tests/support/ports/router/shared.rs"]
+mod shared_helpers;

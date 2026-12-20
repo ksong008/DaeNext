@@ -544,3 +544,52 @@ fn download_reality_credentials_partition_without_exposing_secret_material() {
     assert!(!debug.contains(&format!("{:?}", first_reality.public_key)));
     assert!(!debug.contains(&format!("{:?}", first_reality.short_id)));
 }
+
+impl XhttpXmuxKey {
+    pub fn isolated_test(
+        nonce: u64,
+        protocol: ResidentXhttpHttpVersion,
+        xmux: ResidentXhttpXmuxPlan,
+    ) -> Self {
+        let resolved_endpoint =
+            XhttpResolvedEndpointIdentity::from_candidates(&["192.0.2.10:443".parse().unwrap()]);
+        Self(Arc::new(XhttpXmuxKeyFields {
+            role: XhttpCarrierRole::Primary,
+            graph: vec![XhttpGraphNodeIdentity {
+                graph_id: format!("resident-graph:{nonce}"),
+                link_hash: format!("sha256:{nonce}"),
+            }],
+            runtime_generation: xmux.runtime_generation,
+            declared_server_host: "xmux.invalid".to_owned(),
+            declared_server_port: 443,
+            resolved_endpoint,
+            carrier_protocol: match protocol {
+                ResidentXhttpHttpVersion::H3 => XhttpCarrierProtocol::Http3,
+                ResidentXhttpHttpVersion::H1 | ResidentXhttpHttpVersion::H2 => {
+                    XhttpCarrierProtocol::Http2
+                }
+            },
+            server_name: "xmux.invalid".to_owned(),
+            alpn: vec![protocol.alpn_label().to_owned()],
+            security: XhttpSecurityIdentity {
+                trust: XhttpTrustIdentity::SystemRoots,
+                system_ca: None,
+                ech: None,
+                reality: None,
+                fingerprint: None,
+                quic_tls_provider: match protocol {
+                    ResidentXhttpHttpVersion::H3 => Some(ResidentXhttpQuicTlsProvider::Rustls),
+                    ResidentXhttpHttpVersion::H1 | ResidentXhttpHttpVersion::H2 => None,
+                },
+                tls_fragment: None,
+            },
+            session_namespace: identity_digest("xhttp-test-session", &[&nonce.to_be_bytes()]),
+            request_route_identity: identity_digest("xhttp-test-route", &[b"/xhttp"]),
+            xmux,
+            socket: XhttpSocketIdentity {
+                mark: 0,
+                mptcp: false,
+            },
+        }))
+    }
+}

@@ -365,11 +365,6 @@ pub struct TuicTransportLease {
 }
 
 impl TuicTransportLease {
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn instance_id(&self) -> u64 {
-        self.transport.instance_id
-    }
-
     pub fn connection(&self) -> &quinn::Connection {
         self.transport.connection()
     }
@@ -730,3 +725,7 @@ async fn build_tuic_transport(
         control_receiver,
     ))
 }
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/tuic_owner/helpers.rs"]
+mod test_support;

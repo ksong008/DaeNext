@@ -61,11 +61,6 @@ pub(crate) fn parse_validate_args(args: &[String]) -> Result<ValidateOptions, St
     })
 }
 
-#[cfg(test)]
-pub(crate) fn validate_product_config_path(path: &Path, runtime: bool) -> Result<Value, String> {
-    validate_product_config_path_with_state(path, runtime, None)
-}
-
 pub(crate) fn validate_product_config_path_with_state(
     path: &Path,
     runtime: bool,
@@ -170,3 +165,9 @@ pub(crate) fn validate_product_config_dir_with_state(
     }
     Ok(report)
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/daed_product/cli_commands/validate/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+pub(crate) use self::test_helpers::validate_product_config_path;

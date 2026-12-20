@@ -283,11 +283,6 @@ pub struct JuicityTransportLease {
 }
 
 impl JuicityTransportLease {
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn connection_stable_id(&self) -> usize {
-        self.shared.connection.stable_id()
-    }
-
     pub fn physical_owner_id(&self) -> u64 {
         self.shared.instance_id
     }
@@ -761,6 +756,10 @@ fn handle_juicity_acquire(
         session_cache,
     );
 }
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/juicity_owner/helpers.rs"]
+mod test_support;
 
 #[cfg(test)]
 #[path = "../tests/unit/juicity_owner/tests.rs"]

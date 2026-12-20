@@ -88,13 +88,6 @@ impl RuntimeApplyCoordinator {
         }
     }
 
-    #[cfg(test)]
-    fn with_gate_wait_timeout(timeout: Duration) -> Self {
-        let mut coordinator = Self::new();
-        coordinator.gate_wait_timeout = timeout;
-        coordinator
-    }
-
     pub fn begin_apply(
         &self,
         intent: RuntimeApplyIntent,

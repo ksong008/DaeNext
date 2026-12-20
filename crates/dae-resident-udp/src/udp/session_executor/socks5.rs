@@ -68,11 +68,6 @@ impl Socks5UdpAssociateSession {
         self.relay.reclaim_response_buffer()
     }
 
-    #[cfg(test)]
-    fn decode_response(&self, response: &[u8]) -> Result<UdpExchangeResult, String> {
-        decode_socks5_response(response)
-    }
-
     pub(super) fn pending_response_result(&self) -> UdpExchangeResult {
         UdpExchangeResult::pending_response("socks5-udp-associate")
             .with_session_executor("tokio-socks5-udp-associate")

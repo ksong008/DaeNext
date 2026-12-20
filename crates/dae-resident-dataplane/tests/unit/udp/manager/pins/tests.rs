@@ -167,3 +167,15 @@ fn pressure_index_tracks_refresh_and_bulk_expiry() {
     assert!(table.pressure.is_none());
     assert_eq!(table.entries.len(), 1);
 }
+
+impl Default for UdpGenerationPins {
+    fn default() -> Self {
+        Self::for_profile("low-memory")
+    }
+}
+
+impl UdpGenerationPins {
+    pub(in super::super) fn get(&self, key: &UdpGenerationPinKey) -> Option<&UdpGenerationPin> {
+        self.entries.get(key)
+    }
+}

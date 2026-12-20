@@ -32,11 +32,6 @@ impl UdpOriginalDstRecvError {
     pub fn is_would_block(&self) -> bool {
         matches!(self, Self::Io(err) if err.kind() == io::ErrorKind::WouldBlock)
     }
-
-    #[cfg(test)]
-    pub(super) fn is_truncated(&self) -> bool {
-        matches!(self, Self::Truncated { .. })
-    }
 }
 
 impl fmt::Display for UdpOriginalDstRecvError {
@@ -181,33 +176,6 @@ impl UdpPayloadPool {
                 shard_index,
             },
         )
-    }
-
-    #[cfg(test)]
-    fn retained_snapshot(&self) -> (usize, usize) {
-        self.inner
-            .shards
-            .iter()
-            .fold((0_usize, 0_usize), |(buffers, bytes), shard| {
-                let state = shard
-                    .state
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                (
-                    buffers.saturating_add(state.buffers.len()),
-                    bytes.saturating_add(state.retained_bytes),
-                )
-            })
-    }
-
-    #[cfg(test)]
-    fn retained_shard_snapshot(&self, shard_index: usize) -> (usize, usize) {
-        let shard = &self.inner.shards[shard_index];
-        let state = shard
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        (state.buffers.len(), state.retained_bytes)
     }
 }
 

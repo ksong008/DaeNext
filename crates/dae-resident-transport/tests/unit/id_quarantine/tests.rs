@@ -20,3 +20,13 @@ fn renewal_and_eviction_preserve_late_reply_protection() {
     assert_eq!(q.expire(later), 2);
     assert_eq!(q.len(), 0);
 }
+
+impl<Id: Copy + Hash + Ord> IdQuarantine<Id> {
+    pub(in super::super) fn next_expiry(&self) -> Option<Instant> {
+        self.next
+    }
+
+    pub(in super::super) fn last_expiry(&self) -> Option<Instant> {
+        self.deadlines.last().map(|entry| entry.0)
+    }
+}

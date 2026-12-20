@@ -1,13 +1,5 @@
 use super::*;
 
-#[cfg(test)]
-pub(in crate::daed_product) fn route_request(
-    app: &AppState,
-    request: &HttpRequest,
-) -> HttpResponse {
-    route_request_with_context(app, request, ProductHttpRequestContext::default())
-}
-
 pub(in crate::daed_product) fn route_request_with_context(
     app: &AppState,
     request: &HttpRequest,
@@ -123,3 +115,9 @@ pub(super) fn handle_api_request(
 pub(super) fn handle_health(_request: &HttpRequest) -> HttpResponse {
     HttpResponse::json(200, json!({"healthCheck": 1}))
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/daed_product/api_routes/router/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+pub(in crate::daed_product) use self::test_helpers::route_request;

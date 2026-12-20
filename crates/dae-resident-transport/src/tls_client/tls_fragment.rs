@@ -24,16 +24,6 @@ impl AsyncResidentTcpStream {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn new_buffered(tcp: TokioTcpStream, options: Option<TlsFragmentOptions>) -> Self {
-        match options {
-            Some(options) => Self::BufferedFragmenting(PooledReader::new(
-                AsyncTlsFragmentingTcpStream::new(tcp, options),
-            )),
-            None => Self::BufferedPlain(PooledReader::new(tcp)),
-        }
-    }
-
     pub(super) fn new_vision(tcp: TokioTcpStream, options: Option<TlsFragmentOptions>) -> Self {
         match options {
             Some(options) => Self::VisionFragmenting(TlsRecordBoundedReader::new(

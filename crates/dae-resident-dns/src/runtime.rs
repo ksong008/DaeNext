@@ -217,11 +217,6 @@ impl ResidentDnsResolver {
         self
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn asis(mark: u32) -> Self {
-        Self::new(Arc::new(ResidentDnsPlan::asis(mark)))
-    }
-
     pub async fn resolve_domain_has_ip_for_dial(&self, domain: &str, ip: IpAddr) -> bool {
         self.plan.resolve_domain_has_ip_for_dial(domain, ip).await
     }
@@ -495,18 +490,6 @@ pub fn build_resident_dns_plan_with_refresh_interval(
     })
 }
 
-#[cfg(feature = "test-support")]
-pub fn build_resident_dns_plan(
-    config: &Config,
-    geodata: &dyn ResidentDnsGeodata,
-) -> Result<ResidentDnsPlan, String> {
-    build_resident_dns_plan_with_refresh_interval(
-        config,
-        geodata,
-        std::time::Duration::from_secs(60),
-    )
-}
-
 fn parse_ipversion_prefer(value: i32) -> Result<Option<u16>, String> {
     match value {
         0 => Ok(None),
@@ -624,6 +607,17 @@ pub fn validate_dns_response_for_request(
 #[cfg(test)]
 #[path = "../tests/unit/runtime/cache_tests.rs"]
 mod cache_tests;
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/runtime/helpers.rs"]
+mod test_support;
+
+#[cfg(feature = "test-support")]
+#[path = "../tests/support/runtime/shared.rs"]
+mod shared_helpers;
+#[cfg(feature = "test-support")]
+pub use self::shared_helpers::build_resident_dns_plan;
+
 #[cfg(test)]
 #[path = "../tests/unit/runtime/tests.rs"]
 mod tests;

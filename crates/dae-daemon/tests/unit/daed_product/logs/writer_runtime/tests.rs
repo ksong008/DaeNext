@@ -457,7 +457,6 @@ fn wait_until(timeout: Duration, predicate: impl Fn() -> bool) {
     assert!(predicate(), "condition did not become true before timeout");
 }
 
-#[cfg(test)]
 pub(crate) fn start_product_log_runtime_for_test(
     config_dir: &Path,
     state: &Path,
@@ -466,7 +465,6 @@ pub(crate) fn start_product_log_runtime_for_test(
 }
 
 impl ProductLogRuntimeConfig {
-    #[cfg(test)]
     pub(in super::super) fn for_test() -> Self {
         Self {
             queue_capacity: 8,

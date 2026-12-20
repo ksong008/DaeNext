@@ -8,8 +8,6 @@ use crate::cache_key::DnsCacheKey;
 use crate::error::DnsError;
 use crate::message::{DnsPacketView, DnsQuestion};
 
-#[cfg(test)]
-const DNS_HEADER_LEN: usize = 12;
 const DNS_FLAG_RESPONSE: u16 = 0x8000;
 const DNS_FLAG_TRUNCATED: u16 = 0x0200;
 const DNS_RCODE_MASK: u16 = 0x000f;

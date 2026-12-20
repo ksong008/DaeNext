@@ -63,27 +63,6 @@ pub(super) async fn send_hysteria2_udp_payload(
     .await
 }
 
-#[cfg(test)]
-async fn send_hysteria2_udp_message_with<S>(
-    sender: &mut S,
-    message: &Hysteria2UdpMessage,
-    packet_ids: &mut QuicUdpPacketIdAllocator,
-    resources: QuicUdpDatagramResourceProfile,
-) -> Result<Hysteria2UdpSendReport, String>
-where
-    S: Hysteria2UdpDatagramSender,
-{
-    send_hysteria2_udp_payload_with(
-        sender,
-        message.session_id(),
-        message.target(),
-        message.payload(),
-        packet_ids,
-        resources,
-    )
-    .await
-}
-
 async fn send_hysteria2_udp_payload_with<S>(
     sender: &mut S,
     session_id: u32,
@@ -177,6 +156,12 @@ where
         resources.pmtu_retries()
     ))
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/udp/session_executor/quic/hysteria2_datagram/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+use self::test_helpers::send_hysteria2_udp_message_with;
 
 #[cfg(test)]
 #[path = "../../../../tests/unit/udp/session_executor/quic/hysteria2_datagram/tests.rs"]

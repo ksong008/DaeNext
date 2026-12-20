@@ -231,3 +231,18 @@ fn udp_session_ids_skip_collisions_quarantine_and_wrap_without_zero() {
     drop(quarantine_registration);
     assert_eq!(metrics.active_udp_sessions.load(Ordering::Relaxed), 0);
 }
+
+impl Hysteria2UdpSessionManager {
+    pub(super) fn queued_payload_snapshot(&self) -> Value {
+        self.owner_payload_admission.snapshot()
+    }
+
+    pub(super) fn quarantine_len(&self) -> usize {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.expire_quarantine(&mut state, Instant::now());
+        state.quarantine.len()
+    }
+}

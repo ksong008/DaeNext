@@ -27,14 +27,6 @@ impl AnyTlsOwnerKey {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub fn anytls_owner_key_digest_for_test(proxy: &ResidentProxyPlan) -> [u8; 32] {
-    let mut digest = Sha256::new();
-    digest.update(ANYTLS_OWNER_IDENTITY_DOMAIN);
-    update_proxy_identity(&mut digest, proxy);
-    digest.finalize().into()
-}
-
 impl std::fmt::Debug for AnyTlsOwnerKey {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
@@ -182,3 +174,9 @@ fn update_proxy_identity_with_mark(
     }
     update_identity_field(digest, b"proxy", b"end");
 }
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../../tests/support/anytls_owner/identity/helpers.rs"]
+mod test_support;
+#[cfg(any(test, feature = "test-support"))]
+pub use self::test_support::anytls_owner_key_digest_for_test;

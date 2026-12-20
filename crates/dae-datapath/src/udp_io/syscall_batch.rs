@@ -54,14 +54,6 @@ impl UdpBatchReceiver {
         }
     }
 
-    #[cfg(all(
-        any(test, feature = "test-support"),
-        not(feature = "test-scalar-udp-recv")
-    ))]
-    pub fn is_enabled(&self) -> bool {
-        self.enabled
-    }
-
     pub fn try_recv(
         &mut self,
         socket: &UdpSocket,
@@ -235,14 +227,6 @@ impl UdpBatchReceiver {
         }
         Ok(outcome)
     }
-
-    #[cfg(all(
-        any(test, feature = "test-support"),
-        not(feature = "test-scalar-udp-recv")
-    ))]
-    pub fn force_next_errno(&mut self, errno: i32) {
-        self.forced_errno = Some(errno);
-    }
 }
 
 fn recvmmsg_syscall(fd: RawFd, messages: &mut [libc::mmsghdr]) -> io::Result<usize> {
@@ -365,6 +349,13 @@ fn socket_addr_to_storage(addr: SocketAddr) -> (libc::sockaddr_storage, libc::so
         }
     }
 }
+
+#[cfg(all(
+    any(test, feature = "test-support"),
+    not(feature = "test-scalar-udp-recv")
+))]
+#[path = "../../tests/support/udp_io/syscall_batch/helpers.rs"]
+mod test_support;
 
 #[cfg(test)]
 #[path = "../../tests/unit/udp_io/syscall_batch/tests.rs"]

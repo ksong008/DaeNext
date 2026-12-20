@@ -4,39 +4,16 @@ use super::*;
 use dae_resident_core::RESIDENT_RUNTIME_RESOURCE_DRAIN_GRACE;
 use dae_resident_core::{ProxiedDoh3CleanupMetricObservation, ResidentOwnedTaskShutdownCompletion};
 
-#[cfg(feature = "test-support")]
-#[derive(Clone, Copy, Debug)]
-struct ProxiedDoh3CleanupProfile {
-    drain_grace: std::time::Duration,
-}
-
-#[cfg(feature = "test-support")]
-impl ProxiedDoh3CleanupProfile {
-    const CURRENT: Self = Self {
-        drain_grace: RESIDENT_RUNTIME_RESOURCE_DRAIN_GRACE,
-    };
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProxiedDoh3CleanupDeadline(time::Instant);
 
 impl ProxiedDoh3CleanupDeadline {
-    #[cfg(feature = "test-support")]
-    pub fn from_profile() -> Self {
-        Self(time::Instant::now() + ProxiedDoh3CleanupProfile::CURRENT.drain_grace)
-    }
-
     pub const fn instant(self) -> time::Instant {
         self.0
     }
 
     pub const fn from_instant(deadline: time::Instant) -> Self {
         Self(deadline)
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn from_timeout(timeout: std::time::Duration) -> Self {
-        Self(time::Instant::now() + timeout)
     }
 }
 
@@ -130,3 +107,7 @@ impl std::fmt::Display for ProxiedDoh3CleanupOutcome {
         )
     }
 }
+
+#[cfg(feature = "test-support")]
+#[path = "../../../../../../tests/support/runtime/transport/h3/proxied/lifecycle/model/helpers.rs"]
+mod test_support;

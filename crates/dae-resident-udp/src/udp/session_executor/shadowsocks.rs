@@ -125,11 +125,6 @@ impl ShadowsocksAeadDatagramSession {
         self.relay.reclaim_response_buffer()
     }
 
-    #[cfg(test)]
-    fn decode_response(&self, response: &[u8]) -> Result<UdpExchangeResult, String> {
-        decode_aead_response(self.codec.as_ref().map_err(Clone::clone)?, response)
-    }
-
     pub(super) fn pending_response_result(&self) -> UdpExchangeResult {
         UdpExchangeResult::pending_response("udp-datagram-aead")
             .with_session_executor("tokio-datagram-relay")
@@ -332,18 +327,6 @@ impl Shadowsocks2022DatagramSession {
 
     pub(super) fn reclaim_response_buffer(&mut self) -> bool {
         self.relay.reclaim_response_buffer()
-    }
-
-    #[cfg(test)]
-    fn decode_response(&mut self, response: &[u8]) -> Result<UdpExchangeResult, String> {
-        let codec = self
-            .codec
-            .as_mut()
-            .ok_or_else(|| "Shadowsocks 2022 UDP codec is not initialized".to_owned())?;
-        let (decoded, replay_metrics) =
-            decode_ss2022_response(codec, &mut self.response_identity, response);
-        self.observe_replay_metrics(replay_metrics);
-        decoded
     }
 
     pub(super) fn pending_response_result(&self) -> UdpExchangeResult {

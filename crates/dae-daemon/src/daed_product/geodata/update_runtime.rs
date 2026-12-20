@@ -75,20 +75,6 @@ pub(in crate::daed_product) fn start_for_app(
     )
 }
 
-#[cfg(test)]
-fn start_with_config(
-    config: dae_product_control::geodata::ProductGeodataUpdateRuntimeConfig,
-    context: ProductGeodataUpdateContext,
-) -> io::Result<Arc<ProductGeodataUpdateRuntime>> {
-    let updates = Arc::clone(&context.updates);
-    dae_product_control::geodata::ProductGeodataUpdateRuntime::start(
-        config,
-        context,
-        updates,
-        Arc::new(DaemonGeodataUpdateWorkerHooks),
-    )
-}
-
 pub(in crate::daed_product) fn submit_update_job(
     runtime: &ProductGeodataUpdateRuntime,
     kind: GeodataKind,
@@ -146,3 +132,9 @@ pub(in crate::daed_product) fn geodata_submission_rejection(
         },
     )
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/daed_product/geodata/update_runtime/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+use self::test_helpers::start_with_config;

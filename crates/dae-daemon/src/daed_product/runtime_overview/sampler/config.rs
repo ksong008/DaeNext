@@ -83,15 +83,8 @@ impl ProductRuntimeSamplerConfig {
         config.history_capacity = history_capacity.max(2);
         config
     }
-
-    #[cfg(test)]
-    pub(super) fn for_test() -> Self {
-        Self::new(
-            Duration::from_millis(20),
-            Duration::from_secs(1),
-            PRODUCT_RUNTIME_SAMPLER_STACK_BYTES,
-            Duration::from_secs(1),
-            Duration::from_secs(1),
-        )
-    }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/daed_product/runtime_overview/sampler/config/helpers.rs"]
+mod test_helpers;

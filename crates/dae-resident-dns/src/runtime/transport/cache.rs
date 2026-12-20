@@ -14,52 +14,6 @@ pub use self::shutdown::shutdown_dns_https_forwarder;
 pub(super) use self::shutdown::shutdown_dns_tcp_forwarder;
 
 impl ResidentDnsForwarderCache {
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn quic_forwarder(
-        &self,
-        upstream: &ResidentDnsUpstream,
-        mark: u32,
-    ) -> Result<Arc<AsyncMutex<ResidentDnsQuicForwarder>>, String> {
-        let key = ResidentDnsForwarderKey {
-            scheme: upstream.scheme,
-            authority: upstream.target.authority.clone(),
-            path: upstream.path.clone(),
-            mark,
-            target: None,
-            selection: ResidentDnsForwarderSelectionKey::Unrouted,
-            transport: ResidentDnsForwarderTransport::Quic,
-        };
-        self.get_or_insert_forwarder_lazy(
-            key,
-            "QUIC",
-            || {
-                Ok(Arc::new(AsyncMutex::new(ResidentDnsQuicForwarder {
-                    owner_observation: ResidentDnsTransportOwnerObservation::new(
-                        Arc::clone(&self.metrics),
-                        std::mem::size_of::<ResidentDnsQuicForwarder>(),
-                    ),
-                    task_executor: Arc::clone(&self.udp_executor),
-                    upstream: upstream.clone(),
-                    generation: self.udp_runtime.generation,
-                    mark,
-                    fixed_remote: None,
-                    quic_endpoint_transport: Arc::clone(&self.quic_endpoint_transport),
-                    endpoint: None,
-                    connection: None,
-                    session_cache: new_dns_quic_session_cache(),
-                    permits: Arc::new(Semaphore::new(DNS_MULTIPLEX_MAX_CONCURRENT_STREAMS)),
-                    open_lock: Arc::new(AsyncMutex::new(())),
-                    closing: false,
-                })))
-            },
-            |kind| match kind {
-                ResidentDnsForwarderEntryKind::Quic(forwarder) => Some(Arc::clone(forwarder)),
-                _ => None,
-            },
-            ResidentDnsForwarderEntryKind::Quic,
-        )
-    }
-
     pub fn quic_forwarder_for_target(
         &self,
         upstream: &ResidentDnsUpstream,
@@ -599,27 +553,6 @@ impl ResidentDnsForwarderCache {
         state.lru.insert((last_used, key));
         Ok(forwarder)
     }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn len(&self) -> usize {
-        self.state
-            .lock()
-            .map(|state| state.entries.len())
-            .unwrap_or_default()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn health_len(&self) -> usize {
-        self.health_state
-            .lock()
-            .map(|state| state.entries.len())
-            .unwrap_or_default()
-    }
 }
 
 pub fn routed_dns_forwarder_key(
@@ -702,3 +635,7 @@ pub fn next_dns_forwarder_tick(state: &mut ResidentDnsForwarderCacheState) -> u6
     state.next_tick = state.next_tick.saturating_add(1);
     state.next_tick
 }
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../../../tests/support/runtime/transport/cache/helpers.rs"]
+mod test_support;

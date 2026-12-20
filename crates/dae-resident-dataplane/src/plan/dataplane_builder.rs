@@ -179,29 +179,6 @@ pub fn build_resident_prepared_dataplane_with_geodata(
     })
 }
 
-#[cfg(test)]
-pub(crate) fn build_resident_manual_probe_plans(
-    config: &Config,
-) -> BTreeMap<String, Result<ResidentProxyProbePlan, String>> {
-    let profile = manual_probe_profile(config);
-    let mut plans = BTreeMap::new();
-    for (node_tag, link) in tagged_node_links(config) {
-        let plan = profile
-            .as_ref()
-            .map_err(|error| error.clone())
-            .and_then(|profile| {
-                build_resident_manual_probe_plan_with_profile(
-                    config,
-                    node_tag,
-                    link.clone(),
-                    Arc::clone(profile),
-                )
-            });
-        plans.entry(link).or_insert(plan);
-    }
-    plans
-}
-
 pub(crate) fn build_resident_manual_probe_plans_for_helper(
     config: &Config,
     requested_links: &[String],
@@ -429,3 +406,9 @@ pub(crate) fn resident_proxy_plans(
     }
     Ok((proxies, default_outbound))
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/plan/dataplane_builder/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+pub(crate) use self::test_helpers::build_resident_manual_probe_plans;

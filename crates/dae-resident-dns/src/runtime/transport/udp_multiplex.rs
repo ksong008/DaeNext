@@ -234,28 +234,6 @@ impl PendingDnsQuestion {
     }
 }
 
-#[cfg(all(test, feature = "dns-runtime-tests"))]
-pub async fn open_udp_multiplex_handle(
-    target: SocketAddr,
-    mark: u32,
-) -> Result<ResidentDnsUdpMultiplexHandle, String> {
-    let runtime = ResidentDnsUdpRuntimeConfig::standalone();
-    let metrics = Arc::new(ResidentDataplaneMetrics::default());
-    open_udp_multiplex_handle_with_config(target, mark, &runtime, metrics).await
-}
-
-#[cfg(all(test, feature = "dns-runtime-tests"))]
-async fn open_udp_multiplex_handle_with_config(
-    target: SocketAddr,
-    mark: u32,
-    runtime: &ResidentDnsUdpRuntimeConfig,
-    metrics: Arc<ResidentDataplaneMetrics>,
-) -> Result<ResidentDnsUdpMultiplexHandle, String> {
-    let socket = open_connected_dns_udp_socket(target, mark, runtime.socket_buffer_bytes).await?;
-    let opened = start_udp_multiplex_actor(target, socket, runtime, metrics);
-    Ok(opened.handle)
-}
-
 fn start_udp_multiplex_actor(
     target: SocketAddr,
     socket: tokio::net::UdpSocket,
@@ -319,32 +297,6 @@ impl ResidentDnsUdpMultiplexHandle {
 
     pub fn record_recreated(&self) {
         self.metrics.dns_udp_forwarder_recreated();
-    }
-
-    #[cfg(all(test, feature = "dns-runtime-tests"))]
-    pub async fn exchange(&self, payload: &[u8]) -> Result<Vec<u8>, String> {
-        let mut failures = Vec::new();
-        for attempt in 0..self.attempts {
-            if attempt > 0 {
-                self.metrics.dns_udp_retry();
-            }
-            match self.exchange_once(payload).await {
-                Ok(response) => return Ok(response),
-                Err(err) => failures.push(err),
-            }
-        }
-        Err(format!(
-            "receive DNS UDP response timeout after {} attempts: {}",
-            self.attempts,
-            failures.join("; ")
-        ))
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub async fn exchange_once(&self, payload: &[u8]) -> Result<Vec<u8>, String> {
-        self.exchange_once_until(payload, time::Instant::now() + self.attempt_timeout)
-            .await
-            .map_err(|error| error.to_string())
     }
 
     pub async fn exchange_once_until(
@@ -463,3 +415,15 @@ async fn open_connected_dns_udp_socket(
 #[cfg(all(test, feature = "dns-runtime-tests"))]
 #[path = "../../../tests/unit/runtime/transport/udp_multiplex/tests.rs"]
 mod tests;
+
+#[cfg(all(test, feature = "dns-runtime-tests"))]
+#[path = "../../../tests/unit/runtime/transport/udp_multiplex/helpers.rs"]
+mod test_helpers;
+#[cfg(all(test, feature = "dns-runtime-tests"))]
+pub use self::test_helpers::open_udp_multiplex_handle;
+#[cfg(all(test, feature = "dns-runtime-tests"))]
+use self::test_helpers::open_udp_multiplex_handle_with_config;
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../../../tests/support/runtime/transport/udp_multiplex/helpers.rs"]
+mod test_support;

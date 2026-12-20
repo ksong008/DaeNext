@@ -67,27 +67,6 @@ impl Hysteria2QuicDatagramSession {
         }
     }
 
-    #[cfg(test)]
-    fn new_for_test() -> Self {
-        let resources = QuicUdpDatagramResourceProfile::selected();
-        Self {
-            binding: None,
-            owner_registry: None,
-            owner_deadline: None,
-            udp_session: None,
-            session_id: 0,
-            response_identity: ProtocolIdentityCache::default(),
-            fragments: QuicUdpFragmentBuffer::new(resources, HYSTERIA2_MAX_UDP_PAYLOAD_LENGTH),
-            packet_ids: Arc::new(tokio::sync::Mutex::new(QuicUdpPacketIdAllocator::new(
-                resources,
-            ))),
-            resources,
-            fixed_target: UdpSessionFixedTarget::default(),
-            wire_target: String::new(),
-            execution_stage: "idle",
-        }
-    }
-
     pub(super) fn set_owner_deadline(&mut self, deadline: dae_runtime_control::AbsoluteDeadline) {
         if self.udp_session.is_none() {
             self.owner_deadline = Some(deadline);
@@ -337,47 +316,6 @@ pub(in crate::udp) struct JuicityQuicStreamPacketSession {
     wire_target: String,
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub async fn exercise_juicity_udp_stream_session(
-    binding: ResidentProxyBinding,
-    registry: JuicityOwnerRegistryHandle,
-    target: SocketAddr,
-    payloads: &[&[u8]],
-) -> Result<(u64, Vec<Vec<u8>>), String> {
-    let exchange_binding = binding.clone();
-    let mut session = JuicityQuicStreamPacketSession::new(binding, Some(registry));
-    let mut responses = Vec::with_capacity(payloads.len());
-    for payload in payloads {
-        let response = session.exchange(&exchange_binding, target, payload).await?;
-        if response.reply_forwarded {
-            return Err(
-                "Juicity stream write unexpectedly produced a synchronous reply".to_owned(),
-            );
-        }
-    }
-    for _ in payloads {
-        let mut response = session
-            .wait_response()
-            .await?
-            .ok_or_else(|| "Juicity stream response reader returned no frame".to_owned())?;
-        let expectation = response.fixed_target_expectation(target);
-        let payload = response
-            .take_fixed_target_payload(expectation)
-            .into_payload()
-            .map_err(|validation| {
-                format!("Juicity test response validation failed: {validation:?}")
-            })?;
-        responses.push(payload);
-    }
-    let owner_id = session
-        .transport
-        .as_ref()
-        .map(JuicityTransportLease::physical_owner_id)
-        .ok_or_else(|| "Juicity test session did not retain its transport lease".to_owned())?;
-    session.shutdown().await;
-    Ok((owner_id, responses))
-}
-
 #[cfg(test)]
 #[path = "../../../tests/unit/udp/session_executor/quic/tests.rs"]
 mod tests;
@@ -385,3 +323,9 @@ mod tests;
 #[cfg(test)]
 #[path = "../../../tests/unit/udp/session_executor/quic/datagram_tests.rs"]
 mod datagram_tests;
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../../../tests/support/udp/session_executor/quic/helpers.rs"]
+mod test_support;
+#[cfg(any(test, feature = "test-support"))]
+pub use self::test_support::exercise_juicity_udp_stream_session;

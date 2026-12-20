@@ -1,5 +1,9 @@
 use super::*;
 
+#[cfg(feature = "allocator-jemalloc")]
+#[global_allocator]
+static GLOBAL_ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
 #[test]
 fn idle_reclaim_pressure_tracks_physical_resident_slack_not_virtual_retained_extents() {
     let stats = AllocatorStatsSnapshot {

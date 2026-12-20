@@ -9,50 +9,6 @@ mod actor;
 pub(in crate::udp) use actor::test_reply_handle;
 pub use actor::{UdpReplyDispatcher, UdpReplyHandle};
 
-#[cfg(any(test, feature = "test-support"))]
-pub fn parse_vless_udp_response(
-    input: &[u8],
-    flow: &str,
-    user_uuid: [u8; 16],
-) -> Result<Option<Vec<u8>>, String> {
-    if input.len() < 2 {
-        return Ok(None);
-    }
-    if input[0] != VLESS_RESPONSE_VERSION {
-        return Err(format!("unexpected VLESS response version: {}", input[0]));
-    }
-    let header_len = 2 + input[1] as usize;
-    if input.len() < header_len {
-        return Ok(None);
-    }
-    if is_xtls_rprx_vision_flow(flow) {
-        if input.len() == header_len {
-            return Ok(None);
-        }
-        let mut unpadder = VisionUnpadder::new(user_uuid);
-        let payload = unpadder.consume(&input[header_len..])?;
-        if payload.is_empty() && !matches!(unpadder.state, VisionUnpadState::Raw) {
-            return Ok(None);
-        }
-        return parse_xudp_response_payload(&payload);
-    }
-    if input.len() < header_len + 2 {
-        return Ok(None);
-    }
-    let payload_len = u16::from_be_bytes([input[header_len], input[header_len + 1]]) as usize;
-    if input.len() < header_len + 2 + payload_len {
-        return Ok(None);
-    }
-    Ok(Some(
-        input[header_len + 2..header_len + 2 + payload_len].to_vec(),
-    ))
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn parse_xudp_response_payload(input: &[u8]) -> Result<Option<Vec<u8>>, String> {
-    Ok(parse_xudp_response_frame(input)?.map(|(payload, _)| payload))
-}
-
 pub fn parse_xudp_response_frame(input: &[u8]) -> Result<Option<(Vec<u8>, usize)>, String> {
     if input.len() < 2 {
         return Ok(None);
@@ -73,3 +29,9 @@ pub fn parse_xudp_response_frame(input: &[u8]) -> Result<Option<(Vec<u8>, usize)
         payload_offset + payload_len,
     )))
 }
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../../tests/support/udp/reply/helpers.rs"]
+mod test_support;
+#[cfg(any(test, feature = "test-support"))]
+pub use self::test_support::{parse_vless_udp_response, parse_xudp_response_payload};

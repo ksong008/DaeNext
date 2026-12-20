@@ -107,11 +107,6 @@ impl TlsFragmentPlanner {
         }
     }
 
-    #[cfg(test)]
-    fn with_seed(options: TlsFragmentOptions, seed: u64) -> Self {
-        Self::with_rng(options, fastrand::Rng::with_seed(seed), true)
-    }
-
     pub fn options(&self) -> &TlsFragmentOptions {
         &self.options
     }

@@ -120,11 +120,6 @@ impl ResidentEventWriterRuntime {
         self.handle.prune()
     }
 
-    #[cfg(test)]
-    pub fn shutdown(&mut self) -> Value {
-        self.shutdown_until(deadline_after(RESIDENT_EVENT_WRITER_CONTROL_TIMEOUT))
-    }
-
     pub fn shutdown_until(&mut self, deadline: Instant) -> Value {
         clear_active_resident_event_writer(&self.handle.inner);
         if self.thread.is_none() {
@@ -195,11 +190,6 @@ impl ResidentEventWriterRuntime {
 }
 
 impl ResidentEventWriterHandle {
-    #[cfg(test)]
-    pub(super) fn submit(&self, event: ResidentEvent) {
-        submit_event(&self.inner, event);
-    }
-
     pub fn metrics_snapshot(&self) -> Value {
         self.inner.metrics.snapshot()
     }

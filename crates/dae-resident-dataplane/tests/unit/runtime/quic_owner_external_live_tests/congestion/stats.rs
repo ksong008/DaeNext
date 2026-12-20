@@ -105,6 +105,5 @@ fn process_stat_counters() -> Option<(u64, u64, u64)> {
     ))
 }
 
-#[cfg(test)]
 #[path = "stats/tests.rs"]
 mod tests;

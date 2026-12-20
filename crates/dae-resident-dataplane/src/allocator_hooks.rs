@@ -117,9 +117,7 @@ pub(crate) fn resident_allocator_runtime_hooks(
 }
 
 #[cfg(test)]
-pub(crate) fn resident_allocator_stats_json() -> Value {
-    hooks()
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .stats_json()
-}
+#[path = "../tests/unit/allocator_hooks/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+pub(crate) use self::test_helpers::resident_allocator_stats_json;

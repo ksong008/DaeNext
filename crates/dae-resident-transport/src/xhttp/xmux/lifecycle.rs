@@ -89,11 +89,6 @@ impl XhttpXmuxOpeningLease {
     pub fn is_current(&self) -> bool {
         self.generation == self.lifecycle.generation && !self.lifecycle.is_closing()
     }
-
-    #[cfg(test)]
-    pub fn generation(&self) -> u64 {
-        self.generation
-    }
 }
 
 impl Drop for XhttpXmuxOpeningLease {

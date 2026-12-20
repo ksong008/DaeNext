@@ -151,17 +151,6 @@ pub async fn begin_xhttp_h1_packet_up_request(
     send_on_connection(client, request, Some((owner, permit))).await
 }
 
-#[cfg(test)]
-async fn begin_xhttp_h1_packet_up_request_on_client<T>(
-    client: T,
-    request: Vec<u8>,
-) -> Result<XhttpPacketUpCompletion, String>
-where
-    T: AsyncRead + AsyncWrite + Unpin + Send + 'static,
-{
-    send_on_connection(client, request, None).await
-}
-
 async fn send_on_connection<T>(
     mut client: T,
     request: Vec<u8>,
@@ -552,6 +541,12 @@ impl XhttpH1DownloadBody {
         self.buffer.drain(..len).collect()
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/xhttp/h1/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+use self::test_helpers::begin_xhttp_h1_packet_up_request_on_client;
 
 #[cfg(test)]
 #[path = "../../tests/unit/xhttp/h1/tests.rs"]

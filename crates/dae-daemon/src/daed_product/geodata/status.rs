@@ -6,21 +6,6 @@ use dae_product_control::geodata::{
 
 const GEODATA_STATUS_STABILITY_ATTEMPTS: usize = 2;
 
-#[cfg(test)]
-std::thread_local! {
-    static GEODATA_STATUS_PARSE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-pub(super) fn reset_geodata_status_parse_count() {
-    GEODATA_STATUS_PARSE_COUNT.with(|count| count.set(0));
-}
-
-#[cfg(test)]
-pub(super) fn geodata_status_parse_count() -> usize {
-    GEODATA_STATUS_PARSE_COUNT.with(std::cell::Cell::get)
-}
-
 pub(in crate::daed_product) fn geodata_status(app: &AppState) -> io::Result<Value> {
     for kind in [GeodataKind::Geosite, GeodataKind::Geoip] {
         match app.geodata_updates.acquire(kind) {
@@ -35,14 +20,6 @@ pub(in crate::daed_product) fn geodata_status(app: &AppState) -> io::Result<Valu
     Ok(json!({
         "geosite": geodata_resource_status_cached(app, &app.geodata_paths.read_directory(GeodataKind::Geosite), GeodataKind::Geosite),
         "geoip": geodata_resource_status_cached(app, &app.geodata_paths.read_directory(GeodataKind::Geoip), GeodataKind::Geoip),
-    }))
-}
-
-#[cfg(test)]
-pub(super) fn geodata_status_for_dir(dir: &Path) -> io::Result<Value> {
-    Ok(json!({
-        "geosite": geodata_resource_status(dir, GeodataKind::Geosite),
-        "geoip": geodata_resource_status(dir, GeodataKind::Geoip),
     }))
 }
 
@@ -103,3 +80,13 @@ pub(super) fn update_geodata_resource_status_cache(
     };
     set_geodata_resource_status_cache_entry(&context.status_cache, kind, entry);
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/daed_product/geodata/status/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+use self::test_helpers::GEODATA_STATUS_PARSE_COUNT;
+#[cfg(test)]
+pub(super) use self::test_helpers::{
+    geodata_status_for_dir, geodata_status_parse_count, reset_geodata_status_parse_count,
+};

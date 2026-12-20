@@ -5,6 +5,13 @@ const QUERY: &[u8] = &[
     b'm', b'p', b'l', b'e', 0x03, b'c', b'o', b'm', 0x00, 0x00, 0x01, 0x00, 0x01,
 ];
 
+fn build_dns_truncated_response(request: &[u8]) -> Result<Vec<u8>, String> {
+    let view =
+        DnsPacketView::parse(request).map_err(|err| format!("parse DNS request for TC: {err}"))?;
+    ensure_dns_request(&view)?;
+    build_empty_dns_response(request, &view, DNS_RCODE_NOERROR, true)
+}
+
 #[test]
 fn servfail_response_preserves_question_and_request_id() {
     let response = build_dns_server_failure_response(QUERY).unwrap();

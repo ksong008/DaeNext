@@ -21,27 +21,6 @@ impl ProductGeodataUpdateContext {
             status_cache: Arc::clone(&app.geodata_status_cache),
         }
     }
-
-    #[cfg(test)]
-    pub(super) fn new(
-        state: PathBuf,
-        web_root: &Path,
-        runtime: Arc<ProductRuntimeManager>,
-        control_runtime: Arc<ProductControlRuntime>,
-        updates: Arc<ProductGeodataUpdateCoordinator>,
-        status_cache: Arc<Mutex<GeodataStatusCache>>,
-    ) -> Self {
-        Self {
-            state,
-            paths: Arc::new(ProductGeodataPaths::for_directory(
-                web_root.parent().unwrap_or(web_root),
-            )),
-            runtime,
-            control_runtime,
-            updates,
-            status_cache,
-        }
-    }
 }
 
 impl dae_product_control::geodata::GeodataUpdateRuntimeContext for ProductGeodataUpdateContext {
@@ -54,3 +33,7 @@ impl dae_product_control::geodata::GeodataUpdateRuntimeContext for ProductGeodat
         Ok(self.paths.update_directory(kind))
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/daed_product/geodata/update_context/helpers.rs"]
+mod test_helpers;

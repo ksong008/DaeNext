@@ -149,20 +149,6 @@ impl UdpResponseEnvelope {
         }
     }
 
-    #[cfg(test)]
-    pub(in crate::udp) fn payload_for_test(&self) -> &[u8] {
-        &self.payload
-    }
-
-    #[cfg(test)]
-    pub(in crate::udp) fn with_session_ownership(
-        mut self,
-        session_ownership: &'static str,
-    ) -> Self {
-        self.session_ownership = session_ownership;
-        self
-    }
-
     pub fn append_execution_fields(
         &self,
         value: &mut serde_json::Value,
@@ -191,3 +177,7 @@ impl UdpResponseEnvelope {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/udp/response/envelope/helpers.rs"]
+mod test_helpers;

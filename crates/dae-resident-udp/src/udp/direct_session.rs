@@ -492,16 +492,6 @@ impl DirectUdpSession {
             .map_err(|error| format!("send direct UDP datagram: {error}"))
     }
 
-    #[cfg(test)]
-    async fn send(&self, payload: &[u8], target: SocketAddr) -> Result<(), String> {
-        self.send_batch(&[UdpSendMessage {
-            payload,
-            peer: Some(target),
-        }])
-        .await
-        .remove(0)
-    }
-
     async fn wait_readable(&self) -> Result<(), String> {
         self.socket
             .readable()

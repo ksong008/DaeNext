@@ -354,3 +354,25 @@ fn juicity_stream_packet_response_source_is_verified() {
         UdpFixedTargetValidation::Dropped(UdpResponseDropReason::UnexpectedWireSource)
     );
 }
+
+impl Hysteria2QuicDatagramSession {
+    pub(super) fn new_for_test() -> Self {
+        let resources = QuicUdpDatagramResourceProfile::selected();
+        Self {
+            binding: None,
+            owner_registry: None,
+            owner_deadline: None,
+            udp_session: None,
+            session_id: 0,
+            response_identity: ProtocolIdentityCache::default(),
+            fragments: QuicUdpFragmentBuffer::new(resources, HYSTERIA2_MAX_UDP_PAYLOAD_LENGTH),
+            packet_ids: Arc::new(tokio::sync::Mutex::new(QuicUdpPacketIdAllocator::new(
+                resources,
+            ))),
+            resources,
+            fixed_target: UdpSessionFixedTarget::default(),
+            wire_target: String::new(),
+            execution_stage: "idle",
+        }
+    }
+}

@@ -135,22 +135,6 @@ impl Hysteria2OwnerKey {
         RedactedOwnerIdentity::new(HYSTERIA2_OWNER_IDENTITY_NAMESPACE, self.digest)
             .expect("static Hysteria2 owner identity namespace is valid")
     }
-
-    #[cfg(test)]
-    fn fixture(generation: u64, identity: &[u8]) -> Self {
-        let mut digest = Sha256::new();
-        digest.update(HYSTERIA2_OWNER_IDENTITY_DOMAIN);
-        update_identity_part(&mut digest, identity);
-        Self {
-            generation: OwnerGeneration::new(generation),
-            digest: digest.finalize().into(),
-        }
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn hysteria2_owner_identity_digest_for_test(binding: &ResidentProxyBinding) -> [u8; 32] {
-    Hysteria2OwnerKey::for_binding(binding).digest
 }
 
 fn update_identity_part(digest: &mut Sha256, value: &[u8]) {
@@ -672,6 +656,12 @@ impl Hysteria2OwnerBuildError {
         )
     }
 }
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/hysteria2_owner/helpers.rs"]
+mod test_support;
+#[cfg(any(test, feature = "test-support"))]
+pub use self::test_support::hysteria2_owner_identity_digest_for_test;
 
 #[cfg(test)]
 #[path = "../tests/unit/hysteria2_owner/tests.rs"]

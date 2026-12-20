@@ -83,15 +83,6 @@ impl ResidentGenerationDrainPolicy {
             source: "runtime-profile",
         }
     }
-
-    #[cfg(test)]
-    const fn for_test(maximum_age: Duration, maximum_retired: usize) -> Self {
-        Self {
-            maximum_age,
-            maximum_retired,
-            source: "test",
-        }
-    }
 }
 
 #[derive(Clone, Debug)]

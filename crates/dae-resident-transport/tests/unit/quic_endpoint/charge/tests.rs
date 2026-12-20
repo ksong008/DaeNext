@@ -56,3 +56,13 @@ fn port_hopping_charges_one_receive_slab_and_independent_underlay_sockets() {
         );
     }
 }
+
+impl QuicEndpointCharge {
+    pub(in super::super) fn for_socket(
+        endpoint_config: &quinn::EndpointConfig,
+        max_receive_segments: usize,
+        uses_http3: bool,
+    ) -> Result<Self, String> {
+        Self::for_socket_count(endpoint_config, max_receive_segments, 1, uses_http3)
+    }
+}

@@ -10,14 +10,6 @@ const MAX_PUBLICATION_PURGE_HISTORY: usize = 128;
 static RECLAIM_REQUEST_REGISTRY: OnceLock<Mutex<AllocatorReclaimRequestRegistry>> = OnceLock::new();
 static RECLAIM_REQUEST_WAKE: OnceLock<(Mutex<u64>, Condvar)> = OnceLock::new();
 
-#[cfg(test)]
-pub(crate) fn allocator_reset_reclaim_requests_for_test() {
-    *RECLAIM_REQUEST_REGISTRY
-        .get_or_init(|| Mutex::new(AllocatorReclaimRequestRegistry::default()))
-        .lock()
-        .unwrap() = AllocatorReclaimRequestRegistry::default();
-}
-
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum AllocatorReclaimScope {
     ControlPlane,
@@ -295,16 +287,6 @@ impl AllocatorReclaimRequestBatch {
         self.scope
     }
 
-    #[cfg(test)]
-    pub(crate) fn urgency(&self) -> AllocatorReclaimUrgency {
-        self.urgency
-    }
-
-    #[cfg(test)]
-    pub(crate) fn publication_ids(&self) -> &[u64] {
-        &self.publication_ids
-    }
-
     pub(crate) fn reasons(&self) -> impl Iterator<Item = AllocatorReclaimReason> + '_ {
         (0..RECLAIM_REASON_COUNT).filter_map(move |index| {
             let reason = AllocatorReclaimReason::from_request_index(index)?;
@@ -501,46 +483,6 @@ pub(crate) fn allocator_pending_control_plane_reclaim() -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(test)]
-fn allocator_pending_publication_reclaim() -> bool {
-    RECLAIM_REQUEST_REGISTRY
-        .get_or_init(|| Mutex::new(AllocatorReclaimRequestRegistry::default()))
-        .lock()
-        .map(|registry| {
-            !registry.pending.is_empty() && registry.pending.publication_through.is_some()
-        })
-        .unwrap_or(false)
-}
-
-#[cfg(test)]
-fn allocator_pending_reclaim_reason(reason: AllocatorReclaimReason) -> bool {
-    RECLAIM_REQUEST_REGISTRY
-        .get_or_init(|| Mutex::new(AllocatorReclaimRequestRegistry::default()))
-        .lock()
-        .map(|registry| registry.pending.reason_bits & reason.request_bit() != 0)
-        .unwrap_or(false)
-}
-
-#[cfg(test)]
-fn allocator_pending_reclaim_is_only(reason: AllocatorReclaimReason) -> bool {
-    RECLAIM_REQUEST_REGISTRY
-        .get_or_init(|| Mutex::new(AllocatorReclaimRequestRegistry::default()))
-        .lock()
-        .map(|registry| {
-            !registry.pending.is_empty() && registry.pending.reason_bits == reason.request_bit()
-        })
-        .unwrap_or(false)
-}
-
-#[cfg(test)]
-fn allocator_pending_reclaim_scope() -> Option<AllocatorReclaimScope> {
-    RECLAIM_REQUEST_REGISTRY
-        .get_or_init(|| Mutex::new(AllocatorReclaimRequestRegistry::default()))
-        .lock()
-        .ok()
-        .and_then(|registry| (!registry.pending.is_empty()).then_some(registry.pending.scope))
-}
-
 pub(crate) fn allocator_take_reclaim_requests() -> AllocatorReclaimRequestBatch {
     allocator_take_reclaim_requests_for_scope(AllocatorReclaimScope::Global)
 }
@@ -663,6 +605,17 @@ pub(super) fn allocator_reclaim_request_snapshot_json() -> Value {
         }).collect::<Vec<_>>(),
     })
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/allocator/requests/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+pub(crate) use self::test_helpers::allocator_reset_reclaim_requests_for_test;
+#[cfg(test)]
+use self::test_helpers::{
+    allocator_pending_publication_reclaim, allocator_pending_reclaim_is_only,
+    allocator_pending_reclaim_reason, allocator_pending_reclaim_scope,
+};
 
 #[cfg(test)]
 #[path = "../../tests/unit/allocator/requests/tests.rs"]

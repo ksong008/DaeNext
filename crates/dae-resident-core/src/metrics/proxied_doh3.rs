@@ -85,12 +85,11 @@ impl ResidentDataplaneMetrics {
     pub fn record_proxied_doh3_cleanup(&self, observation: ProxiedDoh3CleanupMetricObservation) {
         self.proxied_doh3_cleanup.record(observation);
     }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn proxied_doh3_cleanup_snapshot(&self) -> Value {
-        self.proxied_doh3_cleanup.snapshot()
-    }
 }
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../../tests/support/metrics/proxied_doh3/helpers.rs"]
+mod test_support;
 
 #[cfg(test)]
 #[path = "../../tests/unit/metrics/proxied_doh3/tests.rs"]

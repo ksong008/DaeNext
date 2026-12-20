@@ -97,3 +97,11 @@ fn begin_apply_rejects_after_gate_wait_timeout() {
     later.finish("succeeded");
     assert_eq!(coordinator.summary()["lastResult"], json!("succeeded"));
 }
+
+impl RuntimeApplyCoordinator {
+    pub(super) fn with_gate_wait_timeout(timeout: Duration) -> Self {
+        let mut coordinator = Self::new();
+        coordinator.gate_wait_timeout = timeout;
+        coordinator
+    }
+}

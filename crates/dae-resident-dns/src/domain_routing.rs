@@ -32,10 +32,6 @@ pub use self::reload::{
     ResidentDnsDomainRoutingReloadSnapshot, ResidentDnsDomainRoutingRestoreReport,
 };
 
-#[cfg(test)]
-type ResidentDomainRoutingMapApply =
-    fn(u32, &[DomainRoutingStateEntry], &[DomainRoutingIpKey]) -> io::Result<()>;
-
 #[derive(Debug)]
 pub struct ResidentDnsDomainRouting {
     map_id: u32,
@@ -119,17 +115,6 @@ pub(super) struct ResidentDnsDomainRoutingUpdatePlan {
 }
 
 impl ResidentDnsDomainRouting {
-    #[cfg(test)]
-    pub(crate) fn new(map_id: u32, routing_matcher: RoutingMatcher) -> Self {
-        let generation =
-            GenerationToken::new(PhysicalRuntimeId::new(0), LogicalGenerationId::new(0));
-        let fence = Arc::new(ResidentDomainRoutingMapOwner::with_gate_and_map(
-            Arc::new(GenerationGate::new(Some(generation))),
-            map_id,
-        ));
-        Self::new_for_generation(map_id, generation, routing_matcher, fence)
-    }
-
     pub fn new_for_generation(
         map_id: u32,
         generation: GenerationToken,
@@ -452,16 +437,6 @@ impl ResidentDnsDomainRouting {
 }
 
 impl ResidentDomainRoutingMapOwner {
-    #[cfg(test)]
-    fn with_gate_and_map(gate: Arc<GenerationGate>, map_id: u32) -> Self {
-        Self {
-            inner: gate.resource(ResidentDomainRoutingMapState {
-                map_id: Some(map_id),
-                tracker: DomainRoutingTracker::default(),
-            }),
-        }
-    }
-
     fn apply_event_with(
         &self,
         generation: GenerationToken,
@@ -587,15 +562,6 @@ impl ResidentDomainRoutingMapOwner {
     }
 }
 
-#[cfg(test)]
-fn apply_resident_domain_routing_event_in_memory(
-    _: u32,
-    _: &[DomainRoutingStateEntry],
-    _: &[DomainRoutingIpKey],
-) -> io::Result<()> {
-    Ok(())
-}
-
 pub(super) fn build_resident_dns_domain_routing_update_plan(
     routing_matcher: &RoutingMatcher,
     domain_bitmap: &mut Vec<u32>,
@@ -632,3 +598,11 @@ pub(super) fn build_resident_dns_domain_routing_update_plan(
         restore_only: false,
     }))
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/domain_routing/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+use self::test_helpers::{
+    ResidentDomainRoutingMapApply, apply_resident_domain_routing_event_in_memory,
+};

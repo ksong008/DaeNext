@@ -448,3 +448,17 @@ async fn async_tls_fragmenting_writer_preserves_multiple_record_order_and_bounda
     assert!(stream.pending_plan.is_none());
     assert!(stream.inner.bytes.ends_with(later_application_data));
 }
+
+impl AsyncResidentTcpStream {
+    pub(in super::super) fn new_buffered(
+        tcp: TokioTcpStream,
+        options: Option<TlsFragmentOptions>,
+    ) -> Self {
+        match options {
+            Some(options) => Self::BufferedFragmenting(PooledReader::new(
+                AsyncTlsFragmentingTcpStream::new(tcp, options),
+            )),
+            None => Self::BufferedPlain(PooledReader::new(tcp)),
+        }
+    }
+}

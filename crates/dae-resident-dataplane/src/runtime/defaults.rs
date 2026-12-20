@@ -6,9 +6,6 @@ pub(crate) const RESIDENT_TCP_LATENCY_PROBE_TIMEOUT_MS_DEFAULT: usize = 10_000;
 pub(crate) const RESIDENT_TCP_LATENCY_PROBE_TIMEOUT_MS_MIN: usize = 500;
 pub(crate) const RESIDENT_TCP_LATENCY_PROBE_TIMEOUT_MS_MAX: usize = 30_000;
 pub(crate) const RESIDENT_TCP_HEALTH_PROBE_TIMEOUT_MS_DEFAULT: usize = 4_000;
-#[cfg(test)]
-pub(crate) const RESIDENT_TCP_LATENCY_PROBE_TIMEOUT: Duration =
-    Duration::from_millis(RESIDENT_TCP_LATENCY_PROBE_TIMEOUT_MS_DEFAULT as u64);
 pub(crate) const RESIDENT_TCP_FLOW_STACK_BYTES_ENV: &str = "RESIDENT_TCP_FLOW_STACK_BYTES";
 pub(crate) const RESIDENT_TCP_FLOW_STACK_BYTES_LEGACY_ENV: &str =
     "DAE_RESIDENT_TCP_FLOW_STACK_BYTES";
@@ -282,6 +279,12 @@ pub fn resident_tcp_latency_probe_timeout_from_config(config: &Config) -> Durati
 pub(crate) fn resident_tcp_health_probe_timeout() -> Duration {
     Duration::from_millis(RESIDENT_TCP_HEALTH_PROBE_TIMEOUT_MS_DEFAULT as u64)
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/runtime/defaults/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+pub(crate) use self::test_helpers::RESIDENT_TCP_LATENCY_PROBE_TIMEOUT;
 
 #[cfg(test)]
 #[path = "../../tests/unit/runtime/defaults/tests.rs"]

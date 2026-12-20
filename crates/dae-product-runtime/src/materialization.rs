@@ -82,11 +82,6 @@ impl ActiveRuntimeFingerprint {
     pub fn as_str(&self) -> &str {
         &self.0
     }
-
-    #[cfg(test)]
-    pub fn for_test(value: &str) -> Self {
-        Self(value.to_owned())
-    }
 }
 
 pub fn materialize_runtime(
@@ -526,3 +521,7 @@ fn legacy_runtime_modified(conn: &Connection) -> io::Result<bool> {
         || running_state.group_ids != dae_product_persistence::group_ids_text(conn)?
         || running_state.external_input_version != current_runtime_external_input_version(conn)?)
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/materialization/helpers.rs"]
+mod test_helpers;

@@ -1,5 +1,11 @@
 use super::*;
 
+const TLS_HANDSHAKE_TYPE_SERVER_HELLO: u8 = 0x02;
+
+const TLS_EXTENSION_SUPPORTED_VERSIONS: u16 = 0x002b;
+
+const TLS_VERSION_1_3: u16 = 0x0304;
+
 #[test]
 fn resident_vless_vision_invalid_command_remains_an_error_on_retry() {
     for first_byte in [

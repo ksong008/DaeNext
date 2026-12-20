@@ -65,16 +65,6 @@ impl ResidentProxyProbePlan {
     pub(crate) fn apply_latency_probe_control_mark(&mut self, mark: u32) {
         self.binding.apply_control_socket_mark(mark);
     }
-
-    #[cfg(test)]
-    pub(crate) fn shares_profile_with(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.profile, &other.profile)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn profile_mut_for_test(&mut self) -> &mut ResidentProbeProfile {
-        Arc::make_mut(&mut self.profile)
-    }
 }
 
 impl Deref for ResidentProxyProbePlan {
@@ -186,11 +176,6 @@ impl ResidentUdpCheckTarget {
         &self.authority
     }
 
-    #[cfg(test)]
-    pub(crate) fn network_type_hint(&self) -> Option<NetworkType> {
-        self.literal_addr.map(resident_udp_check_network_type)
-    }
-
     pub(crate) fn literal_addr(&self) -> Option<SocketAddr> {
         self.literal_addr
     }
@@ -227,3 +212,7 @@ pub(crate) fn resident_data_udp_network_type(addr: SocketAddr) -> NetworkType {
         NetworkType::DATA_UDP4
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/plan/probe_plan/helpers.rs"]
+mod test_helpers;

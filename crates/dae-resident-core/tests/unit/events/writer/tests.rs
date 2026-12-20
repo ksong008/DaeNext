@@ -260,3 +260,15 @@ fn resident_event_writer_panic_clears_active_writer_and_events_are_delivered_dir
     super::super::set_event_log_sink(None);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+impl ResidentEventWriterRuntime {
+    pub fn shutdown(&mut self) -> Value {
+        self.shutdown_until(deadline_after(RESIDENT_EVENT_WRITER_CONTROL_TIMEOUT))
+    }
+}
+
+impl ResidentEventWriterHandle {
+    pub(in super::super) fn submit(&self, event: ResidentEvent) {
+        submit_event(&self.inner, event);
+    }
+}

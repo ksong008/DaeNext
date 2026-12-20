@@ -47,30 +47,11 @@ impl ProductGeodataPaths {
         }
         Ok(())
     }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn for_directory(dir: impl Into<PathBuf>) -> Self {
-        let dir = dir.into();
-        Self {
-            search: vec![dir.clone()],
-            preferred: Some(dir.clone()),
-            fallback: dir,
-        }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn for_search_directories(search: Vec<PathBuf>, preferred: Option<PathBuf>) -> Self {
-        let fallback = search
-            .last()
-            .expect("at least one geodata directory")
-            .clone();
-        Self {
-            search,
-            preferred,
-            fallback,
-        }
-    }
 }
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/paths/helpers.rs"]
+mod test_support;
 
 #[cfg(test)]
 #[path = "../tests/unit/paths/tests.rs"]

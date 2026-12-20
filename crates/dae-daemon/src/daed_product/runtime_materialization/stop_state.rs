@@ -11,12 +11,6 @@ pub(in crate::daed_product) fn stop_runtime_and_persist(
     Ok(prepared.commit_background())
 }
 
-#[cfg(test)]
-pub(in crate::daed_product) fn mark_system_stopped(state: &Path) -> io::Result<()> {
-    ensure_state_schema(state)?;
-    persist_system_stopped(state)
-}
-
 fn persist_system_stopped(state: &Path) -> io::Result<()> {
     let mut conn = open_state_connection(state)?;
     let tx = conn
@@ -50,3 +44,9 @@ fn persist_system_stopped(state: &Path) -> io::Result<()> {
     .map_err(sqlite_io_error)?;
     tx.commit().map_err(sqlite_io_error)
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/daed_product/runtime_materialization/stop_state/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+pub(in crate::daed_product) use self::test_helpers::mark_system_stopped;

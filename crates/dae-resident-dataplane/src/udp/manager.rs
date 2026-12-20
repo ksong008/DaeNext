@@ -81,8 +81,6 @@ const UDP_ROUTE_REASON_QUEUE_FULL: &str = "session queue full";
 const UDP_ROUTE_REASON_DISPATCH_QUEUE_FULL: &str = "session dispatch queue full";
 const UDP_ROUTE_REASON_SESSION_UNAVAILABLE: &str = "session actor closed during recreation";
 const UDP_ROUTE_REASON_QUEUED: &str = "queued packet for resident UDP session";
-#[cfg(test)]
-const UDP_ROUTE_REASON_DNS_FAST_PATH: &str = "handled resident DNS packet without UDP session";
 
 // Keep the original cap for low-memory devices. Larger profiles must retain
 // active tuples through publication, otherwise a cyclic working set larger
@@ -158,13 +156,6 @@ impl UdpGenerationPin {
             .as_ref()
             .filter(|_| !self.recheck_quic || !QuicInitialSniffer::looks_like_initial(payload))
     }
-}
-
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum UdpGenerationChoice {
-    Available(u64),
-    PinUnavailable,
 }
 
 struct ResidentUdpGenerationRuntime {
@@ -629,18 +620,6 @@ pub(super) async fn run_resident_udp_session_manager_async(
     report
 }
 
-#[cfg(test)]
-fn udp_generation_pin_for_packet(
-    pins: &HashMap<UdpGenerationPinKey, UdpGenerationPin>,
-    key: UdpGenerationPinKey,
-    now: Instant,
-    active_generation: u64,
-) -> Option<&UdpGenerationPin> {
-    pins.get(&key)
-        .filter(|pin| pin.expires_at > now)
-        .filter(|pin| udp_generation_pin_is_eligible(pin, active_generation))
-}
-
 fn udp_generation_pin_is_eligible(pin: &UdpGenerationPin, active_generation: u64) -> bool {
     pin.generation == active_generation
         || !pin
@@ -657,25 +636,6 @@ fn refresh_udp_generation_pin_expiry(
 ) {
     if pin.generation == active_generation {
         pin.expires_at = now + idle_timeout;
-    }
-}
-
-/// Evict the pin with the earliest expiry once the map is at its cap.
-///
-/// Pins with the earliest `expires_at` are the ones closest to being reclaimed
-/// by the idle sweep, so evicting them loses the least active routing state.
-/// Active-generation sessions keep refreshing their pin's `expires_at`, so an
-/// eviction only forces the next packet of that tuple to be re-routed.
-#[cfg(test)]
-fn udp_generation_choice(
-    pinned: Option<u64>,
-    active: u64,
-    is_available: impl FnOnce(u64) -> bool,
-) -> UdpGenerationChoice {
-    match pinned {
-        Some(generation) if is_available(generation) => UdpGenerationChoice::Available(generation),
-        Some(_) => UdpGenerationChoice::PinUnavailable,
-        None => UdpGenerationChoice::Available(active),
     }
 }
 
@@ -701,9 +661,6 @@ fn request_udp_generation_reclaim() {
     resident_allocator_request_reclaim(ResidentAllocatorReclaimReason::RetiredGenerationReleased);
 }
 
-#[cfg(test)]
-fn request_udp_generation_reclaim() {}
-
 fn udp_session_manager_event(event: &'static str, report: &Value) -> Value {
     let mut value = report.clone();
     if let Some(object) = value.as_object_mut() {
@@ -711,6 +668,15 @@ fn udp_session_manager_event(event: &'static str, report: &Value) -> Value {
     }
     value
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/udp/manager/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+use self::test_helpers::{
+    UDP_ROUTE_REASON_DNS_FAST_PATH, UdpGenerationChoice, request_udp_generation_reclaim,
+    udp_generation_choice, udp_generation_pin_for_packet,
+};
 
 #[cfg(test)]
 #[path = "../../tests/unit/udp/manager/tests.rs"]

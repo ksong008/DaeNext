@@ -15,12 +15,6 @@ pub(crate) fn fake_runtime_probe_node_latencies(
         .collect()
 }
 
-#[cfg(test)]
-pub(crate) fn fake_runtime_tcp_latency_snapshot(link: &str) -> Value {
-    let control_runtime = product_test_control_runtime();
-    fake_runtime_tcp_latency_snapshot_on_control(&control_runtime, link)
-}
-
 fn fake_runtime_tcp_latency_snapshot_on_control(
     control_runtime: &ProductControlRuntime,
     link: &str,
@@ -75,3 +69,9 @@ fn fake_runtime_tcp_connect(
         .map(|err| format!("connect node endpoint: {err}"))
         .unwrap_or_else(|| "node endpoint resolved to no socket addresses".to_owned()))
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/daed_product/latency/runtime_snapshots/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+pub(crate) use self::test_helpers::fake_runtime_tcp_latency_snapshot;

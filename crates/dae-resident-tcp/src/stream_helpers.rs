@@ -74,15 +74,6 @@ where
     Ok(payload)
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub fn simple_obfs_tls_application_data_frame(payload: &[u8]) -> Result<Vec<u8>, String> {
-    let header = simple_obfs_tls_application_data_header(payload.len())?;
-    let mut out = Vec::with_capacity(header.len() + payload.len());
-    out.extend_from_slice(&header);
-    out.extend_from_slice(payload);
-    Ok(out)
-}
-
 pub fn simple_obfs_tls_application_data_header(payload_len: usize) -> Result<[u8; 5], String> {
     let len = u16::try_from(payload_len).map_err(|_| {
         format!(
@@ -227,6 +218,12 @@ where
         }
     }
 }
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/stream_helpers/helpers.rs"]
+mod test_support;
+#[cfg(any(test, feature = "test-support"))]
+pub use self::test_support::simple_obfs_tls_application_data_frame;
 
 #[cfg(test)]
 #[path = "../tests/unit/stream_helpers/tests.rs"]

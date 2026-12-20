@@ -56,3 +56,9 @@ async fn tcp_admission_keeps_short_flows_progressing_beside_a_long_flow() {
     drop(long_flow);
     assert_eq!(metrics.snapshot()["tcpAdmissionActive"], 0);
 }
+
+impl ResidentTcpAdmission {
+    pub(crate) fn set_limit(&self, limit: usize) {
+        self.set_policy(limit, false);
+    }
+}

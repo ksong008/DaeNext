@@ -44,19 +44,6 @@ pub enum ResidentTcpProbeDispatch {
     Quic,
 }
 
-#[cfg(any(test, feature = "test-support"))]
-impl ResidentTcpRuntimeDispatch {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Vless => "vless",
-            Self::FrameTls => "frame-tls",
-            Self::Quic => "quic",
-            Self::Stream => "stream",
-            Self::PolicyClosed => "policy-closed",
-        }
-    }
-}
-
 impl ResidentTcpProbeDispatch {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -194,3 +181,7 @@ impl ResidentProtocolShape {
         }
     }
 }
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../../../tests/support/model/execution/protocol/helpers.rs"]
+mod test_support;

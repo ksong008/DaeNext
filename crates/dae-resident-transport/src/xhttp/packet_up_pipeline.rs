@@ -231,23 +231,6 @@ impl XhttpPacketUpPipeline {
     pub fn max_post_bytes(&self) -> usize {
         self.max_post_bytes
     }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn for_test(max_in_flight: usize) -> Self {
-        Self {
-            completions: FuturesUnordered::new(),
-            completion_error: None,
-            max_in_flight,
-            max_post_bytes: usize::MAX,
-            min_post_interval_ms: (0, 0),
-            last_post_started: None,
-        }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn push_test_completion(&self, completion: XhttpPacketUpCompletion) {
-        self.completions.push(completion);
-    }
 }
 
 async fn coalesce_until_ready(
@@ -280,6 +263,10 @@ async fn coalesce_until_ready(
         combined.freeze()
     })
 }
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../../tests/support/xhttp/packet_up_pipeline/helpers.rs"]
+mod test_support;
 
 #[cfg(test)]
 #[path = "../../tests/unit/xhttp/packet_up_pipeline/tests.rs"]

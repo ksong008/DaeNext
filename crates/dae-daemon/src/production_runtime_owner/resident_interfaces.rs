@@ -14,8 +14,6 @@ pub(super) const SYSFS_INTERFACE_TYPE_FILE: &str = "type";
 
 // Linux UAPI include/uapi/linux/if_arp.h. Keep each name paired with its
 // actual ARPHRD value because this classification selects the L2 or L3 parser.
-#[cfg(test)]
-pub(super) const ARPHRD_ETHER: u16 = 1;
 pub(super) const ARPHRD_SLIP: u16 = 256;
 pub(super) const ARPHRD_CSLIP: u16 = 257;
 pub(super) const ARPHRD_SLIP6: u16 = 258;
@@ -23,8 +21,6 @@ pub(super) const ARPHRD_CSLIP6: u16 = 259;
 pub(super) const ARPHRD_PPP: u16 = 512;
 pub(super) const ARPHRD_TUNNEL: u16 = 768;
 pub(super) const ARPHRD_TUNNEL6: u16 = 769;
-#[cfg(test)]
-pub(super) const ARPHRD_LOOPBACK: u16 = 772;
 pub(super) const ARPHRD_NONE: u16 = 65_534;
 
 pub(crate) fn configured_wan_ifaces(config: &Config) -> Result<Vec<String>, String> {
@@ -541,6 +537,12 @@ pub(super) fn attach_resident_wan_programs(
     }
     (ok, report)
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/production_runtime_owner/resident_interfaces/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+pub(super) use self::test_helpers::{ARPHRD_ETHER, ARPHRD_LOOPBACK};
 
 #[cfg(test)]
 #[path = "../../tests/unit/production_runtime_owner/resident_interfaces/tests.rs"]

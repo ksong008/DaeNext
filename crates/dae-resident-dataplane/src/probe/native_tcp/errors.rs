@@ -44,11 +44,6 @@ impl NativeTcpProbeFailure {
     pub(super) fn deadline(stage: NativeTcpProbeStage) -> Self {
         Self::new(stage, "deadline elapsed")
     }
-
-    #[cfg(test)]
-    pub(super) fn stage(&self) -> NativeTcpProbeStage {
-        self.stage
-    }
 }
 
 impl fmt::Display for NativeTcpProbeFailure {
@@ -69,3 +64,7 @@ pub(super) enum NativeTcpProbeError {
     Security(String),
     Open(String),
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/probe/native_tcp/errors/helpers.rs"]
+mod test_helpers;

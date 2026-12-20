@@ -120,11 +120,6 @@ impl ProxyDnsPendingRequestBytes {
         self._permit = permit;
     }
 
-    #[cfg(test)]
-    pub(crate) fn bytes(&self) -> usize {
-        self.bytes
-    }
-
     pub fn mark_abandoned(&mut self) {
         self.drop_reason = ProxyDnsPendingDropReason::Abandoned;
     }
@@ -186,3 +181,7 @@ impl Drop for ProxyDnsResponseBytes {
         self.metrics.proxy_dns_udp_response_removed(self.bytes);
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/dns_request/bytes/helpers.rs"]
+mod test_helpers;

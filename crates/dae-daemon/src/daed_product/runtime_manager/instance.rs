@@ -3,23 +3,6 @@ use super::*;
 #[cfg(test)]
 use std::cell::Cell;
 
-#[cfg(test)]
-thread_local! {
-    static PRODUCT_RUNTIME_FAKE_START_OVERRIDE: Cell<Option<bool>> = const { Cell::new(None) };
-}
-
-#[cfg(test)]
-struct ProductRuntimeFakeStartOverrideGuard {
-    previous: Option<bool>,
-}
-
-#[cfg(test)]
-impl Drop for ProductRuntimeFakeStartOverrideGuard {
-    fn drop(&mut self) {
-        PRODUCT_RUNTIME_FAKE_START_OVERRIDE.with(|value| value.set(self.previous));
-    }
-}
-
 pub(in crate::daed_product) fn runtime_started_at_after_success(
     previous_runtime_was_running: bool,
     previous_runtime_started_at: Option<String>,
@@ -30,15 +13,6 @@ pub(in crate::daed_product) fn runtime_started_at_after_success(
     } else {
         transition_at
     }
-}
-
-#[cfg(test)]
-pub(in crate::daed_product) fn start_product_runtime_instance(
-    config: &Config,
-    source: &str,
-    latency_seed: &[Value],
-) -> Result<(ProductRuntimeInstance, Value), String> {
-    start_product_runtime_instance_with_dns_reload_snapshot(config, source, latency_seed, None)
 }
 
 pub(in crate::daed_product) fn start_product_runtime_instance_with_dns_reload_snapshot(
@@ -285,16 +259,6 @@ pub(in crate::daed_product) fn product_runtime_fake_start_enabled() -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(test)]
-pub(in crate::daed_product) fn with_product_runtime_fake_start_override<T>(
-    enabled: bool,
-    operation: impl FnOnce() -> T,
-) -> T {
-    let previous = PRODUCT_RUNTIME_FAKE_START_OVERRIDE.with(|value| value.replace(Some(enabled)));
-    let _guard = ProductRuntimeFakeStartOverrideGuard { previous };
-    operation()
-}
-
 pub(in crate::daed_product) fn resident_dataplane_admission_detail(state: &Value) -> String {
     let dataplane = &state["residentDataplane"];
     for key in ["error", "reason", "message"] {
@@ -317,3 +281,13 @@ pub(in crate::daed_product) fn resident_dataplane_admission_detail(state: &Value
         status.unwrap_or("unknown")
     )
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/daed_product/runtime_manager/instance/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+use self::test_helpers::PRODUCT_RUNTIME_FAKE_START_OVERRIDE;
+#[cfg(test)]
+pub(in crate::daed_product) use self::test_helpers::{
+    start_product_runtime_instance, with_product_runtime_fake_start_override,
+};

@@ -130,14 +130,6 @@ impl QuicCandidateRaceResourceProfile {
     pub const fn stagger(self) -> Duration {
         self.stagger
     }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub const fn for_test(max_in_flight: usize, stagger: Duration) -> Self {
-        Self {
-            max_in_flight,
-            stagger,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -239,25 +231,6 @@ impl JuicityOwnerResourceProfile {
         self.owner_limit
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub const fn with_owner_limit(mut self, owner_limit: usize) -> Self {
-        self.owner_limit = owner_limit;
-        self
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub const fn with_pool_shape(
-        mut self,
-        connections_per_pool: usize,
-        logical_streams_per_connection: usize,
-        reserved_streams_per_connection: usize,
-    ) -> Self {
-        self.connections_per_pool = connections_per_pool;
-        self.logical_streams_per_connection = logical_streams_per_connection;
-        self.reserved_streams_per_connection = reserved_streams_per_connection;
-        self
-    }
-
     pub const fn connections_per_pool(self) -> usize {
         self.connections_per_pool
     }
@@ -341,12 +314,6 @@ impl TuicOwnerResourceProfile {
 
     pub const fn owner_limit(self) -> usize {
         self.owner_limit
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub const fn with_owner_limit(mut self, owner_limit: usize) -> Self {
-        self.owner_limit = owner_limit;
-        self
     }
 
     pub const fn command_queue_depth(self) -> usize {
@@ -514,19 +481,6 @@ impl Hysteria2OwnerResourceProfile {
     pub const fn port_hop_transition_socket_limit(self) -> usize {
         self.port_hop_transition_socket_limit
     }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn with_udp_session_limits_for_test(session_limit: usize, queue_depth: usize) -> Self {
-        let mut resources = Self::from_runtime_profile(ResidentRuntimeProfile::LowMemory);
-        resources.udp_session_limit = Some(session_limit.max(1));
-        resources.udp_session_soft_watermark = session_limit.max(1);
-        resources.udp_session_queue_depth = queue_depth;
-        resources.udp_session_queue_bytes = 4_096;
-        resources.udp_owner_queue_bytes = 4_096;
-        resources.udp_session_quarantine_limit = session_limit.saturating_mul(2).max(1);
-        resources.udp_session_quarantine_ttl = Duration::from_secs(10);
-        resources
-    }
 }
 
 impl QuicUdpDatagramResourceProfile {
@@ -604,3 +558,7 @@ impl QuicUdpDatagramResourceProfile {
         self.fragment_quarantine_ttl
     }
 }
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../../tests/support/resource_profile/quic/helpers.rs"]
+mod test_support;

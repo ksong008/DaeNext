@@ -56,10 +56,6 @@ const ALLOCATOR_SYSTEM_TRIM_LEGACY_ENV: &str = "DAED_ALLOCATOR_SYSTEM_TRIM";
 #[cfg(all(feature = "allocator-system", feature = "allocator-jemalloc"))]
 compile_error!("allocator-system cannot be combined with allocator-jemalloc");
 
-#[cfg(all(test, feature = "allocator-jemalloc"))]
-#[global_allocator]
-static GLOBAL_ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AllocatorReclaimReason {
     StartupControlBuilt,

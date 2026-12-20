@@ -267,6 +267,9 @@ async fn sixteen_kib_records_preserve_large_writes_and_short_inner_writes() {
     }
 }
 
+pub(super) static SECRET_WIPE_CALLS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 #[test]
 fn record_aead_matches_rustcrypto_and_authenticates_before_advancing_read_buf() {
     use aes_gcm::aead::{Aead, Payload};

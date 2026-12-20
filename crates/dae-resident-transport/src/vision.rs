@@ -9,12 +9,6 @@ use tls_parser::{
 
 const TLS_CONTENT_TYPE_APPLICATION_DATA: u8 = 23;
 const TLS_CONTENT_TYPE_HANDSHAKE: u8 = 22;
-#[cfg(test)]
-const TLS_HANDSHAKE_TYPE_SERVER_HELLO: u8 = 0x02;
-#[cfg(test)]
-const TLS_EXTENSION_SUPPORTED_VERSIONS: u16 = 0x002b;
-#[cfg(test)]
-const TLS_VERSION_1_3: u16 = 0x0304;
 const TLS13_AES_128_CCM_8_SHA256: u16 = 0x1305;
 const VISION_TLS_OBSERVE_LIMIT: usize = 64 * 1024;
 
@@ -26,6 +20,7 @@ mod uplink;
 pub use self::uplink::*;
 mod helpers;
 pub use self::helpers::*;
+
 #[cfg(test)]
 #[path = "../tests/unit/vision/tests.rs"]
 mod tests;

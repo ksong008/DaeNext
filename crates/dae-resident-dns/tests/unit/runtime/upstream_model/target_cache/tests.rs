@@ -1,3 +1,4 @@
+use super::test_support::DNS_UPSTREAM_REFRESH_TEST_INTERVAL;
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 

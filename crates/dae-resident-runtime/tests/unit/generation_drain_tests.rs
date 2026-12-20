@@ -468,3 +468,13 @@ fn publication_and_rollback_keep_a_single_owner_on_resource_failure() {
     assert_eq!(second_stops.load(Ordering::Acquire), 1);
     assert_eq!(first_stops.load(Ordering::Acquire), 0);
 }
+
+impl ResidentGenerationDrainPolicy {
+    pub(super) const fn for_test(maximum_age: Duration, maximum_retired: usize) -> Self {
+        Self {
+            maximum_age,
+            maximum_retired,
+            source: "test",
+        }
+    }
+}

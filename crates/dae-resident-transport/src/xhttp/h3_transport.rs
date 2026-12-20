@@ -738,17 +738,6 @@ mod owner_live_tests;
 #[path = "../../tests/unit/xhttp/h3_transport/packet_up_tests.rs"]
 mod packet_up_tests;
 
-#[cfg(test)]
-pub(super) fn build_xhttp_h3_client_config(
-    endpoint: &ResidentXhttpEndpointPlan,
-    tls_provider: ResidentXhttpQuicTlsProvider,
-    session_cache: Option<QuicSessionCache>,
-) -> Result<quinn::ClientConfig, String> {
-    let system_ca = xhttp_h3_system_ca_snapshot(endpoint)?;
-    build_xhttp_h3_client_config_with_system_ca(endpoint, tls_provider, system_ca, session_cache)
-        .map(|(config, _)| config)
-}
-
 fn build_xhttp_h3_client_config_with_system_ca(
     endpoint: &ResidentXhttpEndpointPlan,
     tls_provider: ResidentXhttpQuicTlsProvider,
@@ -800,3 +789,9 @@ pub(super) fn xhttp_h3_transport_config_for_provider(
     }
     Ok(transport)
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/xhttp/h3_transport/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+pub(super) use self::test_helpers::build_xhttp_h3_client_config;

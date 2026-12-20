@@ -238,11 +238,6 @@ impl ControlTransportOwners {
         self.stop = None;
         self.registered_carrier_permit = None;
     }
-
-    #[cfg(test)]
-    pub(crate) fn task_count(&self) -> usize {
-        self.tasks.len()
-    }
 }
 
 impl Drop for ControlTransportOwners {
