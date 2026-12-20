@@ -275,6 +275,7 @@ pub(crate) fn runtime_overview_reports_process_metrics_and_stream_retry_delta() 
     assert_eq!(delta["samples"].as_array().map(Vec::len), Some(1));
     assert!(delta["sequence"].as_u64().is_some());
     assert!(delta.get("relayBufferPool").is_none());
+    assert!(delta["reloadCount"].is_u64());
     assert!(delta.get("resourcePools").is_none());
     assert!(delta.get("runtime").is_none());
 
