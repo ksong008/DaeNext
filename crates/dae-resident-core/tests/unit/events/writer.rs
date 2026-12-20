@@ -7,9 +7,7 @@ use std::sync::mpsc;
 fn resident_event_writer_drops_datapath_errors_when_queue_is_full() {
     let (sender, receiver) = mpsc::sync_channel(1);
     sender
-        .send(ResidentEventWriterCommand::Event(ResidentEvent::new(
-            json!({"event": "tcp_worker_started"}),
-        )))
+        .send(ResidentEventWriterCommand::Prune(mpsc::sync_channel(1).0))
         .unwrap();
     let metrics = Arc::new(ResidentEventWriterMetrics::new(1));
     let handle = ResidentEventWriterHandle {
@@ -49,9 +47,7 @@ fn resident_event_full_queue_critical_policy_is_lifecycle_only() {
 fn resident_event_writer_control_send_obeys_timeout_when_queue_is_full() {
     let (sender, _receiver) = mpsc::sync_channel(1);
     sender
-        .send(ResidentEventWriterCommand::Event(ResidentEvent::new(
-            json!({"event": "tcp_worker_started"}),
-        )))
+        .send(ResidentEventWriterCommand::Prune(mpsc::sync_channel(1).0))
         .unwrap();
     let handle = ResidentEventWriterHandle {
         inner: Arc::new(ResidentEventWriterInner {
@@ -152,9 +148,7 @@ fn resident_event_writer_shutdown_does_not_join_a_blocked_writer_past_deadline()
 fn resident_event_writer_critical_drop_does_not_block_when_queue_is_full() {
     let (sender, _receiver) = mpsc::sync_channel(1);
     sender
-        .send(ResidentEventWriterCommand::Event(ResidentEvent::new(
-            json!({"event": "tcp_worker_started"}),
-        )))
+        .send(ResidentEventWriterCommand::Prune(mpsc::sync_channel(1).0))
         .unwrap();
     let metrics = Arc::new(ResidentEventWriterMetrics::new(1));
     let handle = ResidentEventWriterHandle {
@@ -271,4 +265,36 @@ impl ResidentEventWriterHandle {
     pub(in super::super) fn submit(&self, event: ResidentEvent) {
         submit_event(&self.inner, event);
     }
+}
+
+#[test]
+fn event_bytes_released_on_queue_rejection_and_disconnect() {
+    let (sender, receiver) = mpsc::sync_channel(1);
+    let metrics = Arc::new(ResidentEventWriterMetrics::new(1));
+    let inner = ResidentEventWriterInner {
+        path: PathBuf::new(),
+        lock: Arc::new(Mutex::new(())),
+        sender,
+        metrics: Arc::clone(&metrics),
+    };
+    let small = || ResidentEvent::new(json!({"event":"udp_packet_finished"}));
+    submit_event(&inner, small());
+    let charged = metrics.snapshot()["queueBytes"].as_u64().unwrap();
+    assert!(charged > 0);
+    submit_event(&inner, small());
+    assert_eq!(metrics.snapshot()["queueBytes"], charged);
+    drop(receiver);
+    assert_eq!(metrics.snapshot()["queueBytes"], 0);
+    submit_event(&inner, small());
+    assert_eq!(metrics.snapshot()["queueBytes"], 0);
+    for name in ["udp_session_started", "udp_packet_finished"] {
+        submit_event(
+            &inner,
+            ResidentEvent::new(json!({"event":name,"data":"x".repeat(65536)})),
+        );
+    }
+    let report = metrics.snapshot();
+    assert_eq!(report["byteBudgetDrops"], 2);
+    assert_eq!(report["queueBytes"], 0);
+    assert_eq!(report["droppedCount"], 4);
 }

@@ -45,7 +45,7 @@ struct ResidentEventWriterInner {
 
 #[derive(Debug)]
 enum ResidentEventWriterCommand {
-    Event(ResidentEvent),
+    Event(ResidentEvent, super::writer_metrics::EventBytes),
     Prune(ResidentEventWriterAck),
     Clear(ResidentEventWriterAck),
     Stop(ResidentEventWriterAck),
@@ -225,13 +225,23 @@ impl ResidentEventWriterHandle {
 fn submit_event(inner: &ResidentEventWriterInner, event: ResidentEvent) {
     let class = event.class();
     let critical = event.is_critical();
+    let Some(bytes) = inner.metrics.reserve_bytes(event.retained_bytes()) else {
+        inner.metrics.dropped(class);
+        if critical {
+            inner.metrics.record_error(format!(
+                "dropped critical resident event ({}), writer byte budget exhausted",
+                class.as_str()
+            ));
+        }
+        return;
+    };
     inner.metrics.command_enqueued();
     match inner
         .sender
-        .try_send(ResidentEventWriterCommand::Event(event))
+        .try_send(ResidentEventWriterCommand::Event(event, bytes))
     {
         Ok(()) => {}
-        Err(TrySendError::Full(ResidentEventWriterCommand::Event(_))) => {
+        Err(TrySendError::Full(ResidentEventWriterCommand::Event(..))) => {
             inner.metrics.command_rejected();
             inner.metrics.dropped(class);
             if critical {
@@ -242,7 +252,7 @@ fn submit_event(inner: &ResidentEventWriterInner, event: ResidentEvent) {
                 ));
             }
         }
-        Err(TrySendError::Disconnected(ResidentEventWriterCommand::Event(_))) => {
+        Err(TrySendError::Disconnected(ResidentEventWriterCommand::Event(..))) => {
             inner.metrics.command_rejected();
             inner.metrics.dropped(class);
             inner
@@ -262,7 +272,7 @@ fn submit_event(inner: &ResidentEventWriterInner, event: ResidentEvent) {
 impl ResidentEventWriterCommand {
     fn name(&self) -> &'static str {
         match self {
-            Self::Event(_) => "event",
+            Self::Event(..) => "event",
             Self::Prune(_) => "prune",
             Self::Clear(_) => "clear",
             Self::Stop(_) => "stop",
@@ -314,7 +324,8 @@ fn run_event_writer(
     while let Ok(command) = receiver.recv() {
         inner.metrics.command_dequeued();
         match command {
-            ResidentEventWriterCommand::Event(event) => {
+            ResidentEventWriterCommand::Event(event, bytes) => {
+                drop(bytes);
                 match persist_resident_event_direct(&inner.lock, event) {
                     Ok(outcome) => {
                         if outcome.persisted {

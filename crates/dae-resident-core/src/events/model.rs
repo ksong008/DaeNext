@@ -265,9 +265,31 @@ fn contains_ascii_ignore_case(haystack: &str, needle: &str) -> bool {
 #[path = "../../tests/unit/events/model.rs"]
 mod tests;
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
+enum EventBody {
+    Ready(Value),
+    Deferred(Box<dyn super::ResidentEventRecord>),
+}
+
+// Charge retained container slots and string storage. This is an accounting
+// budget, not a prediction of allocator metadata or process RSS.
+fn value_bytes(value: &Value) -> usize {
+    match value {
+        Value::String(text) => text.capacity(),
+        Value::Array(items) => {
+            items.capacity() * size_of::<Value>() + items.iter().map(value_bytes).sum::<usize>()
+        }
+        Value::Object(items) => items
+            .iter()
+            .map(|(name, item)| size_of::<(String, Value)>() + name.capacity() + value_bytes(item))
+            .sum(),
+        _ => 0,
+    }
+}
+
+#[derive(Debug)]
 pub(super) struct ResidentEvent {
-    value: Value,
+    value: EventBody,
     decision: ResidentEventLogDecision,
     class: ResidentEventLifecycleClass,
     severity: ResidentEventSeverity,
@@ -281,7 +303,7 @@ impl ResidentEvent {
         let severity = ResidentEventSeverity::from_event_name(event_name, class);
         let decision = event_log_decision(&value);
         Self {
-            value,
+            value: EventBody::Ready(value),
             decision,
             class,
             severity,
@@ -301,12 +323,37 @@ impl ResidentEvent {
         let class = metadata.class();
         let severity = metadata.severity();
         Self {
-            value,
+            value: EventBody::Ready(value),
             decision,
             class,
             severity,
             priority: severity.priority(),
         }
+    }
+
+    pub(super) fn from_record(
+        value: Box<dyn super::ResidentEventRecord>,
+        metadata: ResidentEventMetadata,
+        decision: ResidentEventLogDecision,
+    ) -> Self {
+        let severity = metadata.severity();
+        Self {
+            value: EventBody::Deferred(value),
+            decision,
+            class: metadata.class(),
+            severity,
+            priority: severity.priority(),
+        }
+    }
+
+    pub(super) fn retained_bytes(&self) -> usize {
+        let body = match &self.value {
+            EventBody::Ready(value) => value_bytes(value),
+            EventBody::Deferred(record) => record.retained_bytes(),
+        };
+        size_of::<Self>()
+            .saturating_add(body)
+            .saturating_add(self.decision.level.as_ref().map_or(0, String::capacity))
     }
 
     pub(super) fn class(&self) -> ResidentEventLifecycleClass {
@@ -337,8 +384,12 @@ impl ResidentEvent {
         self.decision.persist || self.lossless()
     }
 
-    pub(super) fn into_serializable_value(mut self) -> Value {
-        if let Value::Object(map) = &mut self.value {
+    pub(super) fn into_serializable_value(self) -> Value {
+        let mut value = match self.value {
+            EventBody::Ready(value) => value,
+            EventBody::Deferred(record) => record.into_value(),
+        };
+        if let Value::Object(map) = &mut value {
             map.entry("eventSchemaVersion".to_owned())
                 .or_insert_with(|| json!(1));
             map.entry("timestampUnix".to_owned())
@@ -354,7 +405,7 @@ impl ResidentEvent {
                     .or_insert_with(|| json!(level));
             }
         }
-        self.value
+        value
     }
 }
 

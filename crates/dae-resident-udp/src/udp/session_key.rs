@@ -153,6 +153,14 @@ impl UdpSessionKey {
         }
     }
 
+    pub(super) fn identity_bytes(&self) -> usize {
+        self.graph_id.len()
+            + self.graph_identity_hash.len()
+            + self.graph_link_hash.len()
+            + self.redacted_link_source.len()
+            + self.outbound.len()
+    }
+
     pub fn to_value(&self) -> Value {
         let mut value = packet_session_value(
             UdpPacketSessionIdentity {

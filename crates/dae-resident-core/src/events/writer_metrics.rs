@@ -1,5 +1,5 @@
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
@@ -8,6 +8,9 @@ use super::ResidentEventLifecycleClass;
 #[derive(Debug)]
 pub(super) struct ResidentEventWriterMetrics {
     queue_capacity: u64,
+    byte_capacity: u64,
+    queued_bytes: AtomicU64,
+    byte_rejections: AtomicU64,
     queue_depth: AtomicU64,
     persisted_count: AtomicU64,
     filtered_count: AtomicU64,
@@ -27,6 +30,11 @@ impl ResidentEventWriterMetrics {
     pub(super) fn new(queue_capacity: u64) -> Self {
         Self {
             queue_capacity,
+            byte_capacity: queue_capacity
+                .saturating_mul(4096)
+                .clamp(65536, 16 * 1024 * 1024),
+            queued_bytes: AtomicU64::new(0),
+            byte_rejections: AtomicU64::new(0),
             queue_depth: AtomicU64::new(0),
             persisted_count: AtomicU64::new(0),
             filtered_count: AtomicU64::new(0),
@@ -41,6 +49,22 @@ impl ResidentEventWriterMetrics {
             prune_count: AtomicU64::new(0),
             last_write_error: Mutex::new(None),
         }
+    }
+
+    pub(super) fn reserve_bytes(self: &Arc<Self>, bytes: usize) -> Option<EventBytes> {
+        let bytes = bytes as u64;
+        if self
+            .queued_bytes
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+                used.checked_add(bytes)
+                    .filter(|next| *next <= self.byte_capacity)
+            })
+            .is_err()
+        {
+            self.byte_rejections.fetch_add(1, Ordering::Relaxed);
+            return None;
+        }
+        Some(EventBytes(Arc::clone(self), bytes))
     }
 
     pub(super) fn command_enqueued(&self) {
@@ -114,6 +138,9 @@ impl ResidentEventWriterMetrics {
             "schemaVersion": 1,
             "owner": "resident-event-writer",
             "queueCapacity": self.queue_capacity,
+            "queueByteCapacity": self.byte_capacity,
+            "queueBytes": self.queued_bytes.load(Ordering::Relaxed),
+            "byteBudgetDrops": self.byte_rejections.load(Ordering::Relaxed),
             "queueDepth": self.queue_depth.load(Ordering::Relaxed),
             "persistedCount": self.persisted_count.load(Ordering::Relaxed),
             "filteredCount": self.filtered_count.load(Ordering::Relaxed),
@@ -130,5 +157,14 @@ impl ResidentEventWriterMetrics {
             "pruneCount": self.prune_count.load(Ordering::Relaxed),
             "lastWriteError": last_write_error,
         })
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct EventBytes(Arc<ResidentEventWriterMetrics>, u64);
+
+impl Drop for EventBytes {
+    fn drop(&mut self) {
+        self.0.queued_bytes.fetch_sub(self.1, Ordering::Relaxed);
     }
 }

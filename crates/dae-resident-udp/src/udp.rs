@@ -67,6 +67,7 @@ pub use self::availability::ResidentDataUdpAvailabilityHandle;
 mod session_key;
 pub use self::session_key::*;
 mod session_actor;
+mod session_event;
 pub use self::session_actor::*;
 mod session_cleanup;
 pub use self::session_cleanup::*;
