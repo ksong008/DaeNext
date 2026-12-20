@@ -23,8 +23,7 @@ fn resident_dns_udp_result(original_dst: SocketAddr, response: Vec<u8>) -> UdpEx
 
 pub(super) async fn record_udp_exchange_result(
     proxy: &ResidentProxyPlan,
-    packet: UdpOriginalDstPacket,
-    original_dst: SocketAddr,
+    payload_len: usize,
     dscp: u8,
     event_file: &std::path::Path,
     event_lock: &Mutex<()>,
@@ -36,9 +35,9 @@ pub(super) async fn record_udp_exchange_result(
 ) -> bool {
     record_udp_session_exchange_result(
         proxy,
-        packet.peer,
-        original_dst,
-        packet.payload.len(),
+        packet_session.peer(),
+        packet_session.original_destination(),
+        payload_len,
         true,
         Some(dscp),
         event_file,

@@ -110,20 +110,24 @@ async fn downstream_keeps_session_alive(proxy_mode: bool, payload: &[u8], accept
         let key = UdpSessionKey::new(&binding, peer, target);
         let (sender, receiver) = mpsc::channel(1);
         let (cleanup, _rx) = mpsc::channel(1);
-        let actor = spawn_udp_session_actor(key, 1, Arc::clone(&context), receiver, cleanup);
         let reports = Arc::clone(&availability_reports);
-        sender
-            .send(ManagedUdpPacket {
-                work: None,
-                packet: packet(peer, target),
-                original_dst: target,
-                proxy: binding,
-                data_udp_network_type: Some(dae_outbound_core::NetworkType::DATA_UDP4),
-                data_udp_availability: ResidentDataUdpAvailabilityHandle::new(move |network, _| {
+        let upstream = Arc::new(UdpSessionUpstream {
+            proxy: binding,
+            availability: Some((
+                dae_outbound_core::NetworkType::DATA_UDP4,
+                ResidentDataUdpAvailabilityHandle::new(move |network, _| {
                     assert_eq!(network, dae_outbound_core::NetworkType::DATA_UDP4);
                     reports.fetch_add(1, Ordering::Relaxed);
                 }),
-                force_proxy_packet: true,
+            )),
+            force_proxy_packet: true,
+        });
+        let actor =
+            spawn_udp_session_actor(key, upstream, 1, Arc::clone(&context), receiver, cleanup);
+        sender
+            .send(ManagedUdpPacket {
+                work: None,
+                payload: packet(peer, target).payload,
                 dscp: 0,
             })
             .await
@@ -137,8 +141,7 @@ async fn downstream_keeps_session_alive(proxy_mode: bool, payload: &[u8], accept
         sender
             .send(ManagedDirectUdpPacket {
                 work: None,
-                packet: packet(peer, target),
-                original_dst: target,
+                payload: packet(peer, target).payload,
                 dscp: 0,
             })
             .await
@@ -259,8 +262,7 @@ async fn direct_udp_idle_retirement_sends_a_packet_reserved_before_close() {
         .unwrap();
     permit.send(ManagedDirectUdpPacket {
         work: None,
-        packet: packet(peer, target),
-        original_dst: target,
+        payload: packet(peer, target).payload,
         dscp: 0,
     });
     let mut payload = [0; 64];

@@ -9,14 +9,11 @@ use super::*;
 mod response;
 use self::response::{drain_udp_session_responses, wait_and_record_udp_session_response};
 
+/// One queue slot. Transport identity lives in the session, including while
+/// reconnecting. Payload reservations travel with the bytes through cancellation.
 pub struct ManagedUdpPacket {
     pub work: Option<ResidentUdpWorkGuard>,
-    pub packet: UdpOriginalDstPacket,
-    pub original_dst: SocketAddr,
-    pub proxy: ResidentProxyBinding,
-    pub data_udp_network_type: Option<NetworkType>,
-    pub data_udp_availability: ResidentDataUdpAvailabilityHandle,
-    pub force_proxy_packet: bool,
+    pub payload: dae_datapath::udp_io::UdpPayload,
     pub dscp: u8,
 }
 
@@ -107,9 +104,10 @@ impl UdpSessionSharedContext {
 
 pub type UdpSessionActorContext = Arc<UdpSessionSharedContext>;
 
-struct UdpSessionUpstream {
-    proxy: ResidentProxyBinding,
-    availability: Option<(NetworkType, ResidentDataUdpAvailabilityHandle)>,
+pub struct UdpSessionUpstream {
+    pub proxy: ResidentProxyBinding,
+    pub force_proxy_packet: bool,
+    pub availability: Option<(NetworkType, ResidentDataUdpAvailabilityHandle)>,
 }
 
 impl UdpSessionUpstream {
@@ -161,6 +159,7 @@ async fn flush_udp_batch<T>(
 
 pub fn spawn_udp_session_actor(
     key: UdpSessionKey,
+    upstream: Arc<UdpSessionUpstream>,
     actor_id: u64,
     context: UdpSessionActorContext,
     receiver: mpsc::Receiver<ManagedUdpPacket>,
@@ -174,12 +173,13 @@ pub fn spawn_udp_session_actor(
     );
     tokio::spawn(async move {
         let _cleanup = cleanup;
-        run_udp_session_actor(key, context, receiver).await;
+        run_udp_session_actor(key, upstream, context, receiver).await;
     })
 }
 
 async fn run_udp_session_actor(
     key: UdpSessionKey,
+    upstream: Arc<UdpSessionUpstream>,
     context: UdpSessionActorContext,
     mut receiver: mpsc::Receiver<ManagedUdpPacket>,
 ) {
@@ -204,7 +204,7 @@ async fn run_udp_session_actor(
     let dequeued_dropped = AtomicUsize::new(0);
     let mut stop_reason = "queue-closed".to_owned();
     let mut executor: Option<UdpSessionExecutor> = None;
-    let mut upstream = None;
+    let original_dst = key.original_destination();
     let idle_timeout = key.idle_timeout(context.proxy_session_idle_timeout);
     let mut last_activity = time::Instant::now();
     let idle_timer = time::sleep(idle_timeout);
@@ -270,9 +270,9 @@ async fn run_udp_session_actor(
                     }
                 };
                 if executor.is_none() {
-                    let mut selected_executor = if managed.force_proxy_packet {
+                    let mut selected_executor = if upstream.force_proxy_packet {
                         UdpSessionExecutor::new_proxy_packet_with_transport_owner(
-                            managed.proxy.clone(),
+                            upstream.proxy.clone(),
                             context.hysteria2_owner_registry.clone(),
                             context.tuic_owner_registry.clone(),
                             context.juicity_owner_registry.clone(),
@@ -280,8 +280,8 @@ async fn run_udp_session_actor(
                         )
                     } else {
                         UdpSessionExecutor::new_with_transport_owner(
-                            managed.proxy.clone(),
-                            managed.original_dst,
+                            upstream.proxy.clone(),
+                            original_dst,
                             context.hysteria2_owner_registry.clone(),
                             context.tuic_owner_registry.clone(),
                             context.juicity_owner_registry.clone(),
@@ -291,17 +291,11 @@ async fn run_udp_session_actor(
                     selected_executor.set_runtime_metrics(Arc::clone(&context.metrics));
                     selected_executor.use_actor_packet_up();
                     executor = Some(selected_executor);
-                    upstream = Some(UdpSessionUpstream {
-                        proxy: managed.proxy.clone(),
-                        availability: managed
-                            .data_udp_network_type
-                            .map(|network_type| (network_type, managed.data_udp_availability.clone())),
-                    });
                 }
                 let batch_limit = context.outbound_batch_limit();
                 let post_limit = executor.as_ref().and_then(|executor| executor.packet_up_post_limit());
                 let (batch, can_batch) = if let Some(post_limit) = post_limit {
-                    let batch = collect_packet_up_batch(managed, &mut receiver, &mut next_packet, batch_limit, post_limit, |packet| packet.packet.payload.len());
+                    let batch = collect_packet_up_batch(managed, &mut receiver, &mut next_packet, batch_limit, post_limit, |packet| packet.payload.len());
                     let can_batch = batch.len() > 1 && executor.as_mut().is_some_and(|executor| executor.begin_datagram_batch(batch_limit));
                     (batch, can_batch)
                 } else {
@@ -313,7 +307,7 @@ async fn run_udp_session_actor(
                 // their exchange result is recorded. Cancellation must also
                 // account for members no longer present in the receiver.
                 let batch = batch.into_iter().map(|managed| {
-                    let guard = UdpQueuedPacketGuard::new(&context.metrics, managed.packet.payload.len()).with_session_drops(&dequeued_dropped);
+                    let guard = UdpQueuedPacketGuard::new(&context.metrics, managed.payload.len()).with_session_drops(&dequeued_dropped);
                     (managed, guard)
                 }).collect::<SmallVec<[_; 1]>>();
                 let mut completed = SmallVec::<[_; 1]>::with_capacity(batch.len());
@@ -332,9 +326,9 @@ async fn run_udp_session_actor(
                         result = time::timeout(
                             RESIDENT_UDP_RESPONSE_TIMEOUT,
                             executor.execute_proxy_packet(
-                                &managed.proxy,
-                                managed.original_dst,
-                                &managed.packet.payload,
+                                &upstream.proxy,
+                                original_dst,
+                                &managed.payload,
                             ),
                         ) => match result {
                             Ok(exchange) => (exchange, false),
@@ -358,7 +352,7 @@ async fn run_udp_session_actor(
                     if execute_timed_out { break; }
                 }
                 let sent = if can_batch {
-                    let mark = upstream.as_ref().map_or(0, |upstream| upstream.proxy.effective_socket_mark());
+                    let mark = upstream.proxy.effective_socket_mark();
                     let Some(executor) = executor.as_mut() else { stop_reason = "executor-missing".to_owned(); break 'session; };
                     let Some(sent) = flush_udp_batch(
                         &mut stop_listener,
@@ -398,9 +392,8 @@ async fn run_udp_session_actor(
                         break 'session;
                     }
                     validated = record_udp_exchange_result(
-                        &managed.proxy,
-                        managed.packet,
-                        managed.original_dst,
+                        &upstream.proxy,
+                        managed.payload.len(),
                         managed.dscp,
                         &context.event_file,
                         &context.event_lock,
@@ -410,9 +403,7 @@ async fn run_udp_session_actor(
                         exchange,
                         &mut last_activity,
                     ) => {
-                        if let Some(upstream) = upstream.as_ref() {
-                            upstream.record_validated_response(validated);
-                        }
+                        upstream.record_validated_response(validated);
                     }
                 }
                 queued.complete();
@@ -425,7 +416,7 @@ async fn run_udp_session_actor(
                     break 'session;
                 }
                 }
-                if let (Some(executor), Some(upstream)) = (executor.as_mut(), upstream.as_ref())
+                if let Some(executor) = executor.as_mut()
                 {
                     let drain = async {
                         // Keep the normal drain quantum, and allow one final
@@ -436,7 +427,7 @@ async fn run_udp_session_actor(
                                 &key,
                                 &context,
                                 executor,
-                                upstream,
+                                &upstream,
                                 &mut last_activity,
                             ).await?;
                             if !drained {
@@ -466,9 +457,9 @@ async fn run_udp_session_actor(
                 &key,
                 &context,
                 &mut executor,
-                upstream.as_ref(),
+                &upstream,
                 &mut last_activity,
-            ), if executor.is_some() && upstream.is_some() => {
+            ), if executor.is_some() => {
                 if let Err(err) = response {
                     stop_reason = err;
                     break;
@@ -488,7 +479,7 @@ async fn run_udp_session_actor(
     let deferred_dropped = next_packet.take().map_or(0, |packet| {
         context
             .metrics
-            .udp_session_queued_dropped(packet.packet.payload.len());
+            .udp_session_queued_dropped(packet.payload.len());
         1
     });
     let queued_dropped = dequeued_dropped.load(Ordering::Relaxed)
@@ -496,7 +487,7 @@ async fn run_udp_session_actor(
         + finish_udp_actor_queue(
             &mut receiver,
             &context.metrics,
-            |packet| packet.packet.payload.len(),
+            |packet| packet.payload.len(),
             async {
                 if let Some(mut executor) = executor {
                     executor.shutdown().await;

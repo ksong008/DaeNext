@@ -139,14 +139,24 @@ pub(super) fn dispatch_sniffed_packets(
                 &graph_identity_hash,
                 first.peer,
                 first_original_dst,
-            );
+            )
+            .with_socket_mark(selection.proxy.effective_socket_mark());
+            let availability = (!selection.force_proxy_packet).then(|| {
+                let network = if selection.selected_network_type.is_data_udp() {
+                    selection.selected_network_type
+                } else {
+                    resident_data_udp_network_type(first_original_dst)
+                };
+                (network, selection.data_udp_availability)
+            });
             ResidentUdpPinnedRoute::Proxy {
-                proxy: selection.proxy,
-                session_key,
-                selected_network_type: selection.selected_network_type,
-                force_proxy_packet: selection.force_proxy_packet,
+                session_key: Arc::new(session_key),
+                upstream: Arc::new(UdpSessionUpstream {
+                    proxy: selection.proxy,
+                    force_proxy_packet: selection.force_proxy_packet,
+                    availability,
+                }),
                 route: selection.route,
-                data_udp_availability: selection.data_udp_availability,
                 sniffed_domain,
                 dscp: ready.initial.dscp,
             }

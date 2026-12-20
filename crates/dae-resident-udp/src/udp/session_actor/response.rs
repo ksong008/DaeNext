@@ -4,10 +4,10 @@ pub(super) async fn wait_and_record_udp_session_response(
     key: &UdpSessionKey,
     context: &UdpSessionActorContext,
     executor: &mut Option<UdpSessionExecutor>,
-    upstream: Option<&UdpSessionUpstream>,
+    upstream: &UdpSessionUpstream,
     last_activity: &mut time::Instant,
 ) -> Result<(), String> {
-    let (Some(executor), Some(upstream)) = (executor.as_mut(), upstream) else {
+    let Some(executor) = executor.as_mut() else {
         return std::future::pending().await;
     };
     let exchange = match executor.wait_response().await {

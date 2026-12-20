@@ -102,7 +102,7 @@ pub(super) async fn run_resident_udp_session_shard(
                             &mut proxy_sessions,
                             &mut retired_sessions,
                             &mut next_actor_id,
-                        ).await,
+                        ),
                         ResidentUdpShardPacket::Direct(packet) => handle_direct_shard_packet(
                             packet,
                             &context,
@@ -110,7 +110,7 @@ pub(super) async fn run_resident_udp_session_shard(
                             &mut direct_sessions,
                             &mut retired_sessions,
                             &mut next_actor_id,
-                        ).await,
+                        ),
                     }
                     if index + 1 == SHARD_DISPATCH_BATCH_LIMIT || !retired_sessions.has_capacity() {
                         break;
@@ -180,7 +180,7 @@ fn classify_session_send<Packet>(
     }
 }
 
-async fn handle_proxy_shard_packet(
+fn handle_proxy_shard_packet(
     packet: ResidentUdpProxyShardPacket,
     context: &ResidentUdpSessionShardContext,
     cleanup_tx: &UdpSessionCleanupSender<UdpSessionKey>,
@@ -188,65 +188,26 @@ async fn handle_proxy_shard_packet(
     retired_sessions: &mut UdpSessionReaper,
     next_actor_id: &mut u64,
 ) {
-    dispatch_proxy_packet(
-        packet.key,
-        packet.managed,
-        packet.route,
-        packet.sniffed_domain,
-        context,
-        cleanup_tx,
-        sessions,
-        retired_sessions,
-        next_actor_id,
-    )
-    .await;
-}
-
-async fn handle_direct_shard_packet(
-    packet: ResidentUdpDirectShardPacket,
-    context: &ResidentUdpSessionShardContext,
-    cleanup_tx: &UdpSessionCleanupSender<UdpDirectSessionKey>,
-    sessions: &mut HashMap<UdpDirectSessionKey, ResidentUdpDirectShardEntry>,
-    retired_sessions: &mut UdpSessionReaper,
-    next_actor_id: &mut u64,
-) {
-    let _outcome = dispatch_direct_packet(
-        packet.key,
-        packet.managed,
-        packet.route,
-        packet.sniffed_domain,
-        context,
-        cleanup_tx,
-        sessions,
-        retired_sessions,
-        next_actor_id,
-    )
-    .await;
-}
-
-async fn dispatch_proxy_packet(
-    key: UdpSessionKey,
-    mut managed: ManagedUdpPacket,
-    route: ResidentUdpRouteSelection,
-    sniffed_domain: SharedUdpSniffedDomain,
-    context: &ResidentUdpSessionShardContext,
-    cleanup_tx: &UdpSessionCleanupSender<UdpSessionKey>,
-    sessions: &mut HashMap<UdpSessionKey, ResidentUdpProxyShardEntry>,
-    retired_sessions: &mut UdpSessionReaper,
-    next_actor_id: &mut u64,
-) {
+    let ResidentUdpProxyShardPacket {
+        key,
+        upstream,
+        mut managed,
+        route,
+        sniffed_domain,
+    } = packet;
     if let Some(work) = managed.work.as_mut() {
         work.transition(ResidentUdpWorkStage::Session);
     }
-    let peer = managed.packet.peer;
-    let original_dst = managed.original_dst;
+    let peer = key.peer();
+    let original_dst = key.original_destination();
     let dscp = managed.dscp;
     let mut route_event = None;
     for attempt in 0..2 {
-        let (existed, result) = if let Some(entry) = sessions.get(&key) {
+        let (existed, result) = if let Some(entry) = sessions.get(key.as_ref()) {
             (true, entry.session.sender.try_send(managed))
         } else {
-            let Some(session) = create_proxy_session(&key, context, cleanup_tx, next_actor_id)
+            let Some(session) =
+                create_proxy_session(&key, &upstream, context, cleanup_tx, next_actor_id)
             else {
                 append_proxy_route_event(
                     context,
@@ -255,7 +216,7 @@ async fn dispatch_proxy_packet(
                             peer,
                             original_dst,
                             &route,
-                            &managed.proxy,
+                            &upstream.proxy,
                             &key,
                             sniffed_domain.as_deref().unwrap_or_default(),
                             dscp,
@@ -271,14 +232,14 @@ async fn dispatch_proxy_packet(
                     peer,
                     original_dst,
                     &route,
-                    &managed.proxy,
+                    &upstream.proxy,
                     &key,
                     sniffed_domain.as_deref().unwrap_or_default(),
                     dscp,
                 );
             }
             let result = sessions
-                .entry(key.clone())
+                .entry(key.as_ref().clone())
                 .or_insert(session)
                 .session
                 .sender
@@ -298,7 +259,7 @@ async fn dispatch_proxy_packet(
                 );
                 return;
             }
-            UdpSessionSend::Full(returned) => {
+            UdpSessionSend::Full(_returned) => {
                 context.metrics.udp_session_queue_full();
                 append_proxy_route_event(
                     context,
@@ -307,7 +268,7 @@ async fn dispatch_proxy_packet(
                             peer,
                             original_dst,
                             &route,
-                            &returned.proxy,
+                            &upstream.proxy,
                             &key,
                             sniffed_domain.as_deref().unwrap_or_default(),
                             dscp,
@@ -336,7 +297,7 @@ async fn dispatch_proxy_packet(
                 peer,
                 original_dst,
                 &route,
-                &managed.proxy,
+                &upstream.proxy,
                 &key,
                 sniffed_domain.as_deref().unwrap_or_default(),
                 dscp,
@@ -347,22 +308,25 @@ async fn dispatch_proxy_packet(
     );
 }
 
-async fn dispatch_direct_packet(
-    key: UdpDirectSessionKey,
-    mut managed: ManagedDirectUdpPacket,
-    route: ResidentUdpRouteSelection,
-    sniffed_domain: SharedUdpSniffedDomain,
+fn handle_direct_shard_packet(
+    packet: ResidentUdpDirectShardPacket,
     context: &ResidentUdpSessionShardContext,
     cleanup_tx: &UdpSessionCleanupSender<UdpDirectSessionKey>,
     sessions: &mut HashMap<UdpDirectSessionKey, ResidentUdpDirectShardEntry>,
     retired_sessions: &mut UdpSessionReaper,
     next_actor_id: &mut u64,
 ) {
+    let ResidentUdpDirectShardPacket {
+        key,
+        mut managed,
+        route,
+        sniffed_domain,
+    } = packet;
     if let Some(work) = managed.work.as_mut() {
         work.transition(ResidentUdpWorkStage::Session);
     }
-    let peer = managed.packet.peer;
-    let original_dst = managed.original_dst;
+    let peer = key.peer();
+    let original_dst = key.original_destination();
     let dscp = managed.dscp;
     let mut route_event = None;
     for attempt in 0..2 {
@@ -554,6 +518,7 @@ fn append_direct_route_event(
 
 fn create_proxy_session(
     key: &UdpSessionKey,
+    upstream: &Arc<UdpSessionUpstream>,
     context: &ResidentUdpSessionShardContext,
     cleanup_tx: &UdpSessionCleanupSender<UdpSessionKey>,
     next_actor_id: &mut u64,
@@ -567,6 +532,7 @@ fn create_proxy_session(
     let actor_context = Arc::clone(&context.shared);
     let handle = spawn_udp_session_actor(
         key.clone(),
+        Arc::clone(upstream),
         actor_id,
         actor_context,
         receiver,

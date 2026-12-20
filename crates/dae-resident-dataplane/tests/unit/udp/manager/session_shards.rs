@@ -42,3 +42,24 @@ async fn dropping_session_shard_pool_aborts_shards() {
             .is_ok()
     );
 }
+
+#[test]
+fn udp_queue_slots_do_not_inline_the_route_or_duplicate_endpoints() {
+    use std::mem::size_of;
+    let actor = size_of::<ManagedUdpPacket>();
+    let shard = size_of::<ResidentUdpShardPacket>();
+    eprintln!(
+        "UDP slots actor={actor} shard={shard} proxy={} direct={} pin={} key={} upstream={}",
+        size_of::<ResidentUdpProxyShardPacket>(),
+        size_of::<ResidentUdpDirectShardPacket>(),
+        size_of::<ResidentUdpPinnedRoute>(),
+        size_of::<UdpSessionKey>(),
+        size_of::<UdpSessionUpstream>()
+    );
+    assert_eq!(actor, size_of::<ManagedDirectUdpPacket>());
+    assert!(
+        actor <= size_of::<UdpPayload>() + size_of::<ResidentUdpWorkGuard>() + size_of::<usize>()
+    );
+    assert!(size_of::<ResidentUdpProxyShardPacket>() < actor + size_of::<UdpSessionKey>());
+    assert!(shard <= size_of::<ResidentUdpDirectShardPacket>() + size_of::<usize>());
+}
