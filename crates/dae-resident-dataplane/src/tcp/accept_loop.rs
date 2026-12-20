@@ -59,9 +59,6 @@ pub(crate) async fn resident_tcp_accept_loop_async(
         if *publication_listener.borrow_and_update() != reserved_publication {
             continue;
         }
-        if !generation_gate.is_active(reserved_generation.token()) {
-            continue;
-        }
         if !reserved_generation.admission_is_open()
             || !generation_gate.is_active(reserved_generation.token())
         {
@@ -145,28 +142,15 @@ pub(crate) async fn resident_tcp_accept_loop_async(
         };
         match accepted {
             Ok((stream, peer)) => {
-                let mut permit = Some(permit);
-                let mut committed = None;
-                for _ in 0..2 {
-                    let (publication, generation) = coordinator.load_versioned();
-                    if let Some(result) = try_commit_tcp_flow(
-                        &coordinator,
-                        publication,
-                        &generation,
-                        "tcp",
-                        &mut permit,
-                    ) {
-                        committed = result.ok().map(|lease| (generation, lease));
-                        break;
-                    }
-                }
-                let Some((generation, lease)) = committed else {
+                let Some((generation, lease)) =
+                    commit_current_tcp_flow(&coordinator, "tcp", Some(permit))
+                else {
                     append_event(
                         &event_file,
                         &event_lock,
                         json!({
                             "event": "tcp_flow_commit_failed", "peer": peer.to_string(),
-                            "maximumAttempts": 2, "reason": "generation-admission-or-publication-changed",
+                            "maximumAttempts": 1, "reason": "generation-admission-or-publication-changed",
                         }),
                     );
                     // No flow was committed. Dropping this accepted socket and
@@ -280,6 +264,40 @@ fn spawn_async_tcp_flow(
     });
 }
 
+type FlowLease = super::flow_registry::ResidentTcpFlowLease;
+type TcpPermit = super::admission::ResidentTcpPermit;
+
+fn reserve_tcp(
+    current: &ResidentDataplaneGeneration,
+    kind: &'static str,
+    permit: &mut Option<TcpPermit>,
+) -> Option<Result<FlowLease, String>> {
+    current.drain_control.with_admission(|| {
+        if permit
+            .as_ref()
+            .is_some_and(|p| !current.tcp_admission.owns(p))
+        {
+            return Err("TCP permit belongs to a different physical runtime".to_owned());
+        }
+        let admission = permit.take().map(|p| current.tcp_admission.admitted(p));
+        current
+            .tcp_flows
+            .register(current.id.get(), kind, admission)
+    })
+}
+
+pub(crate) fn commit_current_tcp_flow(
+    coordinator: &ResidentRuntimeCoordinator<ResidentDataplaneGeneration>,
+    kind: &'static str,
+    mut permit: Option<TcpPermit>,
+) -> Option<(Arc<ResidentDataplaneGeneration>, FlowLease)> {
+    coordinator.reserve_current(ResidentDataplaneGeneration::token, |current| {
+        let lease = reserve_tcp(current, kind, &mut permit)?.ok()?;
+        Some((Arc::clone(current), lease))
+    })
+}
+
+#[cfg(test)]
 pub(crate) fn try_commit_tcp_flow(
     coordinator: &ResidentRuntimeCoordinator<ResidentDataplaneGeneration>,
     publication: PublicationEpoch,
@@ -289,14 +307,7 @@ pub(crate) fn try_commit_tcp_flow(
 ) -> Option<Result<super::flow_registry::ResidentTcpFlowLease, String>> {
     coordinator
         .with_current(publication, generation.token(), generation, |current| {
-            current.drain_control.with_admission(|| {
-                let admission = permit
-                    .take()
-                    .map(|permit| current.tcp_admission.admitted(permit));
-                current
-                    .tcp_flows
-                    .register(current.id.get(), kind, admission)
-            })
+            reserve_tcp(current, kind, permit)
         })
         .flatten()
 }

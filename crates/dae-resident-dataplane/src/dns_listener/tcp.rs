@@ -84,21 +84,9 @@ pub(super) async fn run_resident_dns_tcp_bind_listener_async(
         if !waited {
             admission_wait_active = false;
         }
-        let mut committed = None;
-        for _ in 0..2 {
-            let (publication, generation) = coordinator.load_versioned();
-            if let Some(result) = crate::tcp::try_commit_tcp_flow(
-                &coordinator,
-                publication,
-                &generation,
-                "dns-tcp-bind",
-                &mut None,
-            ) {
-                committed = result.ok().map(|lease| (generation, lease));
-                break;
-            }
-        }
-        let Some((generation, lease)) = committed else {
+        let Some((generation, lease)) =
+            crate::tcp::commit_current_tcp_flow(&coordinator, "dns-tcp-bind", None)
+        else {
             continue;
         };
         let dns_resources = generation.dns_resources.clone();

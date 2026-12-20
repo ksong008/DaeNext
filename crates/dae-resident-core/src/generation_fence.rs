@@ -36,6 +36,17 @@ impl GenerationGate {
             .take()
     }
 
+    pub(crate) fn with_published<R>(
+        &self,
+        f: impl FnOnce(GenerationToken) -> Option<R>,
+    ) -> Option<R> {
+        let guard = self
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        f((*guard)?)
+    }
+
     pub fn acquire_write(&self, generation: GenerationToken) -> Option<GenerationWritePermit<'_>> {
         let active = self
             .active

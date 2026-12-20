@@ -328,19 +328,22 @@ impl ResidentUdpGenerationRuntime {
 pub(super) fn admit_new_udp_generation(
     coordinator: &ResidentRuntimeCoordinator<ResidentDataplaneGeneration>,
 ) -> Option<Arc<ResidentDataplaneGeneration>> {
+    // Retry only a closed admission window. A physical shutdown clears the
+    // published token and must not resurrect a generation from a stale pin.
     for _ in 0..2 {
-        let (publication, candidate) = coordinator.load_versioned();
-        let admitted = coordinator
-            .with_current(publication, candidate.token(), &candidate, |generation| {
-                generation
+        let result =
+            coordinator.reserve_current(ResidentDataplaneGeneration::token, |candidate| {
+                let admitted = candidate
                     .drain_control
-                    .with_admission(|| Arc::clone(&candidate))
-            })
-            .flatten();
-        if admitted.is_some() {
-            return admitted;
+                    .with_admission(|| Arc::clone(candidate));
+                if admitted.is_none() {
+                    candidate.metrics.udp_generation_snapshot_reselected();
+                }
+                Some(admitted)
+            })?;
+        if result.is_some() {
+            return result;
         }
-        candidate.metrics.udp_generation_snapshot_reselected();
     }
     None
 }

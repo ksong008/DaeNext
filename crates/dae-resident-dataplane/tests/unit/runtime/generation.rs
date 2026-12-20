@@ -387,3 +387,32 @@ async fn tcp_stop_between_grant_and_commit_returns_the_unclaimed_permit() {
     assert_eq!(admission.snapshot()["waiters"], 0);
     assert_eq!(fixture.owner.shutdown()["status"], "pass");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fresh_tcp_commit_rejects_a_permit_from_a_different_runtime() {
+    let mut fixture = Fixture::new();
+    let other = tcp::ResidentTcpAdmission::new(1, Arc::new(ResidentDataplaneMetrics::default()));
+    let permit = other.acquire().await.unwrap();
+    assert!(tcp::commit_current_tcp_flow(&fixture.coordinator, "tcp", Some(permit)).is_none());
+    assert_eq!(other.snapshot()["used"], 0);
+    assert_eq!(fixture.owner.tcp_flows().snapshot()["active"], 0);
+    let shared = fixture.owner.tcp_admission();
+    let grant = shared.acquire().await.unwrap();
+    let next = fixture.next();
+    fixture.coordinator.publish(next.token(), Arc::clone(&next));
+    let (active, lease) =
+        tcp::commit_current_tcp_flow(&fixture.coordinator, "tcp", Some(grant)).unwrap();
+    assert!(Arc::ptr_eq(&next, &active));
+    drop(lease);
+    next.request_stop();
+    assert!(
+        tcp::commit_current_tcp_flow(
+            &fixture.coordinator,
+            "tcp",
+            Some(shared.acquire().await.unwrap())
+        )
+        .is_none()
+    );
+    assert_eq!(shared.snapshot()["used"], 0);
+    assert_eq!(fixture.owner.shutdown()["status"], "pass");
+}

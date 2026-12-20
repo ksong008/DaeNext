@@ -78,9 +78,8 @@ async fn udp_new_work_reselects_between_batch_packets_and_rejects_stopped_active
 
 #[test]
 fn pinned_udp_route_stays_within_its_inline_storage_budget() {
-    // The existing 64-bit layout is 248 bytes. Keep the deliberate inline
-    // session key bounded rather than silencing unbounded enum growth.
-    assert!(std::mem::size_of::<ResidentUdpPinnedRoute>() <= 256);
+    // Pinned routes share the immutable session key with queued messages.
+    assert!(std::mem::size_of::<ResidentUdpPinnedRoute>() < std::mem::size_of::<UdpSessionKey>());
 }
 
 #[test]

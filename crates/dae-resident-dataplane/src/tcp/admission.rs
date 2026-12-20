@@ -268,6 +268,13 @@ impl ResidentTcpAdmission {
         json!({ "used": state.used, "limit": state.limit, "configuredLimit": state.configured_limit, "sampledCeiling": state.automatic_ceiling, "mode": if state.automatic { "automatic" } else { "fixed" }, "memoryPressure": state.automatic && state.memory_paused, "waiters": state.waiters.len(), "closed": state.closed, "scope": "physical-runtime-client-sockets" })
     }
 
+    pub(crate) fn owns(&self, permit: &ResidentTcpPermit) -> bool {
+        permit
+            .budget
+            .as_ref()
+            .is_some_and(|budget| Arc::ptr_eq(&self.budget, budget))
+    }
+
     pub(crate) fn admitted(&self, permit: ResidentTcpPermit) -> ResidentTcpAdmissionGuard {
         self.metrics.tcp_admitted();
         ResidentTcpAdmissionGuard {
