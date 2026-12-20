@@ -37,13 +37,16 @@ impl<T> ActiveGenerationSlot<T> {
         }
     }
 
-    pub fn load(&self) -> Arc<T> {
+    pub(crate) fn try_load(&self) -> Option<Arc<T>> {
         self.inner
             .generation
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            .map(Arc::clone)
+            .clone()
+    }
+
+    pub fn load(&self) -> Arc<T> {
+        self.try_load()
             .expect("resident active generation slot was cleared during terminal shutdown")
     }
 

@@ -58,6 +58,23 @@ impl<T> GenerationCoordinator<T> {
         self.generation_gate.is_active(token)
     }
 
+    /// Select a fresh generation and commit a synchronous reservation under
+    /// the publication lock. This never accepts a snapshot from before an await.
+    /// Use with_current instead when a caller must validate a specific epoch.
+    pub fn reserve_current<R>(
+        &self,
+        token: impl FnOnce(&T) -> GenerationToken,
+        reserve: impl FnOnce(&Arc<T>) -> Option<R>,
+    ) -> Option<R> {
+        self.generation_gate.with_published(|published| {
+            let current = self.active_generation.try_load()?;
+            if token(&current) != published {
+                return None;
+            }
+            reserve(&current)
+        })
+    }
+
     /// Revalidate a versioned snapshot under the publication gate. Callbacks
     /// reserve work only; do not await or access external resources here.
     pub fn with_current<R>(
