@@ -5,6 +5,11 @@ use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, UdpSocket};
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
 use std::path::PathBuf;
 
+// Admission takes a permit before accept. Allow one low-memory cohort to
+// wait in the kernel while the current cohort drains. Linux caps this at
+// somaxconn. No per-connection userspace resources are reserved here.
+const TPROXY_ACCEPT_BACKLOG: libc::c_int = 512;
+
 const IPV6_TRANSPARENT: libc::c_int = 75;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -27,7 +32,7 @@ pub struct TproxyListenerSet {
 
 pub fn open_tproxy_listener_set(port: u16) -> io::Result<TproxyListenerSet> {
     let tcp_fd = open_tproxy_bound_socket(libc::SOCK_STREAM, port)?;
-    let listen_status = unsafe { libc::listen(tcp_fd.as_raw_fd(), 128) };
+    let listen_status = unsafe { libc::listen(tcp_fd.as_raw_fd(), TPROXY_ACCEPT_BACKLOG) };
     if listen_status < 0 {
         return Err(io::Error::last_os_error());
     }
