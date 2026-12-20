@@ -38,6 +38,12 @@ def line_counts(source_root: pathlib.Path) -> tuple[int, int]:
 
 def validate(root: pathlib.Path, policy: dict[str, Any]) -> list[str]:
     errors: list[str] = []
+    # Check every first-party crate, including ones without a line budget.
+    for legacy in sorted((root / "crates").rglob("mod.rs")):
+        parent = legacy.parent
+        modern = parent.with_name(parent.name + ".rs")
+        detail = "conflicts with" if modern.exists() else "move this module to"
+        errors.append(f"{legacy.relative_to(root)}: {detail} {modern.relative_to(root)}")
     packages = policy.get("packages")
     if not isinstance(packages, dict):
         return ["source boundary policy packages must be an object"]
