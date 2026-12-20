@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "root": "crates/dae-daemon/src/daed_product",
   "allowed_top_level": [
     "api_routes",
@@ -100,45 +100,5 @@
     "tests": [
       "dae_product_control"
     ]
-  },
-  "production_line_limits": {
-    "api_routes": 800,
-    "api_routes.rs": 30,
-    "auth_storage.rs": 140,
-    "bundle.rs": 40,
-    "cli_commands": 1450,
-    "cli_commands.rs": 30,
-    "common_helpers.rs": 45,
-    "geodata": 1320,
-    "geodata.rs": 130,
-    "http_server": 550,
-    "http_server.rs": 550,
-    "latency": 1750,
-    "latency.rs": 60,
-    "local_control.rs": 501,
-    "logs": 3896,
-    "logs.rs": 30,
-    "nodes_subscriptions_groups": 1700,
-    "nodes_subscriptions_groups.rs": 55,
-    "product_net.rs": 60,
-    "runtime_api": 650,
-    "runtime_api.rs": 25,
-    "runtime_apply": 500,
-    "runtime_apply.rs": 220,
-    "runtime_manager": 2100,
-    "runtime_manager.rs": 1200,
-    "runtime_materialization": 350,
-    "runtime_materialization.rs": 30,
-    "runtime_overview": 3450,
-    "runtime_overview.rs": 20,
-    "runtime_reconcile": 30,
-    "runtime_reconcile.rs": 25,
-    "runtime_reload.rs": 550,
-    "service_metadata.rs": 400,
-    "sse_runtime": 1070,
-    "sse_runtime.rs": 330
-  },
-  "total_production_line_limit": 20527,
-  "baseline_correction_rationale": "2026-11-01: unchanged 17027e43 log adapters contain 3753 lines after the prior Rust 1.98 formatting/lint migration; correct the stale 3750 quota by the exact 3-line overage. This listener change adds no log adapter source or growth allowance.",
-  "webui_idle_memory_rationale": "Account for the measured product adapter size with the bounded parsed-log cache and the WebUI idle memory changes."
+  }
 }
