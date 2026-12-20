@@ -227,7 +227,7 @@ fn stop_report(
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/daed_product/runtime_manager/stop/poison_tests.rs"]
+#[path = "../../../tests/unit/daed_product/runtime_manager/stop/poison.rs"]
 mod poison_tests;
 
 #[cfg(test)]

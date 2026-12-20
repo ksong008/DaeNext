@@ -388,5 +388,5 @@ pub(super) fn allocator_worker_reclaim_snapshot_json() -> Value {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/allocator/cooperative/tests.rs"]
+#[path = "../../tests/unit/allocator/cooperative.rs"]
 mod tests;

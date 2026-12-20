@@ -470,7 +470,7 @@ pub async fn forward_dns_tcp_asis_async(
 }
 
 #[cfg(all(test, feature = "dns-runtime-tests"))]
-#[path = "../../../tests/unit/runtime/transport/plain/lifecycle_tests.rs"]
+#[path = "../../../tests/unit/runtime/transport/plain/lifecycle.rs"]
 mod lifecycle_tests;
 
 #[cfg(feature = "test-support")]

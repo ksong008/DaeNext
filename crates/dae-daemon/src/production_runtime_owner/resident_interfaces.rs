@@ -545,5 +545,5 @@ mod test_helpers;
 pub(super) use self::test_helpers::{ARPHRD_ETHER, ARPHRD_LOOPBACK};
 
 #[cfg(test)]
-#[path = "../../tests/unit/production_runtime_owner/resident_interfaces/tests.rs"]
+#[path = "../../tests/unit/production_runtime_owner/resident_interfaces.rs"]
 mod tests;

@@ -4,5 +4,5 @@ pub fn encode_dns_qname(out: &mut Vec<u8>, lookup_host: &str) -> Result<(), Stri
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/dns_name/tests.rs"]
+#[path = "../tests/unit/dns_name.rs"]
 mod tests;

@@ -376,5 +376,5 @@ fn hex_nibble(ch: u8) -> Result<u8, DnsError> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/message/tests.rs"]
+#[path = "../tests/unit/message.rs"]
 mod tests;

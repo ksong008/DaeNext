@@ -71,5 +71,5 @@ impl<R: AsyncWrite + Unpin> AsyncWrite for PooledReader<R> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/pooled_reader/tests.rs"]
+#[path = "../tests/unit/pooled_reader.rs"]
 mod tests;

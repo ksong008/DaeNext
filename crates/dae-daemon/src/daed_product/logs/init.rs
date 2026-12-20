@@ -95,7 +95,7 @@ fn apply_log_limits_without_runtime(config_dir: &Path, state: &Path) -> io::Resu
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/daed_product/logs/init_tests.rs"]
+#[path = "../../../tests/unit/daed_product/logs/init.rs"]
 mod test_helpers;
 #[cfg(test)]
 pub(crate) use test_helpers::*;

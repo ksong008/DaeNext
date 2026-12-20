@@ -62,5 +62,5 @@ pub fn resident_udp_chain_admission(proxy: &ResidentProxyPlan) -> ResidentUdpCha
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/udp_chain/tests.rs"]
+#[path = "../tests/unit/udp_chain.rs"]
 mod tests;

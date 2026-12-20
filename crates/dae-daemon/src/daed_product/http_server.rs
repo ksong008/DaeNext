@@ -510,5 +510,5 @@ fn detach_sse_stream(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/daed_product/http_server/shutdown_tests.rs"]
+#[path = "../../tests/unit/daed_product/http_server/shutdown.rs"]
 mod shutdown_tests;

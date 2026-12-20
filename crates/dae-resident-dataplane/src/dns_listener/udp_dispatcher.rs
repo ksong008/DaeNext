@@ -171,5 +171,5 @@ where
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/dns_listener/udp_dispatcher/tests.rs"]
+#[path = "../../tests/unit/dns_listener/udp_dispatcher.rs"]
 mod tests;

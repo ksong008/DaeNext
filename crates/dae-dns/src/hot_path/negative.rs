@@ -125,5 +125,5 @@ fn read_u32(packet: &[u8], offset: usize) -> Result<u32, DnsError> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/hot_path/negative/tests.rs"]
+#[path = "../../tests/unit/hot_path/negative.rs"]
 mod tests;

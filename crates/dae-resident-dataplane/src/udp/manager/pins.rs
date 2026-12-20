@@ -148,5 +148,5 @@ impl Drop for PinUpdate<'_> {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/udp/manager/pins/tests.rs"]
+#[path = "../../../tests/unit/udp/manager/pins.rs"]
 mod tests;

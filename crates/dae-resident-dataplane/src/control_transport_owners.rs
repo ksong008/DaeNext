@@ -8,7 +8,7 @@ mod shutdown;
 pub(crate) use shutdown::ControlTransportOwnerShutdown;
 use shutdown::shutdown_control_transport_owner_tasks;
 #[cfg(test)]
-#[path = "../tests/unit/control_transport_owners/tests.rs"]
+#[path = "../tests/unit/control_transport_owners.rs"]
 mod tests;
 
 const CONTROL_TRANSPORT_OWNER_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);

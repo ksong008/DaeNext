@@ -603,5 +603,5 @@ fn scheduler_sqlite_io_error(error: rusqlite::Error) -> io::Error {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/scheduler/tests.rs"]
+#[path = "../tests/unit/scheduler.rs"]
 mod tests;

@@ -77,5 +77,5 @@ where
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/map_diff/tests.rs"]
+#[path = "../tests/unit/map_diff.rs"]
 mod tests;

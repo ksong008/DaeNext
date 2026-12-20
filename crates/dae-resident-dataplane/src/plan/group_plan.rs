@@ -54,7 +54,7 @@ impl ResidentDataUdpObservation {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/plan/group_plan/data_udp_observation_tests.rs"]
+#[path = "../../tests/unit/plan/group_plan/data_udp_observation.rs"]
 mod data_udp_observation_tests;
 
 pub(crate) type ResidentProxyGroupHandle = Arc<ResidentProxyGroupPlan>;

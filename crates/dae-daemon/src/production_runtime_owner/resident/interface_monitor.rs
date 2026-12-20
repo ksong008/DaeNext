@@ -14,7 +14,7 @@ mod poll_policy;
 mod recovery_snapshot;
 mod recovery_state;
 #[cfg(test)]
-#[path = "../../../tests/unit/production_runtime_owner/resident/interface_monitor/tests.rs"]
+#[path = "../../../tests/unit/production_runtime_owner/resident/interface_monitor.rs"]
 mod tests;
 
 use baseline_state::WanBaselineTracker;

@@ -180,5 +180,5 @@ fn parse_mldsa65_public_key(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/shared_transport/mldsa65/tests.rs"]
+#[path = "../../tests/unit/shared_transport/mldsa65.rs"]
 mod tests;

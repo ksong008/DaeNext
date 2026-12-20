@@ -51,7 +51,7 @@ mod param_backend;
 pub(super) use self::param_backend::*;
 mod attach_specs;
 #[cfg(test)]
-#[path = "../../tests/unit/production_runtime_owner/native_ebpf/tests.rs"]
+#[path = "../../tests/unit/production_runtime_owner/native_ebpf.rs"]
 mod tests;
 #[cfg(feature = "native-ebpf")]
 use self::attach_specs::*;

@@ -86,7 +86,7 @@ pub use system_interfaces::*;
 mod task;
 pub use task::*;
 #[cfg(test)]
-#[path = "../tests/unit/tests.rs"]
+#[path = "../tests/unit/product_control.rs"]
 mod tests;
 
 const PRODUCT_CONTROL_RUNTIME_THREAD_NAME: &str = "product-control-runtime";

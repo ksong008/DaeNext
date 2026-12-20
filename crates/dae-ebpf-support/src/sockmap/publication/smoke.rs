@@ -173,5 +173,5 @@ impl ListenerHandoffSmoke {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/sockmap/publication/smoke/tests.rs"]
+#[path = "../../../tests/unit/sockmap/publication/smoke.rs"]
 mod tests;

@@ -1,7 +1,7 @@
 use super::*;
 
 #[cfg(test)]
-#[path = "../../../tests/unit/daed_product/geodata/update_runtime/tests.rs"]
+#[path = "../../../tests/unit/daed_product/geodata/update_runtime.rs"]
 mod tests;
 
 pub(in crate::daed_product) type ProductGeodataUpdateRuntime =

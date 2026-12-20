@@ -213,7 +213,7 @@ fn trim_system_allocator_sidecar() -> Value {
 }
 
 #[cfg(all(test, feature = "allocator-jemalloc"))]
-#[path = "../../tests/unit/allocator/reclaim/tests.rs"]
+#[path = "../../tests/unit/allocator/reclaim.rs"]
 mod tests;
 
 #[cfg(not(feature = "allocator-jemalloc"))]
@@ -255,7 +255,7 @@ fn system_allocator_trim_enabled_from(value: Option<&str>) -> bool {
 }
 
 #[cfg(all(test, not(feature = "allocator-jemalloc")))]
-#[path = "../../tests/unit/allocator/reclaim/system_tests.rs"]
+#[path = "../../tests/unit/allocator/reclaim/system.rs"]
 mod system_tests;
 
 #[cfg(all(

@@ -69,7 +69,7 @@ fn anytls_acquire_retry_backoff(retry_count: u32) -> std::time::Duration {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/anytls_owner/backoff_tests.rs"]
+#[path = "../tests/unit/anytls_owner/backoff.rs"]
 mod backoff_tests;
 const ANYTLS_DATA_FLUSH_BYTES: usize = 128 * 1024;
 const ANYTLS_DATA_FLUSH_DELAY: std::time::Duration = std::time::Duration::from_millis(1);
@@ -668,5 +668,5 @@ pub fn start_anytls_owner_registry_on(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/anytls_owner/tests.rs"]
+#[path = "../tests/unit/anytls_owner.rs"]
 mod tests;

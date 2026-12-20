@@ -125,5 +125,5 @@ impl DatagramRelay {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/udp/session_executor/datagram_batch/tests.rs"]
+#[path = "../../../tests/unit/udp/session_executor/datagram_batch.rs"]
 mod tests;

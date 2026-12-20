@@ -9,7 +9,7 @@ use serde_json::json;
 
 mod cases;
 #[cfg(test)]
-#[path = "../tests/unit/coverage_tests.rs"]
+#[path = "../tests/unit/coverage.rs"]
 mod coverage;
 
 #[global_allocator]
@@ -323,5 +323,5 @@ pub(crate) fn measure(mut f: impl FnMut() -> u64, iters: u64, warmup: u64) -> Me
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/tests.rs"]
+#[path = "../tests/unit/bench.rs"]
 mod tests;

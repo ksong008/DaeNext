@@ -16,15 +16,15 @@ mod dimensions;
 use self::dimensions::*;
 
 #[cfg(test)]
-#[path = "../../../../tests/unit/runtime/matrix/ownership/mapper/tests.rs"]
+#[path = "../../../../tests/unit/runtime/matrix/ownership/mapper.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "../../../../tests/unit/runtime/matrix/ownership/mapper/boundary_tests.rs"]
+#[path = "../../../../tests/unit/runtime/matrix/ownership/mapper/boundary.rs"]
 mod boundary_tests;
 
 #[cfg(test)]
-#[path = "../../../../tests/unit/runtime/matrix/ownership/mapper/security_tests.rs"]
+#[path = "../../../../tests/unit/runtime/matrix/ownership/mapper/security.rs"]
 mod security_tests;
 
 // Wildcard tuple arms below are rejection sinks over these local dimensions.

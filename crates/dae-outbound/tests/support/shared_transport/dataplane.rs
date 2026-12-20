@@ -162,5 +162,5 @@ fn report(
 }
 
 #[cfg(test)]
-#[path = "../../unit/shared_transport/dataplane/http_control_character_tests.rs"]
+#[path = "../../unit/shared_transport/dataplane/http_control_character.rs"]
 mod http_control_character_tests;

@@ -229,5 +229,5 @@ pub fn refresh_reversed_udp_state(info: *const ParsedPacket, from_wan: bool) -> 
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/udp_state/tests.rs"]
+#[path = "../tests/unit/udp_state.rs"]
 mod tests;

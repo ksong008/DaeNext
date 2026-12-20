@@ -21,5 +21,5 @@ pub fn is_valid_http_method(method: &str) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/http/tests.rs"]
+#[path = "../tests/unit/http.rs"]
 mod tests;

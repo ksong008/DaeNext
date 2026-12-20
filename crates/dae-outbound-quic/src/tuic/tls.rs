@@ -114,5 +114,5 @@ mod test_support;
 pub use self::test_support::{build_tuic_server_config, selected_alpn};
 
 #[cfg(test)]
-#[path = "../../tests/unit/tuic/tls/tests.rs"]
+#[path = "../../tests/unit/tuic/tls.rs"]
 mod tests;

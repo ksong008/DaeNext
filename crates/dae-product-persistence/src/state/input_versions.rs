@@ -61,5 +61,5 @@ fn bump_runtime_input_version_with_connection(conn: &Connection, key: &str) -> i
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/state/input_versions_tests.rs"]
+#[path = "../../tests/unit/state/input_versions.rs"]
 mod tests;

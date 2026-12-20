@@ -146,5 +146,5 @@ fn ipv6_to_u128(addr: Ipv6Addr) -> u128 {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/prefix/tests.rs"]
+#[path = "../tests/unit/prefix.rs"]
 mod tests;

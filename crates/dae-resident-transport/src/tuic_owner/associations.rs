@@ -315,5 +315,5 @@ impl Drop for TuicAssociationRegistration {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/tuic_owner/associations/tests.rs"]
+#[path = "../../tests/unit/tuic_owner/associations.rs"]
 mod tests;

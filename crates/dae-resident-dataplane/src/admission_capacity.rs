@@ -182,5 +182,5 @@ fn fd_headroom() -> Option<usize> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/admission_capacity/tests.rs"]
+#[path = "../tests/unit/admission_capacity.rs"]
 mod tests;

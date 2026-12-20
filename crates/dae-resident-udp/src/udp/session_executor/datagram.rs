@@ -306,5 +306,5 @@ pub(super) async fn open_marked_tokio_udp_socket(
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/udp/session_executor/datagram/tests.rs"]
+#[path = "../../../tests/unit/udp/session_executor/datagram.rs"]
 mod tests;

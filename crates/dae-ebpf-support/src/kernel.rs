@@ -86,7 +86,7 @@ pub fn current_kernel_version() -> io::Result<Version> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/kernel/tests.rs"]
+#[path = "../tests/unit/kernel.rs"]
 mod tests;
 
 #[derive(Clone, Debug, Eq, PartialEq)]

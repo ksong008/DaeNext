@@ -177,5 +177,5 @@ fn runtime_artifact_set(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/journal/tests.rs"]
+#[path = "../tests/unit/journal.rs"]
 mod tests;

@@ -32,7 +32,7 @@ pub use dae_outbound_core::surface;
 pub use dae_outbound_core::types;
 
 #[cfg(test)]
-#[path = "../tests/unit/tests.rs"]
+#[path = "../tests/unit/outbound.rs"]
 mod tests;
 
 pub use anytls::AnyTLSLink;

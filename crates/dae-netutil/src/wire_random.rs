@@ -77,5 +77,5 @@ impl<const CAPACITY: usize> Drop for WireRandomPool<CAPACITY> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/wire_random/tests.rs"]
+#[path = "../tests/unit/wire_random.rs"]
 mod tests;

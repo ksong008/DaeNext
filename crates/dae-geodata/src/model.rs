@@ -308,5 +308,5 @@ fn domain_type_from_u64(value: u64) -> DomainType {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/model/tests.rs"]
+#[path = "../tests/unit/model.rs"]
 mod tests;

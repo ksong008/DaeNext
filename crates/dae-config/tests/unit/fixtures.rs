@@ -12,5 +12,5 @@ pub const CONFIG_GOLDEN_FIXTURES: &[&str] = &[
     OUTLINE_EXPORT_OUTLINE,
 ];
 
-#[path = "fixtures/tests.rs"]
+#[path = "fixtures/contracts.rs"]
 mod tests;

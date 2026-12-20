@@ -44,5 +44,5 @@ fn update_length_prefixed(hasher: &mut Sha256, value: &[u8]) {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/daed_product/sse_runtime/group_selection_events/tests.rs"]
+#[path = "../../../tests/unit/daed_product/sse_runtime/group_selection_events.rs"]
 mod tests;

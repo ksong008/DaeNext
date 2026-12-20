@@ -317,11 +317,11 @@ pub(in crate::udp) struct JuicityQuicStreamPacketSession {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/udp/session_executor/quic/tests.rs"]
+#[path = "../../../tests/unit/udp/session_executor/quic.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "../../../tests/unit/udp/session_executor/quic/datagram_tests.rs"]
+#[path = "../../../tests/unit/udp/session_executor/quic/datagram.rs"]
 mod datagram_tests;
 
 #[cfg(any(test, feature = "test-support"))]

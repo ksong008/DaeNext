@@ -100,5 +100,5 @@ impl fmt::Display for Hysteria2Failure {
 impl std::error::Error for Hysteria2Failure {}
 
 #[cfg(test)]
-#[path = "../tests/unit/hysteria2_failure/tests.rs"]
+#[path = "../tests/unit/hysteria2_failure.rs"]
 mod tests;

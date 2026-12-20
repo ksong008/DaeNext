@@ -248,5 +248,5 @@ fn words_to_bytes(words: &[u32]) -> [u8; OUT_LEN] {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/vless/encryption/kdf/tests.rs"]
+#[path = "../../../tests/unit/vless/encryption/kdf.rs"]
 mod tests;

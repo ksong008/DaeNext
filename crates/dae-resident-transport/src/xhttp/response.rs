@@ -67,5 +67,5 @@ impl<T> XhttpResponseBody<T> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/xhttp/response/tests.rs"]
+#[path = "../../tests/unit/xhttp/response.rs"]
 mod tests;

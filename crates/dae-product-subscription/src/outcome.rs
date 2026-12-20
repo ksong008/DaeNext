@@ -26,5 +26,5 @@ impl SubscriptionRefreshOutcome {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/outcome/tests.rs"]
+#[path = "../tests/unit/outcome.rs"]
 mod tests;

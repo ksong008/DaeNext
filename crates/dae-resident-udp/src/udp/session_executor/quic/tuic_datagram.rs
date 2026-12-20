@@ -162,5 +162,5 @@ mod test_helpers;
 use self::test_helpers::send_tuic_udp_packet_with;
 
 #[cfg(test)]
-#[path = "../../../../tests/unit/udp/session_executor/quic/tuic_datagram/tests.rs"]
+#[path = "../../../../tests/unit/udp/session_executor/quic/tuic_datagram.rs"]
 mod tests;

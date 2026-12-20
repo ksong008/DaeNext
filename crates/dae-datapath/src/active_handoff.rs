@@ -160,5 +160,5 @@ impl ActiveHandoffState {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/active_handoff/tests.rs"]
+#[path = "../tests/unit/active_handoff.rs"]
 mod tests;

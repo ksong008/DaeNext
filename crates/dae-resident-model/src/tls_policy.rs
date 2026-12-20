@@ -219,5 +219,5 @@ impl ResidentTlsFactorySelection {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/tls_policy/tests.rs"]
+#[path = "../tests/unit/tls_policy.rs"]
 mod tests;

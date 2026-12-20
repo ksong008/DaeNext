@@ -564,5 +564,5 @@ fn required_array<'a>(value: &'a Value, key: &str) -> Result<&'a Vec<Value>, Dns
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/routing/tests.rs"]
+#[path = "../tests/unit/routing.rs"]
 mod tests;

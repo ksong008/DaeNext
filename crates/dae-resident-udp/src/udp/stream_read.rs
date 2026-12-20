@@ -76,5 +76,5 @@ where
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/udp/stream_read/tests.rs"]
+#[path = "../../tests/unit/udp/stream_read.rs"]
 mod tests;

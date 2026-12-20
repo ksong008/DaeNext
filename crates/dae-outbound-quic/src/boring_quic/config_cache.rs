@@ -95,5 +95,5 @@ mod test_helpers;
 use self::test_helpers::BUILDS;
 
 #[cfg(test)]
-#[path = "../../tests/unit/boring_quic/config_cache/tests.rs"]
+#[path = "../../tests/unit/boring_quic/config_cache.rs"]
 mod tests;

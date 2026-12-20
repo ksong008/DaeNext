@@ -388,5 +388,5 @@ fn require_u64(value: &Value, key: &str, expected: u64, blocker: &str, blockers:
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/runtime_state_evidence/tests.rs"]
+#[path = "../tests/unit/runtime_state_evidence.rs"]
 mod tests;

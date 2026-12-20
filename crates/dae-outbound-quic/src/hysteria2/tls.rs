@@ -143,5 +143,5 @@ mod test_helpers;
 use self::test_helpers::build_hysteria2_test_client_config;
 
 #[cfg(test)]
-#[path = "../../tests/unit/hysteria2/tls/tests.rs"]
+#[path = "../../tests/unit/hysteria2/tls.rs"]
 mod tests;

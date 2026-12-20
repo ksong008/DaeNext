@@ -225,5 +225,5 @@ impl Drop for PooledBuffer {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/buffer_pool/tests.rs"]
+#[path = "../tests/unit/buffer_pool.rs"]
 mod tests;

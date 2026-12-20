@@ -361,5 +361,5 @@ fn set_timeout(stream: &TcpStream, timeout: Duration) -> Result<(), OutboundErro
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/mux/tests.rs"]
+#[path = "../tests/unit/mux.rs"]
 mod tests;

@@ -59,5 +59,5 @@ impl PrefixSet {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/trie/tests.rs"]
+#[path = "../tests/unit/trie.rs"]
 mod tests;

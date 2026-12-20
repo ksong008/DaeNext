@@ -9,7 +9,7 @@ pub mod runtime_deps;
 pub mod runtime_state;
 
 #[cfg(test)]
-#[path = "../tests/unit/tests.rs"]
+#[path = "../tests/unit/runtime_control.rs"]
 mod tests;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

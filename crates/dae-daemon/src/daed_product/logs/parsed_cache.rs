@@ -163,5 +163,5 @@ pub(super) fn sealed_entries(
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/daed_product/logs/parsed_cache_tests.rs"]
+#[path = "../../../tests/unit/daed_product/logs/parsed_cache.rs"]
 mod tests;

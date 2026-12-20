@@ -92,5 +92,5 @@ impl ResidentDataplaneMetrics {
 mod test_support;
 
 #[cfg(test)]
-#[path = "../../tests/unit/metrics/proxied_doh3/tests.rs"]
+#[path = "../../tests/unit/metrics/proxied_doh3.rs"]
 mod tests;

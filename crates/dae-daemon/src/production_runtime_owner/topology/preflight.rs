@@ -123,5 +123,5 @@ fn push_production_names_check(checks: &mut Vec<Value>, options: &ProductionRunt
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/production_runtime_owner/topology/preflight/tests.rs"]
+#[path = "../../../tests/unit/production_runtime_owner/topology/preflight.rs"]
 mod tests;

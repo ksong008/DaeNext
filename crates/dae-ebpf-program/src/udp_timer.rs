@@ -221,5 +221,5 @@ pub unsafe fn expire(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/udp_timer/tests.rs"]
+#[path = "../tests/unit/udp_timer.rs"]
 mod tests;

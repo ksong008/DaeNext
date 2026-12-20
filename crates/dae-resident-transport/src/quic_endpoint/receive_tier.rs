@@ -117,5 +117,5 @@ impl quinn::AsyncUdpSocket for ReceiveTierSocket {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/quic_endpoint/receive_tier/tests.rs"]
+#[path = "../../tests/unit/quic_endpoint/receive_tier.rs"]
 mod tests;

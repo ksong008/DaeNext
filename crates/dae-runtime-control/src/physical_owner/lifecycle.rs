@@ -183,5 +183,5 @@ impl PhysicalOwnerLifecycle {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/physical_owner/lifecycle/poison_tests.rs"]
+#[path = "../../tests/unit/physical_owner/lifecycle/poison.rs"]
 mod poison_tests;

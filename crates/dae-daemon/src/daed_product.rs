@@ -469,5 +469,5 @@ mod test_helpers;
 use self::test_helpers::{product_test_auth_runtime, product_test_control_runtime};
 
 #[cfg(test)]
-#[path = "../tests/unit/daed_product/tests.rs"]
+#[path = "../tests/unit/daed_product.rs"]
 mod tests;

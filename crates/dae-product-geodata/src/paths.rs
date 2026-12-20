@@ -54,5 +54,5 @@ impl ProductGeodataPaths {
 mod test_support;
 
 #[cfg(test)]
-#[path = "../tests/unit/paths/tests.rs"]
+#[path = "../tests/unit/paths.rs"]
 mod tests;

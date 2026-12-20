@@ -32,5 +32,5 @@ pub(super) fn timestamp_out_of_tolerance(timestamp: u64, now: u64) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/shadowsocks/ss2022_udp_dataplane/helpers/tests.rs"]
+#[path = "../../../tests/unit/shadowsocks/ss2022_udp_dataplane/helpers.rs"]
 mod tests;

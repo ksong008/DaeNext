@@ -141,5 +141,5 @@ fn unix_now_secs() -> u64 {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/unit/production_runtime_owner/resident/binding_registry/monitor/tests.rs"]
+#[path = "../../../../tests/unit/production_runtime_owner/resident/binding_registry/monitor.rs"]
 mod tests;

@@ -524,5 +524,5 @@ fn stable_digest(input: &str) -> u64 {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/production_runtime_owner/reload_runtime/tests.rs"]
+#[path = "../../tests/unit/production_runtime_owner/reload_runtime.rs"]
 mod tests;

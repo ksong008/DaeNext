@@ -211,5 +211,5 @@ fn parse_local_control_timeout(value: &str) -> Result<Duration, String> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/local_control_client/tests.rs"]
+#[path = "../tests/unit/local_control_client.rs"]
 mod tests;

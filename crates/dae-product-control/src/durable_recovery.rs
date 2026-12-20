@@ -52,5 +52,5 @@ pub fn recover_product_durable_state(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/durable_recovery/tests.rs"]
+#[path = "../tests/unit/durable_recovery.rs"]
 mod tests;

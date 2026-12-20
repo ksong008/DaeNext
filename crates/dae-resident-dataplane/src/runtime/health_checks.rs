@@ -479,5 +479,5 @@ use self::test_helpers::{
 };
 
 #[cfg(test)]
-#[path = "../../tests/unit/runtime/health_checks/tests.rs"]
+#[path = "../../tests/unit/runtime/health_checks.rs"]
 mod tests;

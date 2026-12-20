@@ -155,5 +155,5 @@ impl<T> GenerationFence<T> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/generation_fence/tests.rs"]
+#[path = "../tests/unit/generation_fence.rs"]
 mod tests;

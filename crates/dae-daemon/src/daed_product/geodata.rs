@@ -4,7 +4,7 @@ mod helper;
 mod http;
 mod status;
 #[cfg(test)]
-#[path = "../../tests/unit/daed_product/geodata/tests.rs"]
+#[path = "../../tests/unit/daed_product/geodata.rs"]
 mod tests;
 mod transaction;
 pub use dae_product_control::geodata::*;

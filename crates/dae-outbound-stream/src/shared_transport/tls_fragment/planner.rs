@@ -309,5 +309,5 @@ pub(super) fn tls_record_len(header: &[u8]) -> usize {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/shared_transport/tls_fragment/planner/tests.rs"]
+#[path = "../../../tests/unit/shared_transport/tls_fragment/planner.rs"]
 mod tests;

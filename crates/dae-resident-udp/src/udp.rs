@@ -112,10 +112,10 @@ pub use self::reply::*;
 pub use self::reply::{UdpReplyDispatcher, UdpReplyHandle};
 
 #[cfg(test)]
-#[path = "../tests/unit/udp/tests/chain_execution.rs"]
+#[path = "../tests/unit/udp/chain_execution.rs"]
 mod chain_execution_tests;
 #[cfg(test)]
-#[path = "../tests/unit/udp/tests.rs"]
+#[path = "../tests/unit/udp.rs"]
 mod tests;
 
 const PRODUCTION_NETNS: &str = "daens";
@@ -143,5 +143,5 @@ fn unix_now_secs() -> i64 {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/udp/reclaim_tests.rs"]
+#[path = "../tests/unit/udp/reclaim.rs"]
 mod reclaim_tests;

@@ -201,5 +201,5 @@ fn push_selection_step(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/production_runtime_owner/netns_link/tests.rs"]
+#[path = "../../tests/unit/production_runtime_owner/netns_link.rs"]
 mod tests;

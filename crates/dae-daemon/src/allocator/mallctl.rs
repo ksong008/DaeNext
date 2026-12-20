@@ -4,7 +4,7 @@ use std::ffi::c_void;
 use std::ffi::{CStr, c_char};
 
 #[cfg(all(test, feature = "allocator-jemalloc"))]
-#[path = "../../tests/unit/allocator/mallctl/fault_tests.rs"]
+#[path = "../../tests/unit/allocator/mallctl/fault.rs"]
 pub(super) mod fault;
 
 #[cfg(feature = "allocator-jemalloc")]

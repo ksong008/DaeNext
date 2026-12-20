@@ -88,5 +88,5 @@ impl<Key> Drop for UdpSessionCleanupGuard<Key> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/udp/session_cleanup/tests.rs"]
+#[path = "../../tests/unit/udp/session_cleanup.rs"]
 mod tests;

@@ -459,9 +459,9 @@ impl CertificateCompressor for ResidentBrotliCertCompressor {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/tls_client/utls_template_boring/tests.rs"]
+#[path = "../../tests/unit/tls_client/utls_template_boring.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "../../tests/unit/tls_client/utls_template_boring/capture_tests.rs"]
+#[path = "../../tests/unit/tls_client/utls_template_boring/capture.rs"]
 pub(super) mod capture_tests;

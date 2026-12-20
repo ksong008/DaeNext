@@ -88,5 +88,5 @@ impl VmessAeadResponseBuffer {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/vmess_relay/response_buffer/tests.rs"]
+#[path = "../../tests/unit/vmess_relay/response_buffer.rs"]
 mod tests;

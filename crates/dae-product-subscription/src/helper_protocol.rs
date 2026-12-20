@@ -324,5 +324,5 @@ fn utf8_path<'a>(path: &'a Path, name: &str) -> io::Result<&'a str> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/helper_protocol/tests.rs"]
+#[path = "../tests/unit/helper_protocol.rs"]
 mod tests;

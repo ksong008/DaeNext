@@ -633,7 +633,7 @@ impl ResidentDnsRuntimeCache {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/cache/poison_tests.rs"]
+#[path = "../tests/unit/cache/poison.rs"]
 mod poison_tests;
 
 #[cfg(any(test, feature = "test-support"))]

@@ -257,5 +257,5 @@ pub(crate) fn canonical_wire_name(wire: &[u8]) -> Result<String, DnsError> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/name/tests.rs"]
+#[path = "../tests/unit/name.rs"]
 mod tests;

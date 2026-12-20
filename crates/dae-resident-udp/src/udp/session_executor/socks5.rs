@@ -242,5 +242,5 @@ async fn read_socks5_address_bytes_async(
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/udp/session_executor/socks5/tests.rs"]
+#[path = "../../../tests/unit/udp/session_executor/socks5.rs"]
 mod tests;

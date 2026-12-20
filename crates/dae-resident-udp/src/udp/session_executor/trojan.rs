@@ -208,5 +208,5 @@ fn compact_trojan_response_buffer(buffer: &mut Vec<u8>, cursor: &mut usize) {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/udp/session_executor/trojan/tests.rs"]
+#[path = "../../../tests/unit/udp/session_executor/trojan.rs"]
 mod tests;

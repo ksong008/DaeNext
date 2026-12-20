@@ -269,5 +269,5 @@ mod test_helpers;
 pub(crate) use self::test_helpers::node_latency_results_for_runtime_snapshots_only;
 
 #[cfg(test)]
-#[path = "../../../tests/unit/daed_product/latency/jobs_tests.rs"]
+#[path = "../../../tests/unit/daed_product/latency/jobs.rs"]
 mod tests;

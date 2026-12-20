@@ -417,5 +417,5 @@ fn require_tcp_tls_session_policy(policy: &ResidentTlsPolicy) -> Result<(), Stri
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/tls_client/config/tests.rs"]
+#[path = "../../tests/unit/tls_client/config.rs"]
 mod tests;

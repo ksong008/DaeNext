@@ -75,5 +75,5 @@ impl fmt::Display for IpVersionStr {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/network/tests.rs"]
+#[path = "../tests/unit/network.rs"]
 mod tests;

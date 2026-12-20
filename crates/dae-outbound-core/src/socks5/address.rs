@@ -220,5 +220,5 @@ impl From<SocketAddr> for Socks5Address {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/socks5/address/tests.rs"]
+#[path = "../../tests/unit/socks5/address.rs"]
 mod tests;

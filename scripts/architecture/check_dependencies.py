@@ -359,6 +359,12 @@ def validate_source_path_attributes(
         or any(part == "tests" or part.endswith("_tests") for part in relative.parts)
     ):
         errors.append(f"{relative}: place test modules under the crate's tests/unit/ directory")
+    if relative.parts[:2] == ("tests", "unit") and (
+        path.stem in {"test", "tests"} or {"test", "tests"}.intersection(relative.parts[2:-1])
+    ):
+        errors.append(f"{relative}: name unit files and directories after the module or behavior")
+    if relative.as_posix() in {"tests/unit/main.rs", "tests/support/main.rs"}:
+        errors.append(f"{relative}: reserved helper directory would become a Cargo test target")
     # Rust accepts cfg and path in either order. Read the whole attribute group.
     conditions: list[str] = []
     paths: list[tuple[int, str]] = []

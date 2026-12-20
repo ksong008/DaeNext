@@ -264,6 +264,22 @@ class ArchitectureDependencyCheckerTests(unittest.TestCase):
                 self.assertTrue(check(package, root / "src/lib.rs", attr))
                 self.assertFalse(check(package, root / "tests/unit/worker.rs", attr))
 
+    def test_unit_paths_use_module_names_and_reserve_helper_directories(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory).resolve()
+            package = {"name": "a", "manifest_path": str(root / "Cargo.toml")}
+            check = CHECKER.validate_source_path_attributes
+            for path in (
+                "unit/test/worker.rs",
+                "unit/worker/tests/queue.rs",
+                "unit/worker/tests.rs",
+                "unit/main.rs",
+                "support/main.rs",
+            ):
+                self.assertTrue(check(package, root / "tests" / path, ""), path)
+            for path in ("unit/worker.rs", "unit/worker/queue.rs", "protocol/main.rs"):
+                self.assertFalse(check(package, root / "tests" / path, ""), path)
+
     def test_external_path_embedding_requires_test_only_cfg(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)

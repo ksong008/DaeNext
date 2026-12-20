@@ -155,5 +155,5 @@ fn runtime_native_group_json(group: &RuntimeNativeGroup) -> Value {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/production_runtime_owner/native_assets/tests.rs"]
+#[path = "../../tests/unit/production_runtime_owner/native_assets.rs"]
 mod tests;

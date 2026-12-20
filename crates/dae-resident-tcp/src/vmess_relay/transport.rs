@@ -266,5 +266,5 @@ pub async fn relay_tcp_over_vmess_websocket_stream_async(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/vmess_relay/transport/tests.rs"]
+#[path = "../../tests/unit/vmess_relay/transport.rs"]
 mod tests;

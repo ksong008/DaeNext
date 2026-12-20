@@ -12,7 +12,7 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const GROWN_IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[cfg(test)]
-#[path = "../tests/unit/relay_read_buffer/tests.rs"]
+#[path = "../tests/unit/relay_read_buffer.rs"]
 mod tests;
 
 #[derive(Default)]

@@ -43,5 +43,5 @@ fn find_repo_root(start: &Path) -> Result<PathBuf, GoldenError> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/fixture/tests.rs"]
+#[path = "../tests/unit/fixture.rs"]
 mod tests;

@@ -284,9 +284,9 @@ impl Drop for ResidentTcpAdmissionGuard {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/tcp/admission/tests.rs"]
+#[path = "../../tests/unit/tcp/admission.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "../../tests/unit/tcp/admission_tests.rs"]
+#[path = "../../tests/unit/tcp/automatic_admission.rs"]
 mod dynamic_tests;

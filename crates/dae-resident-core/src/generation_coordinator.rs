@@ -113,9 +113,9 @@ impl<T: fmt::Debug> fmt::Debug for GenerationCoordinator<T> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/generation_coordinator/tests.rs"]
+#[path = "../tests/unit/generation_coordinator.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "../tests/unit/generation_coordinator/admission_tests.rs"]
+#[path = "../tests/unit/generation_coordinator/admission.rs"]
 mod admission_tests;

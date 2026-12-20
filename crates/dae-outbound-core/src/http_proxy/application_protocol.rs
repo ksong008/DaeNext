@@ -44,5 +44,5 @@ impl EffectiveHttpProxyApplicationProtocol {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/http_proxy/application_protocol/tests.rs"]
+#[path = "../../tests/unit/http_proxy/application_protocol.rs"]
 mod tests;

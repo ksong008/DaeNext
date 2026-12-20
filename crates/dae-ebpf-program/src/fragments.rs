@@ -129,5 +129,5 @@ unsafe fn check_route(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/fragments/tests.rs"]
+#[path = "../tests/unit/fragments.rs"]
 mod tests;

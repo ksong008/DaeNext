@@ -351,5 +351,5 @@ fn run_event_writer(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/events/writer/tests.rs"]
+#[path = "../../tests/unit/events/writer.rs"]
 mod tests;

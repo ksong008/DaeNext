@@ -77,5 +77,5 @@ use self::parsers::*;
 mod fd_handoff;
 use self::fd_handoff::*;
 #[cfg(test)]
-#[path = "../tests/unit/lib/tests.rs"]
+#[path = "../tests/unit/lib.rs"]
 mod tests;

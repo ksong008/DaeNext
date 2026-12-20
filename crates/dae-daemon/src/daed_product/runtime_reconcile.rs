@@ -17,5 +17,5 @@ pub(in crate::daed_product) type RuntimeReconcileAdmission =
     >;
 
 #[cfg(test)]
-#[path = "../../tests/unit/daed_product/runtime_reconcile/tests.rs"]
+#[path = "../../tests/unit/daed_product/runtime_reconcile.rs"]
 mod tests;

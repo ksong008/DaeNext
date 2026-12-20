@@ -353,9 +353,9 @@ pub fn resident_tls_config_cache_metrics() -> Value {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/tls_client/types/poison_tests.rs"]
+#[path = "../../tests/unit/tls_client/types/poison.rs"]
 mod poison_tests;
 
 #[cfg(test)]
-#[path = "../../tests/unit/tls_client/types/tests.rs"]
+#[path = "../../tests/unit/tls_client/types.rs"]
 mod tests;

@@ -697,5 +697,5 @@ mod test_support;
 pub use self::test_support::hysteria2_owner_identity_digest_for_test;
 
 #[cfg(test)]
-#[path = "../tests/unit/hysteria2_owner/tests.rs"]
+#[path = "../tests/unit/hysteria2_owner.rs"]
 mod tests;

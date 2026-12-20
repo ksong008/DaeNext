@@ -30,5 +30,5 @@ fn resident_udp_payload_is_dns_request(payload: &[u8]) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/udp/manager/dns_fast_path/tests.rs"]
+#[path = "../../../tests/unit/udp/manager/dns_fast_path.rs"]
 mod tests;

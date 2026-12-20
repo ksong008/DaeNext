@@ -19,7 +19,7 @@ use dae_outbound_core::OutboundError;
 
 mod config_cache;
 #[cfg(test)]
-#[path = "../tests/unit/boring_quic/trust_anchor_tests.rs"]
+#[path = "../tests/unit/boring_quic/trust_anchor.rs"]
 mod trust_anchor_tests;
 
 pub const BORING_QUIC_PROVIDER_EVIDENCE: &str = "quinn-boringssl";
@@ -605,5 +605,5 @@ fn validate_alpn(alpn: &[Vec<u8>]) -> Result<(), OutboundError> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/boring_quic/tests.rs"]
+#[path = "../tests/unit/boring_quic.rs"]
 mod tests;

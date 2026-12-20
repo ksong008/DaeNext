@@ -272,7 +272,7 @@ where
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/xhttp/xmux/test_support.rs"]
+#[path = "../../tests/unit/xhttp/xmux/support.rs"]
 mod test_support;
 
 pub struct XhttpXmuxUsage {
@@ -489,5 +489,5 @@ mod shared_helpers;
 pub use self::shared_helpers::shutdown_xhttp_xmux_generation_owner;
 
 #[cfg(test)]
-#[path = "../../tests/unit/xhttp/xmux/tests.rs"]
+#[path = "../../tests/unit/xhttp/xmux.rs"]
 mod tests;

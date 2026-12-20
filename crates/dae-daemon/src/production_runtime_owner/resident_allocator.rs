@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 #[cfg(all(test, feature = "allocator-jemalloc"))]
-#[path = "../../tests/unit/production_runtime_owner/resident_allocator/tests.rs"]
+#[path = "../../tests/unit/production_runtime_owner/resident_allocator.rs"]
 mod tests;
 
 #[cfg(test)]

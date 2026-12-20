@@ -22,5 +22,5 @@ use self::safety_paths::*;
 mod live_matrix;
 use self::live_matrix::*;
 #[cfg(test)]
-#[path = "../tests/unit/product_run/tests.rs"]
+#[path = "../tests/unit/product_run.rs"]
 mod tests;

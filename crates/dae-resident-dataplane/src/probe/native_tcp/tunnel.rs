@@ -217,5 +217,5 @@ where
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/probe/native_tcp/tunnel/tests.rs"]
+#[path = "../../../tests/unit/probe/native_tcp/tunnel.rs"]
 mod tests;

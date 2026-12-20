@@ -300,5 +300,5 @@ fn subscription_sqlite_io_error(error: rusqlite::Error) -> io::Error {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/persistence/tests.rs"]
+#[path = "../tests/unit/persistence.rs"]
 mod tests;

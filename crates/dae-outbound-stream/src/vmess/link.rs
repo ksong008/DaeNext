@@ -421,5 +421,5 @@ fn format_authority(host: &str, port: &str) -> String {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/vmess/link/tls_override_tests.rs"]
+#[path = "../../tests/unit/vmess/link/tls_override.rs"]
 mod tls_override_tests;

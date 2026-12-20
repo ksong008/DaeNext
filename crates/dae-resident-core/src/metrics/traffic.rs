@@ -112,5 +112,5 @@ impl Drop for ResidentUdpWorkGuard {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/metrics/traffic/tests.rs"]
+#[path = "../../tests/unit/metrics/traffic.rs"]
 mod tests;

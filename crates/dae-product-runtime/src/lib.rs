@@ -21,7 +21,7 @@ mod traffic;
 mod transition;
 
 #[cfg(test)]
-#[path = "../tests/unit/reconcile_tests.rs"]
+#[path = "../tests/unit/reconcile.rs"]
 mod reconcile_tests;
 
 pub use active_resources::*;

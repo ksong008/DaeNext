@@ -245,6 +245,6 @@ pub fn http_request_read_error_response(error: &HttpRequestReadError) -> Option<
 
 mod route_audit;
 #[cfg(test)]
-#[path = "../tests/unit/tests.rs"]
+#[path = "../tests/unit/product_http.rs"]
 mod tests;
 pub use route_audit::*;

@@ -29,9 +29,9 @@ pub mod test_support;
 pub use congestion::{QuicCongestionController, QuicCongestionControllerError};
 
 #[cfg(test)]
-#[path = "../tests/unit/datagram_tests.rs"]
+#[path = "../tests/unit/datagram.rs"]
 mod datagram_tests;
 
 #[cfg(test)]
-#[path = "../tests/unit/receive_budget_tests.rs"]
+#[path = "../tests/unit/receive_budget.rs"]
 mod receive_budget_tests;

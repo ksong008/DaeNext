@@ -256,9 +256,9 @@ fn read_u32(packet: &[u8], offset: usize) -> Result<u32, DnsError> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/message/packet_answer_view/tests.rs"]
+#[path = "../../tests/unit/message/packet_answer_view.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "../../tests/unit/message/packet_answer_view/rdlength_boundary_tests.rs"]
+#[path = "../../tests/unit/message/packet_answer_view/rdlength_boundary.rs"]
 mod rdlength_boundary_tests;

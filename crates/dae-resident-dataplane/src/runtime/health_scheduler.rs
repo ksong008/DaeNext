@@ -245,5 +245,5 @@ mod test_helpers;
 pub(crate) use self::test_helpers::resident_health_scheduler_loop;
 
 #[cfg(test)]
-#[path = "../../tests/unit/runtime/health_scheduler/tests.rs"]
+#[path = "../../tests/unit/runtime/health_scheduler.rs"]
 mod tests;

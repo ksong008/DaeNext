@@ -441,5 +441,5 @@ pub fn udp_execution_descriptor(label: &str) -> RuntimeExecutionDescriptor {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/execution/tests.rs"]
+#[path = "../tests/unit/execution.rs"]
 mod tests;

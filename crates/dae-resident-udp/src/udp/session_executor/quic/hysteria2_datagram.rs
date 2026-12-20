@@ -164,5 +164,5 @@ mod test_helpers;
 use self::test_helpers::send_hysteria2_udp_message_with;
 
 #[cfg(test)]
-#[path = "../../../../tests/unit/udp/session_executor/quic/hysteria2_datagram/tests.rs"]
+#[path = "../../../../tests/unit/udp/session_executor/quic/hysteria2_datagram.rs"]
 mod tests;

@@ -381,5 +381,5 @@ fn subscription_source_is_current(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/refresh_transaction/tests.rs"]
+#[path = "../tests/unit/refresh_transaction.rs"]
 mod tests;

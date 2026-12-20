@@ -349,5 +349,5 @@ fn percent_encode(input: &[u8]) -> String {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/shadowsocks/ssr_stream/tests.rs"]
+#[path = "../../tests/unit/shadowsocks/ssr_stream.rs"]
 mod tests;

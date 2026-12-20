@@ -153,5 +153,5 @@ fn ip_literal(raw: &str) -> Option<IpAddr> {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/product_run/run_report/active_dns_settings/tests.rs"]
+#[path = "../../../tests/unit/product_run/run_report/active_dns_settings.rs"]
 mod tests;

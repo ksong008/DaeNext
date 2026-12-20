@@ -226,5 +226,5 @@ mod test_support;
 pub use self::test_support::simple_obfs_tls_application_data_frame;
 
 #[cfg(test)]
-#[path = "../tests/unit/stream_helpers/tests.rs"]
+#[path = "../tests/unit/stream_helpers.rs"]
 mod tests;

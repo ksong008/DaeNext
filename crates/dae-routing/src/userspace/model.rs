@@ -220,5 +220,5 @@ impl RoutingMatcher {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/userspace/model/tests.rs"]
+#[path = "../../tests/unit/userspace/model.rs"]
 mod tests;

@@ -5,7 +5,7 @@ mod monitor;
 mod observe;
 mod parse;
 #[cfg(test)]
-#[path = "../../../tests/unit/production_runtime_owner/resident/binding_registry/tests.rs"]
+#[path = "../../../tests/unit/production_runtime_owner/resident/binding_registry.rs"]
 mod tests;
 
 pub(super) use monitor::ResidentDatapathBindingMonitor;

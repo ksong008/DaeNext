@@ -260,5 +260,5 @@ fn apply_candidate_identity(snapshot: &mut Value, candidate: &plan::ResidentProx
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/runtime/group_selector_summary/tests.rs"]
+#[path = "../../tests/unit/runtime/group_selector_summary.rs"]
 mod tests;

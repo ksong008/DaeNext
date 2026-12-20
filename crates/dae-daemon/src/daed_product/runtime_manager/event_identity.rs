@@ -13,5 +13,5 @@ impl ProductRuntimeManager {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/daed_product/runtime_manager/event_identity/tests.rs"]
+#[path = "../../../tests/unit/daed_product/runtime_manager/event_identity.rs"]
 mod tests;

@@ -27,7 +27,7 @@ mod signal;
 mod version;
 
 #[cfg(test)]
-#[path = "../tests/unit/tests.rs"]
+#[path = "../tests/unit/daemon.rs"]
 mod tests;
 
 pub use allocator_bootstrap::{

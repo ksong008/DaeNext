@@ -66,5 +66,5 @@ mod test_support;
 mod test_helpers;
 
 #[cfg(test)]
-#[path = "../../../../../tests/unit/runtime/transport/udp_multiplex/executor/pool/tests.rs"]
+#[path = "../../../../../tests/unit/runtime/transport/udp_multiplex/executor/pool.rs"]
 mod tests;

@@ -25,7 +25,7 @@ pub(super) use self::pressure::publish_resident_memory_pressure;
 use self::pressure::*;
 
 #[cfg(test)]
-#[path = "../../../tests/unit/daed_product/runtime_overview/idle_reclaim/coordinator_tests.rs"]
+#[path = "../../../tests/unit/daed_product/runtime_overview/idle_reclaim/coordinator.rs"]
 mod coordinator_tests;
 
 mod evaluation;
@@ -695,5 +695,5 @@ fn config_duration_seconds_from_nanos(nanos: i64) -> u64 {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/daed_product/runtime_overview/idle_reclaim/traffic_tests.rs"]
+#[path = "../../../tests/unit/daed_product/runtime_overview/idle_reclaim/traffic.rs"]
 mod tests;

@@ -106,5 +106,5 @@ where
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/dns_tcp_wire/tests.rs"]
+#[path = "../tests/unit/dns_tcp_wire.rs"]
 mod tests;

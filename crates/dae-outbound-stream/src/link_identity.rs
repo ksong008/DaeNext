@@ -50,5 +50,5 @@ fn url_without_fragment(link: &str) -> String {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/link_identity/tests.rs"]
+#[path = "../tests/unit/link_identity.rs"]
 mod tests;

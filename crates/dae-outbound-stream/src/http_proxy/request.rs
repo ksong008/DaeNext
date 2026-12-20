@@ -223,7 +223,7 @@ fn transport_put_request(options: &HttpConnectOptions) -> Result<Vec<u8>, Outbou
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/http_proxy/request/tests.rs"]
+#[path = "../../tests/unit/http_proxy/request.rs"]
 mod tests;
 
 fn parse_forward_request(raw: &[u8]) -> Result<HttpForwardRequest, OutboundError> {

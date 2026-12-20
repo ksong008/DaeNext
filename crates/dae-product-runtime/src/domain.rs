@@ -36,5 +36,5 @@ where
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/domain/tests.rs"]
+#[path = "../tests/unit/domain.rs"]
 mod tests;

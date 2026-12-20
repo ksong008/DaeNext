@@ -22,5 +22,5 @@ mod helpers;
 pub use self::helpers::*;
 
 #[cfg(test)]
-#[path = "../tests/unit/vision/tests.rs"]
+#[path = "../tests/unit/vision.rs"]
 mod tests;

@@ -522,5 +522,5 @@ impl ResidentGenerationDrain {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/generation_drain_tests.rs"]
+#[path = "../tests/unit/generation_drain.rs"]
 mod tests;

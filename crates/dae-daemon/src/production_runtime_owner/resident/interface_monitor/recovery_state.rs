@@ -93,5 +93,5 @@ pub(super) fn wan_network_change_reasons(
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/unit/production_runtime_owner/resident/interface_monitor/recovery_state/tests.rs"]
+#[path = "../../../../tests/unit/production_runtime_owner/resident/interface_monitor/recovery_state.rs"]
 mod tests;

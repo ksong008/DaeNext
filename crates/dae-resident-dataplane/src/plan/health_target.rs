@@ -301,5 +301,5 @@ mod test_helpers;
 use self::test_helpers::TestHealthTargetRefreshHook;
 
 #[cfg(test)]
-#[path = "../../tests/unit/plan/health_target/tests.rs"]
+#[path = "../../tests/unit/plan/health_target.rs"]
 mod tests;

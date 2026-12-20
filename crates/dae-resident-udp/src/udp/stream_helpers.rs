@@ -64,5 +64,5 @@ pub(super) async fn write_async_tls_plain_all<T: tokio::io::AsyncWrite + Unpin>(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/udp/stream_helpers/tests.rs"]
+#[path = "../../tests/unit/udp/stream_helpers.rs"]
 mod tests;

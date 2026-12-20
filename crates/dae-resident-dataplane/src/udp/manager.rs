@@ -679,5 +679,5 @@ use self::test_helpers::{
 };
 
 #[cfg(test)]
-#[path = "../../tests/unit/udp/manager/tests.rs"]
+#[path = "../../tests/unit/udp/manager.rs"]
 mod tests;

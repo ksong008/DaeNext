@@ -221,9 +221,9 @@ pub fn parse_dns_cache_key_view(raw: &str) -> Option<DnsCacheKeyView<'_>> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/cache_key/tests.rs"]
+#[path = "../tests/unit/cache_key.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "../tests/unit/cache_key/label_boundary_tests.rs"]
+#[path = "../tests/unit/cache_key/label_boundary.rs"]
 mod label_boundary_tests;

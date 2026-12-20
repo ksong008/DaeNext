@@ -705,5 +705,5 @@ fn parse_resident_dns_bind_endpoint(bind: &str) -> Result<Option<ResidentDnsBind
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/dns_listener/tests.rs"]
+#[path = "../tests/unit/dns_listener.rs"]
 mod tests;

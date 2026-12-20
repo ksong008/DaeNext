@@ -495,5 +495,5 @@ impl AsyncWrite for AsyncTlsFragmentingTcpStream {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/tls_client/tls_fragment/tests.rs"]
+#[path = "../../tests/unit/tls_client/tls_fragment.rs"]
 mod tests;

@@ -372,5 +372,5 @@ pub async fn relay_raw_tcp_streams_with_buffer_size(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/duplex_relay/raw_tcp/reclaim_tests.rs"]
+#[path = "../../tests/unit/duplex_relay/raw_tcp/reclaim.rs"]
 mod reclaim_tests;

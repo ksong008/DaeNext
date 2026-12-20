@@ -174,5 +174,5 @@ fn openwrt_lan_devices() -> Option<Vec<String>> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/system_interfaces/lan/tests.rs"]
+#[path = "../../tests/unit/system_interfaces/lan.rs"]
 mod tests;

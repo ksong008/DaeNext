@@ -146,5 +146,5 @@ fn prefix_mask_u128(bits: u8) -> u128 {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/prefix/index/tests.rs"]
+#[path = "../../tests/unit/prefix/index.rs"]
 mod tests;

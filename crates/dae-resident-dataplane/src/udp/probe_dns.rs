@@ -245,7 +245,7 @@ fn record_resident_proxy_udp_bridge_error(last_error: &Arc<Mutex<Option<String>>
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/udp/probe_dns/shutdown_tests.rs"]
+#[path = "../../tests/unit/udp/probe_dns/shutdown.rs"]
 mod shutdown_tests;
 
 pub const RESIDENT_UDP_PROBE_PUBLIC_ERROR: &str =
@@ -397,7 +397,7 @@ fn take_udp_response_for_fixed_target(
 }
 
 #[cfg(all(test, feature = "dns-runtime-tests"))]
-#[path = "../../tests/unit/udp/probe_dns/test_support.rs"]
+#[path = "../../tests/unit/udp/probe_dns/support.rs"]
 mod test_support;
 #[cfg(all(test, feature = "dns-runtime-tests"))]
 pub use test_support::*;

@@ -308,5 +308,5 @@ pub(super) fn log_cache_lock<T: Default>(mutex: &Mutex<T>) -> std::sync::MutexGu
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/daed_product/logs/store/poison_tests.rs"]
+#[path = "../../../tests/unit/daed_product/logs/store/poison.rs"]
 mod poison_tests;

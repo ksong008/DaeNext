@@ -223,5 +223,5 @@ use self::test_helpers::{
 };
 
 #[cfg(test)]
-#[path = "../../../tests/unit/runtime/matrix/source_materialization/tests.rs"]
+#[path = "../../../tests/unit/runtime/matrix/source_materialization.rs"]
 mod tests;

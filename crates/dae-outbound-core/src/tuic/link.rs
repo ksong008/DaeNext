@@ -346,5 +346,5 @@ impl MagicNetwork {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/tuic/link/tests.rs"]
+#[path = "../../tests/unit/tuic/link.rs"]
 mod tests;

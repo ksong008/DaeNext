@@ -198,7 +198,7 @@ use self::vless::{VlessXhttpH2UdpSession, VlessXhttpH3UdpSession, VlessXudpStrea
 use self::vless_standard::VlessStandardUdpOverStreamSession;
 
 #[cfg(test)]
-#[path = "../../tests/unit/udp/session_executor/datagram_udp_pending_tests.rs"]
+#[path = "../../tests/unit/udp/session_executor/datagram_udp_pending.rs"]
 mod datagram_udp_pending_tests;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -206,5 +206,5 @@ mod datagram_udp_pending_tests;
 mod shared_helpers;
 
 #[cfg(test)]
-#[path = "../../tests/unit/udp/session_executor/tests.rs"]
+#[path = "../../tests/unit/udp/session_executor.rs"]
 mod tests;

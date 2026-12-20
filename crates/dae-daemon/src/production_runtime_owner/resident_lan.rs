@@ -176,5 +176,5 @@ fn command_spec(command: TcCommandSpec) -> CommandSpec {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/production_runtime_owner/resident_lan/tests.rs"]
+#[path = "../../tests/unit/production_runtime_owner/resident_lan.rs"]
 mod tests;

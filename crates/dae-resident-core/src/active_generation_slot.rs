@@ -96,5 +96,5 @@ impl<T> ActiveGenerationSlot<T> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/active_generation_slot/tests.rs"]
+#[path = "../tests/unit/active_generation_slot.rs"]
 mod tests;

@@ -191,5 +191,5 @@ fn hex_value(byte: u8) -> Option<u8> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/parser/tests.rs"]
+#[path = "../tests/unit/parser.rs"]
 mod tests;

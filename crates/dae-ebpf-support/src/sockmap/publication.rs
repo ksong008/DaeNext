@@ -229,5 +229,5 @@ fn validate_socket(fd: i32, tcp: bool) -> io::Result<u64> {
 pub(super) mod smoke;
 
 #[cfg(test)]
-#[path = "../../tests/unit/sockmap/publication/tests.rs"]
+#[path = "../../tests/unit/sockmap/publication.rs"]
 mod tests;

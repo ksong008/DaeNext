@@ -258,5 +258,5 @@ mod test_helpers;
 pub(crate) use self::test_helpers::export_flat_desc;
 
 #[cfg(test)]
-#[path = "../tests/unit/outline/tests.rs"]
+#[path = "../tests/unit/outline.rs"]
 mod tests;

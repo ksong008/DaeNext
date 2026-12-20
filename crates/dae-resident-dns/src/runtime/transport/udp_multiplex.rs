@@ -413,7 +413,7 @@ async fn open_connected_dns_udp_socket(
 }
 
 #[cfg(all(test, feature = "dns-runtime-tests"))]
-#[path = "../../../tests/unit/runtime/transport/udp_multiplex/tests.rs"]
+#[path = "../../../tests/unit/runtime/transport/udp_multiplex.rs"]
 mod tests;
 
 #[cfg(all(test, feature = "dns-runtime-tests"))]

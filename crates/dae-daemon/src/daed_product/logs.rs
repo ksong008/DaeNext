@@ -22,7 +22,7 @@ pub(super) use self::runtime_sse::*;
 mod writer_runtime;
 pub(super) use self::writer_runtime::*;
 #[cfg(test)]
-#[path = "../../tests/unit/daed_product/logs/test_observer_tests.rs"]
+#[path = "../../tests/unit/daed_product/logs/observer.rs"]
 mod test_observer;
 #[cfg(test)]
 pub(super) use self::test_observer::*;
