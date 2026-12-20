@@ -4,7 +4,7 @@ impl ResidentDnsFlightPermit<'_> {
     pub fn is_leader(&self) -> bool {
         matches!(
             self.role,
-            ResidentDnsFlightRole::Leader | ResidentDnsFlightRole::DetachedLeader
+            ResidentDnsFlightRole::Leader(_) | ResidentDnsFlightRole::DetachedLeader
         )
     }
 
@@ -123,7 +123,6 @@ impl ResidentDnsFlightPermit<'_> {
         }
         self.published = true;
         self.state.notify.notify_waiters();
-        self.remove_registry_entry();
         if poisoned {
             Err("resident DNS flight outcome lock poisoned".to_owned())
         } else {
@@ -132,15 +131,15 @@ impl ResidentDnsFlightPermit<'_> {
     }
 
     fn remove_registry_entry(&self) {
-        if self.role == ResidentDnsFlightRole::DetachedLeader {
+        let ResidentDnsFlightRole::Leader(key) = &self.role else {
             return;
-        }
+        };
         let mut inflight = self.cache.lock_flights();
         if inflight
-            .get(&self.key)
+            .get(key.as_ref())
             .is_some_and(|current| Arc::ptr_eq(current, &self.state))
         {
-            inflight.remove(&self.key);
+            inflight.remove(key.as_ref());
         }
     }
 }
@@ -160,7 +159,7 @@ pub(super) fn restore_flight_response_id(
 
 impl Drop for ResidentDnsFlightPermit<'_> {
     fn drop(&mut self) {
-        if self.role == ResidentDnsFlightRole::Follower {
+        if matches!(self.role, ResidentDnsFlightRole::Follower) {
             let _ =
                 self.state
                     .followers
@@ -168,12 +167,15 @@ impl Drop for ResidentDnsFlightPermit<'_> {
                         Some(followers.saturating_sub(1))
                     });
         }
-        if !self.is_leader() || self.published {
+        if self.published || !matches!(self.role, ResidentDnsFlightRole::Leader(_)) {
             return;
         }
         // Remove the old identity before waking followers. They may immediately
         // elect one replacement, and this Drop must never erase that entry.
         self.remove_registry_entry();
+        if self.state.followers.load(Ordering::Acquire) == 0 {
+            return;
+        }
         let mut outcome = self
             .state
             .outcome
@@ -190,6 +192,5 @@ impl Drop for ResidentDnsFlightPermit<'_> {
         }
         drop(outcome);
         self.state.notify.notify_waiters();
-        self.remove_registry_entry();
     }
 }

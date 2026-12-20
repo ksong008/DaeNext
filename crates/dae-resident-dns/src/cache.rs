@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, hash_map::RandomState};
 use std::hash::BuildHasher;
 use std::net::SocketAddr;
@@ -228,9 +229,8 @@ impl Drop for ResidentDnsFlightRetainedLease {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ResidentDnsFlightRole {
-    Leader,
+enum ResidentDnsFlightRole<'a> {
+    Leader(Cow<'a, ResidentDnsResponseCacheKey>),
     DetachedLeader,
     Follower,
 }
@@ -254,9 +254,8 @@ impl std::fmt::Display for ResidentDnsFlightWaitError {
 
 pub struct ResidentDnsFlightPermit<'a> {
     cache: &'a ResidentDnsRuntimeCache,
-    key: ResidentDnsResponseCacheKey,
     state: Arc<ResidentDnsFlightState>,
-    role: ResidentDnsFlightRole,
+    role: ResidentDnsFlightRole<'a>,
     published: bool,
 }
 
@@ -329,14 +328,21 @@ impl ResidentDnsRuntimeCache {
         &self,
         key: ResidentDnsResponseCacheKey,
     ) -> Result<ResidentDnsFlightPermit<'_>, String> {
-        let mut inflight = self.lock_flights();
+        self.acquire_flight(Cow::Owned(key))
+    }
+
+    pub(crate) fn acquire_flight<'a>(
+        &'a self,
+        key: Cow<'a, ResidentDnsResponseCacheKey>,
+    ) -> Result<ResidentDnsFlightPermit<'a>, String> {
         let (state, role) = if key.reuse.is_none() {
             (
                 Arc::new(ResidentDnsFlightState::new()),
                 ResidentDnsFlightRole::DetachedLeader,
             )
         } else {
-            match inflight.get(&key) {
+            let mut inflight = self.lock_flights();
+            match inflight.get(key.as_ref()) {
                 Some(state) => {
                     state
                         .followers
@@ -357,15 +363,14 @@ impl ResidentDnsRuntimeCache {
                     if inflight.len() >= self.flight_entry_limit {
                         (state, ResidentDnsFlightRole::DetachedLeader)
                     } else {
-                        inflight.insert(key.clone(), Arc::clone(&state));
-                        (state, ResidentDnsFlightRole::Leader)
+                        inflight.insert(key.as_ref().clone(), Arc::clone(&state));
+                        (state, ResidentDnsFlightRole::Leader(key))
                     }
                 }
             }
         };
         Ok(ResidentDnsFlightPermit {
             cache: self,
-            key,
             state,
             role,
             published: false,
