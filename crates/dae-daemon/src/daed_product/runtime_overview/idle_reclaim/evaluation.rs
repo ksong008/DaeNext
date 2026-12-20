@@ -223,6 +223,11 @@ pub(super) fn evaluate_allocator_idle_reclaim_with_observers(
         });
     }
 
+    // Pool capacity is still live from the allocator's point of view. Release
+    // it before assessing allocator pressure, even below the purge threshold.
+    if policy.enabled && low_traffic.ready {
+        dae_netutil::trim_idle_buffers();
+    }
     if allocator_profile() == "system" {
         return evaluate_system_allocator_reclaim(&mut pending, now, &cgroup_pressure);
     }

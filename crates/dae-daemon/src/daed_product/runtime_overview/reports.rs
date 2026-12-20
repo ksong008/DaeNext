@@ -57,6 +57,12 @@ pub(crate) fn runtime_overview_report(app: &AppState, request: &HttpRequest) -> 
         report["runtime"] = app.runtime.telemetry_summary();
         return report;
     }
+    let pool = dae_netutil::pool_stats();
+    report["relayBufferPool"] = json!({
+        "idleBytes": pool.idle_bytes,
+        "trimmedBytes": pool.trimmed_bytes,
+        "reuseRatio": pool.reuse_hits_per_acquisition(),
+    });
     let runtime = app.runtime.summary();
     let runtime_revision = runtime_revision_report(&app.state, &app.runtime, &runtime)
         .unwrap_or_else(|err| json!({"error": err.to_string()}));

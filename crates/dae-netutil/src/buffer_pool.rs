@@ -10,11 +10,14 @@ use std::sync::{Mutex, OnceLock};
 const CLASSES: [usize; 5] = [4096, 16384, 32768, 65536, 131072];
 const IDLE_BUDGET: usize = 4 * 1024 * 1024;
 const PER_CLASS_LIMIT: usize = 32;
+// Keep small buffers warm between traffic bursts.
+const QUIET_BUDGET: usize = 512 * 1024;
 
 #[derive(Default)]
 struct Pool {
     bins: [Vec<Vec<u8>>; 5],
     bytes: usize,
+    trimmed_bytes: u64,
     acquisitions: u64,
     hits: u64,
     returns: u64,
@@ -72,6 +75,8 @@ pub struct PooledBufferPoolStats {
     pub contended_returns: u64,
     /// Idle bytes currently retained across all bins.
     pub idle_bytes: usize,
+    /// Capacity released by idle trimming since process start.
+    pub trimmed_bytes: u64,
 }
 
 impl PooledBufferPoolStats {
@@ -105,7 +110,43 @@ pub fn pool_stats() -> PooledBufferPoolStats {
     stats.rejected_budget = pool.rejected_budget;
     stats.rejected_class_full = pool.rejected_class_full;
     stats.idle_bytes = pool.bytes;
+    stats.trimmed_bytes = pool.trimmed_bytes;
     stats
+}
+
+/// Called by the existing quiet-traffic monitor. Never wait on a relay or
+/// reclaim a checked-out buffer. Returns capacity released, not resident bytes.
+pub fn trim_idle_buffers() -> usize {
+    POOL.get().map_or(0, trim_pool)
+}
+
+fn trim_pool(pool: &Mutex<Pool>) -> usize {
+    let Ok(mut pool) = pool.try_lock() else {
+        return 0;
+    };
+    let before = pool.bytes;
+    if before <= QUIET_BUDGET {
+        return 0;
+    }
+    let mut evicted = Vec::with_capacity(CLASSES.len() * PER_CLASS_LIMIT);
+    let mut remaining = before;
+    for bin in pool.bins.iter_mut().rev() {
+        while remaining > QUIET_BUDGET {
+            let Some(buf) = bin.pop() else { break };
+            remaining -= buf.capacity();
+            evicted.push(buf);
+        }
+        if remaining <= QUIET_BUDGET {
+            break;
+        }
+    }
+    let released = before - remaining;
+    pool.bytes = remaining;
+    pool.trimmed_bytes = pool.trimmed_bytes.saturating_add(released as u64);
+    drop(pool);
+    // Deallocation may acquire allocator locks. Keep it outside the pool lock.
+    drop(evicted);
+    released
 }
 
 /// An owned buffer returned to a bounded pool when its final owner drops.
