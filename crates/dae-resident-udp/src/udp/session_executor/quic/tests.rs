@@ -1,14 +1,13 @@
 use super::*;
 
 fn juicity_binding(mark: u32, generation: u64) -> ResidentProxyBinding {
-    let mut proxy =
-        crate::udp::tests::tests::test_udp_proxy(ResidentProxyProtocolPlan::JuicityQuicTcp {
-            uuid: "8c1d2c79-59b1-4c9d-94fb-38b4e66f7d91".to_owned(),
-            password: "test-password".to_owned(),
-            allow_insecure: true,
-            congestion: dae_outbound_quic::juicity::JuicityCongestionController::Bbr,
-            pinned_certchain_sha256: String::new(),
-        });
+    let mut proxy = crate::udp::tests::test_udp_proxy(ResidentProxyProtocolPlan::JuicityQuicTcp {
+        uuid: "8c1d2c79-59b1-4c9d-94fb-38b4e66f7d91".to_owned(),
+        password: "test-password".to_owned(),
+        allow_insecure: true,
+        congestion: dae_outbound_quic::juicity::JuicityCongestionController::Bbr,
+        pinned_certchain_sha256: String::new(),
+    });
     proxy.mark = mark;
     proxy.materialize_execution();
     let mut binding = ResidentProxyBinding::configuration(Arc::new(proxy)).unwrap();

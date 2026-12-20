@@ -34,12 +34,12 @@
       "tests": 1260
     },
     "dae-daemon": {
-      "production": 48400,
-      "tests": 27441
+      "production": 48369,
+      "tests": 27472
     },
     "dae-outbound": {
-      "production": 9186,
-      "tests": 13778
+      "production": 9181,
+      "tests": 13783
     },
     "dae-outbound-core": {
       "production": 14089,
@@ -54,24 +54,24 @@
       "tests": 2556
     },
     "dae-resident-dataplane": {
-      "production": 30685,
-      "tests": 41134
+      "production": 30612,
+      "tests": 41207
     },
     "dae-resident-transport": {
-      "production": 33821,
-      "tests": 14830
+      "production": 33818,
+      "tests": 14833
     },
     "dae-resident-tcp": {
       "production": 12841,
       "tests": 2371
     },
     "dae-resident-udp": {
-      "production": 12722,
-      "tests": 5310
+      "production": 12727,
+      "tests": 5305
     },
     "dae-resident-dns": {
-      "production": 18957,
-      "tests": 6665
+      "production": 18954,
+      "tests": 6668
     }
   },
   "counting": "production means non-test-named Rust LOC, including inline tests, comments and blanks; overlapping subtrees are not summed",
@@ -82,8 +82,8 @@
   "rationale": "Freeze reviewed baseline with at most 5% growth; preserve stricter existing limits; never rebase automatically in CI.",
   "subtrees": {
     "crates/dae-daemon/src/daed_product": {
-      "production": 19955,
-      "tests": 18969
+      "production": 19924,
+      "tests": 19000
     },
     "crates/dae-daemon/src/production_runtime_owner": {
       "production": 16589,

@@ -28,7 +28,7 @@ async fn xudp_vision_first_write_failure_retries_with_a_new_carrier_uuid() {
     let identity = self_signed_tls_identity(&["localhost"]).unwrap();
     let acceptor = tls13_acceptor(&identity, &[]).unwrap();
     let mut proxy =
-        crate::udp::tests::tests::test_udp_proxy(ResidentProxyProtocolPlan::VlessVisionTcpTls {
+        crate::udp::tests::test_udp_proxy(ResidentProxyProtocolPlan::VlessVisionTcpTls {
             key,
             encryption: None,
         });

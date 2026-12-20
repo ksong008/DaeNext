@@ -62,7 +62,7 @@ fn anytls_udp_stream_response_is_bound_to_its_fixed_target() {
 }
 
 fn test_anytls_proxy() -> ResidentProxyPlan {
-    super::super::super::tests::tests::test_udp_proxy(ResidentProxyProtocolPlan::AnyTlsTcpTls {
+    super::super::super::tests::test_udp_proxy(ResidentProxyProtocolPlan::AnyTlsTcpTls {
         auth: "auth".to_owned(),
     })
 }

@@ -19,7 +19,7 @@ const EXPLICIT_NON_PRODUCTION_CONSTRUCTORS: &[&str] = &[
     "crates/dae-resident-dataplane/src/runtime/hysteria2_owner_live_tests.rs",
     "crates/dae-resident-dataplane/src/runtime/tuic_owner_live_tests.rs",
     "crates/dae-resident-dataplane/src/runtime/juicity_owner_live_tests.rs",
-    "crates/dae-resident-dataplane/src/udp/manager/tests.rs",
+    "crates/dae-resident-dataplane/src/udp/manager/tests/sniffing.rs",
     "crates/dae-resident-transport/src/xhttp/h3_boring_tls_tests.rs",
     "crates/dae-outbound/src/hysteria2/auth/tests.rs",
     "crates/dae-outbound/src/hysteria2/quic_loopback.rs",
