@@ -187,17 +187,11 @@ async fn run_udp_session_actor(
         Arc::clone(&context.active_sessions),
         Arc::clone(&context.metrics),
     );
-    append_event_with_metadata(
+    session_event::append(
         &context.event_file,
         &context.event_lock,
-        ResidentEventMetadata::new(ResidentEventKind::UdpSessionStarted),
-        || {
-            let mut event = json!({
-                "event": ResidentEventKind::UdpSessionStarted.name(),
-            });
-            event["packetSession"] = key.to_value();
-            event
-        },
+        session_event::Identity::Proxy(key.clone()),
+        None,
     );
 
     let mut packets = 0_u64;
@@ -495,20 +489,15 @@ async fn run_udp_session_actor(
             },
         )
         .await;
-    append_event_with_metadata(
+    session_event::append(
         &context.event_file,
         &context.event_lock,
-        ResidentEventMetadata::new(ResidentEventKind::UdpSessionStopped),
-        || {
-            let mut event = json!({
-                "event": ResidentEventKind::UdpSessionStopped.name(),
-                "reason": stop_reason,
-                "packet_count": packets,
-                "queued_dropped": queued_dropped,
-            });
-            event["packetSession"] = key.to_value();
-            event
-        },
+        session_event::Identity::Proxy(key),
+        Some(session_event::End {
+            reason: stop_reason,
+            packets,
+            queued_dropped,
+        }),
     );
 }
 

@@ -118,6 +118,27 @@ pub fn append_event_with_metadata<F>(
     append_admitted_event(path, lock, admission, build());
 }
 
+/// A self-contained record. Never retain a session, runtime or I/O buffer.
+pub trait ResidentEventRecord: Send + std::fmt::Debug + 'static {
+    fn metadata(&self) -> ResidentEventMetadata;
+    fn retained_bytes(&self) -> usize;
+    fn into_value(self: Box<Self>) -> Value;
+}
+
+pub fn append_event_record(path: &Path, lock: &Mutex<()>, record: impl ResidentEventRecord) {
+    let metadata = record.metadata();
+    let Some(admission) = admit_event(metadata) else {
+        return;
+    };
+    let event = match admission {
+        ResidentEventAdmission::Legacy => ResidentEvent::new(Box::new(record).into_value()),
+        ResidentEventAdmission::Typed { metadata, decision } => {
+            ResidentEvent::from_record(Box::new(record), metadata, decision)
+        }
+    };
+    append_resident_event(path, lock, event);
+}
+
 pub enum ResidentEventAdmission {
     Legacy,
     Typed {
