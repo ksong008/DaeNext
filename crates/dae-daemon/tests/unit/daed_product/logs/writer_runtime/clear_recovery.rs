@@ -365,18 +365,26 @@ fn log_readers_do_not_skip_the_active_segment_during_rotation() {
         LOG_READER_AFTER_ENUMERATION.with(|slot| {
             *slot.borrow_mut() = Some(Box::new(move || {
                 start.send(()).unwrap();
-                // A reader may hold the store lock, in which case rotation must
-                // finish after this read rather than between enumeration/open.
-                let _ = completed.recv_timeout(Duration::from_millis(200));
+                completed
+                    .recv_timeout(Duration::from_secs(2))
+                    .expect("a reader must not block rotation while parsing");
             }));
         });
         let ids: Vec<u64> = if use_cursor {
-            read_log_entry_batch_from_cursor(&dir, ProductLogScanCursor::start(), 0, 2000)
-                .unwrap()
-                .entries
-                .into_iter()
-                .map(|entry| entry.id)
-                .collect()
+            let batch =
+                read_log_entry_batch_from_cursor(&dir, ProductLogScanCursor::start(), 0, 2000)
+                    .unwrap();
+            assert_eq!(batch.entries.len(), 512);
+            let next = read_log_entry_batch_from_cursor(
+                &dir,
+                batch.state.cursor,
+                batch.state.max_seen_id,
+                2000,
+            )
+            .unwrap();
+            assert_eq!(next.entries.len(), 1);
+            assert_eq!(next.entries[0].id, 513);
+            batch.entries.into_iter().map(|entry| entry.id).collect()
         } else {
             list_logs_value(&dir, &state, Some("all"), None, 2000).unwrap()["items"]
                 .as_array()
