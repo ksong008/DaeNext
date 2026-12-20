@@ -33,8 +33,7 @@ impl TlsDownloadBuffer {
 }
 
 pub(crate) fn tls_relay_buffer_limit() -> usize {
-    static LIMIT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *LIMIT.get_or_init(|| TcpRelayResourceProfile::selected().tcp_relay_buffer_bytes())
+    TcpRelayResourceProfile::selected().tcp_relay_buffer_bytes()
 }
 
 #[cfg(test)]

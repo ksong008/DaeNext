@@ -222,6 +222,13 @@
             "type": "time.Duration"
           },
           {
+            "defaultValue": "auto",
+            "desc": "DaedNext process profile for the dataplane and native eBPF maps. Choose auto, low-memory, balanced or high-performance. Reload to rebuild the dataplane after changing profiles.",
+            "mapping": "resident_runtime_profile",
+            "name": "ResidentRuntimeProfile",
+            "type": "string"
+          },
+          {
             "desc": "Optional fixed resident UDP session ceiling. Leave empty for automatic admission based on sampled FD and memory headroom, with a profile budget as fallback if sampling is incomplete; bounded queues, payload bytes, socket caches, idle cleanup, and physical transport-owner budgets still apply.",
             "mapping": "resident_udp_session_limit",
             "name": "ResidentUdpSessionLimit",

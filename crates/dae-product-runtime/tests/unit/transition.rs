@@ -134,3 +134,23 @@ fn geodata_revision_only_rebinds_for_kernel_routing_that_uses_geo_assets() {
         RuntimeTransitionClass::KernelRebind
     );
 }
+
+#[test]
+fn runtime_profile_changes_replace_kernel_maps_but_an_implicit_default_does_not() {
+    let active = test_config();
+    let mut desired = active.clone();
+    assert_eq!(desired.global.resident_runtime_profile(), "auto");
+    desired.global.resident_runtime_profile = Some("auto");
+    assert_eq!(
+        classify_runtime_transition(&active, None, &desired, None),
+        RuntimeTransitionClass::NoChange
+    );
+    for name in ["low-memory", "balanced", "high-performance"] {
+        desired.global.resident_runtime_profile = Some(name);
+        assert_eq!(
+            classify_runtime_transition(&active, None, &desired, None),
+            RuntimeTransitionClass::KernelRebind
+        );
+        assert!(process_owned_field_changes(&active, &desired).is_empty());
+    }
+}

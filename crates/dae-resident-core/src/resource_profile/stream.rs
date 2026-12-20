@@ -91,7 +91,7 @@ pub struct TcpRelayResourceProfile {
 
 impl TcpRelayResourceProfile {
     pub fn selected() -> Self {
-        Self::from_runtime_profile(ResidentRuntimeProfileSelection::selected().profile)
+        Self::from_runtime_profile(ResidentRuntimeProfile::current())
     }
 
     pub const fn from_runtime_profile(profile: ResidentRuntimeProfile) -> Self {
@@ -217,11 +217,7 @@ impl VlessMuxOwnerResourceProfile {
     }
 
     pub fn selected() -> Self {
-        static SELECTED: std::sync::OnceLock<VlessMuxOwnerResourceProfile> =
-            std::sync::OnceLock::new();
-        *SELECTED.get_or_init(|| {
-            Self::from_runtime_profile(ResidentRuntimeProfileSelection::selected().profile)
-        })
+        Self::from_runtime_profile(ResidentRuntimeProfile::current())
     }
 
     pub const fn owner_limit(self) -> usize {
@@ -315,11 +311,7 @@ impl MeekTransportResourceProfile {
     }
 
     pub fn selected() -> Self {
-        static SELECTED: std::sync::OnceLock<MeekTransportResourceProfile> =
-            std::sync::OnceLock::new();
-        *SELECTED.get_or_init(|| {
-            Self::from_runtime_profile(ResidentRuntimeProfileSelection::selected().profile)
-        })
+        Self::from_runtime_profile(ResidentRuntimeProfile::current())
     }
 
     pub const fn response_header_bytes(self) -> usize {
@@ -396,11 +388,7 @@ impl H2CarrierOwnerResourceProfile {
     }
 
     pub fn selected() -> Self {
-        static SELECTED: std::sync::OnceLock<H2CarrierOwnerResourceProfile> =
-            std::sync::OnceLock::new();
-        *SELECTED.get_or_init(|| {
-            Self::from_runtime_profile(ResidentRuntimeProfileSelection::selected().profile)
-        })
+        Self::from_runtime_profile(ResidentRuntimeProfile::current())
     }
 
     pub const fn owner_limit(self) -> usize {
@@ -474,11 +462,7 @@ impl AnyTlsOwnerResourceProfile {
     }
 
     pub fn selected() -> Self {
-        static SELECTED: std::sync::OnceLock<AnyTlsOwnerResourceProfile> =
-            std::sync::OnceLock::new();
-        *SELECTED.get_or_init(|| {
-            Self::from_runtime_profile(ResidentRuntimeProfileSelection::selected().profile)
-        })
+        Self::from_runtime_profile(ResidentRuntimeProfile::current())
     }
 
     pub const fn owner_limit(self) -> usize {

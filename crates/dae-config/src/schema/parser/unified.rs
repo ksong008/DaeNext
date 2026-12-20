@@ -89,6 +89,18 @@ pub(crate) fn parse_global<'a, M: InputMode>(
             "udphop_interval" => {
                 global.udphop_interval = decode_value(key.get(), val.get(), "time.Duration")?
             }
+            "resident_runtime_profile" => {
+                global.resident_runtime_profile = Some(match val.get().trim() {
+                    "low-memory" => "low-memory",
+                    "auto" => DEFAULT_RESIDENT_RUNTIME_PROFILE,
+                    "balanced" | "balance" => "balanced",
+                    "high-performance" => "high-performance",
+                    _ => return Err(
+                        "resident_runtime_profile must be auto, low-memory, balanced or high-performance"
+                            .to_owned(),
+                    ),
+                });
+            }
             "resident_udp_session_limit" => {
                 global.resident_udp_session_limit =
                     Some(decode_value(key.get(), val.get(), "uint64")?)

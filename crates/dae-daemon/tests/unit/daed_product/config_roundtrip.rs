@@ -52,6 +52,7 @@ global {
   bandwidth_max_tx:'200 mbps'
   bandwidth_max_rx:'1 gbps'
   udphop_interval:'20s'
+  resident_runtime_profile:'high-performance'
   resident_udp_session_limit:'256'
   resident_udp_session_queue_depth:'64'
   resident_tcp_flow_stack_bytes:'1048576'
@@ -113,4 +114,40 @@ fn invalid_parsed_global_does_not_mutate_existing_resource() {
         stored,
         ("fixture-global".to_owned(), "global {}".to_owned())
     );
+}
+
+#[test]
+fn profile_round_trip_rejects_an_invalid_update_without_changing_the_saved_profile() {
+    let fixture = FreshProductState::new("runtime-profile");
+    fixture.seed_selected_resources();
+    for (profile, status) in [
+        ("low-memory", 200),
+        ("high-performance", 200),
+        ("balanced", 200),
+        ("turbo", 400),
+    ] {
+        let request = HttpRequest {
+            method: "PUT".to_owned(),
+            path: "/api/configs/1".to_owned(),
+            query: HashMap::new(),
+            headers: HashMap::new(),
+            body: serde_json::to_vec(&json!({"parsedGlobal": {"residentRuntimeProfile": profile}}))
+                .unwrap(),
+        };
+        assert_eq!(
+            update_section(fixture.state(), &request, SectionKind::Config, 1).status,
+            status
+        );
+        let saved = get_section_value(fixture.state(), SectionKind::Config, 1)
+            .unwrap()
+            .unwrap();
+        let expected = if status == 400 { "balanced" } else { profile };
+        assert_eq!(saved["parsedGlobal"]["residentRuntimeProfile"], expected);
+        assert!(
+            saved["global"]
+                .as_str()
+                .unwrap()
+                .contains("resident_runtime_profile")
+        );
+    }
 }

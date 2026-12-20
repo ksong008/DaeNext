@@ -67,6 +67,7 @@ pub(super) const FIELDS: &[Field] = &[
     field("bandwidthMaxTx", "bandwidth_max_tx", Text),
     field("bandwidthMaxRx", "bandwidth_max_rx", Text),
     field("udphopInterval", "udphop_interval", Text),
+    field("residentRuntimeProfile", "resident_runtime_profile", Text),
     field(
         "residentUdpSessionLimit",
         "resident_udp_session_limit",

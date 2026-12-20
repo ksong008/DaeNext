@@ -280,3 +280,40 @@ fn dns_cache_durations_default_to_zero_and_round_trip() {
         set.dns
     );
 }
+
+#[test]
+fn runtime_profile_is_canonical_and_validated() {
+    for (input, expected) in [
+        ("low-memory", "low-memory"),
+        ("auto", "auto"),
+        ("balance", "balanced"),
+        ("balanced", "balanced"),
+        ("high-performance", "high-performance"),
+    ] {
+        let sections = parse_config(&format!(
+            "global {{ resident_runtime_profile: '{input}' }}\nrouting {{ fallback: direct }}"
+        ))
+        .unwrap();
+        let config = build_config(&sections).unwrap();
+        assert_eq!(build_config_owned(sections).unwrap(), config);
+        assert_eq!(config.global.resident_runtime_profile(), expected);
+        let text = crate::marshal::marshal_config(&config, 2).unwrap();
+        assert!(text.contains("resident_runtime_profile"));
+        assert_eq!(
+            build_config(&parse_config(&text).unwrap())
+                .unwrap()
+                .global
+                .resident_runtime_profile(),
+            expected
+        );
+    }
+    let invalid =
+        parse_config("global { resident_runtime_profile: turbo }\nrouting { fallback: direct }")
+            .unwrap();
+    assert!(
+        build_config(&invalid)
+            .unwrap_err()
+            .to_string()
+            .contains("resident_runtime_profile")
+    );
+}

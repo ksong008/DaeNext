@@ -41,6 +41,10 @@ pub(in crate::daed_product) fn general_state_report(
         "version": crate::version::version_from_env(),
         "netnsLinkMode": runtime_state["netnsLinkMode"].clone(),
         "attachBackend": runtime_state["attachBackend"].clone(),
+        "residentRuntimeProfile": {
+            "name": dae_resident_dataplane::facade::selected_resident_runtime_profile_name(),
+            "environmentOverride": dae_resident_dataplane::facade::daed_configured_runtime_profile().is_none(),
+        },
         "runtime": runtime_state,
         "runtimeRevision": runtime_revision,
         "updatedAt": now_text(),

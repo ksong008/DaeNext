@@ -105,6 +105,11 @@ impl Marshaller {
         self.leaf("bandwidth_max_rx", &global.bandwidth_max_rx, 1);
         self.leaf("udphop_interval", global.udphop_interval, 1);
         self.optional_leaf(
+            "resident_runtime_profile",
+            global.resident_runtime_profile,
+            1,
+        );
+        self.optional_leaf(
             "resident_udp_session_limit",
             global.resident_udp_session_limit,
             1,
