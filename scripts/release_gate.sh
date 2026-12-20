@@ -42,6 +42,7 @@ run_step "workspace check" cargo check --workspace --all-targets "${cargo_profil
 run_step "workspace library tests" cargo test --workspace --lib "${cargo_profile_args[@]}" -- --test-threads=1
 run_step "isolated QUIC library tests" cargo test -p dae-outbound-quic --lib "${cargo_profile_args[@]}" -- --test-threads=1
 # Cargo's --lib selection omits the public contracts in each crate's tests/ directory.
+run_step "daemon identity integration test" cargo test -p dae-product-identity --test daemon_identity "${cargo_profile_args[@]}"
 run_step "QUIC protocol integration tests" cargo test -p dae-outbound-quic --test quic_protocols "${cargo_profile_args[@]}"
 run_step "DNS response integration tests" cargo test -p dae-resident-dns --test dns_responses "${cargo_profile_args[@]}"
 run_step "dataplane facade integration tests" cargo test -p dae-resident-dataplane --test dataplane_facade "${cargo_profile_args[@]}"
