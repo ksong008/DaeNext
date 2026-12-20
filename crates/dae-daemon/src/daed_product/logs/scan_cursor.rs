@@ -84,8 +84,13 @@ fn scan_log_entries_from_cursor_limited(
     let guard = store.lock()?;
     let log_file = product_log_file(config_dir);
     let segments = product_log_segments_shared(config_dir)?;
-    #[cfg(test)]
-    observe_log_reader_enumeration();
+    // Pin the active inode and its committed length with the inventory. A
+    // rotation can replace the path while we are reading earlier segments.
+    let active = match fs::File::open(&log_file) {
+        Ok(file) => Some((file.metadata()?, file)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
     let first_visible_id = cached_log_visible_first_id(&log_file)?.unwrap_or(0);
     let mut file_index = cursor.file_index.min(segments.len());
     let mut reset = false;
@@ -96,14 +101,16 @@ fn scan_log_entries_from_cursor_limited(
             .position(|segment| segment.last_id > after_id)
             .unwrap_or(segments.len());
     } else if cursor.identity.is_some() {
-        let matches_cursor = fs::metadata(
-            segments
-                .get(file_index)
-                .map_or(&log_file, |segment| &segment.path),
-        )
-        .ok()
-        .is_some_and(|metadata| {
-            cursor.identity == Some(ProductLogFileIdentity::from_metadata(&metadata))
+        let sealed = segments
+            .get(file_index)
+            .and_then(|segment| fs::metadata(&segment.path).ok());
+        let metadata = if file_index == segments.len() {
+            active.as_ref().map(|(metadata, _)| metadata)
+        } else {
+            sealed.as_ref()
+        };
+        let matches_cursor = metadata.is_some_and(|metadata| {
+            cursor.identity == Some(ProductLogFileIdentity::from_metadata(metadata))
                 && cursor.offset <= metadata.len()
         });
         if !matches_cursor {
@@ -119,26 +126,27 @@ fn scan_log_entries_from_cursor_limited(
     let mut scanned_lines = 0_usize;
     let mut line = Vec::new();
     drop(guard);
+    #[cfg(test)]
+    observe_log_reader_enumeration();
+    let mut active = active;
     while file_index <= segments.len() {
-        let guard = store.lock()?;
-        let mut file = match fs::File::open(
-            segments
-                .get(file_index)
-                .map_or(&log_file, |segment| &segment.path),
-        ) {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                if file_index == segments.len() {
-                    break;
+        let (metadata, mut file) = if let Some(segment) = segments.get(file_index) {
+            let _guard = store.lock()?;
+            match fs::File::open(&segment.path) {
+                Ok(file) => (file.metadata()?, file),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    file_index += 1;
+                    next_offset = 0;
+                    reset = true;
+                    continue;
                 }
-                file_index += 1;
-                next_offset = 0;
-                reset = true;
-                continue;
+                Err(error) => return Err(error),
             }
-            Err(error) => return Err(error),
+        } else if let Some(snapshot) = active.take() {
+            snapshot
+        } else {
+            break;
         };
-        let metadata = file.metadata()?;
         let identity = ProductLogFileIdentity::from_metadata(&metadata);
         // The path can be replaced after inventory/cursor validation and before
         // open. Validate the opened FD before applying a saved byte offset.
@@ -155,7 +163,6 @@ fn scan_log_entries_from_cursor_limited(
             file.seek(SeekFrom::Start(next_offset))?;
         }
         let snapshot_bytes = metadata.len().saturating_sub(next_offset);
-        drop(guard);
         let mut reader = io::BufReader::new(file.take(snapshot_bytes));
         loop {
             line.clear();
