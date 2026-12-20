@@ -310,6 +310,48 @@ The default `dae-daemon` feature set enables the product API, resident runtime,
 native Aya/eBPF loader, jemalloc, and Craftls. TCP TLS and QUIC use the patched
 Rustls implementation with AWS-LC cryptography.
 
+### Optional profile-guided layout for daed
+
+The normal release build needs no training data. To try profile-guided
+optimization (PGO) on Linux x86-64-v2 or v3, run both steps from the core
+workspace. Use a fresh local directory with a simple path for each training
+run. Keep the training executable, raw counters and merged profiles private.
+
+```bash
+pgo=$(mktemp -d)
+args=("$pgo" --cpu x86-64-v3)
+# For the DaedNext product build, also set this before both steps.
+# args+=(--ui /absolute/path/to/DaedNext/daed)
+instrumented=$(python3 scripts/build_daed_pgo.py instrument "${args[@]}")
+mkdir "$pgo/state"
+LLVM_PROFILE_FILE="$pgo/profiles/%m-%p.profraw" \
+  "$instrumented" run -c "$pgo/state" --api-only --listen 127.0.0.1:17987 \
+  --control-socket "$pgo/runtime.sock"
+```
+
+Use an isolated test host and adapt the example to its configuration. Replace
+`--api-only` with `--web-root /path/to/dist` to include the UI. Exercise startup,
+reload and representative TCP and UDP traffic, then shut down cleanly.
+On a separate test machine, set `LLVM_PROFILE_FILE`
+to a writable path there and copy only that binary's `.profraw` files back
+to `$pgo/profiles/`. Never mix profiles across binaries or TLS backends.
+
+```bash
+# If needed, point LLVM_PROFDATA at the tool matching rustc -vV.
+optimized=$(python3 scripts/build_daed_pgo.py optimize "${args[@]}")
+```
+
+The script uses the existing static PIE build with Fat LTO. It checks the
+Rust compiler, CPU, core sources and build options against `training.json`,
+then checks the LLVM major version and merges nonempty execution counts.
+The training executable needs a GNU build ID. The merged profile must report
+that ID alone. Missing or foreign IDs stop the build before optimization.
+Each changed profile gets a new path so Cargo rebuilds with the new data.
+The optimized build enables LLVM machine function splitting. Check its log
+for profile mismatches and compare file-backed RSS, CPU per GiB, throughput
+and latency with a normal build, including protocols outside the training set.
+Keep `RUSTFLAGS` and `CARGO_ENCODED_RUSTFLAGS` unset for both steps.
+
 ### Build Parameters
 
 | Parameter | Meaning |
