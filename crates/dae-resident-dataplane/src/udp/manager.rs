@@ -195,7 +195,7 @@ pub(super) async fn run_resident_udp_session_manager_async(
     let mut publication = active_generation.subscribe_publication();
     let maintenance_notify = Arc::new(tokio::sync::Notify::new());
     let initial_generation = active_generation.load();
-    let initial_plan = &initial_generation.udp;
+    let initial_plan = &initial_generation.plan.udp;
     let initial_config = &initial_plan.runtime_config;
     let shared_payload_admission = initial_config.payload_admission.clone();
     let session_admission = Arc::new(ResidentUdpSessionAdmission::new(

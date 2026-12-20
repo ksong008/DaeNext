@@ -6,17 +6,23 @@ pub(super) use dae_resident_runtime::next_resident_generation_id as next_residen
 pub use dae_resident_runtime::resident_generation_lifetime_counts as resident_dataplane_generation_lifetime_counts;
 pub(super) type ResidentDataplaneGenerationLifetime = ResidentGenerationLifetime;
 
-pub struct ResidentDataplaneGeneration {
-    pub(crate) id: LogicalGenerationId,
-    pub(crate) reload_generation: PhysicalRuntimeId,
+/// Read-side handles for one publication. DNS and routing may reference
+/// shared live state, but this view does not own shutdown or admission.
+pub(crate) struct GenerationPlan {
     pub(crate) tcp_router: Arc<ResidentTcpRouter>,
-    pub(crate) tcp_admission: tcp::ResidentTcpAdmission,
-    pub(crate) tcp_flows: tcp::ResidentTcpFlowRegistry,
     pub(crate) tcp_runtime_config: ResidentTcpRuntimeConfig,
     pub(crate) tcp_admission_automatic: bool,
     pub(crate) dns: Arc<dns::ResidentDnsPlan>,
-    pub(crate) dns_resources: dns::ResidentDnsResourceLease,
     pub(crate) udp: udp::ResidentUdpGenerationPlan,
+}
+
+pub struct ResidentDataplaneGeneration {
+    pub(crate) plan: GenerationPlan,
+    pub(crate) id: LogicalGenerationId,
+    pub(crate) reload_generation: PhysicalRuntimeId,
+    pub(crate) tcp_admission: tcp::ResidentTcpAdmission,
+    pub(crate) tcp_flows: tcp::ResidentTcpFlowRegistry,
+    pub(crate) dns_resources: dns::ResidentDnsResourceLease,
     pub(super) drain_control: Arc<ResidentGenerationDrainControl>,
     pub(crate) metrics: Arc<ResidentDataplaneMetrics>,
     pub(crate) groups: Vec<Arc<plan::ResidentProxyGroupPlan>>,
@@ -32,7 +38,7 @@ impl std::fmt::Debug for ResidentDataplaneGeneration {
             .debug_struct("ResidentDataplaneGeneration")
             .field("id", &self.id)
             .field("reload_generation", &self.reload_generation)
-            .field("tcp_runtime_config", &self.tcp_runtime_config)
+            .field("tcp_runtime_config", &self.plan.tcp_runtime_config)
             .field("group_count", &self.groups.len())
             .finish_non_exhaustive()
     }

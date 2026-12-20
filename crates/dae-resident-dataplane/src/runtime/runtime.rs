@@ -215,15 +215,15 @@ impl ResidentDataplaneRuntime {
         })?;
         let next_id = built.generation.token().logical();
         let next_token = built.generation.token();
-        let next_limit = built.generation.tcp_runtime_config.connection_limit();
-        let automatic = built.generation.tcp_admission_automatic;
+        let next_limit = built.generation.plan.tcp_runtime_config.connection_limit();
+        let automatic = built.generation.plan.tcp_admission_automatic;
         let previous_id = self.generation_drain.publish_and_retire(
             &self.coordinator,
             next_token,
             built.generation,
             |next| {
                 next.activate()?;
-                next.dns.activate_domain_routing_generation()
+                next.plan.dns.activate_domain_routing_generation()
             },
             || self.owner.tcp_admission().set_policy(next_limit, automatic),
         )?;
@@ -258,13 +258,13 @@ impl ResidentDataplaneRuntime {
             return Err("resident generation belongs to a different physical runtime".to_owned());
         }
         let restored_id = generation.id;
-        let restored_limit = generation.tcp_runtime_config.connection_limit();
-        let automatic = generation.tcp_admission_automatic;
+        let restored_limit = generation.plan.tcp_runtime_config.connection_limit();
+        let automatic = generation.plan.tcp_admission_automatic;
         let displaced_id = self.generation_drain.restore_and_stop_displaced(
             &self.coordinator,
             generation.token(),
             generation,
-            |previous| previous.dns.activate_domain_routing_generation(),
+            |previous| previous.plan.dns.activate_domain_routing_generation(),
             || {
                 self.owner
                     .tcp_admission()

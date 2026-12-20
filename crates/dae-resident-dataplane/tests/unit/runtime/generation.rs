@@ -108,21 +108,23 @@ impl Fixture {
         let manual_probe_handle =
             owner.manual_probe_handle(&runtime_groups, &probe_index, &resources);
         let generation = Arc::new(ResidentDataplaneGeneration {
+            dns_reload_handle: dns.reload_handle(),
+            plan: crate::generation::GenerationPlan {
+                tcp_router,
+                tcp_admission_automatic: resources.tcp_admission_automatic(),
+                tcp_runtime_config: ResidentTcpRuntimeConfig::new(
+                    2,
+                    resources.tcp_connection_limit.value(),
+                    resources.tcp_flow_stack_bytes.value(),
+                ),
+                dns,
+                udp,
+            },
             id,
             reload_generation: PhysicalRuntimeId::new(1),
-            tcp_router,
             tcp_admission: owner.tcp_admission(),
-            tcp_admission_automatic: resources.tcp_admission_automatic(),
             tcp_flows: owner.tcp_flows(),
-            tcp_runtime_config: ResidentTcpRuntimeConfig::new(
-                2,
-                resources.tcp_connection_limit.value(),
-                resources.tcp_flow_stack_bytes.value(),
-            ),
-            dns_reload_handle: dns.reload_handle(),
-            dns,
             dns_resources,
-            udp,
             drain_control,
             metrics: owner.metrics(),
             groups: runtime_groups,
