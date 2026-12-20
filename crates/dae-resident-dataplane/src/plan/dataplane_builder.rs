@@ -9,6 +9,22 @@ pub struct ResidentPreparedDataplane {
 }
 
 impl ResidentPreparedDataplane {
+    /// Reuse only the immutable node descriptions from a compatible generation.
+    /// Routing, DNS, health, execution bindings and selectors are always rebuilt.
+    pub fn for_reload(
+        config: &Config,
+        geodata: &ResidentGeodataStore,
+        previous: &crate::ResidentDataplaneGeneration,
+    ) -> Result<Self, String> {
+        let old = &previous.plan.source;
+        let groups = if old.global == config.global && old.dns == config.dns {
+            previous.groups.as_slice()
+        } else {
+            &[]
+        };
+        prepare(config, geodata, groups)
+    }
+
     pub fn require_enabled(&self) -> Result<(), String> {
         if self.plan.enabled {
             Ok(())
@@ -111,8 +127,16 @@ pub(crate) fn build_resident_dataplane_plan_with_geodata(
     config: &Config,
     geodata: &ResidentGeodataStore,
 ) -> Result<ResidentDataplanePlan, String> {
+    compile_plan(config, geodata, &[])
+}
+
+fn compile_plan(
+    config: &Config,
+    geodata: &ResidentGeodataStore,
+    previous: &[Arc<ResidentProxyGroupPlan>],
+) -> Result<ResidentDataplanePlan, String> {
     let node_links = tagged_node_links(config);
-    let (proxies, default_outbound) = resident_proxy_plans(config, &node_links)?;
+    let (proxies, default_outbound) = resident_proxy_plans(config, &node_links, previous)?;
     if default_outbound
         .and_then(|outbound| proxies.get(&outbound))
         .and_then(ResidentProxyGroupPlan::default_proxy_snapshot)
@@ -166,7 +190,15 @@ pub fn build_resident_prepared_dataplane_with_geodata(
     config: &Config,
     geodata: &ResidentGeodataStore,
 ) -> Result<ResidentPreparedDataplane, String> {
-    let plan = build_resident_dataplane_plan_with_geodata(config, geodata)?;
+    prepare(config, geodata, &[])
+}
+
+fn prepare(
+    config: &Config,
+    geodata: &ResidentGeodataStore,
+    previous: &[Arc<ResidentProxyGroupPlan>],
+) -> Result<ResidentPreparedDataplane, String> {
+    let plan = compile_plan(config, geodata, previous)?;
     let protocol_owner_specs = plan.protocol_owner_specs();
     let routing_matcher =
         crate::host_routing_plan::build_resident_userspace_routing_matcher_with_geodata(
@@ -275,9 +307,22 @@ fn build_resident_manual_probe_plan_with_profile(
     ))
 }
 
-pub(crate) fn resident_proxy_plans(
+fn reuse_candidate<'a>(
+    group: &'a ResidentProxyGroupPlan,
+    tag: &str,
+    link: &str,
+) -> Option<&'a ResidentProxyCandidatePlan> {
+    let index = *group.candidate_index_by_node_tag.get(tag)?;
+    let candidate = group.candidates.get(index)?;
+    // Compare the complete chain, including credentials and inline trust
+    // parameters. Display hashes and redacted links are not cache keys.
+    (candidate.link.as_ref() == link).then_some(candidate)
+}
+
+fn resident_proxy_plans(
     config: &Config,
     node_links: &BTreeMap<String, String>,
+    previous: &[Arc<ResidentProxyGroupPlan>],
 ) -> Result<(BTreeMap<u8, ResidentProxyGroupPlan>, Option<u8>), String> {
     let mut proxies = BTreeMap::new();
     let mut default_outbound = None;
@@ -341,7 +386,26 @@ pub(crate) fn resident_proxy_plans(
             matched_nodes
         };
         let mut candidates = Vec::with_capacity(build_nodes.len());
+        let old = previous.iter().find(|old| {
+            old.group_name == group.name && old.group_policy_name() == group_policy.as_str()
+        });
         for node in build_nodes {
+            if let Some(candidate) = old.and_then(|old| reuse_candidate(old, &node.tag, &node.link))
+            {
+                candidates.push(ResidentProxyCandidatePlan {
+                    match_index: node.match_index,
+                    annotation_add_latency_ms: node.annotation_add_latency_ms,
+                    link_hash: candidate.link_hash.clone(),
+                    execution_identity: candidate.execution_identity.clone(),
+                    redacted_link_source: candidate.redacted_link_source.clone(),
+                    link: Arc::clone(&candidate.link),
+                    binding: ResidentProxyBinding::configuration(Arc::clone(
+                        candidate.binding.shared_plan(),
+                    ))?,
+                    data_udp_observation: Arc::new(ResidentDataUdpObservation::default()),
+                });
+                continue;
+            }
             let link = Arc::<str>::from(node.link.as_str());
             let mut proxy =
                 build_proxy_plan(config, group.name.clone(), node.tag.clone(), node.link)?;
@@ -412,3 +476,7 @@ pub(crate) fn resident_proxy_plans(
 mod test_helpers;
 #[cfg(test)]
 pub(crate) use self::test_helpers::build_resident_manual_probe_plans;
+
+#[cfg(test)]
+#[path = "../../tests/unit/plan/dataplane_builder/reload.rs"]
+mod reload;

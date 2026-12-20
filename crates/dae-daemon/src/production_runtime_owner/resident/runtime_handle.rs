@@ -25,7 +25,7 @@ pub struct ResidentProductionRuntime {
 
 #[derive(Clone)]
 pub(crate) struct ResidentActiveGenerationSnapshot {
-    generation: Arc<ResidentDataplaneGeneration>,
+    pub(super) generation: Arc<ResidentDataplaneGeneration>,
     physical_generation: u64,
 }
 

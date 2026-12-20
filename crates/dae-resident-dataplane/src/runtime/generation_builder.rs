@@ -280,6 +280,7 @@ pub(super) fn build_resident_dataplane_generation(
     });
     let generation = Arc::new(ResidentDataplaneGeneration {
         plan: crate::generation::GenerationPlan {
+            source: Arc::clone(&config),
             tcp_router,
             tcp_runtime_config,
             tcp_admission_automatic: resource_config.tcp_admission_automatic(),

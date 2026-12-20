@@ -16,6 +16,6 @@ pub(super) fn build_prepared_runtime_reload(
     renew_trust: bool,
 ) -> Result<PreparedRuntimeReload, RuntimeReloadPrepareError> {
     let mut prepared = runtime_reload_candidate(plan, config, renew_trust);
-    prepared.prepare_generation()?;
+    prepared.prepare_generation(None)?;
     Ok(prepared)
 }

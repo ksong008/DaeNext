@@ -9,6 +9,9 @@ pub(super) type ResidentDataplaneGenerationLifetime = ResidentGenerationLifetime
 /// Read-side handles for one publication. DNS and routing may reference
 /// shared live state, but this view does not own shutdown or admission.
 pub(crate) struct GenerationPlan {
+    // The manual probe index already owns the same configuration. Keep
+    // its exact compile inputs paired with this publication, even on rollback.
+    pub(crate) source: Arc<Config>,
     pub(crate) tcp_router: Arc<ResidentTcpRouter>,
     pub(crate) tcp_runtime_config: ResidentTcpRuntimeConfig,
     pub(crate) tcp_admission_automatic: bool,

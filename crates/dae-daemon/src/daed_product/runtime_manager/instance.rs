@@ -89,22 +89,30 @@ impl PreparedProductRuntime {
         }
     }
 
-    pub(in crate::daed_product) fn prepare_generation(&mut self) -> Result<(), String> {
+    pub(in crate::daed_product) fn prepare_generation(
+        &mut self,
+        previous: Option<&ResidentActiveGenerationSnapshot>,
+    ) -> Result<(), String> {
         if self.resident.is_none() && !product_runtime_fake_start_enabled() {
             crate::service_contract::validate_resident_runtime_reload_config(&self.config)?;
             self.resident = Some(
                 dae_resident_dataplane::facade::with_prepared_runtime_profile(
                     self.config.global.resident_runtime_profile(),
                     || {
-                        prepare_resident_production_generation(
+                        prepare_with_previous(
                             Arc::clone(&self.config),
                             Vec::<PathBuf>::new(),
+                            previous,
                         )
                     },
                 )?,
             );
         }
         Ok(())
+    }
+
+    pub(in crate::daed_product) fn discard_preparation(&mut self) {
+        self.resident = None;
     }
 
     pub(in crate::daed_product) fn config(&self) -> &Arc<Config> {
@@ -164,7 +172,7 @@ pub(in crate::daed_product) fn prepare_product_runtime_candidate(
     config: Arc<Config>,
 ) -> Result<PreparedProductRuntime, String> {
     let mut prepared = PreparedProductRuntime::from_config(config);
-    prepared.prepare_generation()?;
+    prepared.prepare_generation(None)?;
     Ok(prepared)
 }
 
