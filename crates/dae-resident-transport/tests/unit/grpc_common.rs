@@ -380,3 +380,40 @@ async fn grpc_response_requires_a_success_terminal_status() {
         let _ = server_task.await;
     }
 }
+
+#[test]
+fn gun_payload_borrows_frame_across_split_and_coalesced_messages() {
+    let mut buffer = GrpcHunkReadBuffer::default();
+    let frame = grpc_hunk_frame(b"first").unwrap();
+    buffer.extend_from_slice(&frame[..6]);
+    assert!(buffer.next_payload().unwrap().is_none());
+    buffer.extend_from_slice(&frame[6..]);
+    buffer.extend_from_slice(&grpc_hunk_frame(b"second").unwrap());
+    let source = buffer.bytes.as_ptr_range();
+    for expected in [b"first".as_slice(), b"second"] {
+        let payload = buffer.next_payload().unwrap().unwrap();
+        assert_eq!(payload, expected);
+        assert!(source.contains(&payload.as_ptr()));
+    }
+    assert!(buffer.is_empty());
+}
+
+#[test]
+fn pending_multi_fields_survive_append_and_drain_including_empty_fields() {
+    let frame = grpc_multi_hunk_frame(&[b"one", b"", b"two"]).unwrap();
+    let mut buffer = GrpcHunkReadBuffer::with_mode(GrpcMode::Multi);
+    buffer.extend_from_slice(&frame);
+    assert_eq!(buffer.next_payload().unwrap().unwrap(), b"one");
+    assert!(!buffer.is_empty());
+    let large = vec![0x55; 32 * 1024];
+    buffer.extend_from_slice(&grpc_multi_hunk_frame(&[&large]).unwrap());
+    let source = buffer.bytes.as_ptr_range();
+    assert_eq!(buffer.next_payload().unwrap().unwrap(), b"");
+    let second = buffer.next_payload().unwrap().unwrap();
+    assert!(source.contains(&second.as_ptr()));
+    assert_eq!(second, b"two");
+    assert_eq!(buffer.next_payload().unwrap().unwrap(), large.as_slice());
+    assert!(buffer.is_empty());
+    buffer.extend_from_slice(&frame);
+    assert_eq!(buffer.bytes.len(), frame.len());
+}
