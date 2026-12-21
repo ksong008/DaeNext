@@ -18,7 +18,7 @@ impl ResidentPreparedDataplane {
     ) -> Result<Self, String> {
         let old = &previous.plan.source;
         let groups = if old.global == config.global && old.dns == config.dns {
-            previous.groups.as_slice()
+            previous.services.groups.as_ref()
         } else {
             &[]
         };

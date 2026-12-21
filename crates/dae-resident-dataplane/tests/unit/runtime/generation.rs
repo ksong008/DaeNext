@@ -90,47 +90,46 @@ impl Fixture {
         );
         let udp_runtime =
             ResidentUdpRuntimeConfig::from_resources(1, &resources, owner.udp_payload_admission());
-        let udp = udp::ResidentUdpGenerationPlan::for_generation_test(
+        let udp = udp::UdpGenerationServices::for_generation_test(
             &prepared.plan,
             Arc::clone(&groups),
             prepared.routing_matcher,
-            ResidentDnsDispatcher::new(Arc::clone(&dns)).with_resource_lease(dns_resources.clone()),
             udp_runtime,
         );
         let id = next_resident_dataplane_generation_id();
         let drain_control = ResidentGenerationDrainControl::new(id, ResidentStopSignal::shared());
         drain_control.activate().unwrap();
-        let runtime_groups = groups.values().cloned().collect::<Vec<_>>();
+        let runtime_groups: Arc<[_]> = groups.values().cloned().collect();
         let probe_index = Arc::new(runtime_owner::ResidentManualProbeIndex::lazy(
             Arc::clone(config),
             1,
         ));
         let manual_probe_handle =
-            owner.manual_probe_handle(&runtime_groups, &probe_index, &resources);
+            owner.manual_probe_handle(runtime_groups.clone(), &probe_index, &resources);
         let generation = Arc::new(ResidentDataplaneGeneration {
-            dns_reload_handle: dns.reload_handle(),
             plan: crate::generation::GenerationPlan {
                 source: Arc::clone(config),
-                tcp_router,
                 tcp_admission_automatic: resources.tcp_admission_automatic(),
                 tcp_runtime_config: ResidentTcpRuntimeConfig::new(
                     2,
                     resources.tcp_connection_limit.value(),
                     resources.tcp_flow_stack_bytes.value(),
                 ),
-                dns,
+            },
+            services: crate::generation::GenerationServices {
+                tcp_router,
+                dns: Arc::new(crate::generation::BoundDns {
+                    plan: dns,
+                    lease: dns_resources,
+                }),
                 udp,
+                groups: runtime_groups,
+                probes: manual_probe_handle,
+                domain_routing_maintenance: None,
             },
             id,
-            reload_generation: PhysicalRuntimeId::new(1),
-            tcp_admission: owner.tcp_admission(),
-            tcp_flows: owner.tcp_flows(),
-            dns_resources,
+            physical: owner.physical.clone(),
             drain_control,
-            metrics: owner.metrics(),
-            groups: runtime_groups,
-            manual_probe_handle,
-            domain_routing_maintenance: None,
             _lifetime: ResidentDataplaneGenerationLifetime::register(),
         });
         let _ = fence;
@@ -146,7 +145,7 @@ impl Fixture {
 async fn accepted_socket_commits_to_current_generation_after_grant_and_reload() {
     let mut fixture = Fixture::new();
     let (epoch, first) = fixture.coordinator.load_versioned();
-    let admission = fixture.owner.tcp_admission();
+    let admission = fixture.owner.physical.tcp_admission.clone();
     admission.set_limit(1);
     let mut reservation = Some(admission.acquire().await.unwrap());
     let next = fixture.next();
@@ -168,7 +167,7 @@ async fn accepted_socket_commits_to_current_generation_after_grant_and_reload() 
     .unwrap();
     assert!(reservation.is_none());
     assert_eq!(
-        fixture.owner.tcp_flows().snapshot()["byGeneration"][next.id.get().to_string()],
+        fixture.owner.physical.tcp_flows.snapshot()["byGeneration"][next.id.get().to_string()],
         1
     );
     current.request_stop();
@@ -176,7 +175,10 @@ async fn accepted_socket_commits_to_current_generation_after_grant_and_reload() 
     assert_eq!(admission.snapshot()["used"], 1);
     drop(lease);
     assert_eq!(admission.snapshot()["used"], 0);
-    assert_eq!(fixture.owner.tcp_flows().snapshot()["releasedTotal"], 1);
+    assert_eq!(
+        fixture.owner.physical.tcp_flows.snapshot()["releasedTotal"],
+        1
+    );
     assert_eq!(fixture.owner.shutdown()["status"], "pass");
 }
 
@@ -195,7 +197,16 @@ async fn retired_generation_pressure_and_age_do_not_stop_independent_tcp_leases(
             let mut controls = Vec::new();
             for _ in 0..policy.maximum_retired + 3 {
                 let (epoch, current) = fixture.coordinator.load_versioned();
-                let mut reservation = Some(fixture.owner.tcp_admission().acquire().await.unwrap());
+                let mut reservation = Some(
+                    fixture
+                        .owner
+                        .physical
+                        .tcp_admission
+                        .clone()
+                        .acquire()
+                        .await
+                        .unwrap(),
+                );
                 let lease = tcp::try_commit_tcp_flow(
                     &fixture.coordinator,
                     epoch,
@@ -231,15 +242,18 @@ async fn retired_generation_pressure_and_age_do_not_stop_independent_tcp_leases(
                     .iter()
                     .all(|lease| !lease.stop_handle().load(Ordering::Acquire))
             );
-            fixture.owner.tcp_flows().stop_all();
+            fixture.owner.physical.tcp_flows.clone().stop_all();
             assert!(
                 leases
                     .iter()
                     .all(|lease| lease.stop_handle().load(Ordering::Acquire))
             );
             drop(leases);
-            assert_eq!(fixture.owner.tcp_admission().snapshot()["used"], 0);
-            assert_eq!(fixture.owner.tcp_flows().snapshot()["active"], 0);
+            assert_eq!(
+                fixture.owner.physical.tcp_admission.clone().snapshot()["used"],
+                0
+            );
+            assert_eq!(fixture.owner.physical.tcp_flows.snapshot()["active"], 0);
             assert_eq!(fixture.owner.shutdown()["status"], "pass");
         }
     }
@@ -248,7 +262,7 @@ async fn retired_generation_pressure_and_age_do_not_stop_independent_tcp_leases(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tcp_waiting_for_budget_commits_to_the_generation_current_when_granted() {
     let mut fixture = Fixture::new();
-    let admission = fixture.owner.tcp_admission();
+    let admission = fixture.owner.physical.tcp_admission.clone();
     admission.set_limit(1);
     let held = admission.acquire().await.unwrap();
     let old_id = fixture.coordinator.load().id;
@@ -265,7 +279,7 @@ async fn tcp_waiting_for_budget_commits_to_the_generation_current_when_granted()
             .unwrap()
             .unwrap();
     assert_eq!(
-        fixture.owner.tcp_flows().snapshot()["byGeneration"][current.id.get().to_string()],
+        fixture.owner.physical.tcp_flows.snapshot()["byGeneration"][current.id.get().to_string()],
         1
     );
     drop(lease);
@@ -278,7 +292,7 @@ async fn tcp_waiting_for_budget_commits_to_the_generation_current_when_granted()
 async fn repeated_failed_candidates_preserve_active_tcp_and_do_not_leak_owners() {
     let mut fixture = Fixture::new();
     let (epoch, active) = fixture.coordinator.load_versioned();
-    let admission = fixture.owner.tcp_admission();
+    let admission = fixture.owner.physical.tcp_admission.clone();
     admission.set_limit(1);
     let mut permit = Some(admission.acquire().await.unwrap());
     let lease = tcp::try_commit_tcp_flow(&fixture.coordinator, epoch, &active, "tcp", &mut permit)
@@ -310,11 +324,17 @@ async fn repeated_failed_candidates_preserve_active_tcp_and_do_not_leak_owners()
         assert_eq!(fixture.coordinator.load_versioned().0, epoch);
         assert!(!lease.stop_handle().load(Ordering::Acquire));
         assert_eq!(admission.snapshot()["used"], 1);
-        assert_eq!(fixture.owner.tcp_flows().snapshot()["active"], 1);
+        assert_eq!(fixture.owner.physical.tcp_flows.snapshot()["active"], 1);
     }
     drop(lease);
-    assert_eq!(fixture.owner.tcp_flows().snapshot()["registeredTotal"], 1);
-    assert_eq!(fixture.owner.tcp_flows().snapshot()["releasedTotal"], 1);
+    assert_eq!(
+        fixture.owner.physical.tcp_flows.snapshot()["registeredTotal"],
+        1
+    );
+    assert_eq!(
+        fixture.owner.physical.tcp_flows.snapshot()["releasedTotal"],
+        1
+    );
     assert_eq!(admission.snapshot()["used"], 0);
     assert_eq!(fixture.owner.shutdown()["status"], "pass");
 }
@@ -322,7 +342,7 @@ async fn repeated_failed_candidates_preserve_active_tcp_and_do_not_leak_owners()
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tcp_pending_permit_needs_a_fresh_epoch_after_republishing_the_same_generation() {
     let mut fixture = Fixture::new();
-    let admission = fixture.owner.tcp_admission();
+    let admission = fixture.owner.physical.tcp_admission.clone();
     admission.set_limit(1);
     let held = admission.acquire().await.unwrap();
     let (stale, first) = fixture.coordinator.load_versioned();
@@ -343,7 +363,7 @@ async fn tcp_pending_permit_needs_a_fresh_epoch_after_republishing_the_same_gene
         tcp::try_commit_tcp_flow(&fixture.coordinator, stale, &first, "tcp", &mut permit).is_none()
     );
     assert!(permit.is_some());
-    assert_eq!(fixture.owner.tcp_flows().snapshot()["active"], 0);
+    assert_eq!(fixture.owner.physical.tcp_flows.snapshot()["active"], 0);
     assert_eq!(admission.snapshot()["used"], 1);
 
     let (fresh, active) = fixture.coordinator.load_versioned();
@@ -353,7 +373,7 @@ async fn tcp_pending_permit_needs_a_fresh_epoch_after_republishing_the_same_gene
         .unwrap()
         .unwrap();
     assert!(permit.is_none());
-    let flows = fixture.owner.tcp_flows();
+    let flows = fixture.owner.physical.tcp_flows.clone();
     assert_eq!(
         flows.snapshot()["byGeneration"][first.id.get().to_string()],
         1
@@ -368,7 +388,7 @@ async fn tcp_pending_permit_needs_a_fresh_epoch_after_republishing_the_same_gene
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tcp_stop_between_grant_and_commit_returns_the_unclaimed_permit() {
     let mut fixture = Fixture::new();
-    let admission = fixture.owner.tcp_admission();
+    let admission = fixture.owner.physical.tcp_admission.clone();
     admission.set_limit(1);
     let (epoch, current) = fixture.coordinator.load_versioned();
     let mut permit = Some(admission.acquire().await.unwrap());
@@ -381,7 +401,7 @@ async fn tcp_stop_between_grant_and_commit_returns_the_unclaimed_permit() {
             .is_none()
     );
     assert!(permit.is_some());
-    assert_eq!(fixture.owner.tcp_flows().snapshot()["active"], 0);
+    assert_eq!(fixture.owner.physical.tcp_flows.snapshot()["active"], 0);
     assert_eq!(admission.snapshot()["used"], 1);
     drop(permit);
     assert_eq!(admission.snapshot()["used"], 0);
@@ -394,26 +414,66 @@ async fn fresh_tcp_commit_rejects_a_permit_from_a_different_runtime() {
     let mut fixture = Fixture::new();
     let other = tcp::ResidentTcpAdmission::new(1, Arc::new(ResidentDataplaneMetrics::default()));
     let permit = other.acquire().await.unwrap();
-    assert!(tcp::commit_current_tcp_flow(&fixture.coordinator, "tcp", Some(permit)).is_none());
+    assert!(
+        tcp::commit_current_tcp_flow(&fixture.coordinator, "tcp", Some(permit), |g| g.id).is_none()
+    );
     assert_eq!(other.snapshot()["used"], 0);
-    assert_eq!(fixture.owner.tcp_flows().snapshot()["active"], 0);
-    let shared = fixture.owner.tcp_admission();
+    assert_eq!(fixture.owner.physical.tcp_flows.snapshot()["active"], 0);
+    let shared = fixture.owner.physical.tcp_admission.clone();
     let grant = shared.acquire().await.unwrap();
     let next = fixture.next();
     fixture.coordinator.publish(next.token(), Arc::clone(&next));
-    let (active, lease) =
-        tcp::commit_current_tcp_flow(&fixture.coordinator, "tcp", Some(grant)).unwrap();
-    assert!(Arc::ptr_eq(&next, &active));
+    let (active, _, lease) =
+        tcp::commit_current_tcp_flow(&fixture.coordinator, "tcp", Some(grant), |g| {
+            g.services.tcp_router.clone()
+        })
+        .unwrap();
+    assert!(Arc::ptr_eq(&next.services.tcp_router, &active));
     drop(lease);
     next.request_stop();
     assert!(
         tcp::commit_current_tcp_flow(
             &fixture.coordinator,
             "tcp",
-            Some(shared.acquire().await.unwrap())
+            Some(shared.acquire().await.unwrap()),
+            |g| g.id
         )
         .is_none()
     );
     assert_eq!(shared.snapshot()["used"], 0);
+    assert_eq!(fixture.owner.shutdown()["status"], "pass");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn committed_flows_release_the_publication_before_their_own_services() {
+    let mut fixture = Fixture::new();
+    let previous = fixture.coordinator.load();
+    let generation = Arc::downgrade(&previous);
+    let old_router = Arc::downgrade(&previous.services.tcp_router);
+    let old_dns = Arc::downgrade(&previous.services.dns);
+    let permit = previous.physical.tcp_admission.acquire().await.unwrap();
+    let (router, _, tcp_lease) =
+        tcp::commit_current_tcp_flow(&fixture.coordinator, "tcp", Some(permit), |g| {
+            g.services.tcp_router.clone()
+        })
+        .unwrap();
+    let (dns, _, dns_lease) =
+        tcp::commit_current_tcp_flow(&fixture.coordinator, "dns-tcp-bind", None, |g| {
+            g.services.dns.clone()
+        })
+        .unwrap();
+    let next = fixture.next();
+    assert!(Arc::ptr_eq(&previous.physical, &next.physical));
+    fixture.coordinator.publish(next.token(), next);
+    drop(previous);
+    assert!(generation.upgrade().is_none());
+    assert_eq!(fixture.owner.physical.tcp_flows.snapshot()["active"], 2);
+    assert!(Arc::ptr_eq(&router, &old_router.upgrade().unwrap()));
+    drop((router, tcp_lease));
+    assert!(old_router.upgrade().is_none());
+    assert!(Arc::ptr_eq(&dns, &old_dns.upgrade().unwrap()));
+    drop((dns, dns_lease));
+    assert!(old_dns.upgrade().is_none());
+    assert_eq!(fixture.owner.physical.tcp_flows.snapshot()["active"], 0);
     assert_eq!(fixture.owner.shutdown()["status"], "pass");
 }

@@ -22,11 +22,11 @@ impl LocalSessions {
         registry: &GenerationRegistry,
         udp_reply: UdpReplyHandle,
     ) -> Self {
-        let plan = &generation.plan.udp;
+        let plan = &generation.services.udp;
         let runtime_config = &plan.runtime_config;
         let event_file = &registry.event_file;
         let event_lock = &registry.event_lock;
-        let metrics = &generation.metrics;
+        let metrics = &generation.physical.metrics;
         let active_sessions = registry.active_sessions.clone();
         let session_admission = registry.admission.clone();
         let hysteria2_owner_registry = plan.hysteria2_owner_registry.clone();

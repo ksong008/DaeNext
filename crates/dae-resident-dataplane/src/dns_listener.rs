@@ -378,7 +378,7 @@ async fn run_resident_dns_udp_bind_listener_async(
                 let permit = match Arc::clone(&semaphore).try_acquire_owned() {
                     Ok(permit) => permit,
                     Err(tokio::sync::TryAcquireError::NoPermits) => {
-                        let metrics = Arc::clone(&generation.metrics);
+                        let metrics = Arc::clone(&generation.physical.metrics);
                         drop(generation);
                         metrics.add_upload(request.len());
                         let _ = send_resident_dns_udp_bind_failure_response(
@@ -402,13 +402,11 @@ async fn run_resident_dns_udp_bind_listener_async(
                     }
                     Err(tokio::sync::TryAcquireError::Closed) => break,
                 };
-                let dns_resources = generation.dns_resources.clone();
-                let dns = Arc::clone(&generation.plan.dns);
-                let metrics = Arc::clone(&generation.metrics);
+                let dns = generation.services.dns.clone();
+                let metrics = Arc::clone(&generation.physical.metrics);
                 let flow_stop = generation.drain_control.flow_stop_handle();
                 drop(generation);
                 let job = ResidentDnsUdpBindJob {
-                    dns_resources,
                     peer,
                     dns,
                     metrics,
@@ -462,7 +460,7 @@ async fn handle_resident_dns_udp_bind_packet_async(
     socket: Arc<TokioUdpSocket>,
     local_addr: SocketAddr,
     peer: SocketAddr,
-    dns: Arc<ResidentDnsPlan>,
+    dns: &ResidentDnsPlan,
     metrics: Arc<ResidentDataplaneMetrics>,
     request: Vec<u8>,
     event_file: PathBuf,
@@ -471,7 +469,7 @@ async fn handle_resident_dns_udp_bind_packet_async(
 ) {
     let _udp_guard = ResidentUdpActivityGuard::new(Arc::clone(&metrics));
     metrics.add_upload(request.len());
-    let result = handle_resident_dns_local_udp_trace_async(&dns, local_addr, &request).await;
+    let result = handle_resident_dns_local_udp_trace_async(dns, local_addr, &request).await;
     match result {
         Ok(result) => {
             let response = result.response;

@@ -138,7 +138,7 @@ fn manual_probe_group(
         .record_check_result("node_b", NetworkType::TCP4, Some(90), 2)
         .unwrap();
     let handle = ResidentManualProbeHandle {
-        groups: vec![Arc::clone(&group)],
+        groups: vec![Arc::clone(&group)].into(),
         manual_probe_index: Arc::new(ResidentManualProbeIndex::new(
             plan::build_resident_manual_probe_plans(config),
         )),

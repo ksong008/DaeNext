@@ -33,7 +33,7 @@ async fn udp_sniff_expiry_dispatches_without_a_followup_packet() {
     ] {
         runtime.sniffers = UdpSnifferTable::new(
             Duration::from_millis(configured_ms),
-            Arc::clone(&generation.metrics),
+            Arc::clone(&generation.physical.metrics),
         );
         let packet = sniff_test_packet(SNI_INITIAL_FIRST);
         let original_dst = packet.original_dst.unwrap();
@@ -79,7 +79,10 @@ async fn udp_sniff_expiry_dispatches_without_a_followup_packet() {
         assert_eq!(pin.route.is_some(), outbound == 2);
         assert_eq!(pin.requires_sni, outbound == OUTBOUND_CONTROL_PLANE_ROUTING);
     }
-    assert_eq!(generation.metrics.snapshot()["udpSessionDispatchQueued"], 3);
+    assert_eq!(
+        generation.physical.metrics.snapshot()["udpSessionDispatchQueued"],
+        3
+    );
     assert_eq!(runtime.shutdown().await["status"], "pass");
     for owner in registry.take_all().into_values() {
         assert_eq!(owner.shutdown().await["status"], "pass");

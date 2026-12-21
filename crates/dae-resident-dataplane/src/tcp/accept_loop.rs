@@ -34,8 +34,8 @@ pub(crate) async fn resident_tcp_accept_loop_async(
     let initial_generation = active_generation.load();
     let mut event = json!({
             "event": "tcp_worker_started",
-            "proxy_count": initial_generation.plan.tcp_router.proxy_count(),
-            "dial_mode": initial_generation.plan.tcp_router.dial_mode_name(),
+            "proxy_count": initial_generation.services.tcp_router.proxy_count(),
+            "dial_mode": initial_generation.services.tcp_router.dial_mode_name(),
             "flowStackBytes": initial_generation.plan.tcp_runtime_config.worker_stack_bytes,
             "flowStackScope": "resident shared data-plane runtime OS threads; not Tokio task stacks",
             "runtime": initial_generation.plan.tcp_runtime_config.json(),
@@ -103,7 +103,7 @@ pub(crate) async fn resident_tcp_accept_loop_async(
                         record_resident_task_completion(&mut flow_shutdown, completed);
                     }
                 }
-                permit = reserved_generation.tcp_admission.acquire() => match permit {
+                permit = reserved_generation.physical.tcp_admission.acquire() => match permit {
                     Ok(permit) => break permit,
                     Err(err) => {
                         append_event(
@@ -111,7 +111,7 @@ pub(crate) async fn resident_tcp_accept_loop_async(
                             &event_lock,
                             json!({
                                 "event": "tcp_admission_failed",
-                                "generation": reserved_generation.reload_generation,
+                                "generation": reserved_generation.physical.id,
                                 "error": err,
                             }),
                         );
@@ -142,8 +142,10 @@ pub(crate) async fn resident_tcp_accept_loop_async(
         };
         match accepted {
             Ok((stream, peer)) => {
-                let Some((generation, lease)) =
-                    commit_current_tcp_flow(&coordinator, "tcp", Some(permit))
+                let Some((router, metrics, lease)) =
+                    commit_current_tcp_flow(&coordinator, "tcp", Some(permit), |g| {
+                        g.services.tcp_router.clone()
+                    })
                 else {
                     append_event(
                         &event_file,
@@ -161,7 +163,8 @@ pub(crate) async fn resident_tcp_accept_loop_async(
                     &mut flows,
                     stream,
                     peer,
-                    generation,
+                    router,
+                    metrics,
                     Arc::clone(&event_file),
                     Arc::clone(&event_lock),
                     lease,
@@ -224,16 +227,14 @@ fn spawn_async_tcp_flow(
     flows: &mut tokio::task::JoinSet<()>,
     stream: TokioTcpStream,
     peer: SocketAddr,
-    generation: Arc<ResidentDataplaneGeneration>,
+    router: Arc<ResidentTcpRouter>,
+    metrics: Arc<ResidentDataplaneMetrics>,
     event_file: Arc<std::path::Path>,
     event_lock: Arc<Mutex<()>>,
     lease: super::flow_registry::ResidentTcpFlowLease,
 ) {
     let peer = resident_tcp_accepted_endpoint(peer);
-    let router = Arc::clone(&generation.plan.tcp_router);
-    let metrics = Arc::clone(&generation.metrics);
     let flow_stop = lease.stop_handle();
-    drop(generation);
     flows.spawn(async move {
         let _lease = lease;
         let Some(outcome) = run_until_resident_stop(
@@ -275,25 +276,29 @@ fn reserve_tcp(
     current.drain_control.with_admission(|| {
         if permit
             .as_ref()
-            .is_some_and(|p| !current.tcp_admission.owns(p))
+            .is_some_and(|p| !current.physical.tcp_admission.owns(p))
         {
             return Err("TCP permit belongs to a different physical runtime".to_owned());
         }
-        let admission = permit.take().map(|p| current.tcp_admission.admitted(p));
+        let admission = permit
+            .take()
+            .map(|p| current.physical.tcp_admission.admitted(p));
         current
+            .physical
             .tcp_flows
             .register(current.id.get(), kind, admission)
     })
 }
 
-pub(crate) fn commit_current_tcp_flow(
+pub(crate) fn commit_current_tcp_flow<T>(
     coordinator: &ResidentRuntimeCoordinator<ResidentDataplaneGeneration>,
     kind: &'static str,
     mut permit: Option<TcpPermit>,
-) -> Option<(Arc<ResidentDataplaneGeneration>, FlowLease)> {
+    project: impl FnOnce(&ResidentDataplaneGeneration) -> T,
+) -> Option<(T, Arc<ResidentDataplaneMetrics>, FlowLease)> {
     coordinator.reserve_current(ResidentDataplaneGeneration::token, |current| {
         let lease = reserve_tcp(current, kind, &mut permit)?.ok()?;
-        Some((Arc::clone(current), lease))
+        Some((project(current), current.physical.metrics.clone(), lease))
     })
 }
 

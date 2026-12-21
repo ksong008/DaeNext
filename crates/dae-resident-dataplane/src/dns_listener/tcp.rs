@@ -84,27 +84,25 @@ pub(super) async fn run_resident_dns_tcp_bind_listener_async(
         if !waited {
             admission_wait_active = false;
         }
-        let Some((generation, lease)) =
-            crate::tcp::commit_current_tcp_flow(&coordinator, "dns-tcp-bind", None)
+        let Some((dns, metrics, lease)) =
+            crate::tcp::commit_current_tcp_flow(&coordinator, "dns-tcp-bind", None, |g| {
+                g.services.dns.clone()
+            })
         else {
             continue;
         };
-        let dns_resources = generation.dns_resources.clone();
-        let dns = Arc::clone(&generation.plan.dns);
-        let metrics = Arc::clone(&generation.metrics);
         let flow_stop = lease.stop_handle();
-        drop(generation);
         let task_event_file = event_file.clone();
         let task_event_lock = Arc::clone(&event_lock);
         let query_semaphore = Arc::clone(&query_semaphore);
         tasks.spawn(async move {
             let _lease = lease;
-            let _dns_resources = dns_resources;
+
             handle_resident_dns_tcp_bind_connection_async(
                 stream,
                 peer,
                 local_addr,
-                dns,
+                dns.plan.clone(),
                 metrics,
                 flow_stop,
                 query_semaphore,

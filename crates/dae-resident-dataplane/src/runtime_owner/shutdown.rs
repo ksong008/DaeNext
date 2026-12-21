@@ -19,8 +19,8 @@ pub(super) fn shutdown_resident_runtime_workloads(
 ) -> ResidentRuntimeWorkloadShutdown {
     let started = Instant::now();
     let deadline = started.checked_add(grace).unwrap_or(started);
-    owner.tcp_admission.close();
-    owner.tcp_flows.stop_all();
+    owner.physical.tcp_admission.close();
+    owner.physical.tcp_flows.stop_all();
     owner.workload_stop.store(true, Ordering::Release);
     let mut workload_tasks = take_resident_async_runtime_tasks(
         &mut owner.async_tasks,
@@ -110,7 +110,7 @@ pub(super) fn shutdown_resident_runtime_owner(
     let task_count_panicked = panicked_worker_threads.saturating_add(panicked_async_tasks);
     let task_count_timed_out = detached_worker_threads.saturating_add(aborted_async_tasks);
 
-    let metrics = owner.metrics.snapshot();
+    let metrics = owner.physical.metrics.snapshot();
     let active_tcp = metrics["activeTcpConnections"].as_u64().unwrap_or(0);
     let active_udp = metrics["activeUdpSessions"].as_u64().unwrap_or(0);
     let legacy_udp_active = owner.udp_sessions_active.load(Ordering::Relaxed);
@@ -120,7 +120,7 @@ pub(super) fn shutdown_resident_runtime_owner(
         .unwrap_or(event_writer_started);
     let event_writer = owner.event_writer.shutdown_until(event_writer_deadline);
     let owned_cleanup = owner.cleanup_inventory.snapshot();
-    let udp_payload_admission = owner.udp_payload_admission.snapshot();
+    let udp_payload_admission = owner.physical.udp_payload_admission.snapshot();
     let udp_payload_released = udp_payload_admission["currentBytes"].as_u64() == Some(0);
     let hysteria2_owners = owner
         .transport_owners
@@ -234,8 +234,8 @@ pub(super) fn shutdown_resident_runtime_owner(
             && vless_mux_owners["ownerStateBytesLowerBound"].as_u64() == Some(0)
             && vless_mux_owners["shutdownTimedOut"].as_bool() == Some(false));
     let shutdown_elapsed_ns = elapsed_nanos(started);
-    let tcp_socket_budget = owner.tcp_admission.snapshot();
-    let tcp_flow_registry = owner.tcp_flows.snapshot();
+    let tcp_socket_budget = owner.physical.tcp_admission.snapshot();
+    let tcp_flow_registry = owner.physical.tcp_flows.snapshot();
     let tcp_leases_released = tcp_socket_budget["used"].as_u64() == Some(0)
         && tcp_socket_budget["waiters"].as_u64() == Some(0)
         && tcp_flow_registry["active"].as_u64() == Some(0);
@@ -279,8 +279,8 @@ pub(super) fn shutdown_resident_runtime_owner(
         "graceful": graceful,
         "completionMode": completion_mode,
         "owner": "resident-runtime-owner",
-        "reload_generation": owner.reload_generation,
-        "reloadGeneration": owner.reload_generation,
+        "reload_generation": owner.physical.id.get(),
+        "reloadGeneration": owner.physical.id.get(),
         "task_count_started": task_count_started,
         "task_count_joined": task_count_joined,
         "task_count_cancelled": task_count_cancelled,

@@ -25,8 +25,10 @@ async fn udp_sniff_manager_applies_domain_block_after_short_or_crypto_less_first
     );
     router.test_routing_result = Some(route_result(2, 0));
     runtime.router = Some(Arc::new(router));
-    runtime.sniffers =
-        UdpSnifferTable::new(Duration::from_secs(1), Arc::clone(&generation.metrics));
+    runtime.sniffers = UdpSnifferTable::new(
+        Duration::from_secs(1),
+        Arc::clone(&generation.physical.metrics),
+    );
     let now = Instant::now();
 
     for (port, first) in [(53100, &[0x40; 3][..]), (53101, INITIAL_WITHOUT_CRYPTO)] {
@@ -155,7 +157,7 @@ async fn udp_sniff_timeout_after_provisional_route_only_dispatches_optional_flow
     );
     let mut runtime = registry.attach(&generation).unwrap();
     let timeout = Duration::from_millis(100);
-    runtime.sniffers = UdpSnifferTable::new(timeout, Arc::clone(&generation.metrics));
+    runtime.sniffers = UdpSnifferTable::new(timeout, Arc::clone(&generation.physical.metrics));
     let mut pins = UdpGenerationPins::default();
 
     for (port, matcher, requires_sni) in [
@@ -186,7 +188,7 @@ async fn udp_sniff_timeout_after_provisional_route_only_dispatches_optional_flow
             Some(ResidentUdpPinnedRoute::Proxy { .. })
         ));
         assert!(pin.recheck_quic);
-        let queued = generation.metrics.snapshot()["udpSessionDispatchQueued"]
+        let queued = generation.physical.metrics.snapshot()["udpSessionDispatchQueued"]
             .as_u64()
             .unwrap();
 
@@ -207,7 +209,7 @@ async fn udp_sniff_timeout_after_provisional_route_only_dispatches_optional_flow
             assert!(runtime.has_pending_sniffer(key));
         }
         assert_eq!(
-            generation.metrics.snapshot()["udpSessionDispatchQueued"],
+            generation.physical.metrics.snapshot()["udpSessionDispatchQueued"],
             queued
         );
         assert_eq!(runtime.sniffers.next_expiry(), Some(now + timeout));
@@ -238,12 +240,12 @@ async fn udp_sniff_timeout_after_provisional_route_only_dispatches_optional_flow
             assert!(sniffed_domain.is_none());
         }
         assert_eq!(
-            generation.metrics.snapshot()["udpSessionDispatchQueued"],
+            generation.physical.metrics.snapshot()["udpSessionDispatchQueued"],
             queued + if requires_sni { 0 } else { 2 }
         );
     }
 
-    let metrics = generation.metrics.snapshot();
+    let metrics = generation.physical.metrics.snapshot();
     assert_eq!(metrics["udpSniffTimeoutFallback"], 1);
     assert_eq!(metrics["udpSniffTimeoutRejected"], 1);
     assert_eq!(runtime.shutdown().await["status"], "pass");
@@ -453,14 +455,14 @@ async fn udp_sniff_same_tuple_new_quinn_connection_has_no_old_domain() {
         let mut router = test_udp_router_with_matcher(matcher, TcpDialMode::DomainPlusPlus);
         router.test_routing_result = Some(route_result(2, 0));
         runtime.router = Some(Arc::new(router));
-        runtime.sniffers = UdpSnifferTable::new(wait, Arc::clone(&generation.metrics));
+        runtime.sniffers = UdpSnifferTable::new(wait, Arc::clone(&generation.physical.metrics));
         let mut pins = UdpGenerationPins::default();
         let key = UdpGenerationPinKey {
             peer,
             original_dst: destination,
         };
         let now = Instant::now();
-        let queued = generation.metrics.snapshot()["udpSessionDispatchQueued"]
+        let queued = generation.physical.metrics.snapshot()["udpSessionDispatchQueued"]
             .as_u64()
             .unwrap();
         let submit = |runtime: &mut ResidentUdpGenerationRuntime,
@@ -485,7 +487,7 @@ async fn udp_sniff_same_tuple_new_quinn_connection_has_no_old_domain() {
         }
         assert!(runtime.has_pending_sniffer(key));
         assert_eq!(
-            generation.metrics.snapshot()["udpSessionDispatchQueued"],
+            generation.physical.metrics.snapshot()["udpSessionDispatchQueued"],
             queued
         );
         runtime.dispatch_expired_sniffers(
@@ -502,7 +504,7 @@ async fn udp_sniff_same_tuple_new_quinn_connection_has_no_old_domain() {
         if requires_sni {
             assert!(pin.route.is_none());
             assert_eq!(
-                generation.metrics.snapshot()["udpSessionDispatchQueued"],
+                generation.physical.metrics.snapshot()["udpSessionDispatchQueued"],
                 queued
             );
             for payload in &new_flight {
@@ -531,7 +533,7 @@ async fn udp_sniff_same_tuple_new_quinn_connection_has_no_old_domain() {
             assert_eq!(route.final_outbound, 2);
             assert!(sniffed_domain.is_none());
             assert_eq!(
-                generation.metrics.snapshot()["udpSessionDispatchQueued"],
+                generation.physical.metrics.snapshot()["udpSessionDispatchQueued"],
                 queued + 1 + new_flight.len() as u64
             );
         }

@@ -203,7 +203,10 @@ pub(super) fn admit_new_udp_generation(
                     .drain_control
                     .with_admission(|| Arc::clone(candidate));
                 if admitted.is_none() {
-                    candidate.metrics.udp_generation_snapshot_reselected();
+                    candidate
+                        .physical
+                        .metrics
+                        .udp_generation_snapshot_reselected();
                 }
                 Some(admitted)
             })?;

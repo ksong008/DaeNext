@@ -124,7 +124,7 @@ fn dispatch_batch(
         if let Some(pin) = pinned.as_ref().filter(|pin| pin.generation != active_id) {
             let owner = generations.get_mut(&pin.generation);
             if owner.is_none() && !pin.follows_active_generation() {
-                active.metrics.udp_generation_pin_unavailable();
+                active.physical.metrics.udp_generation_pin_unavailable();
             }
             retired = owner.filter(|owner| pin.can_reuse_retired_owner(owner));
             if retired.is_none() {
@@ -145,7 +145,7 @@ fn dispatch_batch(
                     .and_then(|candidate| attach_admitted(generations, registry, candidate))
             };
             let Some(runtime) = runtime else {
-                active.metrics.udp_generation_admission_rejected();
+                active.physical.metrics.udp_generation_admission_rejected();
                 continue;
             };
             let id = runtime.generation_id;
@@ -201,7 +201,10 @@ fn attach_admitted<'a>(
         if attempt == 1 {
             return None;
         }
-        candidate.metrics.udp_generation_snapshot_reselected();
+        candidate
+            .physical
+            .metrics
+            .udp_generation_snapshot_reselected();
         candidate = admit_new_udp_generation(&registry.coordinator)?;
     }
     generations.get_mut(&candidate.id.get())
