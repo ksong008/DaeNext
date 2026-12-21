@@ -64,6 +64,39 @@ async fn tcp_multiplex_preserves_every_response_under_sustained_concurrency() {
 }
 
 #[tokio::test]
+async fn tcp_multiplex_releases_capacity_before_waking_the_caller() {
+    use std::task::{Context, Wake, Waker};
+
+    struct Observe(ResidentDnsTcpMultiplexHandle, AtomicUsize);
+    impl Wake for Observe {
+        fn wake(self: Arc<Self>) {
+            self.1.store(self.0.pending(), Ordering::Relaxed);
+        }
+    }
+
+    let (handle, mut registration) = ResidentDnsTcpMultiplexHandle::new(1);
+    let observer = Arc::new(Observe(handle.clone(), AtomicUsize::new(usize::MAX)));
+    let waker = Waker::from(observer.clone());
+    let mut cx = Context::from_waker(&waker);
+    let query = build_dns_query_packet(1, "capacity.example", DNS_QTYPE_A).unwrap();
+    let mut exchange = Box::pin(handle.exchange(
+        &query,
+        ProxyDnsRequestContext::from_timeout(Duration::from_secs(1)),
+    ));
+    assert!(exchange.as_mut().poll(&mut cx).is_pending());
+    assert_eq!(handle.pending(), 1);
+    // A woken task may run immediately on another worker, before send returns.
+    fail_queued_resident_dns_tcp_requests(
+        &mut registration.commands,
+        &registration.lifecycle,
+        &registration.active,
+    );
+    assert_eq!(observer.1.load(Ordering::Relaxed), 0);
+    assert!(exchange.await.is_err());
+    assert!(handle.has_capacity());
+}
+
+#[tokio::test]
 async fn tcp_multiplex_discards_a_queued_request_cancelled_while_command_queue_is_full() {
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .await
