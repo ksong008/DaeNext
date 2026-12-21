@@ -21,7 +21,7 @@ fn resident_dns_udp_result(original_dst: SocketAddr, response: Vec<u8>) -> UdpEx
         .with_session_bound_response_identity(original_dst, None)
 }
 
-pub(super) async fn record_udp_exchange_result(
+pub(super) fn record_udp_exchange_result(
     proxy: &ResidentProxyPlan,
     payload_len: usize,
     dscp: u8,
@@ -48,10 +48,9 @@ pub(super) async fn record_udp_exchange_result(
         exchange,
         last_activity,
     )
-    .await
 }
 
-pub(super) async fn record_udp_session_response_result(
+pub(super) fn record_udp_session_response_result(
     proxy: &ResidentProxyPlan,
     peer: SocketAddr,
     original_dst: SocketAddr,
@@ -78,10 +77,9 @@ pub(super) async fn record_udp_session_response_result(
         exchange,
         last_activity,
     )
-    .await
 }
 
-async fn record_udp_session_exchange_result(
+fn record_udp_session_exchange_result(
     proxy: &ResidentProxyPlan,
     peer: SocketAddr,
     original_dst: SocketAddr,

@@ -3,7 +3,7 @@ use tokio::sync::mpsc;
 
 const IDLE: Duration = Duration::from_millis(200);
 
-fn packet(peer: SocketAddr, target: SocketAddr) -> UdpOriginalDstPacket {
+pub(super) fn packet(peer: SocketAddr, target: SocketAddr) -> UdpOriginalDstPacket {
     let receiver = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let sender = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     sender
@@ -15,7 +15,7 @@ fn packet(peer: SocketAddr, target: SocketAddr) -> UdpOriginalDstPacket {
     packet
 }
 
-fn context(
+pub(super) fn context(
     metrics: Arc<ResidentDataplaneMetrics>,
     reply: UdpReplyHandle,
 ) -> Arc<UdpSessionSharedContext> {
@@ -310,8 +310,7 @@ async fn rejected_proxy_responses_and_pending_results_do_not_renew_session() {
             &UdpSessionKey::new(&binding, target, target),
             Ok((ResidentEventKind::UdpPacketFinished, result)),
             &mut last_activity,
-        )
-        .await;
+        );
         assert!(!validated);
         assert_eq!(last_activity, initial);
     }

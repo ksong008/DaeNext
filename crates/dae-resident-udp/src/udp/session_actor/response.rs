@@ -14,11 +14,11 @@ pub(super) async fn wait_and_record_udp_session_response(
         Ok(Some(exchange)) => exchange,
         Ok(None) => return Ok(()),
         Err(err) => {
-            record_response_error(key, context, &upstream.proxy, &err, last_activity).await;
+            record_response_error(key, context, &upstream.proxy, &err, last_activity);
             return Err(format!("upstream-read-failed: {err}"));
         }
     };
-    record_response(key, context, upstream, exchange, last_activity).await;
+    record_response(key, context, upstream, exchange, last_activity);
     drain_udp_session_responses(key, context, executor, upstream, last_activity)
         .await
         .map(|_| ())
@@ -36,16 +36,16 @@ pub(super) async fn drain_udp_session_responses(
             Ok(Some(exchange)) => exchange,
             Ok(None) => return Ok(false),
             Err(err) => {
-                record_response_error(key, context, &upstream.proxy, &err, last_activity).await;
+                record_response_error(key, context, &upstream.proxy, &err, last_activity);
                 return Err(format!("upstream-read-failed: {err}"));
             }
         };
-        record_response(key, context, upstream, exchange, last_activity).await;
+        record_response(key, context, upstream, exchange, last_activity);
     }
     Ok(true)
 }
 
-async fn record_response(
+fn record_response(
     key: &UdpSessionKey,
     context: &UdpSessionActorContext,
     upstream: &UdpSessionUpstream,
@@ -67,12 +67,11 @@ async fn record_response(
         key,
         Ok(exchange),
         last_activity,
-    )
-    .await;
+    );
     upstream.record_validated_response(validated);
 }
 
-async fn record_response_error(
+fn record_response_error(
     key: &UdpSessionKey,
     context: &UdpSessionActorContext,
     proxy: &ResidentProxyBinding,
@@ -94,6 +93,5 @@ async fn record_response_error(
         key,
         Err(error.to_owned()),
         last_activity,
-    )
-    .await;
+    );
 }

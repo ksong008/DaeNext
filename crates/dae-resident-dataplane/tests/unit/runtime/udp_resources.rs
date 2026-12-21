@@ -36,7 +36,10 @@ fn udp_runtime_config_bounds_shards_and_derived_queues() {
     };
     assert!(runtime.runtime_shards >= 1);
     assert!(runtime.per_shard_dispatch_queue_depth() >= 1);
-    assert!(runtime.per_shard_cleanup_queue_depth() >= 1);
+    assert_eq!(
+        runtime.resource_inventory()["sessionShards"]["perShardCleanupQueueDepth"],
+        json!(0)
+    );
     assert!(runtime.payload_pool_capacity() <= 1_024);
     assert_eq!(runtime.resource_inventory()["generation"], json!(9));
 }

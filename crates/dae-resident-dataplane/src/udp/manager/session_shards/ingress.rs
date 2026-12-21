@@ -14,8 +14,6 @@ pub(super) async fn run_resident_udp_session_shard(
     let active_generation = registry.coordinator.active_generation_slot();
     let mut generations = HashMap::<u64, ResidentUdpGenerationRuntime>::new();
     let mut shutdowns = JoinSet::new();
-    let mut interval = time::interval(Duration::from_secs(1));
-    interval.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
     let expiry = time::sleep(Duration::from_secs(1));
     tokio::pin!(expiry);
     let mut failed = false;
@@ -41,10 +39,6 @@ pub(super) async fn run_resident_udp_session_shard(
                 if change.is_err() {break;}
             }
             _ = &mut expiry, if deadline.is_some() => {}
-            _ = interval.tick() => {
-                for g in generations.values_mut() { g.sessions.reconcile(); }
-                continue;
-            }
             _ = std::future::poll_fn(|cx| {
                 let mut ready = Poll::Pending;
                 for g in generations.values_mut() {

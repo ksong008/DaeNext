@@ -6,6 +6,8 @@ use dae_outbound_core::NetworkType;
 
 use super::*;
 
+mod input;
+pub use input::{UdpProxyDriver, UdpProxyFlow};
 mod response;
 use self::response::{drain_udp_session_responses, wait_and_record_udp_session_response};
 
@@ -181,7 +183,17 @@ async fn run_udp_session_actor(
     key: UdpSessionKey,
     upstream: Arc<UdpSessionUpstream>,
     context: UdpSessionActorContext,
+    receiver: mpsc::Receiver<ManagedUdpPacket>,
+) {
+    drive_proxy(key, upstream, context, receiver, None).await;
+}
+
+async fn drive_proxy(
+    key: UdpSessionKey,
+    upstream: Arc<UdpSessionUpstream>,
+    context: UdpSessionActorContext,
     mut receiver: mpsc::Receiver<ManagedUdpPacket>,
+    handoff: Option<input::Handoff>,
 ) {
     let _guard = UdpManagedSessionGuard::new(
         Arc::clone(&context.active_sessions),
@@ -253,7 +265,7 @@ async fn run_udp_session_actor(
                 }
                 match next_packet.take() {
                     Some(packet) => Some(packet),
-                    None => receiver.recv().await,
+                    None => input::receive(&mut receiver, handoff.as_ref()).await,
                 }
             } => {
                 let managed = match maybe_managed {
@@ -379,27 +391,16 @@ async fn run_udp_session_actor(
                 if h3_packet_up && exchange.is_err() && !can_batch {
                     end_after_upload.get_or_insert("packet-up-upload-failed");
                 }
-                tokio::select! {
-                    biased;
-                    _ = stop_listener.cancelled() => {
-                        stop_reason = "generation-stop".to_owned();
-                        break 'session;
-                    }
-                    validated = record_udp_exchange_result(
-                        &upstream.proxy,
-                        managed.payload.len(),
-                        managed.dscp,
-                        &context.event_file,
-                        &context.event_lock,
-                        &context.metrics,
-                        &context.udp_reply,
-                        &key,
-                        exchange,
-                        &mut last_activity,
-                    ) => {
-                        upstream.record_validated_response(validated);
-                    }
+                if context.actor_stop.load(Ordering::Acquire) {
+                    stop_reason = "generation-stop".to_owned();
+                    break 'session;
                 }
+                let validated = record_udp_exchange_result(
+                    &upstream.proxy, managed.payload.len(), managed.dscp,
+                    &context.event_file, &context.event_lock, &context.metrics,
+                    &context.udp_reply, &key, exchange, &mut last_activity,
+                );
+                upstream.record_validated_response(validated);
                 queued.complete();
                 if execute_timed_out {
                     if h3_packet_up {

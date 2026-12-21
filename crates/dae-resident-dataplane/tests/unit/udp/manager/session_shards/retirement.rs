@@ -1,109 +1,104 @@
 use super::*;
-use crate::udp::tests::test_udp_proxy;
+
+fn key() -> SessionKey {
+    SessionKey::Direct(UdpDirectSessionKey::new(
+        "127.0.0.1:12345".parse().unwrap(),
+        "192.0.2.1:12345".parse().unwrap(),
+        0,
+    ))
+}
 
 #[tokio::test]
-async fn proxy_retirement_keeps_handle_when_reaper_is_full() {
-    let admission = Arc::new(ResidentUdpSessionAdmission::new(Some(2)));
-    let peer = "127.0.0.1:12345".parse().unwrap();
-    let dst = "192.0.2.1:12345".parse().unwrap();
-    let proxy = test_udp_proxy(ResidentProxyProtocolPlan::Socks5Tcp {
-        username: String::new(),
-        password: String::new(),
-    });
-    let proxy_key = UdpSessionKey::new(&proxy, peer, dst);
-
-    let mut reaper = UdpSessionReaper::new(1);
-    let mut proxies = HashMap::new();
-
-    let (sender, receiver) = mpsc::channel(1);
-    drop(receiver);
-    proxies.insert(
-        proxy_key.clone(),
-        ResidentUdpProxyShardEntry {
-            actor_id: 1,
-            session: UdpSessionEntry {
-                sender,
-                handle: tokio::spawn(std::future::pending()),
-            },
-            _admission: admission.try_acquire().unwrap(),
-        },
-    );
-    assert!(retire_proxy_session(&proxy_key, &mut proxies, &mut reaper));
-    assert_eq!(admission.current(), 0);
-    assert_eq!(reaper.join_until_deadline(time::Instant::now()).await.2, 1);
-    reaper.retire(tokio::spawn(std::future::pending())).unwrap();
-    let (sender, receiver) = mpsc::channel(1);
-    drop(receiver);
-    let handle = tokio::spawn(async {
-        panic!("finished actor panic");
-    });
-    let abort = handle.abort_handle();
-    proxies.insert(
-        proxy_key.clone(),
-        ResidentUdpProxyShardEntry {
-            actor_id: 3,
-            session: UdpSessionEntry { sender, handle },
-            _admission: admission.try_acquire().unwrap(),
-        },
-    );
-    while !abort.is_finished() {
+async fn uncollected_completions_are_bounded_by_admission() {
+    let admission = Arc::new(ResidentUdpSessionAdmission::new(Some(1)));
+    let mut drivers = Drivers::default();
+    let task = drivers.tasks.spawn(run_driver(
+        key(),
+        1,
+        admission.try_acquire().unwrap(),
+        async {},
+    ));
+    while !task.is_finished() {
         tokio::task::yield_now().await;
     }
-    reconcile_finished_proxy_sessions(&mut proxies, &mut reaper);
-    assert_eq!(proxies.len(), 1);
-    assert!(!retire_proxy_session(&proxy_key, &mut proxies, &mut reaper));
-    reaper.join_until_deadline(time::Instant::now()).await;
-    reconcile_finished_proxy_sessions(&mut proxies, &mut reaper);
-    assert_eq!(reaper.join_next().await, Some(true));
-    assert!(proxies.is_empty());
+    assert_eq!(admission.current(), 1);
+    assert!(admission.try_acquire().is_err());
+    assert_eq!(
+        drivers
+            .drain(time::Instant::now() + Duration::from_secs(1))
+            .await,
+        (0, 0)
+    );
+
     assert_eq!(admission.current(), 0);
 }
 
 #[tokio::test]
-async fn delayed_proxy_cleanup_preserves_the_replacement_and_its_capacity() {
-    let admission = Arc::new(ResidentUdpSessionAdmission::new(Some(1)));
-    let proxy = test_udp_proxy(ResidentProxyProtocolPlan::Socks5Tcp {
-        username: String::new(),
-        password: String::new(),
-    });
-    let key = UdpSessionKey::new(
-        &proxy,
-        "127.0.0.1:12345".parse().unwrap(),
-        "192.0.2.1:12345".parse().unwrap(),
-    );
-    let mut sessions = HashMap::new();
-    let mut reaper = UdpSessionReaper::new(1);
-    let (sender, mut receiver) = mpsc::channel(1);
-    let handle = tokio::spawn(async move {
-        assert!(receiver.recv().await.is_none());
-    });
-    let task = handle.abort_handle();
-    sessions.insert(
-        key.clone(),
-        ResidentUdpProxyShardEntry {
-            actor_id: 2,
-            session: UdpSessionEntry { sender, handle },
-            _admission: admission.try_acquire().unwrap(),
-        },
-    );
-
-    // The previous actor sent its final notification before the same tuple
-    // was recreated, but the shard only consumes that notification now.
-    let notification = |actor_id| UdpSessionCleanup {
-        key: key.clone(),
-        actor_id,
+async fn task_and_local_drivers_share_one_deadline_and_release_all_permits() {
+    let admission = Arc::new(ResidentUdpSessionAdmission::new(Some(2)));
+    let mut drivers = Drivers::default();
+    let pending = |id| {
+        run_driver(
+            key(),
+            id,
+            admission.try_acquire().unwrap(),
+            std::future::pending(),
+        )
     };
-    retire_proxy_session_if_current(notification(1), &mut sessions, &mut reaper);
-    assert_eq!(sessions[&key].actor_id, 2);
-    assert!(!sessions[&key].session.sender.is_closed());
-    assert!(reaper.is_empty());
+    drivers.local.push(Box::pin(pending(1)));
+    drivers.tasks.spawn(pending(2));
     assert!(admission.try_acquire().is_err());
+    assert_eq!(
+        drivers
+            .drain(time::Instant::now() + Duration::from_millis(10))
+            .await,
+        (0, 2)
+    );
+    assert!(drivers.local.is_empty() && drivers.tasks.is_empty());
+    assert_eq!(admission.current(), 0);
+}
 
-    retire_proxy_session_if_current(notification(2), &mut sessions, &mut reaper);
-    retire_proxy_session_if_current(notification(2), &mut sessions, &mut reaper);
-    assert!(sessions.is_empty());
-    let deadline = time::Instant::now() + Duration::from_secs(1);
-    assert_eq!(reaper.join_until_deadline(deadline).await, (1, 0, 0));
-    assert!(task.is_finished());
+#[tokio::test]
+async fn protocol_panics_are_isolated_and_both_kinds_are_counted() {
+    let admission = Arc::new(ResidentUdpSessionAdmission::new(Some(2)));
+    let mut drivers = Drivers::default();
+    let fails = |id| {
+        run_driver(key(), id, admission.try_acquire().unwrap(), async {
+            panic!("protocol failed")
+        })
+    };
+    drivers.local.push(Box::pin(fails(1)));
+    drivers.tasks.spawn(fails(2));
+    assert_eq!(
+        drivers
+            .drain(time::Instant::now() + Duration::from_secs(1))
+            .await,
+        (2, 0)
+    );
+    assert_eq!(admission.current(), 0);
+}
+
+#[tokio::test]
+async fn dropping_drivers_aborts_tracked_tasks_and_releases_both_permits() {
+    let admission = Arc::new(ResidentUdpSessionAdmission::new(Some(2)));
+    let mut drivers = Drivers::default();
+    let pending = |id| {
+        run_driver(
+            key(),
+            id,
+            admission.try_acquire().unwrap(),
+            std::future::pending(),
+        )
+    };
+    drivers.local.push(Box::pin(pending(1)));
+    let task = drivers.tasks.spawn(pending(2));
+    drop(drivers);
+    time::timeout(Duration::from_secs(1), async {
+        while !task.is_finished() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
     assert_eq!(admission.current(), 0);
 }
