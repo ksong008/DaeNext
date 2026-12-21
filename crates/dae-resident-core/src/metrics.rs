@@ -15,13 +15,13 @@ pub use self::proxied_doh3::ProxiedDoh3CleanupMetricObservation;
 use self::proxied_doh3::ProxiedDoh3CleanupMetrics;
 pub use self::traffic::{ResidentTrafficCounters, ResidentUdpWorkGuard, ResidentUdpWorkStage};
 
+mod hot;
 mod snapshot;
 mod udp;
 
 #[derive(Debug, Default)]
 pub struct ResidentDataplaneMetrics {
-    upload_total: AtomicU64,
-    download_total: AtomicU64,
+    hot: hot::HotCounters,
     active_tcp_connections: AtomicU64,
     tcp_admission_active: AtomicU64,
     tcp_admission_maximum_active: AtomicU64,
@@ -36,10 +36,8 @@ pub struct ResidentDataplaneMetrics {
     health_resuscitation_queue_full: AtomicU64,
     health_resuscitation_disconnected: AtomicU64,
     active_udp_sessions: AtomicU64,
-    udp_session_dispatch_queued: AtomicU64,
     udp_session_dispatch_queue_full: AtomicU64,
     udp_session_created: AtomicU64,
-    udp_session_reused: AtomicU64,
     udp_session_admission_rejected: AtomicU64,
     udp_session_queue_full: AtomicU64,
     udp_session_stale_recreated: AtomicU64,
@@ -48,7 +46,6 @@ pub struct ResidentDataplaneMetrics {
     udp_session_shutdown_deadline_hits: AtomicU64,
     udp_generation_pin_unavailable: AtomicU64,
     udp_ingress_packets: AtomicU64,
-    udp_response_packets: AtomicU64,
     // Two 32-bit lanes per word. Profile-bounded queues cannot approach 2^32.
     udp_dispatch_session_current: AtomicU64,
     udp_reply_processing_current: AtomicU64,
@@ -119,7 +116,6 @@ pub struct ResidentDataplaneMetrics {
     dns_transport_owner_bytes_maximum: AtomicU64,
     proxied_doh3_cleanup: ProxiedDoh3CleanupMetrics,
     udp_proxy_upload_completed: AtomicU64,
-    udp_response_validated: AtomicU64,
     udp_response_compatibility_unverified: AtomicU64,
     udp_response_dropped: AtomicU64,
     udp_session_queued_dropped: AtomicU64,
@@ -139,9 +135,7 @@ pub struct ResidentDataplaneMetrics {
     ss2022_replay_saturation_rejections: AtomicU64,
     udp_reply_queued: AtomicU64,
     udp_reply_queue_full: AtomicU64,
-    udp_reply_sent: AtomicU64,
     udp_reply_syscalls: AtomicU64,
-    udp_reply_datagrams: AtomicU64,
     udp_reply_batches: AtomicU64,
     udp_reply_batch_datagrams_total: AtomicU64,
     udp_reply_batch_max: AtomicU64,
@@ -368,7 +362,9 @@ impl ResidentDataplaneMetrics {
     }
 
     pub fn udp_session_dispatch_queued(&self) {
-        self.udp_session_dispatch_queued
+        self.hot
+            .local()
+            .udp_session_dispatch_queued
             .fetch_add(1, Ordering::Relaxed);
     }
 
@@ -382,7 +378,10 @@ impl ResidentDataplaneMetrics {
     }
 
     pub fn udp_session_reused(&self) {
-        self.udp_session_reused.fetch_add(1, Ordering::Relaxed);
+        self.hot
+            .local()
+            .udp_session_reused
+            .fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn udp_session_admission_rejected(&self) {
@@ -424,11 +423,16 @@ impl ResidentDataplaneMetrics {
     }
 
     pub fn add_upload(&self, bytes: usize) {
-        self.upload_total.fetch_add(bytes as u64, Ordering::Relaxed);
+        self.hot
+            .local()
+            .upload_total
+            .fetch_add(bytes as u64, Ordering::Relaxed);
     }
 
     pub fn add_download(&self, bytes: usize) {
-        self.download_total
+        self.hot
+            .local()
+            .download_total
             .fetch_add(bytes as u64, Ordering::Relaxed);
     }
 
@@ -491,18 +495,31 @@ impl ResidentDataplaneMetrics {
     }
 
     pub fn udp_response_received(&self) {
-        self.udp_response_packets.fetch_add(1, Ordering::Relaxed);
+        self.hot
+            .local()
+            .udp_response_packets
+            .fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn udp_reply_sent(&self) {
-        self.udp_reply_sent.fetch_add(1, Ordering::Relaxed);
-        self.udp_reply_datagrams.fetch_add(1, Ordering::Relaxed);
+        self.hot
+            .local()
+            .udp_reply_sent
+            .fetch_add(1, Ordering::Relaxed);
+        self.hot
+            .local()
+            .udp_reply_datagrams
+            .fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn udp_reply_sent_count(&self, count: usize) {
-        self.udp_reply_sent
+        self.hot
+            .local()
+            .udp_reply_sent
             .fetch_add(count as u64, Ordering::Relaxed);
-        self.udp_reply_datagrams
+        self.hot
+            .local()
+            .udp_reply_datagrams
             .fetch_add(count as u64, Ordering::Relaxed);
     }
 
