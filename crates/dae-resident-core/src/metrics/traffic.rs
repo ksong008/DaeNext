@@ -30,12 +30,12 @@ impl ResidentDataplaneMetrics {
 
     pub fn traffic_counters(&self) -> ResidentTrafficCounters {
         ResidentTrafficCounters {
-            upload_total: self.upload_total.load(Ordering::Relaxed),
-            download_total: self.download_total.load(Ordering::Relaxed),
+            upload_total: self.hot.sum(|row| &row.upload_total),
+            download_total: self.hot.sum(|row| &row.download_total),
             packet_total: self
                 .udp_ingress_packets
                 .load(Ordering::Relaxed)
-                .saturating_add(self.udp_response_packets.load(Ordering::Relaxed)),
+                .saturating_add(self.hot.sum(|row| &row.udp_response_packets)),
             request_total: self
                 .tcp_admission_accepted_total
                 .load(Ordering::Relaxed)

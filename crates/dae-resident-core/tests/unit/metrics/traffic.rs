@@ -97,8 +97,8 @@ fn udp_work_releases_during_unwind_and_downstream_counts_empty_packets() {
 #[test]
 fn typed_traffic_counters_match_detailed_metrics_json() {
     let metrics = ResidentDataplaneMetrics::default();
-    metrics.upload_total.store(101, Ordering::Relaxed);
-    metrics.download_total.store(202, Ordering::Relaxed);
+    metrics.add_upload(101);
+    metrics.add_download(202);
     metrics.udp_ingress_packets.store(303, Ordering::Relaxed);
     metrics
         .tcp_admission_accepted_total
@@ -141,4 +141,40 @@ fn typed_traffic_counters_match_detailed_metrics_json() {
         traffic.active_tcp_connections
     );
     assert_eq!(detailed["activeUdpSessions"], traffic.active_udp_sessions);
+}
+
+#[test]
+fn striped_traffic_totals_survive_thread_exit_and_collisions() {
+    let m = ResidentDataplaneMetrics::default();
+    std::thread::scope(|scope| {
+        for _ in 0..17 {
+            scope.spawn(|| {
+                for _ in 0..500 {
+                    m.add_upload(31);
+                    m.add_download(11);
+                    m.udp_session_dispatch_queued();
+                    m.udp_session_reused();
+                    m.udp_response_received();
+                    m.udp_response_validated();
+                    m.udp_reply_sent_count(2);
+                }
+            });
+        }
+    });
+    let t = m.traffic_counters();
+    assert_eq!(
+        (t.upload_total, t.download_total, t.packet_total),
+        (263500, 93500, 8500)
+    );
+    let snapshot = m.snapshot();
+    for key in [
+        "udpSessionDispatchQueued",
+        "udpSessionReused",
+        "udpResponsePackets",
+        "udpResponseValidated",
+    ] {
+        assert_eq!(snapshot[key], 8500, "{key}");
+    }
+    assert_eq!(snapshot["udpReplySent"], 17000);
+    assert_eq!(m.traffic_counters(), t);
 }

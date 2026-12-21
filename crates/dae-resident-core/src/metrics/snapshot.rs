@@ -20,10 +20,10 @@ impl ResidentDataplaneMetrics {
             "healthResuscitationQueueFull": self.health_resuscitation_queue_full.load(Ordering::Relaxed),
             "healthResuscitationDisconnected": self.health_resuscitation_disconnected.load(Ordering::Relaxed),
             "activeUdpSessions": traffic.active_udp_sessions,
-            "udpSessionDispatchQueued": self.udp_session_dispatch_queued.load(Ordering::Relaxed),
+            "udpSessionDispatchQueued": self.hot.sum(|row|&row.udp_session_dispatch_queued),
             "udpSessionDispatchQueueFull": self.udp_session_dispatch_queue_full.load(Ordering::Relaxed),
             "udpSessionCreated": self.udp_session_created.load(Ordering::Relaxed),
-            "udpSessionReused": self.udp_session_reused.load(Ordering::Relaxed),
+            "udpSessionReused": self.hot.sum(|row|&row.udp_session_reused),
             "udpSessionAdmissionRejected": self.udp_session_admission_rejected.load(Ordering::Relaxed),
             "udpSessionQueueFull": self.udp_session_queue_full.load(Ordering::Relaxed),
             "udpSessionStaleRecreated": self.udp_session_stale_recreated.load(Ordering::Relaxed),
@@ -77,13 +77,13 @@ impl ResidentDataplaneMetrics {
             "dnsTransportOwnerBytesCurrent": self.dns_transport_owner_bytes_current.load(Ordering::Relaxed),
             "dnsTransportOwnerBytesMaximum": self.dns_transport_owner_bytes_maximum.load(Ordering::Relaxed),
             "proxiedDoh3Cleanup": self.proxied_doh3_cleanup.snapshot(),
-            "udpResponseValidated": self.udp_response_validated.load(Ordering::Relaxed),
+            "udpResponseValidated": self.hot.sum(|row|&row.udp_response_validated),
             "udpResponseCompatibilityUnverified": self.udp_response_compatibility_unverified.load(Ordering::Relaxed),
             "udpResponseDropped": self.udp_response_dropped.load(Ordering::Relaxed),
             "udpResponseDroppedBytes": self.udp_response_dropped_bytes.load(Ordering::Relaxed),
             "udpReplyQueued": self.udp_reply_queued.load(Ordering::Relaxed),
             "udpReplyQueueFull": self.udp_reply_queue_full.load(Ordering::Relaxed),
-            "udpReplySent": self.udp_reply_sent.load(Ordering::Relaxed),
+            "udpReplySent": self.hot.sum(|row|&row.udp_reply_sent),
             "udpReplySendWouldBlock": self.udp_reply_send_would_block.load(Ordering::Relaxed),
             "udpReplySocketRecreated": self.udp_reply_socket_recreated.load(Ordering::Relaxed),
             "udpReplySocketIdleEvicted": self.udp_reply_socket_idle_evicted.load(Ordering::Relaxed),
@@ -105,7 +105,7 @@ impl ResidentDataplaneMetrics {
             self.udp_session_queued_dropped_bytes
                 .load(Ordering::Relaxed)
         );
-        snapshot["udpResponsePackets"] = json!(self.udp_response_packets.load(Ordering::Relaxed));
+        snapshot["udpResponsePackets"] = json!(self.hot.sum(|row| &row.udp_response_packets));
         snapshot["udpDispatchQueuedCurrent"] =
             json!(self.udp_work_count(ResidentUdpWorkStage::Dispatch));
         snapshot["udpSessionQueuedCurrent"] =
@@ -144,7 +144,7 @@ impl ResidentDataplaneMetrics {
                 .load(Ordering::Relaxed)
         );
         snapshot["udpReplySyscalls"] = json!(self.udp_reply_syscalls.load(Ordering::Relaxed));
-        snapshot["udpReplyDatagrams"] = json!(self.udp_reply_datagrams.load(Ordering::Relaxed));
+        snapshot["udpReplyDatagrams"] = json!(self.hot.sum(|row| &row.udp_reply_datagrams));
         snapshot["udpReplyBatches"] = json!(self.udp_reply_batches.load(Ordering::Relaxed));
         snapshot["udpReplyBatchDatagramsTotal"] =
             json!(self.udp_reply_batch_datagrams_total.load(Ordering::Relaxed));

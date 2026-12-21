@@ -241,7 +241,10 @@ impl ResidentDataplaneMetrics {
     }
 
     pub fn udp_response_validated(&self) {
-        self.udp_response_validated.fetch_add(1, Ordering::Relaxed);
+        self.hot
+            .local()
+            .udp_response_validated
+            .fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn udp_response_compatibility_unverified(&self) {
