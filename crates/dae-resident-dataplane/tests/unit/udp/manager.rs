@@ -549,3 +549,14 @@ mod session_keys;
 mod sniff_expiry;
 #[path = "manager/sniffing.rs"]
 mod sniffing;
+
+fn retained_udp_resources_for_generation(
+    pins: &HashMap<UdpGenerationPinKey, UdpGenerationPin>,
+    generation: u64,
+) -> ResidentUdpRetainedResources {
+    let mut retained = ResidentUdpRetainedResources::default();
+    for pin in pins.values().filter(|pin| pin.generation == generation) {
+        retained.include(pin);
+    }
+    retained
+}
