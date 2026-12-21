@@ -5,9 +5,8 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-use quinn::congestion::{
-    Bbr, BbrConfig, Controller, ControllerFactory, ControllerMetrics, NewReno, NewRenoConfig,
-};
+use crate::congestion::Bbr;
+use quinn::congestion::{Controller, ControllerFactory, ControllerMetrics, NewReno, NewRenoConfig};
 use quinn_proto::RttEstimator;
 
 use dae_outbound_core::error::OutboundError;
@@ -115,10 +114,9 @@ impl Hysteria2CongestionRuntime {
 impl ControllerFactory for Hysteria2CongestionRuntime {
     fn build(self: Arc<Self>, now: Instant, current_mtu: u16) -> Box<dyn Controller> {
         let configured = match self.config.controller {
-            Hysteria2CongestionController::Bbr => ConfiguredController::Bbr(Box::new(Bbr::new(
-                Arc::new(BbrConfig::default()),
-                current_mtu,
-            ))),
+            Hysteria2CongestionController::Bbr => {
+                ConfiguredController::Bbr(Box::new(Bbr::new(current_mtu)))
+            }
             Hysteria2CongestionController::Reno => ConfiguredController::Reno(NewReno::new(
                 Arc::new(NewRenoConfig::default()),
                 now,

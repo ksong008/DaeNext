@@ -175,7 +175,7 @@ pub(crate) fn transport_config(
 ) -> Result<quinn::TransportConfig, OutboundError> {
     let mut transport = quinn::TransportConfig::default();
     crate::receive_budget::QuicReceiveBudget::default().apply(&mut transport);
-    congestion.install(&mut transport);
+    congestion.install_juicity(&mut transport);
     transport.keep_alive_interval(Some(Duration::from_secs(RUNTIME_KEEPALIVE_SECONDS)));
     transport.max_idle_timeout(Some(
         Duration::from_secs(RUNTIME_MAX_IDLE_TIMEOUT_SECONDS)
