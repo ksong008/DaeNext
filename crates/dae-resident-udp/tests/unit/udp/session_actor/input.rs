@@ -104,6 +104,37 @@ async fn inline_failure_is_delivered_to_driver_without_unwinding_the_sender() {
     ));
 }
 
+fn poison<T>(lock: &Mutex<T>) {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = lock.lock().unwrap();
+        panic!("poison test lock");
+    }));
+    assert!(result.is_err() && lock.is_poisoned());
+}
+
+#[tokio::test]
+async fn poisoned_handoff_keeps_packet_ownership_and_driver_poison_closes_the_flow() {
+    let (tx, mut rx) = tokio::sync::oneshot::channel();
+    let (mut flow, mut driver) = fixture(|mut input, handoff| {
+        Box::pin(async move {
+            let packet = receive(&mut input, Some(&handoff)).await.unwrap();
+            tx.send(packet.dscp).unwrap();
+            receive(&mut input, Some(&handoff)).await;
+        })
+    });
+    let local = flow.local.as_ref().unwrap().upgrade().unwrap();
+    let input = local.lock().unwrap().input.clone();
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(Pin::new(&mut driver).poll(&mut cx).is_pending());
+    poison(&input);
+    flow.try_send(packet(7)).unwrap();
+    assert_eq!(rx.try_recv().unwrap(), 7);
+
+    poison(&local);
+    assert!(matches!(flow.try_send(packet(8)), Err(TrySendError::Closed(p)) if p.dscp == 8));
+    assert!(Pin::new(&mut driver).poll(&mut cx).is_ready());
+}
+
 #[tokio::test]
 async fn only_plain_socks_associations_run_on_shard() {
     let metrics = Arc::new(ResidentDataplaneMetrics::default());
