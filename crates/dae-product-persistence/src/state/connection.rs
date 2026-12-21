@@ -66,32 +66,56 @@ pub fn open_state_connection_read_only(path: &Path) -> io::Result<ReadOnlyStateC
         directory,
     };
     let copy = snapshot.directory.join("state.db");
-    for _ in 0..3 {
-        let before = pool::database_version(path)?;
-        fs::copy(path, &copy)?;
-        let source_wal = state_sidecar_path(path, "-wal");
-        let copy_wal = state_sidecar_path(&copy, "-wal");
-        match fs::copy(source_wal, &copy_wal) {
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let _ = fs::remove_file(&copy_wal);
+    copy_stable_snapshot(path, &copy, copy_database_files)?;
+    let conn = Connection::open_with_flags(&copy, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(sqlite_io_error)?;
+    conn.busy_timeout(STATE_DB_BUSY_TIMEOUT)
+        .map_err(sqlite_io_error)?;
+    snapshot.connection = Some(conn);
+    Ok(snapshot)
+}
+
+// Keep validation off the live SQLite connection. Consecutive immediate
+// copies can all overlap the same commit burst. Only retry changed file
+// generations, never a failed read, a corrupt DB or a rejected schema.
+fn copy_stable_snapshot(
+    source: &Path,
+    destination: &Path,
+    mut copy: impl FnMut(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
+    let started = std::time::Instant::now();
+    for delay_ms in [0, 1, 2, 4, 8, 16, 32] {
+        if delay_ms != 0 {
+            let delay = Duration::from_millis(delay_ms);
+            if started.elapsed().saturating_add(delay) >= STATE_DB_BUSY_TIMEOUT {
+                break;
             }
-            Err(error) => return Err(error),
+            std::thread::sleep(delay);
         }
-        if before != pool::database_version(path)? {
-            continue;
+        let before = pool::database_version(source)?;
+        copy(source, destination)?;
+        if before == pool::database_version(source)? {
+            return Ok(());
         }
-        let conn = Connection::open_with_flags(&copy, OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(sqlite_io_error)?;
-        conn.busy_timeout(STATE_DB_BUSY_TIMEOUT)
-            .map_err(sqlite_io_error)?;
-        snapshot.connection = Some(conn);
-        return Ok(snapshot);
     }
     Err(io::Error::new(
         io::ErrorKind::WouldBlock,
-        "state changed during three read-only snapshot attempts",
+        "state kept changing during read-only snapshot",
     ))
+}
+
+fn copy_database_files(source: &Path, destination: &Path) -> io::Result<()> {
+    fs::copy(source, destination)?;
+    let copy_wal = state_sidecar_path(destination, "-wal");
+    match fs::copy(state_sidecar_path(source, "-wal"), &copy_wal) {
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => match fs::remove_file(copy_wal) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        },
+        Err(error) => Err(error),
+    }
 }
 
 pub(super) fn state_sidecar_path(path: &Path, suffix: &str) -> PathBuf {
@@ -121,3 +145,7 @@ pub fn set_private_state_dir_permissions(path: &Path) -> io::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/state/connection.rs"]
+mod tests;
