@@ -114,7 +114,9 @@ Percent-encode reserved characters in the username and password.
 
 In DaedNext, open **Config → Software Options → Performance profile**.
 New and existing configurations default to `auto`. The automatic selection
-uses the smaller of host memory and any finite cgroup memory limit at startup.
+uses the smallest of host memory and all visible hard cgroup limits at startup
+(v2 `memory.max` or v1 `memory.limit_in_bytes`). Soft limits only affect
+runtime pressure checks.
 Up to 512 MiB selects low memory, 8 GiB or more selects high performance,
 and intermediate or unknown capacities select balanced.
 
@@ -483,15 +485,18 @@ start with TCP connection targets of 512, 4,096 and 8,192. The corresponding
 UDP session soft watermarks are 256, 1,024 and 2,048. These also size the
 UDP reply socket cache. The runtime can admit sessions above the watermark.
 
-Automatic TCP admission grows with demand and available file descriptors. It
-pauses new TCP flows when host `MemAvailable` or a visible cgroup ancestor's
-headroom falls to 20% of capacity, and resumes once all of them reach 25%.
+Automatic TCP admission grows with demand and available file descriptors.
+Both modes pause new TCP flows when available host memory or the headroom
+of any visible cgroup in the process hierarchy falls to 20% of capacity.
+They resume once all of them reach 25%.
 Between the two thresholds, the effective limit can shrink and stays in place
 if already paused. The thresholds are capped at 1 GiB and 1.25 GiB, respectively.
 For cgroup v2, headroom uses the lower finite `memory.high`/`memory.max` limit.
 On systems without a memory controller, the gate uses host memory only. A missing
-sample limits growth to the profile default and preserves an existing pause.
-Established flows continue through a pause; explicit TCP limits use fixed mode.
+memory sample preserves an existing pause. In automatic mode incomplete
+samples also cap growth at the profile default. Established flows continue
+through a pause. Explicit TCP limits resume at the configured value, without
+automatic descriptor-based resizing. Changing modes cannot clear a pause.
 
 Automatic UDP session admission sizes the limit from available descriptors and
 memory headroom. Host headroom reserves one eighth of `MemTotal`, capped at

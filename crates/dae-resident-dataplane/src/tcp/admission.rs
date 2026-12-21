@@ -22,6 +22,50 @@ struct Budget {
     waiters: VecDeque<(u64, oneshot::Sender<ResidentTcpPermit>)>,
 }
 
+impl Budget {
+    // Pause only stops new grants. Held permits keep their original lifetime.
+    fn policy_limit(&self) -> usize {
+        if self.memory_paused {
+            0
+        } else if self.automatic {
+            self.configured_limit
+                .min(self.automatic_ceiling.unwrap_or(usize::MAX))
+        } else {
+            self.configured_limit
+        }
+    }
+
+    fn automatic_limit(
+        &self,
+        sample_complete: bool,
+        pressure: TcpAdmissionMemoryPressure,
+    ) -> usize {
+        let ceiling = self.automatic_ceiling;
+        let floor = self.configured_limit;
+        let step = (self.limit / 4).max(floor / 4).max(1);
+        let maximum = if !sample_complete || ceiling.is_none() {
+            floor
+        } else if pressure == TcpAdmissionMemoryPressure::Hold {
+            self.limit
+        } else {
+            usize::MAX
+        };
+        let proposed = if self.used >= self.limit {
+            self.used.saturating_add(step)
+        } else if self.used >= self.limit - self.limit / 4 {
+            self.limit.saturating_add(step)
+        } else if self.used < self.limit / 2 {
+            self.used.saturating_add(step).max(floor)
+        } else {
+            self.limit
+        };
+        proposed
+            .max(floor)
+            .min(maximum)
+            .min(ceiling.unwrap_or(usize::MAX))
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct ResidentTcpPermit {
     budget: Option<Arc<Mutex<Budget>>>,
@@ -175,17 +219,13 @@ impl ResidentTcpAdmission {
             }
             state.configured_limit = limit;
             state.automatic = automatic;
-            state.limit = if automatic {
-                limit.min(state.automatic_ceiling.unwrap_or(usize::MAX))
-            } else {
-                limit
-            };
+            state.limit = state.policy_limit();
             grant(&self.budget, &mut state)
         };
         notify_grants(&self.budget, grants);
     }
 
-    pub(crate) fn refresh_automatic_limit(
+    pub(crate) fn refresh_limit(
         &self,
         ceiling: Option<usize>,
         sample_complete: bool,
@@ -201,40 +241,15 @@ impl ResidentTcpAdmission {
                 TcpAdmissionMemoryPressure::Hold => {}
                 TcpAdmissionMemoryPressure::Pause => state.memory_paused = true,
             }
-            let ceiling = if state.memory_paused {
-                Some(0)
-            } else {
-                ceiling
-            };
             state.automatic_ceiling = ceiling;
-            if !state.automatic {
-                return;
-            }
             if state.closed {
                 return;
             }
-            let floor = state.configured_limit;
-            let step = (state.limit / 4).max(floor / 4).max(1);
-            let maximum = if !sample_complete || ceiling.is_none() {
-                floor
-            } else if pressure == TcpAdmissionMemoryPressure::Hold {
-                state.limit
+            state.limit = if state.memory_paused || !state.automatic {
+                state.policy_limit()
             } else {
-                usize::MAX
+                state.automatic_limit(sample_complete, pressure)
             };
-            let proposed = if state.used >= state.limit {
-                state.used.saturating_add(step)
-            } else if state.used >= state.limit - state.limit / 4 {
-                state.limit.saturating_add(step)
-            } else if state.used < state.limit / 2 {
-                state.used.saturating_add(step).max(floor)
-            } else {
-                state.limit
-            };
-            state.limit = proposed
-                .max(floor)
-                .min(maximum)
-                .min(ceiling.unwrap_or(usize::MAX));
             grant(&self.budget, &mut state)
         };
         notify_grants(&self.budget, grants);
@@ -265,7 +280,7 @@ impl ResidentTcpAdmission {
             .budget
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        json!({ "used": state.used, "limit": state.limit, "configuredLimit": state.configured_limit, "sampledCeiling": state.automatic_ceiling, "mode": if state.automatic { "automatic" } else { "fixed" }, "memoryPressure": state.automatic && state.memory_paused, "waiters": state.waiters.len(), "closed": state.closed, "scope": "physical-runtime-client-sockets" })
+        json!({ "used": state.used, "limit": state.limit, "configuredLimit": state.configured_limit, "sampledCeiling": state.automatic_ceiling, "mode": if state.automatic { "automatic" } else { "fixed" }, "memoryPressure": state.memory_paused, "waiters": state.waiters.len(), "closed": state.closed, "scope": "physical-runtime-client-sockets" })
     }
 
     pub(crate) fn owns(&self, permit: &ResidentTcpPermit) -> bool {

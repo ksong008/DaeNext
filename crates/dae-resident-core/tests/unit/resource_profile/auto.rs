@@ -216,3 +216,39 @@ fn memory_headroom_uses_ancestor_limit_and_usage() {
     assert_eq!(sample(&group), (Some(75), Some(false), Pause));
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn startup_sizing_uses_only_visible_hard_limits() {
+    let root = std::env::temp_dir().join(format!("resident-hard-limit-{}", std::process::id()));
+    let parent = root.join("mount/parent");
+    let child = parent.join("leaf");
+    std::fs::create_dir_all(&child).unwrap();
+    let mut group = ProcessMemoryCgroup {
+        mount: root.join("mount"),
+        path: child.clone(),
+        source: "test",
+        limit_file: "memory.max",
+    };
+    std::fs::write(root.join("memory.max"), "1").unwrap();
+    std::fs::write(parent.join("memory.high"), "2").unwrap();
+    std::fs::write(child.join("memory.max"), "max").unwrap();
+    assert_eq!(group.hard_limit(), None);
+    std::fs::write(parent.join("memory.max"), "512").unwrap();
+    for value in ["max", "1024", "invalid"] {
+        std::fs::write(child.join("memory.max"), value).unwrap();
+        assert_eq!(group.hard_limit(), Some(512));
+    }
+    std::fs::write(child.join("memory.max"), "256").unwrap();
+    assert_eq!(group.hard_limit(), Some(256));
+    std::fs::write(group.mount.join("memory.max"), "128").unwrap();
+    assert_eq!(group.hard_limit(), Some(128));
+    group.limit_file = "memory.limit_in_bytes";
+    std::fs::write(
+        child.join(group.limit_file),
+        CGROUP_V1_UNLIMITED_THRESHOLD.to_string(),
+    )
+    .unwrap();
+    std::fs::write(parent.join(group.limit_file), "384").unwrap();
+    assert_eq!(group.hard_limit(), Some(384));
+    std::fs::remove_dir_all(root).unwrap();
+}

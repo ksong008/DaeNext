@@ -50,7 +50,7 @@ fn unavailable_sample_restores_fallback_limits() {
     let udp = ResidentUdpSessionAdmission::new(None);
     udp.set_resource_budget(2 * dae_resident_core::UDP_SESSION_RESERVATION_BYTES);
     tcp.set_policy(4, true);
-    tcp.refresh_automatic_limit(Some(100), true, TcpAdmissionMemoryPressure::Clear);
+    tcp.refresh_limit(Some(100), true, TcpAdmissionMemoryPressure::Clear);
     udp.set_automatic_limit(Some(100), true);
     ResidentAdmissionSample::unavailable().apply(&tcp, &udp, false);
     assert_eq!(tcp.snapshot()["limit"], 4);

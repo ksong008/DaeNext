@@ -97,7 +97,7 @@ impl ResidentAdmissionSample {
         udp: &ResidentUdpSessionAdmission,
         pressure: bool,
     ) {
-        tcp.refresh_automatic_limit(self.tcp, self.tcp_complete, self.tcp_pressure);
+        tcp.refresh_limit(self.tcp, self.tcp_complete, self.tcp_pressure);
         udp.set_memory_pressure(pressure);
         udp.refresh_sample(
             self.udp,
