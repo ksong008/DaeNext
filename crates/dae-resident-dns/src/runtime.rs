@@ -240,22 +240,44 @@ async fn acquire_dns_permit<'a>(
 }
 
 #[derive(Clone, Debug)]
-pub struct ResidentDnsPlan {
+pub struct ResidentDnsPolicy {
     pub request_matcher: Option<RequestMatcher>,
+    pub response_matcher: Option<ResponseMatcher>,
+    cache_ttl: u32,
+    pub fixed_domain_ttl: Arc<BTreeMap<String, i64>>,
+    pub ipversion_prefer: Option<u16>,
+    pub mark: u32,
+}
+
+/// Bound actions carry upstream refresh handles. Keep those, the cache and
+/// forwarders outside the shareable matcher and TTL policy.
+#[derive(Clone, Debug)]
+pub struct ResidentDnsPlan {
+    policy: Arc<ResidentDnsPolicy>,
     pub request_actions: Vec<ResidentDnsRequestAction>,
     pub request_default_action: ResidentDnsRequestAction,
-    pub response_matcher: Option<ResponseMatcher>,
     pub response_actions: Vec<ResidentDnsResponseAction>,
     pub response_default_action: ResidentDnsResponseAction,
     pub domain_routing: Option<Arc<ResidentDnsDomainRouting>>,
     pub cache: Arc<ResidentDnsRuntimeCache>,
     pub forwarders: Arc<ResidentDnsForwarderCache>,
-    cache_ttl: u32,
-    pub fixed_domain_ttl: Arc<BTreeMap<String, i64>>,
-    pub ipversion_prefer: Option<u16>,
-    pub mark: u32,
     pub upstream_router: Option<Arc<ResidentDnsUpstreamRouter>>,
     pub target_refresh_owner: Option<Arc<ResidentDnsTargetRefreshOwner>>,
+}
+
+impl std::ops::Deref for ResidentDnsPlan {
+    type Target = ResidentDnsPolicy;
+    fn deref(&self) -> &Self::Target {
+        &self.policy
+    }
+}
+
+// Builders can edit a private copy. Published plans are behind Arc and expose
+// only shared access, including when a request outlives its generation.
+impl std::ops::DerefMut for ResidentDnsPlan {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Arc::make_mut(&mut self.policy)
+    }
 }
 
 #[derive(Clone)]
@@ -351,19 +373,21 @@ impl ResidentDnsPlan {
     pub fn asis(mark: u32) -> Self {
         let mark = effective_so_mark_from_dae(mark);
         Self {
-            request_matcher: None,
+            policy: Arc::new(ResidentDnsPolicy {
+                request_matcher: None,
+                response_matcher: None,
+                cache_ttl: 0,
+                fixed_domain_ttl: Arc::default(),
+                ipversion_prefer: None,
+                mark,
+            }),
             request_actions: Vec::new(),
             request_default_action: ResidentDnsRequestAction::AsIs,
-            response_matcher: None,
             response_actions: Vec::new(),
             response_default_action: ResidentDnsResponseAction::Accept,
             domain_routing: None,
             cache: Arc::new(ResidentDnsRuntimeCache::default()),
             forwarders: Arc::new(ResidentDnsForwarderCache::default()),
-            cache_ttl: 0,
-            fixed_domain_ttl: Arc::new(BTreeMap::new()),
-            ipversion_prefer: None,
-            mark,
             upstream_router: None,
             target_refresh_owner: None,
         }
@@ -530,10 +554,16 @@ pub fn build_resident_dns_plan_with_refresh_interval(
         parse_response_default_action(&config.dns.routing.response.fallback, &upstreams.by_tag)?;
     let response_matcher = build_response_matcher(config, &upstreams, geodata)?;
     Ok(ResidentDnsPlan {
-        request_matcher,
+        policy: Arc::new(ResidentDnsPolicy {
+            request_matcher,
+            response_matcher,
+            cache_ttl: config.dns.cache_ttl,
+            fixed_domain_ttl: Arc::new(fixed_domain_ttl),
+            ipversion_prefer,
+            mark: so_mark_from_dae,
+        }),
         request_actions: upstreams.request_actions,
         request_default_action,
-        response_matcher,
         response_actions: upstreams.response_actions,
         response_default_action,
         domain_routing: None,
@@ -541,10 +571,6 @@ pub fn build_resident_dns_plan_with_refresh_interval(
             config.dns.stale_retention,
         )),
         forwarders: Arc::new(ResidentDnsForwarderCache::default()),
-        cache_ttl: config.dns.cache_ttl,
-        fixed_domain_ttl: Arc::new(fixed_domain_ttl),
-        ipversion_prefer,
-        mark: so_mark_from_dae,
         upstream_router: None,
         target_refresh_owner: Some(target_refresh_owner),
     })

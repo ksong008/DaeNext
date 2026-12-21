@@ -40,11 +40,11 @@ pub use proxy_transport::{
 pub use runtime::{
     DNS_TRANSPORT_OUTCOME_ERROR, DNS_TRANSPORT_OUTCOME_SUCCESS, DNS_TRANSPORT_ROUTE_DIRECT,
     DNS_TRANSPORT_ROUTE_PROXY, DNS_TRANSPORT_TARGET_FAMILY_IPV4, DNS_TRANSPORT_TARGET_FAMILY_IPV6,
-    DnsRequestIdAllocator, ResidentDnsDispatcher, ResidentDnsPlan, ResidentDnsQueryResult,
-    ResidentDnsReloadHandle, ResidentDnsReloadSnapshot, ResidentDnsResolver,
-    ResidentDnsResourceLease, ResidentDnsTraceSummary, ResidentDnsTransportTrace,
-    ResidentDnsUdpActorCompletion, ResidentDnsUdpActorExecutor, ResidentDnsUdpActorLifecycle,
-    ResidentDnsUdpActorRegistration, ResidentDnsUpstreamRouter,
+    DnsRequestIdAllocator, ResidentDnsDispatcher, ResidentDnsPlan, ResidentDnsPolicy,
+    ResidentDnsQueryResult, ResidentDnsReloadHandle, ResidentDnsReloadSnapshot,
+    ResidentDnsResolver, ResidentDnsResourceLease, ResidentDnsTraceSummary,
+    ResidentDnsTransportTrace, ResidentDnsUdpActorCompletion, ResidentDnsUdpActorExecutor,
+    ResidentDnsUdpActorLifecycle, ResidentDnsUdpActorRegistration, ResidentDnsUpstreamRouter,
     build_resident_dns_plan_with_refresh_interval, handle_resident_dns_local_trace_async,
     handle_resident_dns_local_udp_trace_async,
 };
