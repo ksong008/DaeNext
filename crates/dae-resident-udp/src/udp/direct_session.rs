@@ -10,6 +10,10 @@ use tokio::task::JoinHandle;
 
 use super::*;
 
+mod shard;
+use shard::DirectProgress;
+pub use shard::UdpDirectFlow;
+
 const UDP_DIRECT_OUTBOUND: &str = "direct";
 const UDP_DIRECT_HANDLER: &str = "direct-udp";
 const UDP_DIRECT_POLICY: &str = "fixed";
@@ -126,14 +130,15 @@ pub fn spawn_udp_direct_session_actor(
     );
     tokio::spawn(async move {
         let _cleanup = cleanup;
-        run_udp_direct_session_actor(key, context, receiver).await;
+        drive_direct_session(key, context, receiver, None).await;
     })
 }
 
-async fn run_udp_direct_session_actor(
+async fn drive_direct_session(
     key: UdpDirectSessionKey,
     context: UdpDirectSessionActorContext,
     mut receiver: mpsc::Receiver<ManagedDirectUdpPacket>,
+    progress: Option<Arc<DirectProgress>>,
 ) {
     let _guard = UdpManagedSessionGuard::new(
         Arc::clone(&context.active_sessions),
@@ -156,8 +161,11 @@ async fn run_udp_direct_session_actor(
     let mut stop_listener = context.actor_stop.listener();
     let mut idle_retiring = false;
     'session: loop {
-        // Seal on expiry, then let recv observe EOF after pending sends finish.
-        if !idle_retiring
+        if let Some(state) = &progress {
+            last_activity = state.observe(last_activity, idle_timeout, &mut receiver);
+            idle_retiring =
+                receiver.is_closed() && time::Instant::now() >= last_activity + idle_timeout;
+        } else if !idle_retiring
             && time::Instant::now() >= last_activity + idle_timeout
             && receiver.is_empty()
         {
@@ -198,6 +206,7 @@ async fn run_udp_direct_session_actor(
                     match opened {
                         Ok(opened) => session = Some(opened),
                         Err(err) => {
+                            if let Some(state) = &progress {state.complete(None,1);}
                             append_udp_direct_exchange_failed(
                                 &context,
                                 &key,
@@ -230,6 +239,9 @@ async fn run_udp_direct_session_actor(
                 drop(datagrams);
                 let timed_out = send_results.is_err();
                 let send_results = send_results.unwrap_or_else(|_| (0..batch.len()).map(|_| Err("direct UDP batch send timed out".to_owned())).collect());
+                if !timed_out && let Some(state) = &progress {
+                    state.complete(Some(&session_ref.socket), batch.len());
+                }
                 for ((managed, _work, mut queued), result) in batch.into_iter().zip(send_results) {
                     match result {
                         Ok(()) => context.metrics.add_upload(managed.payload.len()),
@@ -287,8 +299,15 @@ async fn run_udp_direct_session_actor(
                 }
             }
         }
+        if progress.is_some() {
+            // Yield to the owner after one send batch or bounded response drain.
+            tokio::task::yield_now().await;
+        }
     }
 
+    if let Some(state) = &progress {
+        packets += state.seal(&mut receiver);
+    }
     let queued_dropped = super::session_actor::finish_udp_actor_queue(
         &mut receiver,
         &context.metrics,
@@ -335,7 +354,11 @@ async fn drain_direct_udp_session_responses(
     session: &mut DirectUdpSession,
     last_activity: &mut time::Instant,
 ) -> Result<(), String> {
+    let mut bytes = 0;
     for _ in 0..UDP_DIRECT_RESPONSE_DRAIN_BUDGET {
+        if bytes >= 128 * 1024 {
+            break;
+        }
         let Some((upstream_peer, response)) = session.try_recv_response()? else {
             return Ok(());
         };
@@ -347,6 +370,7 @@ async fn drain_direct_udp_session_responses(
         let fixed_target =
             validate_direct_udp_response(key.original_destination(), upstream_peer, response);
         let response_len = fixed_target.payload_len();
+        bytes += response_len;
         let validation = fixed_target.validation();
         match validation {
             UdpFixedTargetValidation::Validated => context.metrics.udp_response_validated(),
@@ -410,7 +434,7 @@ fn validate_direct_udp_response(
 }
 
 struct DirectUdpSession {
-    socket: tokio::net::UdpSocket,
+    socket: Arc<tokio::net::UdpSocket>,
     response_buf: Vec<u8>,
     response_buffer_last_used: Option<time::Instant>,
 }
@@ -430,7 +454,7 @@ impl DirectUdpSession {
         let socket = tokio::net::UdpSocket::from_std(socket)
             .map_err(|err| format!("adopt direct UDP socket into tokio: {err}"))?;
         Ok(Self {
-            socket,
+            socket: Arc::new(socket),
             response_buf: Vec::new(),
             response_buffer_last_used: None,
         })

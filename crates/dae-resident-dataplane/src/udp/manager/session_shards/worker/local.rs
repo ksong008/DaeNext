@@ -1,4 +1,5 @@
 use super::*;
+use futures_util::StreamExt;
 use std::pin::pin;
 use std::task::{Context, Poll};
 
@@ -7,9 +8,9 @@ pub(in super::super::super) struct LocalSessions {
     proxy_sessions: HashMap<UdpSessionKey, ResidentUdpProxyShardEntry>,
     direct_sessions: HashMap<UdpDirectSessionKey, ResidentUdpDirectShardEntry>,
     proxy_cleanup_tx: UdpSessionCleanupSender<UdpSessionKey>,
-    direct_cleanup_tx: UdpSessionCleanupSender<UdpDirectSessionKey>,
+    drivers: DirectDrivers,
     proxy_cleanup: [mpsc::Receiver<UdpSessionCleanup<UdpSessionKey>>; 2],
-    direct_cleanup: [mpsc::Receiver<UdpSessionCleanup<UdpDirectSessionKey>>; 2],
+
     scan: tokio::sync::watch::Receiver<bool>,
     retired: UdpSessionReaper,
     next_actor_id: u64,
@@ -60,20 +61,16 @@ impl LocalSessions {
         let (scan_tx, scan) = tokio::sync::watch::channel(false);
         let (tx, rx) = mpsc::channel(depth);
         let (overflow, overflow_rx) = mpsc::channel(depth);
-        let proxy_cleanup_tx =
-            UdpSessionCleanupSender::with_overflow(tx, overflow, scan_tx.clone());
+        let proxy_cleanup_tx = UdpSessionCleanupSender::with_overflow(tx, overflow, scan_tx);
         let proxy_cleanup = [rx, overflow_rx];
-        let (tx, rx) = mpsc::channel(depth);
-        let (overflow, overflow_rx) = mpsc::channel(depth);
-        let direct_cleanup_tx = UdpSessionCleanupSender::with_overflow(tx, overflow, scan_tx);
         Self {
             context,
             proxy_sessions: HashMap::new(),
             direct_sessions: HashMap::new(),
             proxy_cleanup_tx,
-            direct_cleanup_tx,
+            drivers: DirectDrivers::new(),
             proxy_cleanup,
-            direct_cleanup: [rx, overflow_rx],
+
             scan,
             retired: UdpSessionReaper::new(depth),
             next_actor_id: 0,
@@ -119,7 +116,7 @@ impl LocalSessions {
         self.context.metrics.udp_session_dispatch_queued();
         managed.work = Some(ResidentUdpWorkGuard::new(
             self.context.metrics.clone(),
-            ResidentUdpWorkStage::Session,
+            ResidentUdpWorkStage::Processing,
         ));
         handle_direct_shard_packet(
             ResidentUdpDirectShardPacket {
@@ -129,9 +126,8 @@ impl LocalSessions {
                 sniffed_domain,
             },
             &self.context,
-            &self.direct_cleanup_tx,
+            &self.drivers,
             &mut self.direct_sessions,
-            &mut self.retired,
             &mut self.next_actor_id,
         );
     }
@@ -157,7 +153,7 @@ impl LocalSessions {
             ResidentUdpPinnedRoute::Direct { route, .. } => {
                 let key =
                     UdpDirectSessionKey::new(tuple.peer, tuple.original_dst, route.final_mark);
-                retire_direct_session(&key, &mut self.direct_sessions, &mut self.retired);
+                self.direct_sessions.remove(&key);
             }
             _ => {}
         }
@@ -185,17 +181,12 @@ impl LocalSessions {
                 progress = true;
             }
         }
-        for rx in &mut self.direct_cleanup {
-            if self.retired.has_capacity()
-                && let Poll::Ready(Some(cleanup)) = rx.poll_recv(cx)
-            {
-                retire_direct_session_if_current(
-                    cleanup,
-                    &mut self.direct_sessions,
-                    &mut self.retired,
-                );
-                progress = true;
+        if let Poll::Ready(Some((key, id, failed))) = self.drivers.poll_next_unpin(cx) {
+            if failed {
+                self.context.metrics.udp_session_actor_panicked();
             }
+            finish_direct_session(&key, id, &mut self.direct_sessions);
+            progress = true;
         }
         if progress {
             Poll::Ready(())
@@ -207,7 +198,6 @@ impl LocalSessions {
     pub(in super::super::super) fn reconcile(&mut self) {
         if *self.scan.borrow() {
             reconcile_finished_proxy_sessions(&mut self.proxy_sessions, &mut self.retired);
-            reconcile_finished_direct_sessions(&mut self.direct_sessions, &mut self.retired);
         }
     }
 
@@ -216,10 +206,22 @@ impl LocalSessions {
         for (_, entry) in self.proxy_sessions.drain() {
             self.retired.retire_for_shutdown(entry.session.handle);
         }
-        for (_, entry) in self.direct_sessions.drain() {
-            self.retired.retire_for_shutdown(entry.session.handle);
+        self.direct_sessions.clear();
+        let direct = async {
+            let mut failed = 0;
+            while let Some((_, _, panic)) = self.drivers.next().await {
+                failed += usize::from(panic);
+            }
+            failed
+        };
+        let ((_, mut panicked, mut timed_out), finished) = tokio::join!(
+            self.retired.join_until_deadline(deadline),
+            time::timeout_at(deadline, direct)
+        );
+        match finished {
+            Ok(failed) => panicked += failed,
+            Err(_) => timed_out += self.drivers.len(),
         }
-        let (_, panicked, timed_out) = self.retired.join_until_deadline(deadline).await;
         if timed_out > 0 {
             self.context.metrics.udp_session_shutdown_deadline_hit();
         }
@@ -234,9 +236,6 @@ impl Drop for LocalSessions {
     fn drop(&mut self) {
         self.context.actor_stop.store(true, Ordering::Release);
         for entry in self.proxy_sessions.values() {
-            entry.session.handle.abort();
-        }
-        for entry in self.direct_sessions.values() {
             entry.session.handle.abort();
         }
     }
