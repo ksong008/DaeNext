@@ -23,6 +23,9 @@ impl ResidentRuntimeOwnerReadHandle {
         let mut snapshot = self.physical.metrics.snapshot();
         snapshot["tcpFlowRegistry"] = self.physical.tcp_flows.snapshot();
         snapshot["tcpSocketBudget"] = self.physical.tcp_admission.snapshot();
+        let (used, limit) = dae_resident_transport::RelayReadBuffer::growth_budget();
+        snapshot["tcpRelayGrowth"] =
+            json!({"usedBytes": used, "limitBytes": limit, "scope": "process"});
         snapshot["reloadGeneration"] = json!(self.physical.id.get());
         snapshot["runtimeOwner"] = self.runtime_owner.as_ref().clone();
         snapshot["packetSessionManager"] = self.packet_session_manager.as_ref().clone();

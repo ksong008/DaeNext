@@ -1,12 +1,37 @@
 use std::io;
 use std::pin::Pin;
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, ReadBuf};
 use tokio::time::{self, Sleep};
 
-use dae_resident_core::PooledBuffer;
+use dae_resident_core::{PooledBuffer, effective_process_memory_capacity};
+
+// Shared by TLS and Shadowsocks. Only optional growth consumes this budget.
+// Base records and idle pool retention have independent limits. Leave most of
+// the effective host/cgroup capacity for sockets, maps and other live flows.
+struct GrowthBudget {
+    limit: usize,
+    available: AtomicUsize,
+}
+
+static GROWTH: LazyLock<GrowthBudget> = LazyLock::new(|| {
+    let capacity = effective_process_memory_capacity()
+        .map(|m| m.bytes())
+        .unwrap_or(128 << 20);
+    let limit = (capacity / 16).min(256 << 20) as usize;
+    GrowthBudget {
+        limit,
+        available: AtomicUsize::new(limit),
+    }
+});
+
+fn growth_bytes(from: usize, to: usize) -> usize {
+    PooledBuffer::allocation_size(to) - PooledBuffer::allocation_size(from)
+}
 
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const GROWN_IDLE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -59,6 +84,14 @@ pub struct RelayReadBuffer {
 }
 
 impl RelayReadBuffer {
+    /// Process-wide optional growth in bytes (used, limit), across all generations.
+    pub fn growth_budget() -> (usize, usize) {
+        (
+            GROWTH.limit - GROWTH.available.load(Ordering::Relaxed),
+            GROWTH.limit,
+        )
+    }
+
     pub fn new(initial_size: usize) -> Self {
         assert_ne!(initial_size, 0);
         Self {
@@ -75,9 +108,22 @@ impl RelayReadBuffer {
         // Avoid growing for a single full record or short burst.
         let filled = written == self.size && written < limit && self.end.is_none();
         if filled && self.filled_once {
-            self.size = limit;
+            let extra = growth_bytes(self.size, limit);
+            // A denied reader continues at its current size. Never wait for a
+            // permit while holding bytes that another relay may be awaiting.
+            if GROWTH
+                .available
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |free| {
+                    free.checked_sub(extra)
+                })
+                .is_ok()
+            {
+                self.size = limit;
+            }
+            self.filled_once = false;
+        } else {
+            self.filled_once = filled;
         }
-        self.filled_once = filled;
     }
 
     pub fn bytes(&self, count: usize) -> &[u8] {
@@ -189,8 +235,22 @@ impl RelayReadBuffer {
 
     fn release(&mut self) {
         self.bytes = PooledBuffer::default();
-        self.size = self.initial_size;
+        self.return_growth();
         self.filled_once = false;
         self.idle.reset();
+    }
+
+    fn return_growth(&mut self) {
+        if self.size > self.initial_size {
+            let extra = growth_bytes(self.initial_size, self.size);
+            GROWTH.available.fetch_add(extra, Ordering::Relaxed);
+            self.size = self.initial_size;
+        }
+    }
+}
+
+impl Drop for RelayReadBuffer {
+    fn drop(&mut self) {
+        self.return_growth();
     }
 }

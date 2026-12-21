@@ -155,6 +155,15 @@ fn trim_pool(pool: &Mutex<Pool>) -> usize {
 pub struct PooledBuffer(Vec<u8>);
 
 impl PooledBuffer {
+    /// Nominal allocation size for a request, including size class rounding.
+    /// A recycled buffer can have additional spare capacity.
+    pub fn allocation_size(capacity: usize) -> usize {
+        CLASSES
+            .into_iter()
+            .find(|&size| size >= capacity)
+            .unwrap_or(capacity)
+    }
+
     pub fn with_capacity(capacity: usize) -> Self {
         let Some(class) = CLASSES.iter().position(|&size| size >= capacity) else {
             return Self(Vec::with_capacity(capacity));
