@@ -359,3 +359,77 @@ async fn proxy_buffer_idle_deadline_slides_and_reallocation_waits_for_data() {
     let (_, received) = executor.wait_response().await.unwrap().unwrap();
     assert_eq!(received.payload_for_test(), payload);
 }
+
+#[tokio::test]
+async fn direct_shard_skips_the_queue_after_open_and_isolates_a_stalled_neighbor() {
+    let metrics = Arc::new(ResidentDataplaneMetrics::default());
+    let (reply, mut packets, reply_task) = super::reply::test_reply_handle(metrics.clone());
+    let context = context(metrics.clone(), reply);
+    let upstream = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let target = upstream.local_addr().unwrap();
+    let peer = "127.0.0.1:33331".parse().unwrap();
+    let key = UdpDirectSessionKey::new(peer, target, 0);
+    let (mut flow, driver) = UdpDirectFlow::new(key.clone(), context.clone(), 2);
+    let (mut stalled, stalled_driver) = UdpDirectFlow::new(key, context.clone(), 1);
+    let make = |value: u8| {
+        let receiver = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        receiver
+            .send_to(&[value], receiver.local_addr().unwrap())
+            .unwrap();
+        ManagedUdpPacket {
+            work: None,
+            dscp: 0,
+            payload: dae_datapath::udp_io::recv_udp_with_original_dst(&receiver, 2048)
+                .unwrap()
+                .payload,
+        }
+    };
+    // A driver that has not been polled cannot release its first queue slot.
+    assert!(stalled.try_send(make(11)).is_ok());
+    assert!(matches!(
+        stalled.try_send(make(12)),
+        Err(mpsc::error::TrySendError::Full(_))
+    ));
+    assert!(flow.try_send(make(1)).is_ok());
+    assert!(flow.try_send(make(2)).is_ok());
+    let mut driver = std::pin::pin!(driver);
+    let mut buf = [0; 16];
+    let mut address = None;
+    for expected in 1..=2 {
+        let (n, addr) = tokio::select! {
+            _ = &mut driver => panic!("premature exit"),
+            result = time::timeout(Duration::from_secs(1), upstream.recv_from(&mut buf)) => result.unwrap().unwrap()
+        };
+        assert_eq!(&buf[..n], &[expected]);
+        assert_eq!(*address.get_or_insert(addr), addr);
+    }
+    // The driver stays unpolled here. This datagram must use the open socket.
+    assert!(flow.try_send(make(3)).is_ok());
+    let (n, addr) = time::timeout(Duration::from_millis(100), upstream.recv_from(&mut buf))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&buf[..n], &[3]);
+    assert_eq!(address, Some(addr));
+    upstream.send_to(b"reply", addr).await.unwrap();
+    tokio::select! {
+        _ = &mut driver => panic!("direct flow failed"),
+        data = time::timeout(Duration::from_secs(1),packets.recv()) => assert_eq!(data.unwrap().unwrap(),b"reply"),
+    }
+    assert_eq!(metrics.traffic_counters().upload_total, 3);
+    drop(stalled_driver);
+    assert!(matches!(
+        stalled.try_send(make(13)),
+        Err(mpsc::error::TrySendError::Closed(_))
+    ));
+    time::timeout(Duration::from_secs(1), &mut driver)
+        .await
+        .unwrap();
+    assert!(matches!(
+        flow.try_send(make(4)),
+        Err(mpsc::error::TrySendError::Closed(_))
+    ));
+    assert_eq!(metrics.traffic_counters().active_udp_sessions, 0);
+    reply_task.abort();
+    let _ = reply_task.await;
+}
