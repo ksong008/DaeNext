@@ -7,14 +7,18 @@ async fn udp_sniff_manager_applies_domain_block_after_short_or_crypto_less_first
     let generation_id = generation.id.get();
     let event_file = fixture.owner.event_file();
     let event_lock = fixture.owner.event_lock();
-    let mut runtime = ResidentUdpGenerationRuntime::start(
-        &generation,
-        &event_file,
-        &event_lock,
-        &Arc::new(AtomicUsize::new(0)),
-        &Arc::new(ResidentUdpSessionAdmission::new(None)),
-        &Arc::new(tokio::sync::Notify::new()),
+    fixture
+        .coordinator
+        .publish(generation.token(), generation.clone());
+    let registry = GenerationRegistry::new(
+        fixture.coordinator.clone(),
+        fixture.owner.event_file(),
+        fixture.owner.event_lock(),
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(ResidentUdpSessionAdmission::new(None)),
+        Arc::default(),
     );
+    let mut runtime = registry.attach(&generation).unwrap();
     let mut router = test_udp_router_with_matcher(
         domain_matcher("www.example.com", "block", 0),
         TcpDialMode::DomainPlusPlus,
@@ -82,6 +86,9 @@ async fn udp_sniff_manager_applies_domain_block_after_short_or_crypto_less_first
         assert!(!pin.recheck_quic);
     }
     assert_eq!(runtime.shutdown().await["status"], "pass");
+    for owner in registry.take_all().into_values() {
+        assert_eq!(owner.shutdown().await["status"], "pass");
+    }
     assert_eq!(fixture.owner.shutdown()["status"], "pass");
 }
 
@@ -135,14 +142,18 @@ async fn udp_sniff_timeout_after_provisional_route_only_dispatches_optional_flow
     let generation_id = generation.id.get();
     let event_file = fixture.owner.event_file();
     let event_lock = fixture.owner.event_lock();
-    let mut runtime = ResidentUdpGenerationRuntime::start(
-        &generation,
-        &event_file,
-        &event_lock,
-        &Arc::new(AtomicUsize::new(0)),
-        &Arc::new(ResidentUdpSessionAdmission::new(None)),
-        &Arc::new(tokio::sync::Notify::new()),
+    fixture
+        .coordinator
+        .publish(generation.token(), generation.clone());
+    let registry = GenerationRegistry::new(
+        fixture.coordinator.clone(),
+        fixture.owner.event_file(),
+        fixture.owner.event_lock(),
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(ResidentUdpSessionAdmission::new(None)),
+        Arc::default(),
     );
+    let mut runtime = registry.attach(&generation).unwrap();
     let timeout = Duration::from_millis(100);
     runtime.sniffers = UdpSnifferTable::new(timeout, Arc::clone(&generation.metrics));
     let mut pins = UdpGenerationPins::default();
@@ -236,6 +247,9 @@ async fn udp_sniff_timeout_after_provisional_route_only_dispatches_optional_flow
     assert_eq!(metrics["udpSniffTimeoutFallback"], 1);
     assert_eq!(metrics["udpSniffTimeoutRejected"], 1);
     assert_eq!(runtime.shutdown().await["status"], "pass");
+    for owner in registry.take_all().into_values() {
+        assert_eq!(owner.shutdown().await["status"], "pass");
+    }
     assert_eq!(fixture.owner.shutdown()["status"], "pass");
 }
 
@@ -402,14 +416,18 @@ async fn udp_sniff_same_tuple_new_quinn_connection_has_no_old_domain() {
     let generation_id = generation.id.get();
     let event_file = fixture.owner.event_file();
     let event_lock = fixture.owner.event_lock();
-    let mut runtime = ResidentUdpGenerationRuntime::start(
-        &generation,
-        &event_file,
-        &event_lock,
-        &Arc::new(AtomicUsize::new(0)),
-        &Arc::new(ResidentUdpSessionAdmission::new(None)),
-        &Arc::new(tokio::sync::Notify::new()),
+    fixture
+        .coordinator
+        .publish(generation.token(), generation.clone());
+    let registry = GenerationRegistry::new(
+        fixture.coordinator.clone(),
+        fixture.owner.event_file(),
+        fixture.owner.event_lock(),
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(ResidentUdpSessionAdmission::new(None)),
+        Arc::default(),
     );
+    let mut runtime = registry.attach(&generation).unwrap();
     let wait = Duration::from_millis(100);
     let distinct_domain_routes = RoutingMatcher::from_fixture_value(&json!({
         "matches": [
@@ -516,5 +534,8 @@ async fn udp_sniff_same_tuple_new_quinn_connection_has_no_old_domain() {
         }
     }
     assert_eq!(runtime.shutdown().await["status"], "pass");
+    for owner in registry.take_all().into_values() {
+        assert_eq!(owner.shutdown().await["status"], "pass");
+    }
     assert_eq!(fixture.owner.shutdown()["status"], "pass");
 }

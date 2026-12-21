@@ -56,7 +56,7 @@ impl ResidentUdpPinnedRoute {
         event_file: &Path,
         event_lock: &Arc<Mutex<()>>,
         dns_fast_path: Option<&ResidentDnsFastPathHandle>,
-        session_shards: &ResidentUdpSessionShardHandle,
+        session_shards: &mut LocalSessions,
         forced_dns_session_lanes: usize,
     ) {
         let Some(original_dst) = packet.original_dst else {

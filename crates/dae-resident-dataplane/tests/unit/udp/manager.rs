@@ -95,7 +95,10 @@ fn udp_generation_runtime_keeps_a_drain_control_instead_of_the_heavy_generation(
     assert!(source.contains("generation_id: u64"));
     assert!(source.contains("drain_control: Arc<ResidentGenerationDrainControl>"));
     assert!(source.contains("router: Option<Arc<ResidentUdpRouter>>"));
-    assert!(source.contains("dns_runtime: Option<ResidentUdpDnsRuntime>"));
+    assert!(source.contains("dns: Option<ResidentDnsFastPathHandle>"));
+    let registry = include_str!("../../../src/udp/manager/registry.rs");
+    assert!(registry.contains("dns_runtime: Option<ResidentUdpDnsRuntime>"));
+    assert!(!registry.contains("generation: Arc<ResidentDataplaneGeneration>"));
     assert!(!source.contains("plan: ResidentUdpGenerationPlan"));
     assert!(!source.contains("generation: Arc<ResidentDataplaneGeneration>"));
 }

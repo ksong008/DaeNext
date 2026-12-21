@@ -6,15 +6,15 @@ pub(super) fn retire_expired_udp_route(
     key: UdpGenerationPinKey,
     pin: &UdpGenerationPin,
     active_id: u64,
-    generations: &HashMap<u64, ResidentUdpGenerationRuntime>,
+    generations: &mut HashMap<u64, ResidentUdpGenerationRuntime>,
 ) {
     if pin.generation != active_id
         && let Some(route) = pin.route.as_ref()
-        && let Some(old) = generations.get(&pin.generation)
+        && let Some(old) = generations.get_mut(&pin.generation)
         && old.drain_control.stop_is_requested()
         && !old.drain_control.udp_stop_is_requested()
     {
-        old.session_shard_handle.retire_expired_route(key, route);
+        old.sessions.retire_expired_route(key, route);
     }
 }
 
@@ -23,7 +23,6 @@ pub(super) fn retire_idle_udp_generations(
     pins: &mut UdpGenerationPins,
     generations: &mut HashMap<u64, ResidentUdpGenerationRuntime>,
     shutdowns: &mut JoinSet<Value>,
-    component_shutdowns: &mut JoinSet<Value>,
     event_file: &Path,
     event_lock: &Arc<Mutex<()>>,
 ) {
@@ -62,16 +61,8 @@ pub(super) fn retire_idle_udp_generations(
         }
         if runtime.drain_control.stop_is_requested()
             && !runtime.drain_control.udp_stop_is_requested()
-            && let Some((dns_runtime, shutdown_timeout)) =
-                runtime.detach_retired_resources(retained.router, retained.dns_runtime)
         {
-            component_shutdowns.spawn(async move {
-                let report = dns_runtime
-                    .shutdown(time::Instant::now() + shutdown_timeout)
-                    .await;
-                request_udp_generation_reclaim();
-                report
-            });
+            runtime.detach_retired_resources(retained.router, retained.dns_runtime);
         }
         false
     }) {

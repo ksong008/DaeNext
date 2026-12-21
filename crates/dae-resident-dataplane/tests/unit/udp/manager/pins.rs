@@ -179,3 +179,39 @@ impl UdpGenerationPins {
         self.entries.get(key)
     }
 }
+
+#[test]
+fn fixed_shards_share_the_pin_budget_and_return_unused_slots() {
+    let mut shards: Vec<_> = UdpGenerationPins::split("low-memory", 4).collect();
+    let insert = |table: &mut UdpGenerationPins, id| {
+        table.insert(
+            key(id),
+            UdpGenerationPin {
+                generation: 1,
+                expires_at: Instant::now() + Duration::from_secs(30),
+                route: None,
+                requires_sni: false,
+                recheck_quic: false,
+            },
+        )
+    };
+    for id in 0..5000 {
+        insert(&mut shards[0], id);
+    }
+    for table in &mut shards[1..] {
+        insert(table, 1);
+    }
+    assert_eq!(shards[0].entries.len(), UDP_GENERATION_PIN_MAX_ENTRIES - 3);
+    assert_eq!(
+        shards.iter().map(|t| t.entries.len()).sum::<usize>(),
+        UDP_GENERATION_PIN_MAX_ENTRIES
+    );
+    shards[0].retain(|_, _| false);
+    for id in 0..5000 {
+        insert(&mut shards[2], id);
+    }
+    assert_eq!(shards[2].entries.len(), UDP_GENERATION_PIN_MAX_ENTRIES - 3);
+    let used = shards[2].extra.clone();
+    drop(shards);
+    assert_eq!(used.load(Ordering::Relaxed), 0);
+}

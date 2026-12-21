@@ -7,6 +7,7 @@ type ExpiryIndex = BTreeSet<Expiry>;
 
 pub(super) struct UdpGenerationPins {
     limit: usize,
+    extra: Arc<AtomicUsize>,
     entries: HashMap<UdpGenerationPinKey, UdpGenerationPin>,
     next_expiry: Option<Instant>,
     // Build only on the first eviction. Uncongested refreshes stay O(1).
@@ -20,8 +21,19 @@ impl UdpGenerationPins {
             "balanced" => 16_384,
             _ => UDP_GENERATION_PIN_MAX_ENTRIES,
         };
+        Self::with_pool(limit.saturating_sub(1), Arc::default())
+    }
+
+    pub(super) fn split(profile: &str, count: usize) -> impl Iterator<Item = Self> {
+        let pool = Self::for_profile(profile);
+        let extra_limit = (pool.limit + 1).saturating_sub(count);
+        (0..count).map(move |_| Self::with_pool(extra_limit, pool.extra.clone()))
+    }
+
+    fn with_pool(limit: usize, extra: Arc<AtomicUsize>) -> Self {
         Self {
             limit,
+            extra,
             entries: HashMap::new(),
             next_expiry: None,
             pressure: None,
@@ -41,7 +53,17 @@ impl UdpGenerationPins {
     }
 
     pub(super) fn insert(&mut self, key: UdpGenerationPinKey, pin: UdpGenerationPin) {
-        if self.entries.len() >= self.limit && !self.entries.contains_key(&key) {
+        // Every shard owns its first slot. Hot shards can borrow the entire
+        // remaining budget. Under pressure only the local oldest pin is evicted.
+        if !self.entries.is_empty()
+            && !self.entries.contains_key(&key)
+            && self
+                .extra
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                    (n < self.limit).then_some(n + 1)
+                })
+                .is_err()
+        {
             let index = self.pressure.get_or_insert_with(|| {
                 self.entries
                     .iter()
@@ -76,6 +98,7 @@ impl UdpGenerationPins {
         mut keep: impl FnMut(&UdpGenerationPinKey, &mut UdpGenerationPin) -> bool,
     ) {
         let mut next_expiry: Option<Instant> = None;
+        let before = self.entries.len().saturating_sub(1);
         self.entries.retain(|key, pin| {
             let old = pin.expires_at;
             let retained = keep(key, pin);
@@ -93,6 +116,10 @@ impl UdpGenerationPins {
             next_expiry = Some(next_expiry.map_or(pin.expires_at, |t| t.min(pin.expires_at)));
             true
         });
+        let released = before - self.entries.len().saturating_sub(1);
+        if released > 0 {
+            self.extra.fetch_sub(released, Ordering::Relaxed);
+        }
         if self.entries.len() < self.limit / 2 {
             self.pressure = None;
         }
@@ -108,6 +135,13 @@ impl UdpGenerationPins {
     }
     pub(super) fn next_expiry(&self) -> Option<Instant> {
         self.next_expiry
+    }
+}
+
+impl Drop for UdpGenerationPins {
+    fn drop(&mut self) {
+        self.extra
+            .fetch_sub(self.entries.len().saturating_sub(1), Ordering::Relaxed);
     }
 }
 

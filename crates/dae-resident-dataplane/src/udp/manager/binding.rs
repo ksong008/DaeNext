@@ -7,7 +7,7 @@ pub(super) fn bind_manager_packet(
     event_lock: &Arc<Mutex<()>>,
     sniffers: &mut UdpSnifferTable,
     dns_fast_path: &ResidentDnsFastPathHandle,
-    session_shards: &ResidentUdpSessionShardHandle,
+    session_shards: &mut LocalSessions,
     forced_dns_session_lanes: usize,
     now: Instant,
     expired: &mut Vec<(UdpGenerationPinKey, UdpSniffReady)>,
@@ -89,7 +89,7 @@ pub(super) fn dispatch_sniffed_packets(
     event_file: &Path,
     event_lock: &Arc<Mutex<()>>,
     dns_fast_path: &ResidentDnsFastPathHandle,
-    session_shards: &ResidentUdpSessionShardHandle,
+    session_shards: &mut LocalSessions,
     forced_dns_session_lanes: usize,
 ) -> Option<ResidentUdpPinnedRoute> {
     let sniffed_domain = if ready.sniffed_domain.is_empty() {

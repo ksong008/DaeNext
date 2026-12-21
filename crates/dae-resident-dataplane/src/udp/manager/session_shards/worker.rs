@@ -1,6 +1,6 @@
 use super::*;
-
-const SHARD_DISPATCH_BATCH_LIMIT: usize = 8;
+mod local;
+pub(in super::super) use local::LocalSessions;
 
 struct ResidentUdpProxyShardEntry {
     actor_id: u64,
@@ -12,156 +12,6 @@ struct ResidentUdpDirectShardEntry {
     actor_id: u64,
     session: UdpDirectSessionEntry,
     _admission: ResidentUdpSessionPermit,
-}
-
-pub(super) async fn run_resident_udp_session_shard(
-    shard_index: usize,
-    mut receiver: mpsc::Receiver<ResidentUdpShardPacket>,
-    mut stop: oneshot::Receiver<time::Instant>,
-    context: ResidentUdpSessionShardContext,
-) -> Value {
-    let mut proxy_sessions = HashMap::<UdpSessionKey, ResidentUdpProxyShardEntry>::new();
-    let mut direct_sessions = HashMap::<UdpDirectSessionKey, ResidentUdpDirectShardEntry>::new();
-    let (proxy_cleanup_tx, mut proxy_cleanup_rx) =
-        mpsc::channel::<UdpSessionCleanup<UdpSessionKey>>(context.cleanup_queue_depth);
-    let (direct_cleanup_tx, mut direct_cleanup_rx) =
-        mpsc::channel::<UdpSessionCleanup<UdpDirectSessionKey>>(context.cleanup_queue_depth);
-    let (scan_needed, mut scan_state) = tokio::sync::watch::channel(false);
-    let (proxy_overflow_tx, mut proxy_overflow_rx) = mpsc::channel(context.cleanup_queue_depth);
-    let (direct_overflow_tx, mut direct_overflow_rx) = mpsc::channel(context.cleanup_queue_depth);
-    let proxy_cleanup_tx = UdpSessionCleanupSender::with_overflow(
-        proxy_cleanup_tx,
-        proxy_overflow_tx,
-        scan_needed.clone(),
-    );
-    let direct_cleanup_tx =
-        UdpSessionCleanupSender::with_overflow(direct_cleanup_tx, direct_overflow_tx, scan_needed);
-    let mut retired_sessions = UdpSessionReaper::new(context.cleanup_queue_depth);
-    let mut retired_joined = 0_usize;
-    let mut next_actor_id = 0_u64;
-    let mut reconcile_interval = time::interval(Duration::from_secs(1));
-    reconcile_interval.set_missed_tick_behavior(time::MissedTickBehavior::Delay);
-
-    let shutdown_deadline = 'shard: loop {
-        let scan_needed = *scan_state.borrow();
-        tokio::select! {
-            biased;
-            deadline = &mut stop => {
-                receiver.close();
-                break deadline.unwrap_or_else(|_| time::Instant::now());
-            }
-            completion = retired_sessions.join_next(), if !retired_sessions.is_empty() => {
-                if completion == Some(true) {
-                    context.metrics.udp_session_actor_panicked();
-                } else if completion == Some(false) {
-                    retired_joined = retired_joined.saturating_add(1);
-                }
-            }
-            Some(cleanup) = proxy_cleanup_rx.recv(), if retired_sessions.has_capacity() => {
-                retire_proxy_session_if_current(
-                    cleanup,
-                    &mut proxy_sessions,
-                    &mut retired_sessions,
-                );
-            }
-            Some(cleanup) = direct_cleanup_rx.recv(), if retired_sessions.has_capacity() => {
-                retire_direct_session_if_current(
-                    cleanup,
-                    &mut direct_sessions,
-                    &mut retired_sessions,
-                );
-            }
-            Some(cleanup) = proxy_overflow_rx.recv(), if retired_sessions.has_capacity() => {
-                retire_proxy_session_if_current(cleanup, &mut proxy_sessions, &mut retired_sessions);
-            }
-            Some(cleanup) = direct_overflow_rx.recv(), if retired_sessions.has_capacity() => {
-                retire_direct_session_if_current(cleanup, &mut direct_sessions, &mut retired_sessions);
-            }
-            _ = scan_state.changed(), if !scan_needed => {}
-            _ = reconcile_interval.tick(), if scan_needed && retired_sessions.has_capacity() => {
-
-                reconcile_finished_proxy_sessions(&mut proxy_sessions, &mut retired_sessions);
-                reconcile_finished_direct_sessions(&mut direct_sessions, &mut retired_sessions);
-            }
-            packet = receiver.recv(), if retired_sessions.has_capacity() => {
-                let Some(mut packet) = packet else {
-                    break time::Instant::now();
-                };
-                for index in 0..SHARD_DISPATCH_BATCH_LIMIT {
-                    match packet {
-                        ResidentUdpShardPacket::RetireProxy(key) => {
-                            retire_proxy_session(&key, &mut proxy_sessions, &mut retired_sessions);
-                        }
-                        ResidentUdpShardPacket::RetireDirect(key) => {
-                            retire_direct_session(&key, &mut direct_sessions, &mut retired_sessions);
-                        }
-                        ResidentUdpShardPacket::Proxy(packet) => handle_proxy_shard_packet(
-                            packet,
-                            &context,
-                            &proxy_cleanup_tx,
-                            &mut proxy_sessions,
-                            &mut retired_sessions,
-                            &mut next_actor_id,
-                        ),
-                        ResidentUdpShardPacket::Direct(packet) => handle_direct_shard_packet(
-                            packet,
-                            &context,
-                            &direct_cleanup_tx,
-                            &mut direct_sessions,
-                            &mut retired_sessions,
-                            &mut next_actor_id,
-                        ),
-                    }
-                    if index + 1 == SHARD_DISPATCH_BATCH_LIMIT || !retired_sessions.has_capacity() {
-                        break;
-                    }
-                    match stop.try_recv() {
-                        Ok(deadline) => break 'shard deadline,
-                        Err(oneshot::error::TryRecvError::Closed) => break 'shard time::Instant::now(),
-                        Err(oneshot::error::TryRecvError::Empty) => {}
-                    }
-                    let Ok(next) = receiver.try_recv() else {
-                        break;
-                    };
-                    packet = next;
-                }
-            }
-        }
-    };
-
-    receiver.close();
-    drop(proxy_cleanup_rx);
-    drop(direct_cleanup_rx);
-    drop(proxy_overflow_rx);
-    drop(direct_overflow_rx);
-    drop(proxy_cleanup_tx);
-    drop(direct_cleanup_tx);
-
-    for (_, entry) in proxy_sessions.drain() {
-        drop(entry.session.sender);
-        retired_sessions.retire_for_shutdown(entry.session.handle);
-    }
-    for (_, entry) in direct_sessions.drain() {
-        drop(entry.session.sender);
-        retired_sessions.retire_for_shutdown(entry.session.handle);
-    }
-    let (joined, panicked, timed_out) = retired_sessions
-        .join_until_deadline(shutdown_deadline)
-        .await;
-    if timed_out > 0 {
-        context.metrics.udp_session_shutdown_deadline_hit();
-    }
-    for _ in 0..panicked {
-        context.metrics.udp_session_actor_panicked();
-    }
-    json!({
-        "shardIndex": shard_index,
-        "status": if panicked == 0 && timed_out == 0 { "pass" } else { "fail" },
-        "joined": joined,
-        "retiredJoinedDuringRuntime": retired_joined,
-        "panicked": panicked,
-        "timedOut": timed_out,
-    })
 }
 
 enum UdpSessionSend<Packet> {
@@ -195,9 +45,7 @@ fn handle_proxy_shard_packet(
         route,
         sniffed_domain,
     } = packet;
-    if let Some(work) = managed.work.as_mut() {
-        work.transition(ResidentUdpWorkStage::Session);
-    }
+
     let peer = key.peer();
     let original_dst = key.original_destination();
     let dscp = managed.dscp;
@@ -322,9 +170,7 @@ fn handle_direct_shard_packet(
         route,
         sniffed_domain,
     } = packet;
-    if let Some(work) = managed.work.as_mut() {
-        work.transition(ResidentUdpWorkStage::Session);
-    }
+
     let peer = key.peer();
     let original_dst = key.original_destination();
     let dscp = managed.dscp;
