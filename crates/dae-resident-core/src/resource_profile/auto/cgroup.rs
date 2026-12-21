@@ -27,12 +27,22 @@ pub(super) struct ProcessMemoryCgroup {
 }
 
 impl ProcessMemoryCgroup {
-    pub(super) fn sample_headroom(&self, sample: &mut ResidentMemoryHeadroom) {
-        for path in self
-            .path
+    fn visible_paths(&self) -> impl Iterator<Item = &Path> {
+        self.path
             .ancestors()
             .take_while(|path| path.starts_with(&self.mount))
-        {
+    }
+
+    // Startup sizing uses hard ceilings only. A missing or unreadable child
+    // must not hide a known parent limit (or vice versa).
+    pub(super) fn hard_limit(&self) -> Option<u64> {
+        self.visible_paths()
+            .filter_map(|path| read_memory_limit(path, self.limit_file).ok().flatten())
+            .min()
+    }
+
+    pub(super) fn sample_headroom(&self, sample: &mut ResidentMemoryHeadroom) {
+        for path in self.visible_paths() {
             match cgroup_memory_headroom(path, self.limit_file) {
                 Ok(Some((available, pressure))) => {
                     sample.udp_available_bytes =
@@ -53,8 +63,7 @@ pub(super) fn read_process_cgroup_memory_limit() -> io::Result<Option<(u64, &'st
     let MemoryCgroupAvailability::Mounted(group) = process_cgroup_memory_path()? else {
         return Ok(None);
     };
-    read_memory_limit(&group.path, group.limit_file)
-        .map(|limit| limit.map(|bytes| (bytes, group.source)))
+    Ok(group.hard_limit().map(|bytes| (bytes, group.source)))
 }
 
 pub(super) fn process_cgroup_memory_path() -> io::Result<MemoryCgroupAvailability> {
