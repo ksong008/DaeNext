@@ -15,6 +15,7 @@ SUITES = {
 
 CRITICAL_TESTS = {
     "dae-resident-udp": [
+        "udp::session_actor::input::tests::poisoned_handoff_keeps_packet_ownership_and_driver_poison_closes_the_flow",
         "udp::session_actor::close_tests::udp_actor_seals_queue_and_releases_work_before_awaiting_shutdown",
         "udp::session_actor::close_tests::cancelling_a_dequeued_batch_accounts_only_for_uncompleted_members",
         "udp::shared_io::tests::partial_stream_send_allows_receiving_but_requires_session_reset_on_cancel",
@@ -41,6 +42,8 @@ CRITICAL_TESTS = {
         "runtime::transport::tls_https::h2_lifecycle_tests::closed_https_pool_rejects_late_h2_install",
         "runtime::transport::plain::lifecycle_tests::shutdown_rejects_a_tcp_connection_opened_before_close",
         "runtime::transport::plain::lifecycle_tests::cancelling_tcp_reap_keeps_handle_until_join_and_records_panic",
+        "runtime::transport::tcp_multiplex::stress_tests::tcp_multiplex_releases_capacity_before_waking_the_caller",
+        "runtime::transport::tcp_multiplex::stress_tests::tcp_multiplex_preserves_every_response_under_sustained_concurrency",
         "runtime::transport::tcp_multiplex::stress_tests::aborting_tcp_actor_closes_both_halves_and_releases_queued_and_pending_slots",
         "runtime::transport::tcp_multiplex::stress_tests::closing_tcp_actor_wakes_capacity_waiters_and_does_not_wait_for_request_deadline",
         "runtime::resource_lifetime::tests::dns_pool_retirement_waits_for_tcp_consumer_then_joins_terminal_cleanup",
@@ -75,7 +78,10 @@ CRITICAL_TESTS = {
         "tcp::flow_registry::tests::tcp_flow_handoff_keeps_stop_and_budget_until_actual_owner_finishes",
         "tcp::flow_registry::tests::panic_and_abort_release_tcp_registry_and_budget_exactly_once",
         "udp::manager::tests::udp_new_work_reselects_between_batch_packets_and_rejects_stopped_active",
-        "udp::manager::session_shards::worker::retirement_tests::proxy_and_direct_second_retirement_keep_handle_when_reaper_is_full",
+        "udp::manager::session_shards::worker::retirement_tests::uncollected_completions_are_bounded_by_admission",
+        "udp::manager::session_shards::worker::retirement_tests::task_and_local_drivers_share_one_deadline_and_release_all_permits",
+        "udp::manager::session_shards::worker::retirement_tests::protocol_panics_are_isolated_and_both_kinds_are_counted",
+        "udp::manager::session_shards::worker::retirement_tests::dropping_drivers_aborts_tracked_tasks_and_releases_both_permits",
         "udp::proxy_dns_forwarder::tests::backpressure::pending_response_completes_while_another_send_is_backpressured",
         "udp::proxy_dns_forwarder::tests::backpressure::cancelling_a_pending_request_progresses_during_send_backpressure",
         "udp::proxy_dns_forwarder::tests::backpressure::pending_deadline_progresses_during_send_backpressure",
