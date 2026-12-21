@@ -127,6 +127,14 @@ connections may close. The DaedNext process and dashboard stay up.
 An explicit `RESIDENT_RUNTIME_PROFILE` environment variable takes precedence.
 Individual resource limits and the separate map profile still apply.
 
+Plain TCP relays (direct, SOCKS5 and HTTP CONNECT) reuse a read buffer per
+worker. Each direction keeps only bytes waiting for a slow destination.
+Reads start at 16 KiB. Balanced and high performance allow growth up to
+64 KiB. On Linux, sustained transfers can use one nonblocking splice pipe
+per worker after two full reads. Each pipe uses two file descriptors.
+If the descriptor reserve is too low or splice is unavailable, the relay
+uses buffered I/O. An empty pipe can stay cached until the worker exits.
+
 The low-memory profile defaults to two UDP shards when at least two CPUs
 and two shared data-plane workers are available. Otherwise it uses one.
 Balanced and high-performance profiles retain their default caps of four
