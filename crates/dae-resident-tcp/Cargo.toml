@@ -34,6 +34,7 @@ futures-util.workspace = true
 h2.workspace = true
 h3.workspace = true
 http.workspace = true
+libc.workspace = true
 quinn.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }

@@ -15,10 +15,8 @@ async fn raw_tcp_poll_keeps_upload_accounted_when_download_write_fails() {
     inbound.shutdown().await.unwrap();
 
     let mut driver = RawTcpRelayDriver::with_buffer_size(DirectTcpRelayStats::default(), 1024);
-    driver.upload.buffer = b"upload".to_vec();
-    driver.upload.filled = driver.upload.buffer.len();
-    driver.download.buffer = b"download".to_vec();
-    driver.download.filled = driver.download.buffer.len();
+    driver.upload.pending = b"upload".to_vec();
+    driver.download.pending = b"download".to_vec();
     let metrics = ResidentDataplaneMetrics::default();
 
     let error =
@@ -40,37 +38,25 @@ async fn raw_tcp_poll_keeps_upload_accounted_when_download_write_fails() {
 }
 
 #[test]
-fn short_read_breaks_growth_and_only_drained_large_buffers_expire_early() {
-    let mut direction = RawTcpRelayDirection::default();
+fn growth_requires_consecutive_full_reads_and_respects_the_cap() {
     let initial = RAW_TCP_RELAY_INITIAL_BUFFER_SIZE;
-    direction.prepare_read(4 * initial);
-    let started = direction.buffer_last_used.unwrap();
+    let limit = initial * 4;
+    let mut direction = RawTcpRelayDirection {
+        read_size: initial,
+        ..Default::default()
+    };
     for n in [initial, 1, initial] {
-        direction.record_read(n);
-        direction.record_write(n);
-        assert!(direction.full_reads < 2);
+        direction.record_read(n, limit);
+        assert_eq!(direction.read_size, initial);
     }
-    let later = started + Duration::from_secs(6);
-    direction.reclaim_if_idle(later);
-    assert_eq!(direction.buffer.len(), initial);
-    direction.record_read(initial);
-    direction.record_write(initial);
-    assert_eq!(direction.full_reads, 2);
-    direction.prepare_read(2 * initial);
-    assert_eq!(direction.buffer.len(), 2 * initial);
-    direction.record_read(9);
-    direction.record_write(8);
-    direction.reclaim_if_idle(later);
-    assert_eq!(direction.buffer.len(), 2 * initial);
-    direction.record_write(1);
-    direction.reclaim_if_idle(later);
-    assert_eq!(direction.buffer.capacity(), 0);
-    direction.prepare_read(8192);
-    assert_eq!(direction.buffer.len(), 8192);
+    for expected in [2, 2, 4, 4, 4] {
+        direction.record_read(direction.read_size, limit);
+        assert_eq!(direction.read_size, initial * expected);
+    }
 }
 
 #[tokio::test]
-async fn reclaimed_direction_stays_empty_until_readable_and_preserves_pending_bytes() {
+async fn pending_suffix_drains_before_new_input_and_releases_its_storage() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut client = TokioTcpStream::connect(listener.local_addr().unwrap())
@@ -82,13 +68,10 @@ async fn reclaimed_direction_stays_empty_until_readable_and_preserves_pending_by
         .unwrap();
     let (mut sink, _) = listener.accept().await.unwrap();
     let mut direction = RawTcpRelayDirection {
-        buffer: vec![7; RAW_TCP_RELAY_BUFFER_SIZE],
-        buffer_last_used: Some(time::Instant::now() - RAW_TCP_BUFFER_IDLE_TIMEOUT),
-        filled: 3,
-        ..RawTcpRelayDirection::default()
+        pending: vec![1, 2, 7, 7, 7],
+        written: 2,
+        ..Default::default()
     };
-    direction.reclaim_if_idle(time::Instant::now());
-    assert_eq!(direction.buffer.capacity(), RAW_TCP_RELAY_BUFFER_SIZE);
     std::future::poll_fn(|cx| {
         direction.poll(
             cx,
@@ -104,9 +87,7 @@ async fn reclaimed_direction_stays_empty_until_readable_and_preserves_pending_by
     let mut pending = [0; 3];
     output.read_exact(&mut pending).await.unwrap();
     assert_eq!(pending, [7; 3]);
-    direction.buffer_last_used = Some(time::Instant::now() - RAW_TCP_BUFFER_IDLE_TIMEOUT);
-    direction.reclaim_if_idle(time::Instant::now());
-    assert_eq!(direction.buffer.capacity(), 0);
+    assert_eq!(direction.pending.capacity(), 0);
     assert!(
         time::timeout(
             Duration::from_millis(20),
@@ -122,7 +103,7 @@ async fn reclaimed_direction_stays_empty_until_readable_and_preserves_pending_by
         .await
         .is_err()
     );
-    assert_eq!(direction.buffer.capacity(), 0);
+    assert_eq!(direction.pending.capacity(), 0);
     client.write_all(b"resumed").await.unwrap();
     std::future::poll_fn(|cx| {
         direction.poll(
@@ -139,4 +120,6 @@ async fn reclaimed_direction_stays_empty_until_readable_and_preserves_pending_by
     let mut resumed = [0; 7];
     output.read_exact(&mut resumed).await.unwrap();
     assert_eq!(&resumed, b"resumed");
+    assert_eq!(direction.pending.capacity(), 0);
+    assert_eq!(direction.delivered_bytes, 10);
 }

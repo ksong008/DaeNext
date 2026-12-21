@@ -3,6 +3,7 @@ use super::*;
 mod auto;
 mod contract;
 mod dns;
+mod fd;
 mod quic;
 mod selection;
 mod stream;
@@ -13,6 +14,7 @@ mod tests;
 use self::auto::*;
 pub use contract::resident_runtime_profile_contract;
 pub use dns::{ResidentDnsResourceProfile, ResidentDnsTcpUdpHedgeProfile};
+pub use fd::fd_headroom;
 pub use quic::{
     Hysteria2OwnerResourceProfile, JuicityOwnerResourceProfile, QuicCandidateRaceResourceProfile,
     QuicUdpDatagramResourceProfile, TuicOwnerResourceProfile,

@@ -4,18 +4,26 @@ use std::task::{Context, Poll};
 
 use super::*;
 
+#[cfg(target_os = "linux")]
+mod splice;
+
 const RAW_TCP_RELAY_BUFFER_SIZE: usize = 64 * 1024;
 const RAW_TCP_RELAY_INITIAL_BUFFER_SIZE: usize = 16 * 1024;
 const RAW_TCP_RELAY_COOPERATIVE_BUDGET: usize = 32;
-const RAW_TCP_BUFFER_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+// A worker handles only one synchronous poll at a time. Borrow scratch space
+// for a read and its first write, then return it before suspension. Only data
+// the destination did not accept belongs to the connection.
+thread_local! {
+    static READ_SCRATCH: std::cell::Cell<Vec<u8>> = const { std::cell::Cell::new(Vec::new()) };
+}
 
 #[derive(Default)]
 struct RawTcpRelayDirection {
-    buffer: Vec<u8>,
-    buffer_last_used: Option<time::Instant>,
-    filled: usize,
+    pending: Vec<u8>,
     written: usize,
     delivered_bytes: usize,
+    read_size: usize,
     full_reads: u8,
     source_closed: bool,
     sink_shutdown: bool,
@@ -27,56 +35,33 @@ struct RawTcpDirectionPoll {
     complete: bool,
 }
 
+fn poll_send(
+    cx: &mut Context<'_>,
+    sink: &mut TokioTcpStream,
+    bytes: &[u8],
+    error: &'static str,
+) -> Result<usize, String> {
+    match Pin::new(sink).poll_write(cx, bytes) {
+        Poll::Ready(Ok(0)) => Err(format!(
+            "{error}: {}",
+            io::Error::from(io::ErrorKind::WriteZero)
+        )),
+        Poll::Ready(Ok(n)) => Ok(n),
+        Poll::Ready(Err(e)) => Err(format!("{error}: {e}")),
+        Poll::Pending => Ok(0),
+    }
+}
+
 impl RawTcpRelayDirection {
-    fn prepare_read(&mut self, limit: usize) {
-        let size = if self.buffer.is_empty() {
-            self.buffer_last_used = Some(time::Instant::now());
-            RAW_TCP_RELAY_INITIAL_BUFFER_SIZE
-        } else {
-            self.buffer.len().saturating_mul(2)
-        };
-        self.buffer.resize(size.min(limit), 0);
-        self.full_reads = 0;
-    }
-
-    fn record_read(&mut self, read: usize) {
-        self.filled = read;
-        self.full_reads = if read == self.buffer.len() {
-            self.full_reads.saturating_add(1)
-        } else {
-            0
-        };
-    }
-
-    fn record_write(&mut self, written: usize) {
-        self.delivered_bytes += written;
-        self.written += written;
-        if self.written == self.filled {
-            self.filled = 0;
-            self.written = 0;
-        }
-    }
-
-    fn reclaim_deadline(&self) -> Option<time::Instant> {
-        if self.filled != 0 || self.buffer.capacity() == 0 {
-            return None;
-        }
-        let idle = if self.buffer.len() > RAW_TCP_RELAY_INITIAL_BUFFER_SIZE {
-            std::time::Duration::from_secs(5)
-        } else {
-            RAW_TCP_BUFFER_IDLE_TIMEOUT
-        };
-        self.buffer_last_used.map(|used| used + idle)
-    }
-
-    fn reclaim_if_idle(&mut self, now: time::Instant) {
-        if self
-            .reclaim_deadline()
-            .is_some_and(|deadline| now >= deadline)
-        {
-            self.buffer = Vec::new();
-            self.buffer_last_used = None;
+    fn record_read(&mut self, read: usize, limit: usize) {
+        if read < self.read_size {
             self.full_reads = 0;
+        } else if self.read_size < limit {
+            self.full_reads += 1;
+            if self.full_reads == 2 {
+                self.read_size = self.read_size.saturating_mul(2).min(limit);
+                self.full_reads = 0;
+            }
         }
     }
 
@@ -91,52 +76,58 @@ impl RawTcpRelayDirection {
     ) -> Poll<Result<RawTcpDirectionPoll, String>> {
         let mut state = RawTcpDirectionPoll::default();
 
-        if self.written < self.filled {
-            match Pin::new(&mut *sink).poll_write(cx, &self.buffer[self.written..self.filled]) {
-                Poll::Ready(Ok(0)) => {
-                    return Poll::Ready(Err(format!(
-                        "{write_error}: {}",
-                        io::Error::from(io::ErrorKind::WriteZero)
-                    )));
-                }
-                Poll::Ready(Ok(written)) => {
-                    state.progressed = true;
-                    self.record_write(written);
-                }
-                Poll::Ready(Err(error)) => {
-                    return Poll::Ready(Err(format!("{write_error}: {error}")));
-                }
-                Poll::Pending => {}
+        if !self.pending.is_empty() {
+            let n = poll_send(cx, sink, &self.pending[self.written..], write_error)?;
+            if n == 0 {
+                return Poll::Pending;
             }
+            self.delivered_bytes += n;
+            self.written += n;
+            state.progressed = true;
+            if self.written < self.pending.len() {
+                return Poll::Ready(Ok(state));
+            }
+            self.pending = Vec::new();
+            self.written = 0;
         }
 
-        if self.filled == 0 && !self.source_closed {
-            // Avoid allocating the next tier when the burst has already drained.
-            if self.buffer.is_empty() || (self.full_reads >= 2 && self.buffer.len() < buffer_size) {
-                match source.poll_read_ready(cx) {
-                    Poll::Pending => {
-                        return if state.progressed {
-                            Poll::Ready(Ok(state))
-                        } else {
-                            Poll::Pending
-                        };
-                    }
-                    Poll::Ready(Err(error)) => {
-                        return Poll::Ready(Err(format!("{read_error}: {error}")));
-                    }
-                    Poll::Ready(Ok(_)) => {}
-                }
-                self.prepare_read(buffer_size);
+        if !self.source_closed {
+            if self.read_size == 0 {
+                self.read_size = RAW_TCP_RELAY_INITIAL_BUFFER_SIZE.min(buffer_size);
             }
-            let mut read_buffer = ReadBuf::new(&mut self.buffer);
-            match Pin::new(&mut *source).poll_read(cx, &mut read_buffer) {
-                Poll::Ready(Ok(())) => {
-                    let read = read_buffer.filled().len();
+            // Stay on the ordinary path for small requests and 16 KiB profiles.
+            #[cfg(target_os = "linux")]
+            if self.read_size > RAW_TCP_RELAY_INITIAL_BUFFER_SIZE {
+                if source.poll_read_ready(cx).is_pending() {
+                    return if state.progressed {
+                        Poll::Ready(Ok(state))
+                    } else {
+                        Poll::Pending
+                    };
+                }
+                if splice::try_transfer(self, source, sink, buffer_size, read_error, write_error)? {
                     state.progressed = true;
-                    if read == 0 {
+                    return Poll::Ready(Ok(state));
+                }
+            }
+            let mut scratch = READ_SCRATCH.with(|slot| slot.take());
+            if scratch.len() < self.read_size {
+                scratch.resize(self.read_size, 0);
+            }
+            let mut buf = ReadBuf::new(&mut scratch[..self.read_size]);
+            match Pin::new(source).poll_read(cx, &mut buf) {
+                Poll::Ready(Ok(())) => {
+                    let data = buf.filled();
+                    state.progressed = true;
+                    if data.is_empty() {
                         self.source_closed = true;
                     } else {
-                        self.record_read(read);
+                        self.record_read(data.len(), buffer_size);
+                        let n = poll_send(cx, sink, data, write_error)?;
+                        self.delivered_bytes += n;
+                        if n < data.len() {
+                            self.pending = data[n..].to_vec();
+                        }
                     }
                 }
                 Poll::Ready(Err(error)) if is_graceful_stream_close_error(&error) => {
@@ -148,29 +139,11 @@ impl RawTcpRelayDirection {
                 }
                 Poll::Pending => {}
             }
+            READ_SCRATCH.with(|slot| slot.set(scratch));
         }
 
-        if self.written < self.filled {
-            match Pin::new(&mut *sink).poll_write(cx, &self.buffer[self.written..self.filled]) {
-                Poll::Ready(Ok(0)) => {
-                    return Poll::Ready(Err(format!(
-                        "{write_error}: {}",
-                        io::Error::from(io::ErrorKind::WriteZero)
-                    )));
-                }
-                Poll::Ready(Ok(written)) => {
-                    state.progressed = true;
-                    self.record_write(written);
-                }
-                Poll::Ready(Err(error)) => {
-                    return Poll::Ready(Err(format!("{write_error}: {error}")));
-                }
-                Poll::Pending => {}
-            }
-        }
-
-        if self.source_closed && self.filled == 0 && !self.sink_shutdown {
-            match Pin::new(&mut *sink).poll_shutdown(cx) {
+        if self.source_closed && !self.sink_shutdown {
+            match Pin::new(sink).poll_shutdown(cx) {
                 Poll::Ready(Ok(())) => {
                     self.sink_shutdown = true;
                     state.progressed = true;
@@ -186,10 +159,7 @@ impl RawTcpRelayDirection {
             }
         }
 
-        if state.progressed {
-            self.buffer_last_used = Some(time::Instant::now());
-        }
-        state.complete = self.source_closed && self.filled == 0 && self.sink_shutdown;
+        state.complete = self.source_closed && self.sink_shutdown;
         if state.progressed || state.complete {
             Poll::Ready(Ok(state))
         } else {
@@ -211,7 +181,7 @@ impl RawTcpRelayDriver {
             upload: RawTcpRelayDirection::default(),
             download: RawTcpRelayDirection::default(),
             stats,
-            buffer_size: buffer_size.max(1),
+            buffer_size: buffer_size.clamp(1, RAW_TCP_RELAY_BUFFER_SIZE),
         }
     }
 
@@ -311,45 +281,18 @@ pub async fn relay_raw_tcp_streams_with_buffer_size(
     let mut stop_listener = stop.listener();
     let idle_deadline = resident_relay_idle_deadline(RESIDENT_TCP_IDLE_TIMEOUT);
     tokio::pin!(idle_deadline);
-    let buffer_timer = time::sleep(RESIDENT_TCP_IDLE_TIMEOUT);
-    tokio::pin!(buffer_timer);
-    let mut armed_buffer_deadline = None;
     let mut last_activity = time::Instant::now();
     let mut progress_without_yield = 0_usize;
 
     loop {
-        // Reclaim each drained direction before polling I/O so a busy opposite
-        // direction cannot starve the idle side's timer branch.
-        let now = time::Instant::now();
-        if now >= last_activity + RESIDENT_TCP_IDLE_TIMEOUT {
+        if time::Instant::now() >= last_activity + RESIDENT_TCP_IDLE_TIMEOUT {
             return Err("resident direct TCP relay idle timeout".to_owned());
-        }
-        driver.upload.reclaim_if_idle(now);
-        driver.download.reclaim_if_idle(now);
-        let buffer_deadline = [
-            driver.upload.reclaim_deadline(),
-            driver.download.reclaim_deadline(),
-        ]
-        .into_iter()
-        .flatten()
-        .min();
-        if buffer_deadline != armed_buffer_deadline {
-            if let Some(deadline) = buffer_deadline {
-                buffer_timer.as_mut().reset(deadline);
-            }
-            armed_buffer_deadline = buffer_deadline;
         }
         let complete = tokio::select! {
             biased;
             _ = stop_listener.cancelled() => return Ok(driver.stats),
             result = std::future::poll_fn(|cx| driver.poll_cycle(cx, inbound, direct, metrics)) => {
                 result?
-            }
-            _ = &mut buffer_timer, if buffer_deadline.is_some() => {
-                let now = time::Instant::now();
-                driver.upload.reclaim_if_idle(now);
-                driver.download.reclaim_if_idle(now);
-                continue;
             }
             _ = &mut idle_deadline => {
                 if time::Instant::now() < last_activity + RESIDENT_TCP_IDLE_TIMEOUT {
