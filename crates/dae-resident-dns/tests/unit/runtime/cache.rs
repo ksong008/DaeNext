@@ -744,3 +744,17 @@ async fn cache_and_flight_share_only_compatible_requests_and_restore_case() {
 
 #[path = "cache/stale.rs"]
 mod stale;
+
+#[test]
+fn policy_clones_share_matchers_and_edits_do_not_modify_the_published_view() {
+    let original = ResidentDnsPlan::asis(1);
+    let mut clone = original.clone();
+    assert!(Arc::ptr_eq(&original.policy, &clone.policy));
+    clone.cache_ttl = 60;
+    assert!(!Arc::ptr_eq(&original.policy, &clone.policy));
+    assert_eq!(original.cache_ttl, 0);
+    assert!(Arc::ptr_eq(&original.cache, &clone.cache));
+    let independent = ResidentDnsPlan::asis(1);
+    assert!(!Arc::ptr_eq(&original.cache, &independent.cache));
+    assert!(!Arc::ptr_eq(&original.forwarders, &independent.forwarders));
+}
