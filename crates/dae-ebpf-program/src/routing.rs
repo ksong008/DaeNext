@@ -567,6 +567,53 @@ unsafe fn domain_action(
     ((cached & MUST_BIT) | ((mark as u64) << 8) | outbound as u64) as i64
 }
 
+#[repr(C)]
+#[derive(Default)]
+struct RouteDependencies {
+    domain_word: u32,
+    terminal: u16,
+    domain_word_index: u16,
+    state: u8,
+    domain_absent: u8,
+}
+
+// Export a BTF global subprogram so the kernel verifies the rule loop once
+// per classifier. A static call would recheck the callback for each incoming
+// parser, socket and UDP state. Keep map pointers in the caller and pass only
+// fixed-size data across this boundary. Global BPF pointer arguments may be null.
+#[inline(never)]
+#[cfg_attr(target_arch = "bpf", unsafe(no_mangle))]
+unsafe extern "C" fn evaluate_rules(
+    params: *const RouteParams,
+    out: *mut RouteDependencies,
+) -> i64 {
+    if params.is_null() || out.is_null() {
+        return -EFAULT;
+    }
+    let mut ctx = RouteCtx::zeroed();
+    unsafe {
+        init_route_ctx(ptr::addr_of_mut!(ctx), params);
+        let ret = helpers::bpf_loop(
+            MAX_MATCH_SET_LEN,
+            route_loop_cb as *const c_void,
+            ptr::addr_of_mut!(ctx).cast::<c_void>(),
+            0,
+        );
+        if ret < 0 {
+            return ret;
+        }
+        if ctx.result < 0 {
+            return -EPERM;
+        }
+        (*out).domain_word = ctx.domain_word;
+        (*out).terminal = ctx.terminal;
+        (*out).domain_word_index = ctx.domain_word_index;
+        (*out).state = ctx.state;
+        (*out).domain_absent = ctx.domain_absent;
+        ctx.result
+    }
+}
+
 #[inline(always)]
 pub fn route_packet(
     info: &ParsedPacket,
@@ -593,36 +640,26 @@ pub fn route_packet(
     }
     let mut params = RouteParams::zeroed();
     route_params_from_packet(&mut params, info, wan, process);
-    let mut ctx = RouteCtx::zeroed();
+    let mut deps = RouteDependencies::default();
     unsafe {
-        init_route_ctx(ptr::addr_of_mut!(ctx), &params);
-        let ret = helpers::bpf_loop(
-            MAX_MATCH_SET_LEN,
-            route_loop_cb as *const c_void,
-            ptr::addr_of_mut!(ctx).cast::<c_void>(),
-            0,
-        );
-        if ret < 0 {
-            return ret;
+        let result = evaluate_rules(&params, &mut deps);
+        if result < 0 {
+            return result;
         }
-        if ctx.result < 0 {
-            return -EPERM;
-        }
-        if !state.is_null() && tag != 0 && ctx.state & ROUTE_PACKET_DEPENDENT == 0 {
-            if ctx.domain_word_index == DOMAIN_WORD_NONE {
-                let dns = if ctx.domain_absent != 0 {
+        if !state.is_null() && tag != 0 && deps.state & ROUTE_PACKET_DEPENDENT == 0 {
+            if deps.domain_word_index == DOMAIN_WORD_NONE {
+                let dns = if deps.domain_absent != 0 {
                     DOMAIN_CHECK
                 } else {
                     0
                 };
-                ptr::addr_of_mut!((*state).cached_route)
-                    .write_volatile(tag | dns | ctx.result as u64);
-            } else if ctx.domain_absent == 0 {
-                let descriptor = (ctx.domain_word_index << RULE_BITS) | ctx.terminal;
+                ptr::addr_of_mut!((*state).cached_route).write_volatile(tag | dns | result as u64);
+            } else if deps.domain_absent == 0 {
+                let descriptor = (deps.domain_word_index << RULE_BITS) | deps.terminal;
                 let snapshot = tag
                     | DOMAIN_CHECK
-                    | (ctx.result as u64 & MUST_BIT)
-                    | ((ctx.domain_word as u64) << 8)
+                    | (result as u64 & MUST_BIT)
+                    | ((deps.domain_word as u64) << 8)
                     | WORD_MARKER as u64;
                 helpers::locked(ptr::addr_of_mut!((*state).lock), || {
                     (*state).domain_rule = descriptor;
@@ -630,7 +667,7 @@ pub fn route_packet(
                 });
             }
         }
-        ctx.result
+        result
     }
 }
 
