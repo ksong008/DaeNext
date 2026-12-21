@@ -127,7 +127,7 @@ fn resident_dns_plan_admits_fallback_upstream_udp() {
     let geodata = test_geodata();
     let plan = build_resident_dns_plan(&config, &geodata).unwrap();
     match plan.request_default_action {
-        ResidentDnsRequestAction::Upstream(upstream) => {
+        ResidentDnsRequestAction::Upstream(ref upstream) => {
             assert_eq!(upstream.tag, "primary");
             assert_eq!(
                 upstream.target.authority.as_ref(),
