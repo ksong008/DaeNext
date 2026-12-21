@@ -10,12 +10,10 @@ use super::*;
 mod dispatch;
 mod ingress;
 pub(super) use worker::LocalSessions;
-mod reaper;
 mod shutdown;
 mod worker;
 
 use self::ingress::run_resident_udp_session_shard;
-use self::reaper::UdpSessionReaper;
 use self::shutdown::join_udp_tasks_until_deadline;
 
 pub(super) type SharedUdpSniffedDomain = Option<Arc<str>>;
@@ -45,7 +43,6 @@ struct ResidentUdpSessionShardContext {
     shared: Arc<UdpSessionSharedContext>,
     admission: Arc<ResidentUdpSessionAdmission>,
     session_queue_depth: usize,
-    cleanup_queue_depth: usize,
 }
 
 impl Deref for ResidentUdpSessionShardContext {

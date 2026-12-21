@@ -4,13 +4,37 @@ pub(in super::super) use local::LocalSessions;
 
 struct ResidentUdpProxyShardEntry {
     actor_id: u64,
-    session: UdpSessionEntry,
-    _admission: ResidentUdpSessionPermit,
+    flow: UdpProxyFlow,
 }
 
-type DirectDrivers = futures_util::stream::FuturesUnordered<
-    futures_util::future::BoxFuture<'static, (UdpDirectSessionKey, u64, bool)>,
->;
+// Keep completed drivers within admission limits until collected by the shard.
+// Late completions can never remove a newer flow for the same tuple.
+enum SessionKey {
+    Direct(UdpDirectSessionKey),
+    Proxy(Arc<UdpSessionKey>),
+}
+type Completion = (SessionKey, u64, bool, ResidentUdpSessionPermit);
+#[derive(Default)]
+struct Drivers {
+    local: futures_util::stream::FuturesUnordered<
+        futures_util::future::BoxFuture<'static, Completion>,
+    >,
+    tasks: JoinSet<Completion>,
+}
+
+async fn run_driver(
+    key: SessionKey,
+    actor_id: u64,
+    permit: ResidentUdpSessionPermit,
+    driver: impl Future<Output = ()>,
+) -> Completion {
+    use futures_util::FutureExt;
+    let failed = std::panic::AssertUnwindSafe(driver)
+        .catch_unwind()
+        .await
+        .is_err();
+    (key, actor_id, failed, permit)
+}
 
 struct ResidentUdpDirectShardEntry {
     actor_id: u64,
@@ -36,9 +60,8 @@ fn classify_session_send<Packet>(
 fn handle_proxy_shard_packet(
     packet: ResidentUdpProxyShardPacket,
     context: &ResidentUdpSessionShardContext,
-    cleanup_tx: &UdpSessionCleanupSender<UdpSessionKey>,
+    drivers: &mut Drivers,
     sessions: &mut HashMap<UdpSessionKey, ResidentUdpProxyShardEntry>,
-    retired_sessions: &mut UdpSessionReaper,
     next_actor_id: &mut u64,
 ) {
     let ResidentUdpProxyShardPacket {
@@ -54,11 +77,11 @@ fn handle_proxy_shard_packet(
     let dscp = managed.dscp;
     let mut route_event = None;
     for attempt in 0..2 {
-        let (existed, result) = if let Some(entry) = sessions.get(key.as_ref()) {
-            (true, entry.session.sender.try_send(managed))
+        let (existed, result) = if let Some(entry) = sessions.get_mut(key.as_ref()) {
+            (true, entry.flow.try_send(managed))
         } else {
             let Some(session) =
-                create_proxy_session(&key, &upstream, context, cleanup_tx, next_actor_id)
+                create_proxy_session(&key, &upstream, context, drivers, next_actor_id)
             else {
                 append_proxy_route_event(
                     context,
@@ -92,8 +115,7 @@ fn handle_proxy_shard_packet(
             let result = sessions
                 .entry(key.as_ref().clone())
                 .or_insert(session)
-                .session
-                .sender
+                .flow
                 .try_send(managed);
             (false, result)
         };
@@ -132,9 +154,7 @@ fn handle_proxy_shard_packet(
             }
             UdpSessionSend::Closed(returned) => {
                 managed = returned;
-                if !retire_proxy_session(&key, sessions, retired_sessions) {
-                    break;
-                }
+                sessions.remove(key.as_ref());
                 if attempt == 0 {
                     context.metrics.udp_session_stale_recreated();
                 }
@@ -162,7 +182,7 @@ fn handle_proxy_shard_packet(
 fn handle_direct_shard_packet(
     packet: ResidentUdpDirectShardPacket,
     context: &ResidentUdpSessionShardContext,
-    drivers: &DirectDrivers,
+    drivers: &Drivers,
     sessions: &mut HashMap<UdpDirectSessionKey, ResidentUdpDirectShardEntry>,
     next_actor_id: &mut u64,
 ) {
@@ -363,39 +383,38 @@ fn append_direct_route_event(
 }
 
 fn create_proxy_session(
-    key: &UdpSessionKey,
+    key: &Arc<UdpSessionKey>,
     upstream: &Arc<UdpSessionUpstream>,
     context: &ResidentUdpSessionShardContext,
-    cleanup_tx: &UdpSessionCleanupSender<UdpSessionKey>,
+    drivers: &mut Drivers,
     next_actor_id: &mut u64,
 ) -> Option<ResidentUdpProxyShardEntry> {
     let Ok(admission) = context.admission.try_acquire_proxy() else {
         context.metrics.udp_session_admission_rejected();
         return None;
     };
-    let (sender, receiver) = mpsc::channel(context.session_queue_depth);
     let actor_id = allocate_actor_id(next_actor_id);
-    let actor_context = Arc::clone(&context.shared);
-    let handle = spawn_udp_session_actor(
-        key.clone(),
-        Arc::clone(upstream),
-        actor_id,
-        actor_context,
-        receiver,
-        cleanup_tx.clone(),
+    let (flow, driver) = UdpProxyFlow::new(
+        key.as_ref().clone(),
+        upstream.clone(),
+        context.shared.clone(),
+        context.session_queue_depth,
     );
+    let local = driver.is_local();
+    let future = run_driver(SessionKey::Proxy(key.clone()), actor_id, admission, driver);
+    if local {
+        drivers.local.push(Box::pin(future));
+    } else {
+        drivers.tasks.spawn(future);
+    }
     context.metrics.udp_session_created();
-    Some(ResidentUdpProxyShardEntry {
-        actor_id,
-        session: UdpSessionEntry { sender, handle },
-        _admission: admission,
-    })
+    Some(ResidentUdpProxyShardEntry { actor_id, flow })
 }
 
 fn create_direct_session(
     key: &UdpDirectSessionKey,
     context: &ResidentUdpSessionShardContext,
-    drivers: &DirectDrivers,
+    drivers: &Drivers,
     next_actor_id: &mut u64,
 ) -> Option<ResidentUdpDirectShardEntry> {
     let Ok(admission) = try_reserve_session(&context.admission) else {
@@ -408,16 +427,12 @@ fn create_direct_session(
         context.shared.clone(),
         context.session_queue_depth,
     );
-    let key = key.clone();
-    drivers.push(Box::pin(async move {
-        use futures_util::FutureExt;
-        let _permit = admission;
-        let failed = std::panic::AssertUnwindSafe(driver)
-            .catch_unwind()
-            .await
-            .is_err();
-        (key, actor_id, failed)
-    }));
+    drivers.local.push(Box::pin(run_driver(
+        SessionKey::Direct(key.clone()),
+        actor_id,
+        admission,
+        driver,
+    )));
     context.metrics.udp_session_created();
     Some(ResidentUdpDirectShardEntry { actor_id, flow })
 }
@@ -437,16 +452,16 @@ fn cleanup_matches_actor(current_actor_id: u64, cleanup_actor_id: u64) -> bool {
     current_actor_id == cleanup_actor_id
 }
 
-fn retire_proxy_session_if_current(
-    cleanup: UdpSessionCleanup<UdpSessionKey>,
+fn finish_proxy_session(
+    key: &UdpSessionKey,
+    id: u64,
     sessions: &mut HashMap<UdpSessionKey, ResidentUdpProxyShardEntry>,
-    retired_sessions: &mut UdpSessionReaper,
 ) {
     if sessions
-        .get(&cleanup.key)
-        .is_some_and(|entry| cleanup_matches_actor(entry.actor_id, cleanup.actor_id))
+        .get(key)
+        .is_some_and(|entry| cleanup_matches_actor(entry.actor_id, id))
     {
-        retire_proxy_session(&cleanup.key, sessions, retired_sessions);
+        sessions.remove(key);
     }
 }
 
@@ -455,43 +470,11 @@ fn finish_direct_session(
     id: u64,
     sessions: &mut HashMap<UdpDirectSessionKey, ResidentUdpDirectShardEntry>,
 ) {
-    if sessions.get(key).is_some_and(|entry| entry.actor_id == id) {
-        sessions.remove(key);
-    }
-}
-
-fn retire_proxy_session(
-    key: &UdpSessionKey,
-    sessions: &mut HashMap<UdpSessionKey, ResidentUdpProxyShardEntry>,
-    retired_sessions: &mut UdpSessionReaper,
-) -> bool {
-    if !retired_sessions.has_capacity() {
-        return false;
-    }
-    if let Some(mut entry) = sessions.remove(key)
-        && let Err(handle) = retired_sessions.retire(entry.session.handle)
+    if sessions
+        .get(key)
+        .is_some_and(|entry| cleanup_matches_actor(entry.actor_id, id))
     {
-        entry.session.handle = handle;
-        sessions.insert(key.clone(), entry);
-        return false;
-    }
-    true
-}
-
-fn reconcile_finished_proxy_sessions(
-    sessions: &mut HashMap<UdpSessionKey, ResidentUdpProxyShardEntry>,
-    retired_sessions: &mut UdpSessionReaper,
-) {
-    let finished: Vec<UdpSessionKey> = sessions
-        .iter()
-        .filter(|(_, entry)| entry.session.handle.is_finished())
-        .take(retired_sessions.remaining_capacity())
-        .map(|(key, _)| key.clone())
-        .collect();
-    for key in finished {
-        if !retire_proxy_session(&key, sessions, retired_sessions) {
-            break;
-        }
+        sessions.remove(key);
     }
 }
 

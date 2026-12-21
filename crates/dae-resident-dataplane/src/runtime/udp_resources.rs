@@ -128,10 +128,6 @@ impl ResidentUdpRuntimeConfig {
             .max(1)
     }
 
-    pub(crate) fn per_shard_cleanup_queue_depth(&self) -> usize {
-        self.session_soft_watermark.max(1)
-    }
-
     pub(crate) fn reply_shards(&self) -> usize {
         self.runtime_shards
             .min(RESIDENT_UDP_REPLY_SHARDS_MAX)
@@ -200,7 +196,8 @@ impl ResidentUdpRuntimeConfig {
                 "outboundSendBatchLimit": self.outbound_send_batch_limit,
                 "dispatchQueueDepth": self.dispatch_queue_depth,
                 "perShardDispatchQueueDepth": self.per_shard_dispatch_queue_depth(),
-                "perShardCleanupQueueDepth": self.per_shard_cleanup_queue_depth(),
+                "perShardCleanupQueueDepth": 0,
+                "completion": "shard-owned-drivers",
                 "affinity": "stable-session-hash",
             },
             "transparentReply": {
