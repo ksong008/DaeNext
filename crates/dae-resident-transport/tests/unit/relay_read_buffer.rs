@@ -44,3 +44,25 @@ async fn a_pending_read_releases_the_grown_buffer_and_resumes_in_order() {
     assert_eq!(buffer.bytes(24), &[3; 24]);
     assert_eq!(buffer.read_available(&mut reader).await.unwrap(), 0);
 }
+
+#[tokio::test]
+async fn denied_growth_keeps_base_reads_working_and_allows_a_smaller_retry() {
+    const BASE: usize = 16 * 1024;
+    assert_eq!(growth_bytes(BASE + 1, BASE * 4 + 4), 96 * 1024);
+    let mut buffer = RelayReadBuffer::new(BASE);
+    for _ in 0..2 {
+        buffer.grow_after_write(BASE, 512 << 20);
+    }
+    assert_eq!(buffer.size, BASE);
+    let (mut tx, mut rx) = duplex(BASE);
+    for _ in 0..2 {
+        tx.write_all(&[3; BASE]).await.unwrap();
+        let n = buffer.read(&mut rx).await.unwrap();
+        assert_eq!(buffer.bytes(n), &[3; BASE]);
+        buffer.grow_after_write(n, 4 * BASE);
+    }
+    assert_eq!(buffer.size, 4 * BASE);
+    buffer.release();
+    buffer.release();
+    assert_eq!(buffer.size, BASE);
+}

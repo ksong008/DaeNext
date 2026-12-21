@@ -113,9 +113,9 @@ Percent-encode reserved characters in the username and password.
 
 In DaedNext, open **Config → Software Options → Performance profile**.
 New and existing configurations default to `auto`. The automatic selection
-uses the smallest of host memory and all visible hard cgroup limits at startup
-(v2 `memory.max` or v1 `memory.limit_in_bytes`). Soft limits only affect
-runtime pressure checks.
+and the shared relay growth budget use the smallest of host memory and all
+visible hard cgroup limits at startup (v2 `memory.max` or v1
+`memory.limit_in_bytes`). Soft limits only affect runtime pressure checks.
 Up to 512 MiB selects low memory, 8 GiB or more selects high performance,
 and intermediate or unknown capacities select balanced.
 
@@ -133,6 +133,13 @@ Reads start at 16 KiB. Balanced and high performance allow growth up to
 per worker after two full reads. Each pipe uses two file descriptors.
 If the descriptor reserve is too low or splice is unavailable, the relay
 uses buffered I/O. An empty pipe can stay cached until the worker exits.
+
+TLS and Shadowsocks AEAD relays using adaptive read buffers share a process
+budget for optional growth. The budget is one sixteenth of effective memory
+at startup, capped at 256 MiB, with an 8 MiB fallback for unknown capacity.
+Charges use buffer pool size classes. When the budget runs out, relays keep
+their current read size. Base buffers, protocol state, pending writes and
+kernel socket memory still need separate headroom.
 
 The low-memory profile defaults to two UDP shards when at least two CPUs
 and two shared data-plane workers are available. Otherwise it uses one.
@@ -505,6 +512,14 @@ memory sample preserves an existing pause. In automatic mode incomplete
 samples also cap growth at the profile default. Established flows continue
 through a pause. Explicit TCP limits resume at the configured value, without
 automatic descriptor-based resizing. Changing modes cannot clear a pause.
+
+The current runtime overview exposes `runtime.residentDataplane.metrics`.
+During a pause, `tcpSocketBudget.limit` is zero and `configuredLimit` retains
+the selected value. `tcpRelayGrowth` reports the process-wide `usedBytes`
+and `limitBytes` for optional TLS and Shadowsocks read buffer growth. The
+limit is one sixteenth of startup capacity, capped at 256 MiB, with an 8 MiB
+fallback. It excludes base buffers, pending writes and kernel socket memory.
+An exhausted budget keeps reads at their current size.
 
 Automatic UDP session admission sizes the limit from available descriptors and
 memory headroom. Host headroom reserves one eighth of `MemTotal`, capped at
