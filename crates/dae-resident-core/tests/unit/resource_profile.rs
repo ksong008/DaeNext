@@ -452,3 +452,40 @@ fn preparing_a_profile_scopes_dns_and_transport_limits_to_the_compiler_thread() 
     assert_eq!(observed, before);
     assert_eq!(ResidentRuntimeProfileSelection::selected().profile, before);
 }
+
+#[test]
+fn quic_profiles_keep_reserved_streams_outside_the_usable_pool_budget() {
+    use ResidentRuntimeProfile::{Balanced, HighPerformance, LowMemory};
+
+    let contract = resident_runtime_profile_contract();
+    for (profile, target, connections, reserved) in [
+        (LowMemory, 64, 2, 1),
+        (Balanced, 256, 4, 3),
+        (HighPerformance, 1_024, 8, 5),
+    ] {
+        let tuic = TuicOwnerResourceProfile::from_runtime_profile(profile);
+        let juicity = JuicityOwnerResourceProfile::from_runtime_profile(profile);
+        assert_eq!(tuic.udp_association_limit(), target);
+        assert!(tuic.logical_lease_limit() >= target);
+        assert_eq!(juicity.connections_per_pool(), connections);
+        assert_eq!(juicity.reserved_streams_per_connection(), reserved);
+        assert_eq!(
+            juicity.usable_streams_per_connection() * connections,
+            target
+        );
+        let item = contract["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == profile.name())
+            .unwrap();
+        assert_eq!(item["tuicUdpAssociationsPerConnection"], target);
+        assert_eq!(item["juicityUsableStreamsPerPool"], target);
+        assert_eq!(
+            item["juicityUsableStreamsPerConnection"],
+            target / connections
+        );
+        assert_eq!(item["juicityReservedStreamsPerConnection"], reserved);
+        assert_eq!(item["juicityConnectionsPerPool"], connections);
+    }
+}

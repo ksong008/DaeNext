@@ -27,6 +27,8 @@ pub fn resident_runtime_profile_contract() -> Value {
 }
 
 fn profile_contract(profile: ResidentRuntimeProfile) -> Value {
+    let tuic = TuicOwnerResourceProfile::from_runtime_profile(profile);
+    let juicity = JuicityOwnerResourceProfile::from_runtime_profile(profile);
     let hy2 = Hysteria2OwnerResourceProfile::from_runtime_profile(profile);
     let quic = QuicUdpDatagramResourceProfile::from_runtime_profile(profile);
     json!({
@@ -47,6 +49,11 @@ fn profile_contract(profile: ResidentRuntimeProfile) -> Value {
         "quicUdpFragmentPendingBytes": quic.pending_fragment_bytes(),
         "quicUdpPacketIdLeaseRanges": quic.packet_id_lease_ranges(),
         "quicUdpPmtuRetries": quic.pmtu_retries(),
+        "tuicUdpAssociationsPerConnection": tuic.udp_association_limit(),
+        "juicityConnectionsPerPool": juicity.connections_per_pool(),
+        "juicityReservedStreamsPerConnection": juicity.reserved_streams_per_connection(),
+        "juicityUsableStreamsPerConnection": juicity.usable_streams_per_connection(),
+        "juicityUsableStreamsPerPool": juicity.usable_streams_per_connection() * juicity.connections_per_pool(),
         "hysteria2OwnerLimit": hy2.owner_limit(),
         "hysteria2OwnerCommandQueueDepth": hy2.command_queue_depth(),
         "hysteria2LogicalLeaseAdmission": {
