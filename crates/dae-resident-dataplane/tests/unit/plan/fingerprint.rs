@@ -485,7 +485,7 @@ pub(super) fn resident_dataplane_plan_uses_global_utls_when_link_does_not_set_fp
     let utls = proxy.utls_fingerprint.as_ref().unwrap();
     assert_eq!(utls.source, "global utls_imitate");
     assert_eq!(utls.requested, "safari");
-    assert_eq!(utls.canonical, "safari_16_0");
+    assert_eq!(utls.canonical, "safari_27_2");
     assert_eq!(utls.family, "safari");
 }
 
@@ -503,8 +503,18 @@ pub(super) fn resident_dataplane_plan_uses_global_utls_when_link_fp_is_empty() {
     let utls = proxy.utls_fingerprint.as_ref().unwrap();
     assert_eq!(utls.source, "global utls_imitate");
     assert_eq!(utls.requested, "firefox");
-    assert_eq!(utls.canonical, "firefox_105");
+    assert_eq!(utls.canonical, "firefox_150");
     assert_eq!(utls.family, "firefox");
+}
+
+#[test]
+fn browser_fingerprints_are_opt_in_and_use_the_configured_default() {
+    let plain = default_proxy_for_source("", vless_vision_fixture_url(""));
+    assert!(plain.utls_fingerprint.is_none());
+    let proxy = default_proxy_for_source("tls_implementation: utls", vless_vision_fixture_url(""));
+    let fp = proxy.utls_fingerprint.unwrap();
+    assert_eq!(fp.requested, "chrome_auto");
+    assert_eq!(fp.canonical, "chrome_155");
 }
 
 #[test]
@@ -521,7 +531,7 @@ pub(super) fn resident_dataplane_plan_uses_document_default_when_global_utls_has
     let utls = proxy.utls_fingerprint.as_ref().unwrap();
     assert_eq!(utls.source, "default fingerprint");
     assert_eq!(utls.requested, "chrome");
-    assert_eq!(utls.canonical, "chrome_auto");
+    assert_eq!(utls.canonical, "chrome_155");
     assert_eq!(utls.family, "chrome");
 }
 
@@ -548,11 +558,14 @@ pub(super) fn resident_dataplane_plan_rejects_non_document_no_fingerprint_aliase
 #[test]
 pub(super) fn resident_utls_fingerprint_resolution_uses_generic_registry() {
     for (name, canonical, family) in [
-        ("chrome", "chrome_auto", "chrome"),
+        ("chrome", "chrome_155", "chrome"),
+        ("chrome_auto", "chrome_155", "chrome"),
+        ("firefox_auto", "firefox_150", "firefox"),
+        ("safari_auto", "safari_27_2", "safari"),
         ("chrome_132", "chrome_132", "chrome"),
-        ("firefox", "firefox_105", "firefox"),
+        ("firefox", "firefox_150", "firefox"),
         ("firefox_105", "firefox_105", "firefox"),
-        ("safari", "safari_16_0", "safari"),
+        ("safari", "safari_27_2", "safari"),
         ("safari_16_0", "safari_16_0", "safari"),
     ] {
         let plan = resolve_resident_utls_fingerprint("test", name).unwrap();

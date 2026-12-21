@@ -28,6 +28,9 @@ pub(super) fn hello_profile(
     fingerprint: Option<&ResidentUtlsFingerprintPlan>,
 ) -> Option<ClientHelloProfile> {
     match fingerprint?.canonical.as_str() {
+        "chrome_155" => Some(ClientHelloProfile::Chrome155),
+        "firefox_150" => Some(ClientHelloProfile::Firefox150),
+        "safari_27_2" => Some(ClientHelloProfile::Safari27_2),
         "chrome_auto" => Some(ClientHelloProfile::ChromeDefault),
         "firefox_105" => Some(ClientHelloProfile::Firefox105),
         "safari_16_0" => Some(ClientHelloProfile::Safari16_0),
@@ -44,7 +47,7 @@ pub(super) fn with_profile(
     let config = config
         .with_client_hello_profile(profile)
         .map_err(|err| format!("configure Craftls profile: {err}"))?;
-    if !profile.uses_modern_chrome_tcp_extensions() {
+    if !profile.uses_modern_chrome_tcp_extensions() && profile != ClientHelloProfile::Firefox150 {
         return Ok(config);
     }
     dae_tls::with_chrome_ech_grease(config)

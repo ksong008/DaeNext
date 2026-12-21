@@ -169,7 +169,7 @@ fn xhttp_h3_xmux_evidence_matches_provider_session_cache_ownership() {
     let chrome_graph = chrome.executable_graph_value();
     assert_eq!(
         chrome_graph["runtimeComponents"]["underlayFactory"]["provider"],
-        "quinn-rustls-chrome"
+        "quinn-rustls-chrome-155"
     );
     assert_eq!(
         chrome_graph["runtimeComponents"]["underlayFactory"]["sessionPolicy"],
@@ -220,7 +220,9 @@ fn xhttp_h3_rejects_unsupported_fingerprint_before_execution() {
     .unwrap_err();
 
     assert!(
-        error.contains("supports only chrome/chrome_auto/chrome_132/chrome_152 fingerprints"),
+        error.contains(
+            "supports only chrome/chrome_auto/chrome_132/chrome_152/chrome_155 fingerprints"
+        ),
         "{error}"
     );
 }

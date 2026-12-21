@@ -14,6 +14,9 @@ fn product_reality_authenticates_actual_classical_and_hybrid_client_hellos() {
                 Some("chrome"),
                 Some("chrome_132"),
                 Some("chrome_152"),
+                Some("chrome_155"),
+                Some("firefox_105"),
+                Some("safari_16_0"),
                 Some("firefox"),
                 Some("safari"),
             ] {
@@ -94,7 +97,7 @@ fn product_reality_authenticates_actual_classical_and_hybrid_client_hellos() {
                     assert_eq!(hello[38], 32);
                     let session = hello[39..71].to_vec();
                     let shares = shares(&hello);
-                    let expected = if matches!(profile, Some("firefox" | "safari")) {
+                    let expected = if matches!(profile, Some("firefox_105" | "safari_16_0")) {
                         29
                     } else {
                         0x11ec

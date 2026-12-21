@@ -80,9 +80,12 @@ async fn registered_fingerprints_complete_tls_and_preserve_alpn() {
 #[tokio::test(flavor = "current_thread")]
 async fn craftls_browser_aliases_send_the_same_client_hello_as_their_named_profiles() {
     for (alias, canonical) in [
-        ("chrome", "chrome_auto"),
-        ("firefox", "firefox_105"),
-        ("safari", "safari_16_0"),
+        ("chrome", "chrome_155"),
+        ("chrome_auto", "chrome_155"),
+        ("firefox", "firefox_150"),
+        ("firefox_auto", "firefox_150"),
+        ("safari", "safari_27_2"),
+        ("safari_auto", "safari_27_2"),
     ] {
         let alias_hello = capture_craftls_client_hello(alias).await;
         let canonical_hello = capture_craftls_client_hello(canonical).await;
@@ -90,15 +93,36 @@ async fn craftls_browser_aliases_send_the_same_client_hello_as_their_named_profi
         assert_eq!(alias_hello.alpn.as_deref().unwrap(), ["h2", "http/1.1"]);
         assert_eq!(alias_hello.session_id_len, 32);
         assert_eq!(alias_hello.sni.as_deref(), Some("utls-profiles.invalid"));
-        if alias == "chrome" {
-            assert_eq!(
-                alias_hello.supported_groups.as_deref().unwrap(),
-                ["0a0a", "001d", "0017", "0018"]
-            );
-            assert_eq!(
-                alias_hello.key_share_groups.as_deref().unwrap(),
-                ["0a0a", "001d"]
-            );
+        let shares = alias_hello.key_share_groups.as_deref().unwrap();
+        let groups = alias_hello.supported_groups.as_deref().unwrap();
+        let has = |id| alias_hello.extension_types.iter().any(|code| code == id);
+        assert!(has("0012") && has("001b"));
+        assert!(!has("12e0") && !has("ca34"));
+        assert_eq!(has("fe0d"), canonical != "safari_27_2");
+        assert_eq!(has("44cd"), canonical == "chrome_155");
+        match canonical {
+            "chrome_155" => {
+                assert_eq!(groups, ["0a0a", "11ec", "001d", "0017", "0018"]);
+                assert_eq!(shares, ["0a0a", "11ec", "001d"]);
+                assert_eq!(
+                    &alias_hello.signature_schemes.unwrap()[..4],
+                    ["0a0a", "0904", "0905", "0906"]
+                );
+            }
+            "firefox_150" => {
+                assert_eq!(groups, ["11ec", "001d", "0017", "0018", "0019"]);
+                assert_eq!(shares, ["11ec", "001d", "0017"]);
+                assert_eq!(&alias_hello.cipher_suites[..3], ["1301", "1303", "1302"]);
+            }
+            "safari_27_2" => {
+                assert_eq!(groups, ["0a0a", "11ec", "001d", "0017", "0018", "0019"]);
+                assert_eq!(shares, ["0a0a", "11ec", "001d"]);
+                assert_eq!(
+                    &alias_hello.cipher_suites[..4],
+                    ["0a0a", "1302", "1303", "1301"]
+                );
+            }
+            _ => unreachable!(),
         }
     }
     let hybrid = capture_craftls_client_hello("chrome_132").await;
@@ -129,7 +153,7 @@ async fn capture_craftls_client_hello(
         proxy,
         "rustls handshake:",
         name.starts_with("chrome"),
-        matches!(name, "chrome_132" | "chrome_152"),
+        name.starts_with("chrome"),
     )
     .await
 }
@@ -147,7 +171,7 @@ async fn chrome_tcp_ech_and_reality_advertise_the_expected_cipher_suites() {
     const TLS13_PATH_SUITES: &[&str] = &[
         "0a0a", "1301", "1302", "1303", "c02b", "c02f", "c02c", "c030", "cca9", "cca8",
     ];
-    for name in ["chrome_132", "chrome_152"] {
+    for name in ["chrome_132", "chrome_152", "chrome_155"] {
         let tls = capture_craftls_client_hello(name).await;
         assert_eq!(tls.cipher_suites, TLS_SUITES, "{name} TLS");
         assert_eq!(
@@ -228,6 +252,7 @@ async fn capture_client_hello(
     .unwrap();
     let error = result.err().expect("capture peer closes after ClientHello");
     assert!(error.starts_with(expected_error), "{error}");
+    let mut captured = parse_utls_client_hello_record(&record).unwrap();
     if check_ech_grease {
         let grease = test_fixtures::extension_body(&record, 0xfe0d);
         assert_eq!(grease[0], 0);
@@ -235,8 +260,10 @@ async fn capture_client_hello(
         let length = u16::from_be_bytes([grease[40], grease[41]]);
         assert_eq!(usize::from(length), grease.len() - 42);
         assert!(matches!(length, 144 | 176 | 208 | 240));
+        // Compare the rest of the hello independently of the randomized ECH payload.
+        captured.record_len -= usize::from(length);
+        captured.handshake_len -= usize::from(length);
     }
-    let mut captured = parse_utls_client_hello_record(&record).unwrap();
     for values in [
         Some(&mut captured.cipher_suites),
         Some(&mut captured.extension_types),

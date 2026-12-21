@@ -7,6 +7,7 @@ pub enum QuicClientHelloProfile {
     Chrome,
     ChromeHybrid,
     Chrome152,
+    Chrome155,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]

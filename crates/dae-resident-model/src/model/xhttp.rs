@@ -26,6 +26,7 @@ pub enum ResidentXhttpQuicTlsProvider {
     RustlsChromeHybrid,
 
     RustlsChrome152,
+    RustlsChrome155,
 }
 
 impl ResidentXhttpQuicTlsProvider {
@@ -46,13 +47,16 @@ impl ResidentXhttpQuicTlsProvider {
         {
             match (fingerprint.canonical.as_str(), fingerprint.name.as_str()) {
                 ("chrome_auto", "chrome" | "chrome_auto") => return Ok(Self::RustlsChrome),
+                ("chrome_155", "chrome" | "chrome_auto" | "chrome_155") => {
+                    return Ok(Self::RustlsChrome155);
+                }
                 ("chrome_132", "chrome_132") => return Ok(Self::RustlsChromeHybrid),
                 ("chrome_152", "chrome_152") => return Ok(Self::RustlsChrome152),
                 _ => {}
             }
         }
         Err(format!(
-            "xHTTP HTTP/3 QUIC TLS supports only chrome/chrome_auto/chrome_132/chrome_152 fingerprints; requested {}",
+            "xHTTP HTTP/3 QUIC TLS supports only chrome/chrome_auto/chrome_132/chrome_152/chrome_155 fingerprints; requested {}",
             fingerprint.name
         ))
     }
@@ -66,6 +70,7 @@ impl ResidentXhttpQuicTlsProvider {
             Self::RustlsChromeHybrid => "quinn-rustls-chrome-hybrid",
 
             Self::RustlsChrome152 => "quinn-rustls-chrome-152",
+            Self::RustlsChrome155 => "quinn-rustls-chrome-155",
         }
     }
 

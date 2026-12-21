@@ -5,15 +5,15 @@ use alloc::vec::Vec;
 
 use super::{ClientConfig, KeyShareSelection, KeyShareSelector};
 use crate::crypto::SupportedKxGroup;
-use crate::NamedGroup;
 use crate::enums::{CipherSuite, SignatureScheme};
 use crate::error::Error;
-use crate::msgs::base::{PayloadU8, PayloadU16};
+use crate::msgs::base::{PayloadU16, PayloadU8};
 use crate::msgs::enums::ExtensionType;
 use crate::msgs::handshake::{
     ApplicationSettingsProtocols, ClientHelloPayload, ClientSessionTicket, KeyShareEntry,
 };
 use crate::sync::Arc;
+use crate::NamedGroup;
 
 /// Receives alternate trust anchor IDs when certificate verification fails
 /// with an unknown issuer. The callback cannot change the verification result.
@@ -25,7 +25,7 @@ pub trait TrustAnchorOfferObserver: core::fmt::Debug + Send + Sync {
 /// Browser-derived ClientHello preferences for the experimental client.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ClientHelloProfile {
-    /// DaeNext's default Chrome family profile for TLS over TCP.
+    /// DaeNext's legacy Chrome family profile for TLS over TCP.
     ChromeDefault,
     /// Chrome 102 and Edge 106 preferences for TLS over TCP.
     Chrome102,
@@ -33,6 +33,8 @@ pub enum ClientHelloProfile {
     Chrome132,
     /// Chrome 152 TLS over TCP preferences without trust anchor metadata.
     Chrome152,
+    /// Chrome 155 preferences, without browser trust store metadata.
+    Chrome155,
     /// Chrome 133 preferences for TLS over TCP, including GREASE.
     Chrome133,
     /// Chrome 115 preferences for TLS 1.3 over QUIC.
@@ -43,10 +45,16 @@ pub enum ClientHelloProfile {
     ChromeHybridQuic,
     /// DaeNext Chrome 152 profile with X25519MLKEM768 and H3 application settings.
     Chrome152Quic,
+    /// Chrome 155 over QUIC, with GREASE and H3 application settings.
+    Chrome155Quic,
     /// Firefox 105 preferences for TLS over TCP.
     Firefox105,
+    /// Firefox 150 preferences, with hybrid, X25519 and P-256 shares.
+    Firefox150,
     /// Safari 16.0 preferences for TLS over TCP, including GREASE.
     Safari16_0,
+    /// Safari 27.2 preferences, with hybrid key exchange and zlib.
+    Safari27_2,
 }
 
 const CHROME_SUITES: &[CipherSuite] = &[
@@ -113,6 +121,20 @@ const SAFARI_SUITES: &[u16] = &[
     0x1301, 0x1302, 0x1303, 0xc02c, 0xc02b, 0xcca9, 0xc030, 0xc02f, 0xcca8, 0xc00a, 0xc009, 0xc014,
     0xc013, 0x009d, 0x009c, 0x0035, 0x002f, 0xc008, 0xc012, 0x000a,
 ];
+const SAFARI_27_SUITES: &[u16] = &[
+    0x1302, 0x1303, 0x1301, 0xc02c, 0xc02b, 0xcca9, 0xc030, 0xc02f, 0xcca8, 0xc00a, 0xc009, 0xc014,
+    0xc013, 0x009d, 0x009c, 0x0035, 0x002f,
+];
+const SAFARI_27_SIGNATURES: &[u16] = &[
+    0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601, 0x0201,
+];
+const HYBRID_BROWSER_GROUPS: &[NamedGroup] = &[
+    NamedGroup::X25519MLKEM768,
+    NamedGroup::X25519,
+    NamedGroup::secp256r1,
+    NamedGroup::secp384r1,
+    NamedGroup::secp521r1,
+];
 const FIREFOX_SIGNATURES: &[u16] = &[
     0x0403, 0x0503, 0x0603, 0x0804, 0x0805, 0x0806, 0x0401, 0x0501, 0x0601, 0x0203, 0x0201,
 ];
@@ -166,6 +188,25 @@ const FIREFOX_EXTENSIONS: &[ExtensionType] = &{
         Padding,
     ]
 };
+const FIREFOX_150_EXTENSIONS: &[ExtensionType] = &{
+    use ExtensionType::*;
+    [
+        ServerName,
+        ExtendedMasterSecret,
+        RenegotiationInfo,
+        EllipticCurves,
+        ECPointFormats,
+        ALProtocolNegotiation,
+        StatusRequest,
+        SCT,
+        KeyShare,
+        SupportedVersions,
+        SignatureAlgorithms,
+        PSKKeyExchangeModes,
+        CompressCertificate,
+        EncryptedClientHello,
+    ]
+};
 const SAFARI_EXTENSIONS: &[ExtensionType] = &{
     use ExtensionType::*;
     [
@@ -199,7 +240,10 @@ fn grease(seed: u8) -> u16 {
 
 impl ClientConfig {
     /// Observe certificate selection failures for a single connection attempt.
-    pub fn with_trust_anchor_observer(mut self, observer: Arc<dyn TrustAnchorOfferObserver>) -> Self {
+    pub fn with_trust_anchor_observer(
+        mut self,
+        observer: Arc<dyn TrustAnchorOfferObserver>,
+    ) -> Self {
         self.trust_anchor_observer = Some(observer);
         self
     }
@@ -210,7 +254,9 @@ impl ClientConfig {
     /// Certificate verification still uses the configured verifier.
     pub fn with_requested_trust_anchor_ids(mut self, ids: Vec<u8>) -> Result<Self, Error> {
         if !valid_trust_anchor_ids(&ids) || ids.len() > usize::from(u16::MAX) - 2 {
-            return Err(Error::General("invalid requested TLS trust anchor IDs".into()));
+            return Err(Error::General(
+                "invalid requested TLS trust anchor IDs".into(),
+            ));
         }
         self.requested_trust_anchor_ids = Some(PayloadU16::new(ids));
         Ok(self)
@@ -228,7 +274,9 @@ impl ClientConfig {
                 profile,
                 ClientHelloProfile::ChromeDefault
                     | ClientHelloProfile::Firefox105
+                    | ClientHelloProfile::Firefox150
                     | ClientHelloProfile::Safari16_0
+                    | ClientHelloProfile::Safari27_2
             )
         {
             return Err(Error::General(
@@ -241,31 +289,35 @@ impl ClientConfig {
                 .cipher_suites
                 .retain(|suite| suites.contains(&u16::from(suite.suite())));
         }
-        provider
-            .cipher_suites
-            .sort_by_key(|suite| match profile {
-                ClientHelloProfile::Firefox105 => {
-                    preference(FIREFOX_SUITES, u16::from(suite.suite()))
-                }
-                ClientHelloProfile::Safari16_0 => {
-                    preference(SAFARI_SUITES, u16::from(suite.suite()))
-                }
-                _ => match profile.dae_chrome_tcp_ciphers() {
-                    Some(suites) => preference(suites, u16::from(suite.suite())),
-                    None => preference(CHROME_SUITES, suite.suite()),
-                },
-            });
+        provider.cipher_suites.sort_by_key(|suite| match profile {
+            ClientHelloProfile::Firefox105 | ClientHelloProfile::Firefox150 => {
+                preference(FIREFOX_SUITES, u16::from(suite.suite()))
+            }
+            ClientHelloProfile::Safari16_0 => preference(SAFARI_SUITES, u16::from(suite.suite())),
+            ClientHelloProfile::Safari27_2 => {
+                preference(SAFARI_27_SUITES, u16::from(suite.suite()))
+            }
+            _ => match profile.dae_chrome_tcp_ciphers() {
+                Some(suites) => preference(suites, u16::from(suite.suite())),
+                None => preference(CHROME_SUITES, suite.suite()),
+            },
+        });
         let groups = match profile {
             ClientHelloProfile::Chrome132
             | ClientHelloProfile::Chrome152
+            | ClientHelloProfile::Chrome155
             | ClientHelloProfile::Chrome133
             | ClientHelloProfile::ChromeHybridQuic
-            | ClientHelloProfile::Chrome152Quic => CHROME_GROUPS,
+            | ClientHelloProfile::Chrome152Quic
+            | ClientHelloProfile::Chrome155Quic => CHROME_GROUPS,
             ClientHelloProfile::ChromeDefault
             | ClientHelloProfile::Chrome102
             | ClientHelloProfile::Chrome115Quic
             | ClientHelloProfile::ChromeQuic => &CHROME_GROUPS[1..],
             ClientHelloProfile::Firefox105 | ClientHelloProfile::Safari16_0 => CLASSICAL_GROUPS,
+            ClientHelloProfile::Firefox150 | ClientHelloProfile::Safari27_2 => {
+                HYBRID_BROWSER_GROUPS
+            }
         };
         if matches!(
             profile,
@@ -273,11 +325,15 @@ impl ClientConfig {
                 | ClientHelloProfile::Chrome102
                 | ClientHelloProfile::Chrome132
                 | ClientHelloProfile::Chrome152
+                | ClientHelloProfile::Chrome155
                 | ClientHelloProfile::Firefox105
                 | ClientHelloProfile::Safari16_0
                 | ClientHelloProfile::ChromeQuic
                 | ClientHelloProfile::ChromeHybridQuic
                 | ClientHelloProfile::Chrome152Quic
+                | ClientHelloProfile::Chrome155Quic
+                | ClientHelloProfile::Firefox150
+                | ClientHelloProfile::Safari27_2
         ) {
             provider
                 .kx_groups
@@ -292,8 +348,12 @@ impl ClientConfig {
             profile,
             ClientHelloProfile::Chrome132
                 | ClientHelloProfile::Chrome152
+                | ClientHelloProfile::Chrome155
                 | ClientHelloProfile::ChromeHybridQuic
                 | ClientHelloProfile::Chrome152Quic
+                | ClientHelloProfile::Chrome155Quic
+                | ClientHelloProfile::Firefox150
+                | ClientHelloProfile::Safari27_2
         ) && !provider
             .kx_groups
             .iter()
@@ -313,26 +373,27 @@ impl ClientConfig {
             ClientHelloProfile::Chrome102
             | ClientHelloProfile::Chrome132
             | ClientHelloProfile::Chrome152
+            | ClientHelloProfile::Chrome155
             | ClientHelloProfile::ChromeQuic
             | ClientHelloProfile::ChromeHybridQuic
-            | ClientHelloProfile::Chrome152Quic => self
-                .cert_decompressors
-                .retain(|decoder| {
-                    decoder.algorithm() == crate::CertificateCompressionAlgorithm::Brotli
-                }),
-            ClientHelloProfile::Safari16_0 => self
-                .cert_decompressors
-                .retain(|decoder| {
+            | ClientHelloProfile::Chrome152Quic
+            | ClientHelloProfile::Chrome155Quic
+            | ClientHelloProfile::Firefox150 => self.cert_decompressors.retain(|decoder| {
+                decoder.algorithm() == crate::CertificateCompressionAlgorithm::Brotli
+            }),
+            ClientHelloProfile::Safari16_0 | ClientHelloProfile::Safari27_2 => {
+                self.cert_decompressors.retain(|decoder| {
                     decoder.algorithm() == crate::CertificateCompressionAlgorithm::Zlib
-                }),
-            _ => self
-                .cert_decompressors
-                .sort_by_key(|decoder| {
-                    decoder.algorithm() != crate::CertificateCompressionAlgorithm::Brotli
-                }),
+                })
+            }
+            _ => self.cert_decompressors.sort_by_key(|decoder| {
+                decoder.algorithm() != crate::CertificateCompressionAlgorithm::Brotli
+            }),
         }
         self.kx_selector = match profile {
-            ClientHelloProfile::Firefox105 => &ProfileShares::Firefox,
+            ClientHelloProfile::Firefox105 | ClientHelloProfile::Firefox150 => {
+                &ProfileShares::Firefox
+            }
             ClientHelloProfile::Safari16_0
             | ClientHelloProfile::Chrome133
             | ClientHelloProfile::Chrome115Quic => &ProfileShares::WithHint,
@@ -366,13 +427,27 @@ impl KeyShareSelector for ProfileShares {
             return KeyShareSelection::new();
         };
         let mut selected = KeyShareSelection::new().with(primary);
-        let extra = match group.name() {
-            NamedGroup::X25519MLKEM768 => NamedGroup::X25519,
-            NamedGroup::X25519 if matches!(self, Self::Firefox) => NamedGroup::secp256r1,
-            _ => return selected,
-        };
-        if let Some(index) = supported.iter().position(|group| group.name() == extra) {
-            selected.insert(index);
+        if group.name() == NamedGroup::X25519MLKEM768 {
+            if let Some(index) = supported
+                .iter()
+                .position(|group| group.name() == NamedGroup::X25519)
+            {
+                selected.insert(index);
+            }
+        }
+        // A restricted provider (e.g. REALITY) may not offer P-256.
+        if matches!(self, Self::Firefox)
+            && matches!(
+                group.name(),
+                NamedGroup::X25519MLKEM768 | NamedGroup::X25519
+            )
+        {
+            if let Some(index) = supported
+                .iter()
+                .position(|group| group.name() == NamedGroup::secp256r1)
+            {
+                selected.insert(index);
+            }
         }
         selected
     }
@@ -404,20 +479,22 @@ impl ClientHelloProfile {
     fn dae_chrome_tcp_ciphers(self) -> Option<&'static [u16]> {
         match self {
             Self::ChromeDefault => Some(CHROME_DEFAULT_SUITES),
-            Self::Chrome102 | Self::Chrome132 | Self::Chrome152 => Some(CHROME_TCP_SUITES),
+            Self::Chrome102 | Self::Chrome132 | Self::Chrome152 | Self::Chrome155 => {
+                Some(CHROME_TCP_SUITES)
+            }
             _ => None,
         }
     }
 
     /// Whether the TCP profile uses ALPS and supports ECH.
     pub fn uses_modern_chrome_tcp_extensions(self) -> bool {
-        matches!(self, Self::Chrome132 | Self::Chrome152)
+        matches!(self, Self::Chrome132 | Self::Chrome152 | Self::Chrome155)
     }
 
     pub(super) fn application_settings_protocol(self) -> Option<&'static [u8]> {
         match self {
-            Self::Chrome132 | Self::Chrome152 => Some(b"h2"),
-            Self::Chrome152Quic => Some(b"h3"),
+            Self::Chrome132 | Self::Chrome152 | Self::Chrome155 => Some(b"h2"),
+            Self::Chrome152Quic | Self::Chrome155Quic => Some(b"h3"),
             _ => None,
         }
     }
@@ -432,8 +509,12 @@ impl ClientHelloProfile {
             Self::Chrome102
                 | Self::Chrome132
                 | Self::Chrome152
+                | Self::Chrome155
+                | Self::Chrome155Quic
+                | Self::Safari27_2
                 | Self::ChromeQuic
                 | Self::ChromeHybridQuic
+                | Self::Firefox150
                 | Self::Safari16_0
         )
     }
@@ -445,6 +526,9 @@ impl ClientHelloProfile {
                 | Self::Chrome102
                 | Self::Chrome132
                 | Self::Chrome152
+                | Self::Chrome155
+                | Self::Chrome155Quic
+                | Self::Safari27_2
                 | Self::Chrome133
                 | Self::Safari16_0
                 | Self::ChromeQuic
@@ -456,7 +540,11 @@ impl ClientHelloProfile {
         if quic
             != matches!(
                 self,
-                Self::Chrome115Quic | Self::ChromeQuic | Self::ChromeHybridQuic | Self::Chrome152Quic
+                Self::Chrome115Quic
+                    | Self::ChromeQuic
+                    | Self::ChromeHybridQuic
+                    | Self::Chrome152Quic
+                    | Self::Chrome155Quic
             )
         {
             return Err(Error::General(
@@ -475,8 +563,9 @@ impl ClientHelloProfile {
     ) {
         if let Some(schemes) = &mut hello.signature_schemes {
             let classical = match self {
-                Self::Firefox105 => Some(FIREFOX_SIGNATURES),
+                Self::Firefox105 | Self::Firefox150 => Some(FIREFOX_SIGNATURES),
                 Self::Safari16_0 => Some(SAFARI_SIGNATURES),
+                Self::Safari27_2 => Some(SAFARI_27_SIGNATURES),
                 _ => None,
             };
             if let Some(order) = classical {
@@ -486,19 +575,26 @@ impl ClientHelloProfile {
                 }
                 schemes.sort_by_key(|scheme| preference(order, u16::from(*scheme)));
             } else {
-                let order = if matches!(self, Self::ChromeDefault | Self::Chrome152) {
+                let order = if matches!(
+                    self,
+                    Self::ChromeDefault | Self::Chrome152 | Self::Chrome155 | Self::Chrome155Quic
+                ) {
                     CHROME_DEFAULT_SIGNATURES
                 } else {
                     CHROME_SIGNATURES
                 };
-                if (self.dae_chrome_tcp_ciphers().is_some() || self == Self::Chrome152Quic)
+                if (self.dae_chrome_tcp_ciphers().is_some()
+                    || matches!(self, Self::Chrome152Quic | Self::Chrome155Quic))
                     && !authenticated_hello
                 {
                     schemes.retain(|scheme| order.contains(scheme));
                 }
                 schemes.sort_by_key(|scheme| preference(order, *scheme));
             }
-            if self == Self::Chrome152 {
+            if matches!(
+                self,
+                Self::Chrome152 | Self::Chrome155 | Self::Chrome155Quic
+            ) {
                 schemes.insert(0, SignatureScheme::from(grease(seed[5])));
             }
         }
@@ -520,20 +616,15 @@ impl ClientHelloProfile {
             if hello
                 .supported_versions
                 .is_some_and(|versions| versions.tls13)
-                && hello
-                    .protocols
-                    .as_ref()
-                    .is_some_and(|protocols| {
-                        protocols
-                            .iter()
-                            .any(|protocol| protocol.as_ref() == alps)
-                    })
+                && hello.protocols.as_ref().is_some_and(|protocols| {
+                    protocols.iter().any(|protocol| protocol.as_ref() == alps)
+                })
             {
                 hello.application_settings_protocols =
                     Some(ApplicationSettingsProtocols::Static(alps));
             }
         }
-        if self == Self::Chrome152Quic {
+        if matches!(self, Self::Chrome152Quic | Self::Chrome155Quic) {
             hello.extended_master_secret_request = None;
             hello.ec_point_formats = None;
         }
@@ -561,7 +652,7 @@ impl ClientHelloProfile {
         let tls12 = hello
             .supported_versions
             .is_some_and(|versions| versions.tls12);
-        if self == Self::Safari16_0
+        if matches!(self, Self::Safari16_0 | Self::Safari27_2 | Self::Firefox150)
             && matches!(hello.session_ticket, Some(ClientSessionTicket::Request))
         {
             hello.session_ticket = None;
@@ -569,7 +660,8 @@ impl ClientHelloProfile {
         hello.profile_extension_order = match self {
             Self::Chrome102 => CHROME102_EXTENSIONS,
             Self::Firefox105 => FIREFOX_EXTENSIONS,
-            Self::Safari16_0 => SAFARI_EXTENSIONS,
+            Self::Firefox150 => FIREFOX_150_EXTENSIONS,
+            Self::Safari16_0 | Self::Safari27_2 => SAFARI_EXTENSIONS,
             _ => &[],
         };
         if tls12

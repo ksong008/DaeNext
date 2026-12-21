@@ -85,10 +85,17 @@ Current limits:
 - Fingerprint-aware TLS is supported through the resident underlay, but this
   project does not claim complete Go-uTLS wire parity for every fingerprint
   mode.
-- The Craftls branch accepts `chrome`, `chrome_auto`, `chrome_132`,
-  `chrome_152`, `firefox`, `firefox_105`, `safari`, and `safari_16_0`.
-  Firefox and Safari family names use their listed version profiles.
-  Configurations naming removed profiles fail validation.
+- With uTLS enabled, `chrome` and `chrome_auto` select `chrome_155`,
+  `firefox` and `firefox_auto` select `firefox_150`, and `safari` and
+  `safari_auto` select `safari_27_2`. A link fingerprint overrides the
+  global setting. Plain TLS remains the default.
+- Chrome 155 follows the [uTLS preferences](https://github.com/refraction-networking/utls/blob/360383f893fbe954ff12a701b87295406abbc156/u_parrots.go)
+  supported by the local TLS provider. Firefox 150 and Safari 27.2 follow
+  the existing DaeNext BoringSSL profiles, with Brotli and zlib certificate
+  compression respectively. These profiles retain local certificate validation
+  and do not send a browser vendor's trust anchor list. Only the Chrome
+  family supports xHTTP over HTTP/3. Explicit versions remain available,
+  including `chrome_132`, `chrome_152`, `firefox_105` and `safari_16_0`.
 - Explicit `chrome_152` profiles support locally configured trust anchor
   groups and Merkle Tree Certificate checkpoints. See the
   [trust metadata configuration](docs/tls-trust-metadata.md).

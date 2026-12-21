@@ -71,8 +71,9 @@ fn builder_xhttp_h3_materializes_quic_tls_and_normalizes_global_fragment() {
 fn builder_xhttp_h3_admits_chrome_profiles() {
     let source = vless_xhttp_parser_fixture_url("packet-up", XHTTP_H3_ALPN, "");
     for (fingerprint, provider) in [
-        ("chrome", ResidentXhttpQuicTlsProvider::RustlsChrome),
-        ("chrome_auto", ResidentXhttpQuicTlsProvider::RustlsChrome),
+        ("chrome", ResidentXhttpQuicTlsProvider::RustlsChrome155),
+        ("chrome_auto", ResidentXhttpQuicTlsProvider::RustlsChrome155),
+        ("chrome_155", ResidentXhttpQuicTlsProvider::RustlsChrome155),
         (
             "chrome_132",
             ResidentXhttpQuicTlsProvider::RustlsChromeHybrid,
@@ -124,7 +125,7 @@ fn builder_xhttp_h3_download_rejects_unsupported_fingerprint() {
     let extra = r#"{"downloadSettings":{"address":"download.transport.invalid","port":18444,"network":"xhttp","security":"tls","tlsSettings":{"serverName":"download.sni.invalid","alpn":["h3"],"allowInsecure":true,"fingerprint":"safari_16_0"},"xhttpSettings":{"host":"download.host.invalid","path":"/down","mode":"packet-up"}}}"#;
     let error = build(&vless_xhttp_parser_fixture_url("packet-up", "h2", extra)).unwrap_err();
     assert!(error.contains(
-        "download xHTTP HTTP/3 QUIC TLS supports only chrome/chrome_auto/chrome_132/chrome_152"
+        "download xHTTP HTTP/3 QUIC TLS supports only chrome/chrome_auto/chrome_132/chrome_152/chrome_155"
     ));
 }
 
@@ -136,7 +137,9 @@ fn builder_xhttp_h3_rejects_other_fingerprints() {
 
     let error = build(&link.export_url()).unwrap_err();
     assert!(
-        error.contains("supports only chrome/chrome_auto/chrome_132/chrome_152 fingerprints"),
+        error.contains(
+            "supports only chrome/chrome_auto/chrome_132/chrome_152/chrome_155 fingerprints"
+        ),
         "{error}"
     );
 }

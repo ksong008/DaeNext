@@ -54,13 +54,11 @@ def template_registry(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("evidence", type=Path)
-    parser.add_argument("--contract", type=Path, help="current service contract for a reduced registry")
+    parser.add_argument("--contract", type=Path, help="current service contract for comparison with the recorded registry")
     args = parser.parse_args()
     evidence = args.evidence
     baseline_registry = template_registry(evidence / "service-contract.json")
     registry = template_registry(args.contract) if args.contract else baseline_registry
-    if registry.keys() - baseline_registry.keys():
-        raise ValueError("current registry contains names outside the recorded baseline")
 
     baseline = json.loads((evidence / "baseline-hellos.json").read_text())
     candidates = json.loads((evidence / "classical-hellos.json").read_text())
@@ -103,10 +101,25 @@ def main():
     ])
     for name, entry in registry.items():
         mode = entry["mode"]
+        canonical = entry["canonical"]
+        h3_profile = {
+            "chrome_auto": "Chrome",
+            "chrome_132": "Chrome Hybrid",
+            "chrome_152": "Chrome 152",
+            "chrome_155": "Chrome 155",
+        }.get(canonical, "-")
+        # Historical captures are indexed by requested name. A new alias target
+        # cannot inherit the result recorded for the previous ClientHello.
+        if entry != baseline_registry.get(name):
+            writer.writerow([
+                name, canonical, name != canonical, entry["family"],
+                mode, canonical, h3_profile, "-", "-", "-", "-", "-", "pending", "",
+            ])
+            continue
         if mode == "ExactFixture" or name in {
-            "chrome_132", "chrome_152", "firefox_150", "safari_27_2",
+            "chrome_132", "chrome_152", "chrome_155", "firefox_150", "safari_27_2",
         }:
-            template = entry["canonical"] if entry != baseline_registry[name] else name
+            template = name
         elif mode == "Randomized":
             template = entry["canonical"]
         else:
@@ -123,9 +136,8 @@ def main():
         explicit = explicit_alpn[name]
         if explicit["profile"] != baseline_registry[name]["canonical"] or not explicit["clientHelloHex"]:
             raise ValueError(f"missing or incorrect explicit ALPN capture for {name}")
-        matches_baseline = entry == baseline_registry[name]
         candidate = current_rows.get(case)
-        if candidate is None and matches_baseline:
+        if candidate is None:
             candidate = candidate_rows.get(case)
         candidate_capture = candidate["label"] if candidate else ""
         status = "pending"
@@ -134,18 +146,6 @@ def main():
                 raise ValueError(f"missing successful candidate capture for {name}")
             # Successful TCP echo alone never qualifies a template as exact.
             status = "partial"
-        h3_profile = {
-            "chrome": "Chrome",
-            "chrome_auto": "Chrome",
-            "chrome_132": "Chrome Hybrid",
-            "chrome_152": "Chrome 152",
-        }.get(name, "-")
-        if not matches_baseline:
-            writer.writerow([
-                name, entry["canonical"], name != entry["canonical"], entry["family"],
-                mode, template, h3_profile, "-", "-", "-", "-", "-", status, candidate_capture,
-            ])
-            continue
         writer.writerow([
             name, entry["canonical"], name != entry["canonical"], entry["family"],
             mode, template, h3_profile, minimum, capture,

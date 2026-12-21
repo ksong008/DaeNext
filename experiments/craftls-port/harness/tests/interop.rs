@@ -42,6 +42,9 @@ fn configs(
     let client_provider = match profile {
         Some(
             ClientHelloProfile::Chrome102
+            | ClientHelloProfile::Firefox150
+            | ClientHelloProfile::Safari27_2
+            | ClientHelloProfile::Chrome155
             | ClientHelloProfile::Firefox105
             | ClientHelloProfile::Safari16_0,
         ) => Arc::new(aws_lc_rs::browser_compatibility_provider()),
@@ -662,6 +665,31 @@ fn default_client_keeps_upstream_wire_defaults() {
 }
 
 #[test]
+fn modern_browser_profiles_negotiate_both_tls_versions_and_supported_compression() {
+    use ClientHelloProfile::*;
+    for (profile, compression) in [(Chrome155, 2), (Firefox150, 2), (Safari27_2, 1)] {
+        for version in [&rustls::version::TLS13, &rustls::version::TLS12] {
+            let (client, server) = configs(
+                Some(profile),
+                b"h2",
+                Some(NamedGroup::X25519),
+                true,
+                &[version],
+            );
+            let (conn, hellos) = handshake(client, server);
+            assert_eq!(conn.protocol_version(), Some(version.version));
+            assert_eq!(conn.alpn_protocol(), Some(&b"h2"[..]));
+            let hello = WireHello::parse_tcp(&hellos[0]);
+            if version.version == rustls::ProtocolVersion::TLSv1_3 {
+                assert_eq!(hello.extension(27).unwrap(), [2, 0, compression]);
+            }
+            assert_eq!(hello.extension(0x12e0), None);
+            assert_eq!(hello.extension(0xca34), None);
+        }
+    }
+}
+
+#[test]
 fn profile_shares_survive_a_server_preference_for_p384() {
     use ClientHelloProfile::*;
 
@@ -671,6 +699,9 @@ fn profile_shares_survive_a_server_preference_for_p384() {
         (Chrome132, false),
         (Chrome133, true),
         (Chrome152, false),
+        (Chrome155, false),
+        (Firefox150, false),
+        (Safari27_2, false),
         (Firefox105, false),
         (Safari16_0, true),
     ] {
@@ -682,7 +713,10 @@ fn profile_shares_survive_a_server_preference_for_p384() {
             &[&rustls::version::TLS13],
         );
         let initial: &[(u16, usize)] = match profile {
-            Chrome132 | Chrome133 | Chrome152 => &[(0x11ec, 1216), (0x001d, 32)],
+            Chrome132 | Chrome133 | Chrome152 | Chrome155 | Safari27_2 => {
+                &[(0x11ec, 1216), (0x001d, 32)]
+            }
+            Firefox150 => &[(0x11ec, 1216), (0x001d, 32), (0x0017, 65)],
             Firefox105 => &[(0x001d, 32), (0x0017, 65)],
             _ => &[(0x001d, 32)],
         };
@@ -728,6 +762,7 @@ fn quic_profiles_select_only_their_requested_initial_shares() {
         (ChromeQuic, false),
         (ChromeHybridQuic, true),
         (Chrome152Quic, true),
+        (Chrome155Quic, true),
     ] {
         let (client, _) = configs(Some(profile), b"h3", None, true, &[&rustls::version::TLS13]);
         let mut conn = rustls::quic::ClientConnection::new(
@@ -739,6 +774,12 @@ fn quic_profiles_select_only_their_requested_initial_shares() {
         .unwrap();
         let mut wire = Vec::new();
         conn.write_hs(&mut wire);
+        if profile == Chrome155Quic {
+            let hello = WireHello::parse(&wire);
+            assert_eq!(hello.extension(0x44cd).unwrap(), [0, 3, 2, b'h', b'3']);
+            assert!(hello.extension(0x12e0).is_none());
+            assert!(hello.extension(0xca34).is_none());
+        }
         let shares: Vec<_> = WireHello::parse(&wire)
             .key_shares()
             .into_iter()

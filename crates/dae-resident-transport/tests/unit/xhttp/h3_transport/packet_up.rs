@@ -85,22 +85,30 @@ fn hybrid_h3_fixture() -> (quinn::Endpoint, Arc<dae_tls::SystemCaSnapshot>) {
 
 #[tokio::test]
 async fn verified_xhttp_h3_delivers_body_with_a_hybrid_only_peer() {
-    check_craftls_hybrid_h3_response(false).await;
+    check_craftls_hybrid_h3_response(false, false).await;
+    check_craftls_hybrid_h3_response(false, true).await;
 }
 
 #[tokio::test]
 async fn explicit_insecure_xhttp_h3_delivers_a_response_without_configured_roots() {
-    check_craftls_hybrid_h3_response(true).await;
+    check_craftls_hybrid_h3_response(true, false).await;
+    check_craftls_hybrid_h3_response(true, true).await;
 }
 
-async fn check_craftls_hybrid_h3_response(allow_insecure: bool) {
+async fn check_craftls_hybrid_h3_response(allow_insecure: bool, chrome: bool) {
     let (server, snapshot) = hybrid_h3_fixture();
     let address = server.local_addr().unwrap();
     let mut endpoint = packet_up_endpoint(address);
     endpoint.allow_insecure = allow_insecure;
+    endpoint.utls_fingerprint = chrome.then(chrome_fingerprint);
     let provider =
         xhttp_h3_tls_provider(&endpoint, QuicEndpointIdentityRole::XhttpPrimary).unwrap();
-    assert_eq!(provider, ResidentXhttpQuicTlsProvider::Rustls);
+    let expected = if chrome {
+        ResidentXhttpQuicTlsProvider::RustlsChrome155
+    } else {
+        ResidentXhttpQuicTlsProvider::Rustls
+    };
+    assert_eq!(provider, expected);
     let system_ca = (!allow_insecure).then_some(snapshot);
     let (config, anchors) =
         build_xhttp_h3_client_config_with_system_ca(&endpoint, provider, system_ca, None).unwrap();
@@ -251,6 +259,7 @@ fn h3_ech_fails_closed_for_every_quic_tls_provider() {
         ResidentXhttpQuicTlsProvider::Rustls,
         ResidentXhttpQuicTlsProvider::RustlsChrome,
         ResidentXhttpQuicTlsProvider::RustlsChromeHybrid,
+        ResidentXhttpQuicTlsProvider::RustlsChrome155,
     ] {
         let error = match build_xhttp_h3_client_config(&endpoint, provider, None) {
             Ok(_) => panic!("{} silently accepted ECH", provider.as_str()),
@@ -262,23 +271,27 @@ fn h3_ech_fails_closed_for_every_quic_tls_provider() {
     }
 }
 
-#[test]
-fn h3_download_provider_and_session_namespace_follow_the_endpoint_plan() {
-    let mut endpoint = packet_up_endpoint("127.0.0.1:443".parse().unwrap());
-    endpoint.utls_fingerprint = Some(ResidentUtlsFingerprintPlan {
+fn chrome_fingerprint() -> ResidentUtlsFingerprintPlan {
+    ResidentUtlsFingerprintPlan {
         source: "downloadSettings.tlsSettings.fingerprint",
         requested: "chrome".to_owned(),
         name: "chrome".to_owned(),
-        canonical: "chrome_auto".to_owned(),
+        canonical: "chrome_155".to_owned(),
         family: dae_outbound::shared_transport::UTLS_FAMILY_CHROME.to_owned(),
         client: "Chrome".to_owned(),
         randomized: false,
         alpn_policy: dae_outbound::shared_transport::UTLS_ALPN_POLICY_AUTO.to_owned(),
         default_alpn: vec!["h2".to_owned(), "http/1.1".to_owned()],
-    });
+    }
+}
+
+#[test]
+fn h3_download_provider_and_session_namespace_follow_the_endpoint_plan() {
+    let mut endpoint = packet_up_endpoint("127.0.0.1:443".parse().unwrap());
+    endpoint.utls_fingerprint = Some(chrome_fingerprint());
     let provider =
         xhttp_h3_tls_provider(&endpoint, QuicEndpointIdentityRole::XhttpDownload).unwrap();
-    assert_eq!(provider, ResidentXhttpQuicTlsProvider::RustlsChrome);
+    assert_eq!(provider, ResidentXhttpQuicTlsProvider::RustlsChrome155);
 
     let primary = xhttp_h3_session_namespace(
         &endpoint,

@@ -11,6 +11,7 @@ pub(super) fn xhttp_h3_tls_policy(
         ResidentXhttpQuicTlsProvider::RustlsChrome => QuicClientHelloProfile::Chrome,
         ResidentXhttpQuicTlsProvider::RustlsChromeHybrid => QuicClientHelloProfile::ChromeHybrid,
         ResidentXhttpQuicTlsProvider::RustlsChrome152 => QuicClientHelloProfile::Chrome152,
+        ResidentXhttpQuicTlsProvider::RustlsChrome155 => QuicClientHelloProfile::Chrome155,
     };
     QuicClientPolicy::new([b"h3".as_slice()])
         .map(|policy| {

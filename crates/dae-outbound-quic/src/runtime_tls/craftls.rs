@@ -183,15 +183,16 @@ fn make_tls_config(
         QuicClientHelloProfile::Chrome => Some(ClientHelloProfile::ChromeQuic),
         QuicClientHelloProfile::ChromeHybrid => Some(ClientHelloProfile::ChromeHybridQuic),
         QuicClientHelloProfile::Chrome152 => Some(ClientHelloProfile::Chrome152Quic),
+        QuicClientHelloProfile::Chrome155 => Some(ClientHelloProfile::Chrome155Quic),
     };
     if let Some(profile) = profile {
         tls = tls
             .with_client_hello_profile(profile)
             .map_err(|error| bad_tls(error.to_string()))?;
     }
-    if chrome_152 {
+    if chrome_152 || policy.client_hello == QuicClientHelloProfile::Chrome155 {
         tls = dae_tls::with_chrome_ech_grease(tls).map_err(|error| bad_tls(error.to_string()))?;
-        if policy.verification == QuicVerificationPolicy::SystemRoots {
+        if chrome_152 && policy.verification == QuicVerificationPolicy::SystemRoots {
             let ids = snapshot
                 .unwrap()
                 .chrome_152_requested_trust_anchor_ids(UnixTime::now());
