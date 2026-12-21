@@ -102,3 +102,138 @@ fn removing_or_breaking_chain_parent_rebuilds_only_the_affected_node() {
     config.node[0] = "n0000:unknown://invalid -> socks5://127.0.0.1:10000".to_owned();
     compare(&config, &old, usize::MAX);
 }
+
+fn routed_config(chain: &str, swap: bool) -> Config {
+    let (matched, fallback) = if swap {
+        ("plain", "via")
+    } else {
+        ("via", "plain")
+    };
+    let source = format!(
+        r#"
+        global {{ lan_interface: daerust0 }}
+        node {{
+            first: 'socks5://127.0.0.1:1080'
+            second: '{chain}'
+        }}
+        group {{
+            plain {{
+                filter: name(first)
+                policy: fixed(0)
+            }}
+            via {{
+                filter: name(second)
+                policy: fixed(0)
+            }}
+        }}
+        routing {{
+            domain(suffix: blocked.invalid) -> block
+            domain(suffix: direct.invalid) -> direct
+            domain(suffix: target.invalid) -> {matched}
+            fallback: {fallback}
+        }}
+    "#
+    );
+    let sections = dae_config::parser::parse_config(&source).unwrap();
+    dae_config::schema::build_config(&sections).unwrap()
+}
+
+#[test]
+fn reload_matches_full_routing_and_selected_chain_across_rule_changes_and_rollback() {
+    use dae_routing::Query;
+    let geodata = ResidentGeodataStore::new(Vec::<PathBuf>::new());
+    let chain = "socks5://127.0.0.1:11080 -> http://127.0.0.1:12080";
+    let base = prepare(&routed_config(chain, false), &geodata, &[]).unwrap();
+    let old: Vec<_> = base.plan.proxies.into_values().map(Arc::new).collect();
+    for (link, swap, parent) in [
+        (chain, false, Some(11080)),
+        (chain, true, Some(11080)),
+        (
+            "socks5://127.0.0.1:11081 -> http://127.0.0.1:12080",
+            false,
+            Some(11081),
+        ),
+        ("socks5://127.0.0.1:12080", true, None),
+        (chain, false, Some(11080)),
+    ] {
+        let config = routed_config(link, swap);
+        let inc = prepare(&config, &geodata, &old).unwrap();
+        let full = prepare(&config, &geodata, &[]).unwrap();
+        let via = &inc.plan.proxies[&3];
+        assert_eq!(
+            Arc::ptr_eq(
+                old[1].candidates[0].binding.shared_plan(),
+                via.candidates[0].binding.shared_plan()
+            ),
+            link == chain
+        );
+        let probes = build_resident_manual_probe_plans(&config);
+        let probe = probes[link].as_ref().unwrap();
+        assert_eq!(
+            probe
+                .binding
+                .plan()
+                .chain_parent
+                .as_ref()
+                .map(|p| p.server_port),
+            parent
+        );
+        assert_eq!(
+            probe.execution_identity,
+            via.probe_candidates()[0].execution_identity
+        );
+        for (domain, expected) in [
+            ("x.target.invalid", if swap { 2 } else { 3 }),
+            ("unknown.invalid", if swap { 3 } else { 2 }),
+            ("direct.invalid", 0),
+            ("blocked.invalid", 1),
+        ] {
+            for (ip, tcp, udp) in [
+                ("192.0.2.9", NetworkType::TCP4, NetworkType::DATA_UDP4),
+                ("2001:db8::9", NetworkType::TCP6, NetworkType::DATA_UDP6),
+            ] {
+                let dest = ip.parse().unwrap();
+                for (request, network, is_tcp) in [
+                    (Query::tcp(dest, 443, domain), tcp, true),
+                    (Query::udp(dest, 443, domain), udp, false),
+                ] {
+                    let matched = inc.routing_matcher.match_query_detail(&request).unwrap();
+                    assert_eq!(
+                        matched,
+                        full.routing_matcher.match_query_detail(&request).unwrap()
+                    );
+                    assert_eq!(matched.outbound.value(), expected);
+                    if expected < 2 {
+                        continue;
+                    }
+                    let select = |p: &ResidentPreparedDataplane| {
+                        let group = &p.plan.proxies[&expected];
+                        if is_tcp {
+                            group.select_proxy_for_tcp_runtime(network, false)
+                        } else {
+                            group.select_proxy_for_udp_runtime(network, false)
+                        }
+                    };
+                    let selected = select(&inc);
+                    let reference = select(&full);
+                    match (selected, reference) {
+                        (Ok(a), Ok(b)) => {
+                            assert_eq!(a.executable_graph_value(), b.executable_graph_value());
+                            assert_eq!(a.server_port, if expected == 2 { 1080 } else { 12080 });
+                            assert_eq!(
+                                a.chain_parent.as_ref().map(|p| p.server_port),
+                                if expected == 2 { None } else { parent }
+                            );
+                        }
+                        (Err(a), Err(b)) if !is_tcp && expected == 3 && parent.is_some() => {
+                            assert_eq!(a, b)
+                        }
+                        _ => panic!(
+                            "different or unexpected selection for {ip} {domain} {network:?}"
+                        ),
+                    }
+                }
+            }
+        }
+    }
+}
