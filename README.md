@@ -124,6 +124,20 @@ connections may close. The DaedNext process and dashboard stay up.
 An explicit `RESIDENT_RUNTIME_PROFILE` environment variable takes precedence.
 Individual resource limits and the separate map profile still apply.
 
+The low-memory profile defaults to two UDP shards when at least two CPUs
+and two shared data-plane workers are available. Otherwise it uses one.
+Balanced and high-performance profiles retain their default caps of four
+and eight shards. Set `RESIDENT_UDP_RUNTIME_SHARDS` to override the default.
+The running pool is limited by available CPUs and persists across in-place
+generation reloads.
+
+The default UDP dispatch queue depth is 256 for low memory, 512 for
+balanced and 2,048 for high performance. Each shard gets the total divided
+by the running shard count, rounded up. Low memory gets 128 slots per
+shard with two shards or 256 with one. `RESIDENT_UDP_DISPATCH_QUEUE_DEPTH`
+overrides the total for both dispatch and replies. The low-memory profile
+keeps its separate 32-slot session queue and 8 MiB queued payload budget.
+
 Automatic TCP and UDP admission responds to resource pressure at runtime.
 Aya sets map limits when it loads the BPF object. The runtime profile supplies
 the defaults and `RESIDENT_EBPF_MAP_PROFILE` can select a different map profile.

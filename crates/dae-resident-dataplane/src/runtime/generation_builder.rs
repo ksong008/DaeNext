@@ -56,6 +56,8 @@ pub(super) fn build_resident_dataplane_generation(
     let process_resources = owner.resource_config();
     resource_config.tcp_flow_stack_bytes = process_resources.tcp_flow_stack_bytes.clone();
     resource_config.tcp_runtime_workers = process_resources.tcp_runtime_workers.clone();
+    // A generation reload reuses the running shard pool and its executor.
+    resource_config.udp_runtime_shards = process_resources.udp_runtime_shards.clone();
     resource_config.event_queue_depth = process_resources.event_queue_depth.clone();
     let so_mark_from_dae = effective_so_mark_from_dae(config.global.so_mark_from_dae);
     let default_outbound = plan.default_outbound.ok_or_else(|| {
