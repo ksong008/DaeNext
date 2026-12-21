@@ -1,6 +1,6 @@
 # Craftls 移植实验
 
-生产构建使用 `vendor/rustls` 和 `vendor/craftls-aws-lc-record`。Craftls 源码补丁随 DaeNext 的 `craftls` 分支维护，以 crates.io 的 `rustls 0.23.48` 为基线。更新 vendored Rustls 源码或 Cargo 清单时同步更新补丁。`run.sh` 校验官方 crate 的 SHA256，应用补丁，核对重建源码和 Cargo 清单与 vendor 一致，然后在独立 Cargo 工作区执行互操作测试。 [Craftls 补丁](../../vendor/craftls/rustls-0.23.48.patch) · [SockRocket 模板源码](https://github.com/sockrockets/sockrocket/blob/a2761b2631976caab2fcad23cb545424072ec9c3/crates/craftls/src/craft/fingerprints.rs)
+生产构建使用 `vendor/rustls` 和 `vendor/craftls-aws-lc-record`。Craftls 源码补丁随 DaeNext 的 `craftls` 分支维护，以 crates.io 的 `rustls 0.23.49` 为基线。更新 vendored Rustls 源码或 Cargo 清单时同步更新补丁。`run.sh` 校验官方 crate 的 SHA256，应用补丁，核对重建源码和 Cargo 清单与 vendor 一致，然后在独立 Cargo 工作区执行互操作测试。 [Craftls 补丁](../../vendor/craftls/rustls-0.23.49.patch) · [SockRocket 模板源码](https://github.com/sockrockets/sockrocket/blob/a2761b2631976caab2fcad23cb545424072ec9c3/crates/craftls/src/craft/fingerprints.rs)
 
 TLS 和 QUIC 回环使用 Rustls、Quinn 与测试专用 rcgen。要重跑跨引擎 ECH、Trust Anchor、旧 TLS 套件或 ClientHello 对照，在独立工作树检出本地 `craftls-boringssl-reference` 或提交 `a4ced6dca`。原 rb100 产品性能对照使用 `work/boringssl`。
 
@@ -8,7 +8,17 @@ TLS 和 QUIC 回环使用 Rustls、Quinn 与测试专用 rcgen。要重跑跨引
 RUSTUP_TOOLCHAIN=1.100.0 bash experiments/craftls-port/run.sh
 ```
 
-`bash experiments/craftls-port/run.sh --check-patch` 只重建并核对补丁。手动 CI 和发布工作流通过 `scripts/test_craftls_vendor.sh` 在编译 vendor 测试前执行这项检查。
+`bash experiments/craftls-port/run.sh --check-patch` 只重建并核对补丁。手动 CI 和发布工作流通过 `scripts/test_craftls_vendor.sh` 验证重建结果，运行互操作测试，再执行 vendor 单元测试。
+
+### rustls 0.23.49 的密钥共享选择
+
+未设置指纹时使用上游的 `PostQuantumAndClassical`。默认 AWS-LC 提供方在首次握手中发送 X25519MLKEM768 和 P-384。应用指纹时，`with_client_hello_profile` 会安装对应的 `KeyShareSelector`，由 rustls 统一管理共享密钥交换组件、服务端选择和握手重试。
+
+- Chrome 132、152 及混合 QUIC 模板仍发送 X25519MLKEM768 和 X25519。Firefox 105 发送 X25519 和 P-256。普通 Chrome 和 Safari 模板首次发送 X25519。
+- Chrome 133、Chrome 115 QUIC 与 Safari 16.0 继续使用已缓存的服务端组提示。固定模板在恢复连接时保持原始选择。
+- 仅提供 X25519 初始密钥共享的模板连接到偏好 P-384 的服务端时，可能收到一次 `HelloRetryRequest`。重试仅发送请求的共享。互操作测试分别验证默认服务端、限定组的服务端、恢复连接与 QUIC 首包。
+
+[上游 0.23.49 发布说明](https://github.com/rustls/rustls/releases/tag/v%2F0.23.49)
 
 将 187 的服务契约、矩阵日志和 ClientHello 摘要放在同一证据目录后，可以重新生成指纹覆盖表。
 

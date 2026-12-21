@@ -194,9 +194,20 @@ fn chrome102_preserves_cipher_group_and_signature_order() {
     );
     let (connected, hellos) = handshake(client, server);
     assert_eq!(connected.alpn_protocol(), Some(&b"h2"[..]));
+    // The 0.23.49 server prefers P-384. Chrome 102 still starts with just
+    // X25519, so the server asks for P-384 in a HelloRetryRequest.
+    assert_eq!(
+        connected.handshake_kind(),
+        Some(HandshakeKind::FullWithHelloRetryRequest)
+    );
+    assert_eq!(hellos.len(), 2);
+    assert_eq!(
+        WireHello::parse_tcp(&hellos[1]).key_shares(),
+        [(0x0018, 97)]
+    );
     assert_eq!(
         connected.negotiated_key_exchange_group().unwrap().name(),
-        NamedGroup::X25519
+        NamedGroup::secp384r1
     );
     let hello = WireHello::parse_tcp(&hellos[0]);
     assert!(is_grease(hello.ciphers[0]));
@@ -227,6 +238,24 @@ fn chrome102_preserves_cipher_group_and_signature_order() {
     );
     assert_eq!(hello.extension(18), Some(&[][..]));
     assert_eq!(hello.extension(27), Some(&[2, 0, 2][..]));
+}
+
+#[test]
+fn chrome102_connects_without_retry_when_the_server_selects_x25519() {
+    let (client, server) = configs(
+        Some(ClientHelloProfile::Chrome102),
+        b"h2",
+        Some(NamedGroup::X25519),
+        true,
+        &[&rustls::version::TLS13],
+    );
+    let (connected, hellos) = handshake(client, server);
+    assert_eq!(hellos.len(), 1);
+    assert_eq!(connected.handshake_kind(), Some(HandshakeKind::Full));
+    assert_eq!(
+        connected.negotiated_key_exchange_group().unwrap().name(),
+        NamedGroup::X25519
+    );
 }
 
 #[test]
@@ -628,6 +657,100 @@ fn default_client_keeps_upstream_wire_defaults() {
     let hello = WireHello::parse_tcp(&hellos[0]);
     assert!(!hello.ciphers.iter().copied().any(is_grease));
     assert!(!hello.extensions.iter().any(|(id, _)| is_grease(*id)));
+    // rustls 0.23.49 with the default AWS-LC provider selects P-384.
+    assert_eq!(hello.key_shares(), [(0x11ec, 1216), (0x0018, 97)]);
+}
+
+#[test]
+fn profile_shares_survive_a_server_preference_for_p384() {
+    use ClientHelloProfile::*;
+
+    for (profile, use_hint) in [
+        (ChromeDefault, false),
+        (Chrome102, false),
+        (Chrome132, false),
+        (Chrome133, true),
+        (Chrome152, false),
+        (Firefox105, false),
+        (Safari16_0, true),
+    ] {
+        let (client, server) = configs(
+            Some(profile),
+            b"h2",
+            Some(NamedGroup::secp384r1),
+            true,
+            &[&rustls::version::TLS13],
+        );
+        let initial: &[(u16, usize)] = match profile {
+            Chrome132 | Chrome133 | Chrome152 => &[(0x11ec, 1216), (0x001d, 32)],
+            Firefox105 => &[(0x001d, 32), (0x0017, 65)],
+            _ => &[(0x001d, 32)],
+        };
+        for resumed in [false, true] {
+            let (conn, hellos) = handshake(client.clone(), server.clone());
+            assert_eq!(
+                conn.negotiated_key_exchange_group().unwrap().name(),
+                NamedGroup::secp384r1
+            );
+            if resumed {
+                assert_eq!(
+                    conn.handshake_kind(),
+                    Some(HandshakeKind::Resumed),
+                    "{profile:?}"
+                );
+            }
+            let shares: Vec<_> = WireHello::parse_tcp(&hellos[0])
+                .key_shares()
+                .into_iter()
+                .filter(|(group, _)| !is_grease(*group))
+                .collect();
+            if resumed && use_hint {
+                assert_eq!(hellos.len(), 1, "{profile:?}");
+                assert_eq!(shares, [(0x0018, 97)], "{profile:?}");
+            } else {
+                assert_eq!(hellos.len(), 2, "{profile:?}");
+                assert_eq!(shares, initial, "{profile:?}");
+                assert_eq!(
+                    WireHello::parse_tcp(&hellos[1]).key_shares(),
+                    [(0x0018, 97)]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn quic_profiles_select_only_their_requested_initial_shares() {
+    use ClientHelloProfile::*;
+
+    for (profile, hybrid) in [
+        (Chrome115Quic, false),
+        (ChromeQuic, false),
+        (ChromeHybridQuic, true),
+        (Chrome152Quic, true),
+    ] {
+        let (client, _) = configs(Some(profile), b"h3", None, true, &[&rustls::version::TLS13]);
+        let mut conn = rustls::quic::ClientConnection::new(
+            client,
+            rustls::quic::Version::V1,
+            name(),
+            vec![0x0f, 0x00],
+        )
+        .unwrap();
+        let mut wire = Vec::new();
+        conn.write_hs(&mut wire);
+        let shares: Vec<_> = WireHello::parse(&wire)
+            .key_shares()
+            .into_iter()
+            .filter(|(group, _)| !is_grease(*group))
+            .collect();
+        let expected: &[(u16, usize)] = if hybrid {
+            &[(0x11ec, 1216), (0x001d, 32)]
+        } else {
+            &[(0x001d, 32)]
+        };
+        assert_eq!(shares, expected, "{profile:?}");
+    }
 }
 
 #[tokio::test]
