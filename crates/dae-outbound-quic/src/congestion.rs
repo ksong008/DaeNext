@@ -1,3 +1,5 @@
+mod bbr;
+pub(crate) use bbr::Bbr;
 use std::fmt;
 use std::sync::Arc;
 
@@ -23,6 +25,14 @@ impl QuicCongestionController {
             Self::Bbr => "bbr",
             Self::Cubic => "cubic",
             Self::NewReno => "new_reno",
+        }
+    }
+
+    pub(crate) fn install_juicity(self, transport: &mut quinn::TransportConfig) {
+        if self == Self::Bbr {
+            transport.congestion_controller_factory(Arc::new(bbr::BbrConfig));
+        } else {
+            self.install(transport);
         }
     }
 
