@@ -2,11 +2,15 @@
 +++ b/Cargo.toml
 @@ -69,0 +70 @@
 +craftls-tls12-compat = ["aws_lc_rs", "tls12", "dep:craftls-aws-lc-record"]
-@@ -117,0 +119,4 @@
-+
+@@ -118,0 +120,4 @@
 +[dependencies.craftls-aws-lc-record]
 +path = "../craftls-aws-lc-record"
 +optional = true
++
+@@ -220,0 +226,3 @@
++
++[target.'cfg(target_os = "linux")'.dev-dependencies.openssl]
++version = "0.10"
 --- a/src/builder.rs
 +++ b/src/builder.rs
 @@ -243,3 +243,4 @@
@@ -21,23 +25,23 @@
 +++ b/src/client/builder.rs
 @@ -168,0 +169 @@
 +            hello_authentication: None,
-@@ -187,0 +189,3 @@
+@@ -188,0 +190,3 @@
 +            hello_profile: None,
 +            requested_trust_anchor_ids: None,
 +            trust_anchor_observer: None,
 --- a/src/client/client_conn.rs
 +++ b/src/client/client_conn.rs
-@@ -164,0 +165,2 @@
+@@ -163,0 +164,2 @@
 +    /// Optional per-connection ClientHello session-ID authentication.
 +    pub hello_authentication: Option<Arc<dyn super::ClientHelloAuthentication>>,
-@@ -289,0 +292,3 @@
+@@ -293,0 +296,3 @@
 +    pub(super) hello_profile: Option<super::ClientHelloProfile>,
 +    pub(super) requested_trust_anchor_ids: Option<crate::msgs::base::PayloadU16>,
 +    pub(super) trust_anchor_observer: Option<Arc<dyn super::TrustAnchorOfferObserver>>,
-@@ -1088,0 +1094,2 @@
+@@ -1212,0 +1218,2 @@
 +    pub(super) send_application_settings: bool,
 +    pub(super) available_trust_anchor_ids: Option<Vec<u8>>,
-@@ -1095,0 +1103,2 @@
+@@ -1219,0 +1227,2 @@
 +            send_application_settings: false,
 +            available_trust_anchor_ids: None,
 --- a/src/client/ech.rs
@@ -45,10 +49,7 @@
 @@ -18 +18 @@
 -use crate::msgs::enums::{ExtensionType, HpkeKem};
 +use crate::msgs::enums::ExtensionType;
-@@ -68,0 +69,10 @@
-+    }
-+}
-+
+@@ -71,0 +72,10 @@
 +impl ClientConfig {
 +    /// Send a synthetic ECH extension when real ECH is not configured.
 +    ///
@@ -56,6 +57,9 @@
 +    pub fn with_ech_grease(mut self, config: EchGreaseConfig) -> Self {
 +        self.ech_mode.get_or_insert(EchMode::Grease(config));
 +        self
++    }
++}
++
 @@ -221,0 +232 @@
 +        chrome_tcp_profile: bool,
 @@ -238 +249 @@
@@ -90,32 +94,6 @@
 +            {
 @@ -868,0 +890 @@
 +    use crate::msgs::enums::HpkeKem;
---- /dev/null
-+++ b/src/client/hello_authentication.rs
-@@ -0,0 +1,23 @@
-+use crate::Error;
-+use crate::crypto::ActiveKeyExchange;
-+
-+/// Per-connection authentication of the emitted TLS 1.3 ClientHello.
-+///
-+/// The input includes the handshake header and a zeroed 32-byte session ID.
-+/// Implementations must bind authentication to the supplied active key share.
-+/// Create a fresh authenticator and client configuration for each connection.
-+/// ECH, resumption and HelloRetryRequest are rejected while this hook is active.
-+pub trait ClientHelloAuthentication: core::fmt::Debug + Send + Sync {
-+    /// Return the authenticated session ID for this exact ClientHello.
-+    fn authenticate(
-+        &self,
-+        exchange: &dyn ActiveKeyExchange,
-+        hello: &[u8],
-+    ) -> Result<[u8; 32], Error>;
-+
-+    /// Record the exact ServerHello handshake bytes before certificate verification.
-+    fn server_hello(&self, hello: &[u8]) -> Result<(), Error>;
-+}
-+
-+#[cfg(all(test, feature = "aws_lc_rs", feature = "std"))]
-+mod tests;
 --- /dev/null
 +++ b/src/client/hello_authentication/tests.rs
 @@ -0,0 +1,159 @@
@@ -279,20 +257,49 @@
 +    );
 +}
 --- /dev/null
++++ b/src/client/hello_authentication.rs
+@@ -0,0 +1,23 @@
++use crate::Error;
++use crate::crypto::ActiveKeyExchange;
++
++/// Per-connection authentication of the emitted TLS 1.3 ClientHello.
++///
++/// The input includes the handshake header and a zeroed 32-byte session ID.
++/// Implementations must bind authentication to the supplied active key share.
++/// Create a fresh authenticator and client configuration for each connection.
++/// ECH, resumption and HelloRetryRequest are rejected while this hook is active.
++pub trait ClientHelloAuthentication: core::fmt::Debug + Send + Sync {
++    /// Return the authenticated session ID for this exact ClientHello.
++    fn authenticate(
++        &self,
++        exchange: &dyn ActiveKeyExchange,
++        hello: &[u8],
++    ) -> Result<[u8; 32], Error>;
++
++    /// Record the exact ServerHello handshake bytes before certificate verification.
++    fn server_hello(&self, hello: &[u8]) -> Result<(), Error>;
++}
++
++#[cfg(all(test, feature = "aws_lc_rs", feature = "std"))]
++mod tests;
+--- /dev/null
 +++ b/src/client/hello_profile.rs
-@@ -0,0 +1,572 @@
+@@ -0,0 +1,608 @@
 +//! Opt-in ClientHello shaping for the DaeNext Craftls port experiment.
 +
 +use alloc::vec;
 +use alloc::vec::Vec;
 +
-+use super::ClientConfig;
++use super::{ClientConfig, KeyShareSelection, KeyShareSelector};
++use crate::crypto::SupportedKxGroup;
 +use crate::NamedGroup;
 +use crate::enums::{CipherSuite, SignatureScheme};
 +use crate::error::Error;
 +use crate::msgs::base::{PayloadU8, PayloadU16};
 +use crate::msgs::enums::ExtensionType;
-+use crate::msgs::handshake::{ClientHelloPayload, ClientSessionTicket, KeyShareEntry, ProtocolName};
++use crate::msgs::handshake::{
++    ApplicationSettingsProtocols, ClientHelloPayload, ClientSessionTicket, KeyShareEntry,
++};
 +use crate::sync::Arc;
 +
 +/// Receives alternate trust anchor IDs when certificate verification fails
@@ -499,7 +506,8 @@
 +    /// Apply a ClientHello profile using this config's existing crypto provider.
 +    ///
 +    /// Advertised algorithms remain backed by the provider. The caller supplies
-+    /// its own ALPN list and verification settings.
++    /// its own ALPN list and verification settings. Applying a profile also
++    /// installs its initial key share selector.
 +    pub fn with_client_hello_profile(mut self, profile: ClientHelloProfile) -> Result<Self, Error> {
 +        if self.ech_mode.is_some()
 +            && !profile.uses_modern_chrome_tcp_extensions()
@@ -610,8 +618,50 @@
 +                    decoder.algorithm() != crate::CertificateCompressionAlgorithm::Brotli
 +                }),
 +        }
++        self.kx_selector = match profile {
++            ClientHelloProfile::Firefox105 => &ProfileShares::Firefox,
++            ClientHelloProfile::Safari16_0
++            | ClientHelloProfile::Chrome133
++            | ClientHelloProfile::Chrome115Quic => &ProfileShares::WithHint,
++            _ => &ProfileShares::Fixed,
++        };
 +        self.hello_profile = Some(profile);
 +        Ok(self)
++    }
++}
++
++// Profiles sort the provider's groups before selecting the first flight.
++// Let rustls own all exchanges, including hybrid components and retries.
++#[derive(Debug)]
++enum ProfileShares {
++    Fixed,
++    WithHint,
++    Firefox,
++}
++
++impl KeyShareSelector for ProfileShares {
++    fn select_key_shares(
++        &self,
++        hint: Option<usize>,
++        supported: &[&'static dyn SupportedKxGroup],
++    ) -> KeyShareSelection {
++        let primary = match self {
++            Self::WithHint => hint.unwrap_or(0),
++            Self::Fixed | Self::Firefox => 0,
++        };
++        let Some(group) = supported.get(primary) else {
++            return KeyShareSelection::new();
++        };
++        let mut selected = KeyShareSelection::new().with(primary);
++        let extra = match group.name() {
++            NamedGroup::X25519MLKEM768 => NamedGroup::X25519,
++            NamedGroup::X25519 if matches!(self, Self::Firefox) => NamedGroup::secp256r1,
++            _ => return selected,
++        };
++        if let Some(index) = supported.iter().position(|group| group.name() == extra) {
++            selected.insert(index);
++        }
++        selected
 +    }
 +}
 +
@@ -672,24 +722,6 @@
 +                | Self::ChromeQuic
 +                | Self::ChromeHybridQuic
 +                | Self::Safari16_0
-+        )
-+    }
-+
-+    pub(super) fn additional_key_share_group(self, primary: NamedGroup) -> Option<NamedGroup> {
-+        (self == Self::Firefox105 && primary == NamedGroup::X25519).then_some(NamedGroup::secp256r1)
-+    }
-+
-+    pub(super) fn uses_cached_key_share_hint(self) -> bool {
-+        !matches!(
-+            self,
-+            Self::ChromeDefault
-+                | Self::Chrome102
-+                | Self::Chrome132
-+                | Self::Chrome152
-+                | Self::Firefox105
-+                | Self::ChromeQuic
-+                | Self::ChromeHybridQuic
-+                | Self::Chrome152Quic
 +        )
 +    }
 +
@@ -772,12 +804,20 @@
 +            hello.server_padding_request = Some(0);
 +        }
 +        if let Some(alps) = self.application_settings_protocol() {
-+            if hello.supported_versions.is_some_and(|versions| versions.tls13)
-+                && hello.protocols.as_ref().is_some_and(|protocols| {
-+                    protocols.iter().any(|protocol| protocol.as_ref() == alps)
-+                })
++            if hello
++                .supported_versions
++                .is_some_and(|versions| versions.tls13)
++                && hello
++                    .protocols
++                    .as_ref()
++                    .is_some_and(|protocols| {
++                        protocols
++                            .iter()
++                            .any(|protocol| protocol.as_ref() == alps)
++                    })
 +            {
-+                hello.application_settings_protocols = Some(vec![ProtocolName::from(alps.to_vec())]);
++                hello.application_settings_protocols =
++                    Some(ApplicationSettingsProtocols::Static(alps));
 +            }
 +        }
 +        if self == Self::Chrome152Quic {
@@ -857,10 +897,9 @@
 +++ b/src/client/hs.rs
 @@ -29,0 +30 @@
 +use crate::msgs::codec::Codec;
-@@ -77,0 +79,2 @@
+@@ -77,0 +79 @@
 +    profile_grease_seed: [u8; 6],
-+    profile_key_share: Option<Box<dyn ActiveKeyExchange>>,
-@@ -128,0 +132,10 @@
+@@ -128,0 +131,10 @@
 +        let mut profile_grease_seed = [0; 6];
 +        if config
 +            .hello_profile
@@ -871,37 +910,17 @@
 +                .secure_random
 +                .fill(&mut profile_grease_seed)?;
 +        }
-@@ -137,0 +151,2 @@
+@@ -137,0 +150 @@
 +            profile_grease_seed,
-+            profile_key_share: None,
-@@ -143 +158 @@
--        self,
-+        mut self,
-@@ -164,0 +180,11 @@
-+
-+        if let (Some(profile), Some(primary)) = (self.config.hello_profile, &key_share) {
-+            self.profile_key_share = profile
-+                .additional_key_share_group(primary.group())
-+                .and_then(|group| {
-+                    self.config
-+                        .find_kx_group(group, ProtocolVersion::TLSv1_3)
-+                })
-+                .map(|group| group.start())
-+                .transpose()?;
-+        }
-@@ -201,0 +228,3 @@
+@@ -197,0 +211,3 @@
 +    if let Some(profile) = config.hello_profile {
 +        profile.check_protocol(cx.common.is_quic())?;
 +    }
-@@ -255,0 +285,3 @@
+@@ -251,0 +268,3 @@
 +        if cx.data.ech_status != EchStatus::Rejected {
 +            exts.requested_trust_anchor_ids = config.requested_trust_anchor_ids.clone();
 +        }
-@@ -296,0 +329,3 @@
-+            if let Some(extra) = &input.profile_key_share {
-+                shares.push(KeyShareEntry::new(extra.group(), extra.pub_key()));
-+            }
-@@ -404,0 +440,9 @@
+@@ -377,0 +397,9 @@
 +    if let Some(profile) = config.hello_profile {
 +        profile.shape_hello(
 +            &mut chp_payload,
@@ -911,14 +930,12 @@
 +        );
 +    }
 +
-@@ -412,0 +457,4 @@
+@@ -385,0 +414,4 @@
 +                config
 +                    .hello_profile
 +                    .and_then(super::ClientHelloProfile::application_settings_protocol)
 +                    .is_some(),
-@@ -442,0 +491,50 @@
-+    }
-+
+@@ -417,0 +450,51 @@
 +    if let Some(target) = config
 +        .hello_profile
 +        .filter(|_| config.hello_authentication.is_none())
@@ -946,9 +963,10 @@
 +                "unsupported authenticated ClientHello mode".into(),
 +            ));
 +        }
-+        let exchange = key_share.as_deref().ok_or_else(|| {
-+            Error::General("authenticated ClientHello requires a key share".into())
-+        })?;
++        let exchange = key_shares
++            .as_ref()
++            .and_then(tls13::KeyShares::first_exchange)
++            .ok_or_else(|| Error::General("authenticated ClientHello requires a key share".into()))?;
 +        if !chp_payload
 +            .key_shares
 +            .as_ref()
@@ -967,61 +985,14 @@
 +            .get_encoding();
 +        input.session_id = SessionId::from_bytes(authentication.authenticate(exchange, &hello)?);
 +        chp_payload.session_id = input.session_id;
-@@ -696,0 +795,5 @@
++    }
++
+@@ -669,0 +753,5 @@
 +        if let Some(authentication) = &config.hello_authentication {
 +            if let MessagePayload::Handshake { encoded, .. } = &m.payload {
 +                authentication.server_hello(encoded.bytes())?;
 +            }
 +        }
-@@ -833,0 +937,18 @@
-+                let mut input = self.input;
-+                let primary = self.offered_key_share.unwrap();
-+                let selected = match input.profile_key_share.take() {
-+                    Some(extra)
-+                        if server_hello
-+                            .key_share
-+                            .as_ref()
-+                            .is_some_and(|share| share.group == extra.group()) =>
-+                    {
-+                        let group = input
-+                            .config
-+                            .find_kx_group(extra.group(), TLSv1_3)
-+                            .expect("additional share was generated by this provider");
-+                        cx.common.kx_state = KxState::Start(group);
-+                        extra
-+                    }
-+                    _ => primary,
-+                };
-@@ -841,2 +962 @@
--                    // We always send a key share when TLS 1.3 is enabled.
--                    self.offered_key_share.unwrap(),
-+                    selected,
-@@ -845 +965 @@
--                    self.input,
-+                    input,
-@@ -887 +1007,2 @@
--        let config = &self.next.input.config;
-+        let mut input = self.next.input;
-+        let config = &input.config;
-@@ -897 +1018,7 @@
--            if req_group == offered_key_share.group() || Some(req_group) == offered_hybrid {
-+            if req_group == offered_key_share.group()
-+                || Some(req_group) == offered_hybrid
-+                || input
-+                    .profile_key_share
-+                    .as_ref()
-+                    .is_some_and(|share| share.group() == req_group)
-+            {
-@@ -942 +1069 @@
--        if hrr.session_id != self.next.input.session_id {
-+        if hrr.session_id != input.session_id {
-@@ -1037,0 +1165,3 @@
-+        if hrr.key_share.is_some() {
-+            input.profile_key_share = None;
-+        }
-@@ -1044 +1174 @@
--            self.next.input,
-+            input,
 --- a/src/client/tls12.rs
 +++ b/src/client/tls12.rs
 @@ -269 +269 @@
@@ -1056,7 +1027,7 @@
 +            }
 +        ) {
 +            return Box::new(ExpectCertificateStatus {
-@@ -343,10 +331,16 @@
+@@ -343,9 +331 @@
 -            .handle(cx, m),
 -            payload => Err(inappropriate_handshake_message(
 -                &payload,
@@ -1066,9 +1037,8 @@
 -                    HandshakeType::CertificateStatus,
 -                ],
 -            )),
--        }
 +            .handle(cx, m);
-+        }
+@@ -352,0 +333,14 @@
 +        ExpectServerKx {
 +            config: self.config,
 +            resuming_session: self.resuming_session,
@@ -1090,9 +1060,7 @@
 -        }))
 +        }
 +        .after_certificate())
-@@ -448,0 +444,26 @@
-+}
-+
+@@ -450,0 +446,26 @@
 +impl<'a> ExpectServerKx<'a> {
 +    fn after_certificate(self) -> hs::NextState<'a> {
 +        if self.suite.kx == KeyExchangeAlgorithm::RSA {
@@ -1117,6 +1085,8 @@
 +            must_issue_new_ticket: self.must_issue_new_ticket,
 +        })
 +    }
++}
++
 @@ -493,13 +514 @@
 -        Ok(Box::new(ExpectServerDoneOrCertReq {
 -            config: self.config,
@@ -1166,7 +1136,7 @@
 +            verify::HandshakeSignatureValid::assertion()
 @@ -935 +949,0 @@
 -        cx.common.peer_certificates = Some(st.server_cert.cert_chain.into_owned());
-@@ -946,13 +960,59 @@
+@@ -946,12 +960,30 @@
 -        // 4a.
 -        let kx_params = tls12::decode_kx_params::<ServerKeyExchangeParams>(
 -            st.suite.kx,
@@ -1179,7 +1149,6 @@
 -                .find_kx_group(ecdh.curve_params.named_group, ProtocolVersion::TLSv1_2),
 -            ServerKeyExchangeParams::Dh(dh) => {
 -                let ffdhe_group = dh.as_ffdhe_group();
--
 +        let mut transcript = st.transcript;
 +        let secrets = if let Some(server_kx) = st.server_kx {
 +            let kx_params = tls12::decode_kx_params::<ServerKeyExchangeParams>(
@@ -1210,7 +1179,7 @@
 +            };
 +            cx.common.kx_state = KxState::Start(skxg);
 +            let kx = skxg.start()?;
-+
+@@ -958,0 +991,28 @@
 +            // 4b.
 +            emit_client_kx(&mut transcript, st.suite.kx, cx.common, kx.pub_key());
 +            // Note: EMS handshake hash only runs up to ClientKeyExchange.
@@ -1305,13 +1274,13 @@
 @@ -24 +24 @@
 -use crate::error::{Error, InvalidMessage, PeerIncompatible, PeerMisbehaved};
 +use crate::error::{CertificateError, Error, InvalidMessage, PeerIncompatible, PeerMisbehaved};
-@@ -314,0 +315,5 @@
-+        .filter(|_| {
-+            config
-+                .hello_profile
-+                .map_or(true, super::ClientHelloProfile::uses_cached_key_share_hint)
-+        })
-@@ -500,0 +506,9 @@
+@@ -310,0 +311,5 @@
++    /// The primary offer used by the opt-in ClientHello authentication hook.
++    pub(super) fn first_exchange(&self) -> Option<&dyn ActiveKeyExchange> {
++        self.0.first().map(|share| share.kx.as_ref())
++    }
++
+@@ -578,0 +584,9 @@
 +        if let Some(ids) = &exts.available_trust_anchor_ids {
 +            if !super::hello_profile::valid_trust_anchor_ids(&ids.0) {
 +                return Err(cx.common.send_fatal_alert(
@@ -1321,7 +1290,7 @@
 +            }
 +            cx.data.available_trust_anchor_ids = Some(ids.0.clone());
 +        }
-@@ -508,0 +523,12 @@
+@@ -586,0 +601,12 @@
 +        if exts.application_settings.is_some() {
 +            let expected = self.config.hello_profile
 +                .and_then(super::ClientHelloProfile::application_settings_protocol);
@@ -1334,7 +1303,7 @@
 +            }
 +            cx.data.send_application_settings = true;
 +        }
-@@ -1121,0 +1148,29 @@
+@@ -1199,0 +1226,29 @@
 +        if !self
 +            .config
 +            .hello_profile
@@ -1364,7 +1333,7 @@
 +            ));
 +        }
 +
-@@ -1199,0 +1255,11 @@
+@@ -1277,0 +1333,11 @@
 +                if let (Error::InvalidCertificate(CertificateError::UnknownIssuer), Some(ids)) =
 +                    (&err, cx.data.available_trust_anchor_ids.take())
 +                {
@@ -1376,7 +1345,7 @@
 +                        Error::UnknownIssuerWithTrustAnchorIds(ids),
 +                    );
 +                }
-@@ -1386,0 +1453,8 @@
+@@ -1464,0 +1531,8 @@
 +        if cx.data.send_application_settings {
 +            flight.add(HandshakeMessagePayload(HandshakePayload::EncryptedExtensions(
 +                Box::new(ServerExtensions {
@@ -1385,6 +1354,18 @@
 +                }),
 +            )));
 +        }
+--- a/src/conn.rs
++++ b/src/conn.rs
+@@ -555,0 +556,9 @@
++    /// Reuse the expanded TLS input buffer across consecutive socket reads.
++    /// Returns to the initial capacity when an empty buffer encounters an idle
++    /// or closed transport. Call this on burst-oriented asynchronous streams.
++    #[cfg(feature = "std")]
++    pub fn enable_read_buffer_reuse(&mut self) {
++        self.deframer_buffer
++            .enable_read_buffer_reuse();
++    }
++
 --- a/src/crypto/aws_lc_rs/mod.rs
 +++ b/src/crypto/aws_lc_rs/mod.rs
 @@ -35,0 +36 @@
@@ -1392,9 +1373,7 @@
 @@ -39,0 +41,2 @@
 +#[cfg(all(feature = "craftls-tls12-compat", not(feature = "fips")))]
 +mod tls12_cbc;
-@@ -50,0 +54,19 @@
-+}
-+
+@@ -52,0 +56,19 @@
 +/// AWS-LC provider with TLS 1.2 compatibility suites and P-521 for browser profiles.
 +/// These suites are available only when explicitly requested by a caller.
 +#[cfg(all(feature = "craftls-tls12-compat", not(feature = "fips")))]
@@ -1412,9 +1391,10 @@
 +        .cipher_suites
 +        .extend_from_slice(tls12_cbc::RSA_CIPHER_SUITES);
 +    provider
-@@ -246,0 +269 @@
++}
++
+@@ -246,0 +269,2 @@
 +    pub use super::pq::REALITY_X25519MLKEM768;
-@@ -247,0 +271 @@
 +    pub use super::reality_kx::X25519 as REALITY_X25519;
 --- a/src/crypto/aws_lc_rs/pq/hybrid.rs
 +++ b/src/crypto/aws_lc_rs/pq/hybrid.rs
@@ -1425,7 +1405,10 @@
 +    }
 --- a/src/crypto/aws_lc_rs/pq/mod.rs
 +++ b/src/crypto/aws_lc_rs/pq/mod.rs
-@@ -15,0 +16,13 @@
+@@ -25,0 +26,13 @@
++/// X25519MLKEM768 with REALITY authentication using the same X25519 component.
++pub static REALITY_X25519MLKEM768: &dyn SupportedKxGroup = &hybrid::Hybrid {
++    classical: super::reality_kx::X25519,
 +    post_quantum: MLKEM768,
 +    name: NamedGroup::X25519MLKEM768,
 +    layout: hybrid::Layout {
@@ -1436,9 +1419,6 @@
 +    },
 +};
 +
-+/// X25519MLKEM768 with REALITY authentication using the same X25519 component.
-+pub static REALITY_X25519MLKEM768: &dyn SupportedKxGroup = &hybrid::Hybrid {
-+    classical: super::reality_kx::X25519,
 --- /dev/null
 +++ b/src/crypto/aws_lc_rs/reality_kx.rs
 @@ -0,0 +1,113 @@
@@ -1585,7 +1565,7 @@
 +pub(super) struct Tls12Prf(pub(super) &'static tls_prf::Algorithm);
 --- /dev/null
 +++ b/src/crypto/aws_lc_rs/tls12_cbc.rs
-@@ -0,0 +1,244 @@
+@@ -0,0 +1,503 @@
 +//! TLS 1.2 compatibility suites for browser-shaped clients.
 +//!
 +//! AWS-LC performs the combined CBC padding and MAC check. The record layer
@@ -1783,7 +1763,7 @@
 +        mut msg: InboundOpaqueMessage<'a>,
 +        seq: u64,
 +    ) -> Result<InboundPlainMessage<'a>, Error> {
-+        if msg.payload.len() < BLOCK_LEN * 3 {
++        if msg.payload.len() < BLOCK_LEN * 3 || msg.payload.len() % BLOCK_LEN != 0 {
 +            return Err(Error::DecryptError);
 +        }
 +        let aad = make_tls12_aad(seq, msg.typ, msg.version, 0);
@@ -1809,680 +1789,6 @@
 +
 +    use rcgen::{CertificateParams, KeyPair, KeyUsagePurpose, PKCS_RSA_SHA256};
 +
-+    #[test]
-+    fn static_rsa_requires_a_certificate_key_that_can_encipher() {
-+        let key = KeyPair::generate_for(&PKCS_RSA_SHA256).unwrap();
-+        let mut params = CertificateParams::new(vec!["localhost".into()]).unwrap();
-+        params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
-+        let signing = params.self_signed(&key).unwrap();
-+        let secret = [0x42; 48];
-+        assert!(
-+            craftls_aws_lc_record::encrypt_rsa_premaster(signing.der().as_ref(), &secret).is_err()
-+        );
-+        params
-+            .key_usages
-+            .push(KeyUsagePurpose::KeyEncipherment);
-+        let encipherment = params.self_signed(&key).unwrap();
-+        let encrypted =
-+            craftls_aws_lc_record::encrypt_rsa_premaster(encipherment.der().as_ref(), &secret)
-+                .unwrap();
-+        assert_eq!(encrypted.len(), 256);
-+        assert!(craftls_aws_lc_record::encrypt_rsa_premaster(&[0; 24], &secret).is_err());
-+    }
-+}
---- a/src/crypto/cipher.rs
-+++ b/src/crypto/cipher.rs
-@@ -53 +53,7 @@
--    fn encrypter(&self, key: AeadKey, iv: &[u8], extra: &[u8]) -> Box<dyn MessageEncrypter>;
-+    fn encrypter(
-+        &self,
-+        key: AeadKey,
-+        iv: &[u8],
-+        extra: &[u8],
-+        mac_key: &[u8],
-+    ) -> Box<dyn MessageEncrypter>;
-@@ -60 +66,6 @@
--    fn decrypter(&self, key: AeadKey, iv: &[u8]) -> Box<dyn MessageDecrypter>;
-+    fn decrypter(&self, key: AeadKey, iv: &[u8], mac_key: &[u8]) -> Box<dyn MessageDecrypter>;
-+
-+    /// Length of each directional MAC key. AEAD suites use zero.
-+    fn mac_key_len(&self) -> usize {
-+        0
-+    }
-@@ -109,2 +119,0 @@
--///
--/// Note: ciphersuites with non-zero `mac_key_length` are  not currently supported.
---- a/src/crypto/mod.rs
-+++ b/src/crypto/mod.rs
-@@ -459,0 +460,6 @@
-+    /// Derive a REALITY authentication secret using the X25519 component of
-+    /// this exchange. The default implementation provides no such component.
-+    /// The TLS key exchange remains active and its private key is never exported.
-+    fn reality_shared_secret(&self, _peer: &[u8; 32]) -> Result<Option<SharedSecret>, Error> {
-+        Ok(None)
-+    }
---- a/src/crypto/ring/kx.rs
-+++ b/src/crypto/ring/kx.rs
-@@ -96,6 +96,2 @@
--pub static SECP256R1: &dyn SupportedKxGroup = &KxGroup {
--    name: NamedGroup::secp256r1,
--    agreement_algorithm: &agreement::ECDH_P256,
--    fips_allowed: true,
--    pub_key_validator: uncompressed_point,
--};
-+pub static SECP256R1: &dyn SupportedKxGroup =
-+    &nist_group(NamedGroup::secp256r1, &agreement::ECDH_P256);
-@@ -104,6 +100,14 @@
--pub static SECP384R1: &dyn SupportedKxGroup = &KxGroup {
--    name: NamedGroup::secp384r1,
--    agreement_algorithm: &agreement::ECDH_P384,
--    fips_allowed: true,
--    pub_key_validator: uncompressed_point,
--};
-+pub static SECP384R1: &dyn SupportedKxGroup =
-+    &nist_group(NamedGroup::secp384r1, &agreement::ECDH_P384);
-+
-+pub(super) const fn nist_group(
-+    name: NamedGroup,
-+    agreement_algorithm: &'static agreement::Algorithm,
-+) -> impl SupportedKxGroup {
-+    KxGroup {
-+        name,
-+        agreement_algorithm,
-+        fips_allowed: true,
-+        pub_key_validator: uncompressed_point,
-+    }
-+}
---- a/src/crypto/ring/tls12.rs
-+++ b/src/crypto/ring/tls12.rs
-@@ -125 +125 @@
--    fn decrypter(&self, dec_key: AeadKey, dec_iv: &[u8]) -> Box<dyn MessageDecrypter> {
-+    fn decrypter(&self, dec_key: AeadKey, dec_iv: &[u8], _: &[u8]) -> Box<dyn MessageDecrypter> {
-@@ -143,0 +144 @@
-+        _: &[u8],
-@@ -181 +182 @@
--    fn decrypter(&self, dec_key: AeadKey, iv: &[u8]) -> Box<dyn MessageDecrypter> {
-+    fn decrypter(&self, dec_key: AeadKey, iv: &[u8], _: &[u8]) -> Box<dyn MessageDecrypter> {
-@@ -191 +192,7 @@
--    fn encrypter(&self, enc_key: AeadKey, enc_iv: &[u8], _: &[u8]) -> Box<dyn MessageEncrypter> {
-+    fn encrypter(
-+        &self,
-+        enc_key: AeadKey,
-+        enc_iv: &[u8],
-+        _: &[u8],
-+        _: &[u8],
-+    ) -> Box<dyn MessageEncrypter> {
---- a/src/error.rs
-+++ b/src/error.rs
-@@ -79,0 +80,7 @@
-+
-+    /// TLS 1.3 certificate verification failed with an unknown issuer.
-+    ///
-+    /// The list contains the peer's trust anchor IDs in u8 length-prefixed
-+    /// wire format. A retry must select a locally trusted ID and independently
-+    /// verify the new handshake.
-+    UnknownIssuerWithTrustAnchorIds(Vec<u8>),
-@@ -169,0 +177,2 @@
-+    /// A peer sent an invalid TLS trust anchor ID list.
-+    InvalidTrustAnchorIds,
-@@ -992,0 +1002,3 @@
-+            Self::UnknownIssuerWithTrustAnchorIds(_) => {
-+                write!(f, "invalid peer certificate: unknown issuer with alternate trust anchor IDs")
-+            }
---- a/src/lib.rs
-+++ b/src/lib.rs
-@@ -585,0 +586,2 @@
-+    mod hello_authentication;
-+    mod hello_profile;
-@@ -603,0 +606,2 @@
-+    pub use hello_authentication::ClientHelloAuthentication;
-+    pub use hello_profile::{ClientHelloProfile, TrustAnchorOfferObserver};
---- a/src/msgs/enums.rs
-+++ b/src/msgs/enums.rs
-@@ -129,0 +130 @@
-+        ServerPadding => 0x12e0,
-@@ -144,0 +146 @@
-+        ApplicationSettings => 0x44cd,
-@@ -145,0 +148 @@
-+        TrustAnchorIds => 0xca34,
---- a/src/msgs/handshake.rs
-+++ b/src/msgs/handshake.rs
-@@ -169,0 +170,3 @@
-+    pub(crate) fn from_bytes(data: [u8; 32]) -> Self {
-+        Self { data, len: 32 }
-+    }
-@@ -887,0 +891,12 @@
-+        /// Request the signed certificate timestamps list (RFC 6962).
-+        ExtensionType::SCT =>
-+            pub(crate) signed_certificate_timestamps_request: Option<()>,
-+
-+        /// ClientHello padding bytes (RFC 7685).
-+        ExtensionType::Padding =>
-+            pub(crate) padding: Option<Payload<'a>>,
-+
-+        /// Number of padding bytes to request from the server.
-+        ExtensionType::ServerPadding =>
-+            pub(crate) server_padding_request: Option<u16>,
-+
-@@ -902,0 +918,8 @@
-+
-+        /// Protocols for which the client supports application settings.
-+        ExtensionType::ApplicationSettings =>
-+            pub(crate) application_settings_protocols: Option<Vec<ProtocolName>>,
-+
-+        /// Trust anchor IDs requested from the server.
-+        ExtensionType::TrustAnchorIds =>
-+            pub(crate) requested_trust_anchor_ids: Option<PayloadU16>,
-@@ -980,0 +1004,6 @@
-+
-+        /// Extra GREASE extension values used by opt-in client profiles.
-+        pub(crate) profile_grease: Option<[u16; 3]>,
-+
-+        /// Preferred extension order for an opt-in client profile.
-+        pub(crate) profile_extension_order: &'static [ExtensionType],
-@@ -988,0 +1018,3 @@
-+            signed_certificate_timestamps_request,
-+            padding,
-+            server_padding_request,
-@@ -992,0 +1025,2 @@
-+            application_settings_protocols,
-+            requested_trust_anchor_ids,
-@@ -1012,0 +1047,2 @@
-+            profile_grease,
-+            profile_extension_order,
-@@ -1016,0 +1053,3 @@
-+            signed_certificate_timestamps_request,
-+            padding: padding.map(|bytes| bytes.into_owned()),
-+            server_padding_request,
-@@ -1020,0 +1060,2 @@
-+            application_settings_protocols,
-+            requested_trust_anchor_ids,
-@@ -1040,0 +1082,2 @@
-+            profile_grease,
-+            profile_extension_order,
-@@ -1093,0 +1137,9 @@
-+        if !self.profile_extension_order.is_empty() {
-+            order.sort_by_key(|ext| {
-+                self.profile_extension_order
-+                    .iter()
-+                    .position(|id| id == ext)
-+                    .unwrap_or(self.profile_extension_order.len())
-+            });
-+        }
-+
-@@ -1095,0 +1148,6 @@
-+}
-+
-+fn encode_profile_grease_tail(id: u16, output: &mut Vec<u8>) {
-+    ExtensionType::from(id).encode(output);
-+    1_u16.encode(output);
-+    0_u8.encode(output);
-@@ -1106,0 +1165,7 @@
-+        let mut grease_tail = self
-+            .profile_grease
-+            .map(|[first, last, _]| {
-+                ExtensionType::from(first).encode(body.buf);
-+                0_u16.encode(body.buf);
-+                last
-+            });
-@@ -1108 +1173,26 @@
--            self.encode_one(item, body.buf);
-+            if matches!(item, ExtensionType::Padding | ExtensionType::PreSharedKey) {
-+                if let Some(last) = grease_tail.take() {
-+                    encode_profile_grease_tail(last, body.buf);
-+                }
-+            }
-+            match (item, self.profile_grease, self.supported_versions) {
-+                (ExtensionType::SupportedVersions, Some([_, _, grease]), Some(versions)) => {
-+                    item.encode(body.buf);
-+                    let extension = LengthPrefixedBuffer::new(ListLength::U16, body.buf);
-+                    let list = LengthPrefixedBuffer::new(
-+                        SupportedProtocolVersions::LIST_LENGTH,
-+                        extension.buf,
-+                    );
-+                    ProtocolVersion::from(grease).encode(list.buf);
-+                    if versions.tls13 {
-+                        ProtocolVersion::TLSv1_3.encode(list.buf);
-+                    }
-+                    if versions.tls12 {
-+                        ProtocolVersion::TLSv1_2.encode(list.buf);
-+                    }
-+                }
-+                _ => self.encode_one(item, body.buf),
-+            }
-+        }
-+        if let Some(last) = grease_tail {
-+            encode_profile_grease_tail(last, body.buf);
-@@ -1201,0 +1292,12 @@
-+        /// Opaque settings for the selected application protocol.
-+        ExtensionType::ApplicationSettings =>
-+            pub(crate) application_settings: Option<Payload<'a>>,
-+
-+        /// Trust anchor IDs available from this server.
-+        ExtensionType::TrustAnchorIds =>
-+            pub(crate) available_trust_anchor_ids: Option<PayloadU16<NonEmpty>>,
-+
-+        /// Acknowledgement of a request for zero server padding.
-+        ExtensionType::ServerPadding =>
-+            pub(crate) server_padding_ack: Option<()>,
-+
-@@ -1261,0 +1364,3 @@
-+            application_settings,
-+            available_trust_anchor_ids,
-+            server_padding_ack,
-@@ -1281,0 +1387,3 @@
-+            application_settings: application_settings.map(|settings| settings.into_owned()),
-+            available_trust_anchor_ids,
-+            server_padding_ack,
-@@ -1731,0 +1840,4 @@
-+        ExtensionType::SCT =>
-+            pub(crate) signed_certificate_timestamps: Option<PayloadU16<NonEmpty>>,
-+        ExtensionType::TrustAnchorIds =>
-+            pub(crate) matched_trust_anchor: Option<()>,
-@@ -1738,0 +1851,2 @@
-+            signed_certificate_timestamps: self.signed_certificate_timestamps,
-+            matched_trust_anchor: self.matched_trust_anchor,
-@@ -1906,0 +2021,2 @@
-+    /// TLS 1.2 client-only RSA key transport with the certified public key.
-+    RSA,
-@@ -1978,0 +2095 @@
-+            RSA => return Err(InvalidMessage::MissingKeyExchange),
-@@ -2118,0 +2236 @@
-+            KeyExchangeAlgorithm::RSA => unreachable!("a NamedGroup is never an RSA key"),
-@@ -2144,0 +2263 @@
-+            RSA => return Err(InvalidMessage::MissingKeyExchange),
---- a/src/msgs/handshake_test.rs
-+++ b/src/msgs/handshake_test.rs
-@@ -964,0 +965 @@
-+                signed_certificate_timestamps: Some(PayloadU16::new(vec![0, 1, 1])),
---- a/src/server/hs.rs
-+++ b/src/server/hs.rs
-@@ -581,0 +582 @@
-+                KeyExchangeAlgorithm::RSA => unreachable!("a NamedGroup is never an RSA key"),
---- a/src/suites.rs
-+++ b/src/suites.rs
-@@ -153,0 +154,2 @@
-+            #[cfg(feature = "tls12")]
-+            Self::Tls12(tls12) if tls12.kx == KeyExchangeAlgorithm::RSA => &[],
---- a/src/tls12/mod.rs
-+++ b/src/tls12/mod.rs
-@@ -6 +6 @@
--use zeroize::Zeroize;
-+use zeroize::{Zeroize, Zeroizing};
-@@ -139,0 +140,31 @@
-+    #[cfg(all(feature = "craftls-tls12-compat", not(feature = "fips")))]
-+    pub(crate) fn from_rsa_premaster(
-+        premaster: &[u8; 48],
-+        ems_seed: Option<hash::Output>,
-+        randoms: ConnectionRandoms,
-+        suite: &'static Tls12CipherSuite,
-+    ) -> Self {
-+        let mut secrets = Self {
-+            randoms,
-+            suite,
-+            master_secret: [0; 48],
-+        };
-+        let (label, seed) = match ems_seed {
-+            Some(seed) => ("extended master secret", Seed::Ems(seed)),
-+            None => (
-+                "master secret",
-+                Seed::Randoms(join_randoms(
-+                    &secrets.randoms.client,
-+                    &secrets.randoms.server,
-+                )),
-+            ),
-+        };
-+        suite.prf_provider.for_secret(
-+            &mut secrets.master_secret,
-+            premaster,
-+            label.as_bytes(),
-+            seed.as_ref(),
-+        );
-+        secrets
-+    }
-+
-@@ -159 +189,0 @@
--        // Note: we don't implement any ciphersuites with nonzero mac_key_len.
-@@ -162,0 +193,3 @@
-+        let mac_len = self.suite.aead_alg.mac_key_len();
-+        let (client_mac, key_block) = key_block.split_at(mac_len);
-+        let (server_mac, key_block) = key_block.split_at(mac_len);
-@@ -168 +201 @@
--        let (write_key, write_iv, read_key, read_iv) = match side {
-+        let (write_key, write_iv, write_mac, read_key, read_iv, read_mac) = match side {
-@@ -171,0 +205 @@
-+                client_mac,
-@@ -173,0 +208 @@
-+                server_mac,
-@@ -177,0 +213 @@
-+                server_mac,
-@@ -179,0 +216 @@
-+                client_mac,
-@@ -186 +223 @@
--                .decrypter(AeadKey::new(read_key), read_iv),
-+                .decrypter(AeadKey::new(read_key), read_iv, read_mac),
-@@ -189 +226 @@
--                .encrypter(AeadKey::new(write_key), write_iv, extra),
-+                .encrypter(AeadKey::new(write_key), write_iv, extra, write_mac),
-@@ -193 +230 @@
--    fn make_key_block(&self) -> Vec<u8> {
-+    fn make_key_block(&self) -> Zeroizing<Vec<u8>> {
-@@ -196,3 +233,4 @@
--        let len = (shape.enc_key_len + shape.fixed_iv_len) * 2 + shape.explicit_nonce_len;
--
--        let mut out = vec![0u8; len];
-+        let len = (self.suite.aead_alg.mac_key_len() + shape.enc_key_len + shape.fixed_iv_len) * 2
-+            + shape.explicit_nonce_len;
-+
-+        let mut out = Zeroizing::new(vec![0u8; len]);
-@@ -262,0 +301,3 @@
-+        if self.suite.aead_alg.mac_key_len() != 0 {
-+            return Err(crypto::cipher::UnsupportedOperationError.into());
-+        }
-diff --git a/src/msgs/deframer/buffers.rs b/src/msgs/deframer/buffers.rs
-index bf09874..d14363b 100644
---- a/src/msgs/deframer/buffers.rs
-+++ b/src/msgs/deframer/buffers.rs
-@@ -243 +243,10 @@ impl DeframerVecBuffer {
--        let need_capacity = Ord::min(allow_max, self.used + READ_SIZE);
-+        let mut need_capacity = Ord::min(allow_max, self.used + READ_SIZE);
-+        if !is_joining_hs && self.used >= READ_SIZE {
-+            // Finish a partial record in one read when the socket has enough
-+            // data. Keep the initial read and handshake limits unchanged.
-+            let body_len = usize::from(u16::from_be_bytes([self.buf[3], self.buf[4]]));
-+            let complete_record = 5 + body_len;
-+            if complete_record <= allow_max {
-+                need_capacity = Ord::max(need_capacity, complete_record);
-+            }
-+        }
-@@ -269,0 +279,40 @@ impl DeframerVecBuffer {
-+#[cfg(all(test, feature = "std"))]
-+mod tests {
-+    use super::*;
-+    use alloc::vec;
-+
-+    #[test]
-+    fn large_partial_record_can_be_completed_in_one_read() {
-+        let mut buffer = DeframerVecBuffer::default();
-+        let mut record = vec![0; 16_389];
-+        record[..5].copy_from_slice(&[23, 3, 3, 0x40, 0]);
-+        let mut input = record.as_slice();
-+        assert_eq!(buffer.read(&mut input, false).unwrap(), 4096);
-+        assert_eq!(buffer.read(&mut input, false).unwrap(), 12_293);
-+        assert_eq!(buffer.filled(), record.as_slice());
-+        buffer.discard(record.len());
-+        assert_eq!(buffer.read(&mut input, false).unwrap(), 0);
-+        assert_eq!(buffer.buf.len(), 4096);
-+    }
-+
-+    #[test]
-+    fn incomplete_or_invalid_record_keeps_bounded_read_size() {
-+        for (length, joins_handshake) in [(0xffffu16, false), (0x4000, true)] {
-+            let mut buffer = DeframerVecBuffer::default();
-+            let mut prefix = vec![0; 4096];
-+            let [high, low] = length.to_be_bytes();
-+            prefix[..5].copy_from_slice(&[22, 3, 3, high, low]);
-+            assert_eq!(
-+                buffer
-+                    .read(&mut prefix.as_slice(), joins_handshake)
-+                    .unwrap(),
-+                4096
-+            );
-+            buffer
-+                .prepare_read(joins_handshake)
-+                .unwrap();
-+            assert_eq!(buffer.buf.len(), 8192);
-+        }
-+    }
-+}
-+
-diff --git a/src/conn.rs b/src/conn.rs
-index 2487900..fee33df 100644
---- a/src/conn.rs
-+++ b/src/conn.rs
-@@ -553,6 +553,15 @@ impl<Data> ConnectionCommon<Data> {
-         self.sendable_tls.set_limit(limit);
-     }
- 
-+    /// Reuse the expanded TLS input buffer across consecutive socket reads.
-+    /// Returns to the initial capacity when an empty buffer encounters an idle
-+    /// or closed transport. Call this on burst-oriented asynchronous streams.
-+    #[cfg(feature = "std")]
-+    pub fn enable_read_buffer_reuse(&mut self) {
-+        self.deframer_buffer
-+            .enable_read_buffer_reuse();
-+    }
-+
-     /// Sends a TLS1.3 `key_update` message to refresh a connection's keys.
-     ///
-     /// This call refreshes our encryption keys. Once the peer receives the message,
-diff --git a/src/msgs/deframer/buffers.rs b/src/msgs/deframer/buffers.rs
-index d14363b..b88f890 100644
---- a/src/msgs/deframer/buffers.rs
-+++ b/src/msgs/deframer/buffers.rs
-@@ -156,6 +156,9 @@ pub(crate) struct DeframerVecBuffer {
- 
-     /// What size prefix of `buf` is used.
-     used: usize,
-+
-+    #[cfg(feature = "std")]
-+    reuse_read_buffer: bool,
- }
- 
- impl DeframerVecBuffer {
-@@ -195,6 +198,12 @@ impl DeframerVecBuffer {
- 
- #[cfg(feature = "std")]
- impl DeframerVecBuffer {
-+    const INITIAL_READ_SIZE: usize = 4096;
-+
-+    pub(crate) fn enable_read_buffer_reuse(&mut self) {
-+        self.reuse_read_buffer = true;
-+    }
-+
-     /// Read some bytes from `rd`, and add them to the buffer.
-     pub(crate) fn read(&mut self, rd: &mut dyn io::Read, in_handshake: bool) -> io::Result<usize> {
-         if let Err(err) = self.prepare_read(in_handshake) {
-@@ -205,9 +214,24 @@ impl DeframerVecBuffer {
-         // we get a message with a length field out of range here,
-         // we do a zero length read.  That looks like an EOF to
-         // the next layer up, which is fine.
--        let new_bytes = rd.read(&mut self.buf[self.used..])?;
--        self.used += new_bytes;
--        Ok(new_bytes)
-+        match rd.read(&mut self.buf[self.used..]) {
-+            Ok(read) if read != 0 => {
-+                self.used += read;
-+                Ok(read)
-+            }
-+            result => {
-+                if self.reuse_read_buffer
-+                    && self.used == 0
-+                    && self.buf.len() > Self::INITIAL_READ_SIZE
-+                {
-+                    self.buf
-+                        .truncate(Self::INITIAL_READ_SIZE);
-+                    self.buf
-+                        .shrink_to(Self::INITIAL_READ_SIZE);
-+                }
-+                result
-+            }
-+        }
-     }
- 
-     /// Resize the internal `buf` if necessary for reading more bytes.
-@@ -217,7 +241,7 @@ impl DeframerVecBuffer {
-         /// service.
-         const MAX_HANDSHAKE_SIZE: u32 = 0xffff;
- 
--        const READ_SIZE: usize = 4096;
-+        let read_size = Self::INITIAL_READ_SIZE;
- 
-         // We allow a maximum of 64k of buffered data for handshake messages only. Enforce this
-         // by varying the maximum allowed buffer size here based on whether a prefix of a
-@@ -238,10 +262,10 @@ impl DeframerVecBuffer {
-         // If we can and need to increase the buffer size to allow a 4k read, do so. After
-         // dealing with a large handshake message (exceeding `OutboundOpaqueMessage::MAX_WIRE_SIZE`),
-         // make sure to reduce the buffer size again (large messages should be rare).
--        // Also, reduce the buffer size if there are neither full nor partial messages in it,
--        // which usually means that the other side suspended sending data.
--        let mut need_capacity = Ord::min(allow_max, self.used + READ_SIZE);
--        if !is_joining_hs && self.used >= READ_SIZE {
-+        // With reuse enabled, an empty buffer stays expanded until a socket read
-+        // stalls. This distinguishes consecutive large records from an idle peer.
-+        let mut need_capacity = Ord::min(allow_max, self.used + read_size);
-+        if !is_joining_hs && self.used >= read_size {
-             // Finish a partial record in one read when the socket has enough
-             // data. Keep the initial read and handshake limits unchanged.
-             let body_len = usize::from(u16::from_be_bytes([self.buf[3], self.buf[4]]));
-@@ -252,7 +276,7 @@ impl DeframerVecBuffer {
-         }
-         if need_capacity > self.buf.len() {
-             self.buf.resize(need_capacity, 0);
--        } else if self.used == 0 || self.buf.len() > allow_max {
-+        } else if (self.used == 0 && !self.reuse_read_buffer) || self.buf.len() > allow_max {
-             self.buf.resize(need_capacity, 0);
-             self.buf.shrink_to(need_capacity);
-         }
-@@ -281,6 +305,64 @@ mod tests {
-     use super::*;
-     use alloc::vec;
- 
-+    #[test]
-+    fn reuse_reads_consecutive_records_and_shrinks_when_idle() {
-+        struct WouldBlock;
-+
-+        impl io::Read for WouldBlock {
-+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
-+                Err(io::ErrorKind::WouldBlock.into())
-+            }
-+        }
-+
-+        let mut buffer = DeframerVecBuffer::default();
-+        buffer.enable_read_buffer_reuse();
-+        let mut record = vec![0; 16_389];
-+        record[..5].copy_from_slice(&[23, 3, 3, 0x40, 0]);
-+        let mut input = record.as_slice();
-+        assert_eq!(buffer.read(&mut input, false).unwrap(), 4096);
-+        assert_eq!(buffer.read(&mut input, false).unwrap(), 12_293);
-+        buffer.discard(record.len());
-+
-+        let mut input = record.as_slice();
-+        assert_eq!(buffer.read(&mut input, false).unwrap(), record.len());
-+        assert_eq!(buffer.filled(), record.as_slice());
-+        buffer.discard(record.len());
-+
-+        assert_eq!(
-+            buffer
-+                .read(&mut &record[..1024], false)
-+                .unwrap(),
-+            1024
-+        );
-+        assert_eq!(
-+            buffer
-+                .read(&mut WouldBlock, false)
-+                .unwrap_err()
-+                .kind(),
-+            io::ErrorKind::WouldBlock
-+        );
-+        assert_eq!(buffer.filled(), &record[..1024]);
-+        assert_eq!(
-+            buffer
-+                .read(&mut &record[1024..], false)
-+                .unwrap(),
-+            15_365
-+        );
-+        assert_eq!(buffer.filled(), record.as_slice());
-+        buffer.discard(record.len());
-+
-+        assert_eq!(
-+            buffer
-+                .read(&mut WouldBlock, false)
-+                .unwrap_err()
-+                .kind(),
-+            io::ErrorKind::WouldBlock
-+        );
-+        assert_eq!(buffer.buf.len(), 4096);
-+        assert_eq!(buffer.buf.capacity(), 4096);
-+    }
-+
-     #[test]
-     fn large_partial_record_can_be_completed_in_one_read() {
-         let mut buffer = DeframerVecBuffer::default();
-diff --git a/src/client/hello_profile.rs b/src/client/hello_profile.rs
-index 549df08..e087c4c 100644
---- a/src/client/hello_profile.rs
-+++ b/src/client/hello_profile.rs
-@@ -12 +12,3 @@ use crate::msgs::enums::ExtensionType;
--use crate::msgs::handshake::{ClientHelloPayload, ClientSessionTicket, KeyShareEntry, ProtocolName};
-+use crate::msgs::handshake::{
-+    ApplicationSettingsProtocols, ClientHelloPayload, ClientSessionTicket, KeyShareEntry,
-+};
-@@ -492,4 +494,11 @@ impl ClientHelloProfile {
--            if hello.supported_versions.is_some_and(|versions| versions.tls13)
--                && hello.protocols.as_ref().is_some_and(|protocols| {
--                    protocols.iter().any(|protocol| protocol.as_ref() == alps)
--                })
-+            if hello
-+                .supported_versions
-+                .is_some_and(|versions| versions.tls13)
-+                && hello
-+                    .protocols
-+                    .as_ref()
-+                    .is_some_and(|protocols| {
-+                        protocols
-+                            .iter()
-+                            .any(|protocol| protocol.as_ref() == alps)
-+                    })
-@@ -497 +506,2 @@ impl ClientHelloProfile {
--                hello.application_settings_protocols = Some(vec![ProtocolName::from(alps.to_vec())]);
-+                hello.application_settings_protocols =
-+                    Some(ApplicationSettingsProtocols::Static(alps));
-diff --git a/src/msgs/handshake.rs b/src/msgs/handshake.rs
-index 912cce2..8407648 100644
---- a/src/msgs/handshake.rs
-+++ b/src/msgs/handshake.rs
-@@ -422,0 +423,23 @@ impl TlsListElement for ProtocolName {
-+/// ALPS protocol list. Built-in profiles offer exactly one static name.
-+#[derive(Clone, Debug)]
-+pub(crate) enum ApplicationSettingsProtocols {
-+    Static(&'static [u8]),
-+    Received(Vec<ProtocolName>),
-+}
-+
-+impl Codec<'_> for ApplicationSettingsProtocols {
-+    fn encode(&self, bytes: &mut Vec<u8>) {
-+        match self {
-+            Self::Static(protocol) => {
-+                let body = LengthPrefixedBuffer::new(ProtocolName::SIZE_LEN, bytes);
-+                PayloadU8::<NonEmpty>::encode_slice(protocol, body.buf);
-+            }
-+            Self::Received(protocols) => protocols.encode(bytes),
-+        }
-+    }
-+
-+    fn read(reader: &mut Reader<'_>) -> Result<Self, InvalidMessage> {
-+        Ok(Self::Received(Vec::read(reader)?))
-+    }
-+}
-+
-@@ -921 +944 @@ extension_struct! {
--            pub(crate) application_settings_protocols: Option<Vec<ProtocolName>>,
-+            pub(crate) application_settings_protocols: Option<ApplicationSettingsProtocols>,
-diff --git a/Cargo.toml b/Cargo.toml
---- a/Cargo.toml
-+++ b/Cargo.toml
-@@ -226,0 +227,3 @@
-+[target.'cfg(target_os = "linux")'.dev-dependencies.openssl]
-+version = "0.10"
-+
-diff --git a/src/crypto/aws_lc_rs/tls12_cbc.rs b/src/crypto/aws_lc_rs/tls12_cbc.rs
---- a/src/crypto/aws_lc_rs/tls12_cbc.rs
-+++ b/src/crypto/aws_lc_rs/tls12_cbc.rs
-@@ -198 +198 @@
--        if msg.payload.len() < BLOCK_LEN * 3 {
-+        if msg.payload.len() < BLOCK_LEN * 3 || msg.payload.len() % BLOCK_LEN != 0 {
-@@ -223,0 +224,261 @@
 +    #[cfg(feature = "std")]
 +    #[test]
 +    fn tls12_ecdhe_cbc_handshake_and_records_in_both_directions() {
@@ -2744,16 +2050,554 @@ diff --git a/src/crypto/aws_lc_rs/tls12_cbc.rs b/src/crypto/aws_lc_rs/tls12_cbc.
 +        ));
 +    }
 +
-@@ -234,3 +495 @@
--        params
--            .key_usages
--            .push(KeyUsagePurpose::KeyEncipherment);
++    #[test]
++    fn static_rsa_requires_a_certificate_key_that_can_encipher() {
++        let key = KeyPair::generate_for(&PKCS_RSA_SHA256).unwrap();
++        let mut params = CertificateParams::new(vec!["localhost".into()]).unwrap();
++        params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
++        let signing = params.self_signed(&key).unwrap();
++        let secret = [0x42; 48];
++        assert!(
++            craftls_aws_lc_record::encrypt_rsa_premaster(signing.der().as_ref(), &secret).is_err()
++        );
 +        params.key_usages.push(KeyUsagePurpose::KeyEncipherment);
-diff --git a/src/msgs/handshake_test.rs b/src/msgs/handshake_test.rs
++        let encipherment = params.self_signed(&key).unwrap();
++        let encrypted =
++            craftls_aws_lc_record::encrypt_rsa_premaster(encipherment.der().as_ref(), &secret)
++                .unwrap();
++        assert_eq!(encrypted.len(), 256);
++        assert!(craftls_aws_lc_record::encrypt_rsa_premaster(&[0; 24], &secret).is_err());
++    }
++}
+--- a/src/crypto/cipher.rs
++++ b/src/crypto/cipher.rs
+@@ -53 +53,7 @@
+-    fn encrypter(&self, key: AeadKey, iv: &[u8], extra: &[u8]) -> Box<dyn MessageEncrypter>;
++    fn encrypter(
++        &self,
++        key: AeadKey,
++        iv: &[u8],
++        extra: &[u8],
++        mac_key: &[u8],
++    ) -> Box<dyn MessageEncrypter>;
+@@ -60 +66,6 @@
+-    fn decrypter(&self, key: AeadKey, iv: &[u8]) -> Box<dyn MessageDecrypter>;
++    fn decrypter(&self, key: AeadKey, iv: &[u8], mac_key: &[u8]) -> Box<dyn MessageDecrypter>;
++
++    /// Length of each directional MAC key. AEAD suites use zero.
++    fn mac_key_len(&self) -> usize {
++        0
++    }
+@@ -109,2 +119,0 @@
+-///
+-/// Note: ciphersuites with non-zero `mac_key_length` are  not currently supported.
+--- a/src/crypto/mod.rs
++++ b/src/crypto/mod.rs
+@@ -459,0 +460,6 @@
++    /// Derive a REALITY authentication secret using the X25519 component of
++    /// this exchange. The default implementation provides no such component.
++    /// The TLS key exchange remains active and its private key is never exported.
++    fn reality_shared_secret(&self, _peer: &[u8; 32]) -> Result<Option<SharedSecret>, Error> {
++        Ok(None)
++    }
+--- a/src/crypto/ring/kx.rs
++++ b/src/crypto/ring/kx.rs
+@@ -96,6 +96,2 @@
+-pub static SECP256R1: &dyn SupportedKxGroup = &KxGroup {
+-    name: NamedGroup::secp256r1,
+-    agreement_algorithm: &agreement::ECDH_P256,
+-    fips_allowed: true,
+-    pub_key_validator: uncompressed_point,
+-};
++pub static SECP256R1: &dyn SupportedKxGroup =
++    &nist_group(NamedGroup::secp256r1, &agreement::ECDH_P256);
+@@ -104,6 +100,14 @@
+-pub static SECP384R1: &dyn SupportedKxGroup = &KxGroup {
+-    name: NamedGroup::secp384r1,
+-    agreement_algorithm: &agreement::ECDH_P384,
+-    fips_allowed: true,
+-    pub_key_validator: uncompressed_point,
+-};
++pub static SECP384R1: &dyn SupportedKxGroup =
++    &nist_group(NamedGroup::secp384r1, &agreement::ECDH_P384);
++
++pub(super) const fn nist_group(
++    name: NamedGroup,
++    agreement_algorithm: &'static agreement::Algorithm,
++) -> impl SupportedKxGroup {
++    KxGroup {
++        name,
++        agreement_algorithm,
++        fips_allowed: true,
++        pub_key_validator: uncompressed_point,
++    }
++}
+--- a/src/crypto/ring/tls12.rs
++++ b/src/crypto/ring/tls12.rs
+@@ -125 +125 @@
+-    fn decrypter(&self, dec_key: AeadKey, dec_iv: &[u8]) -> Box<dyn MessageDecrypter> {
++    fn decrypter(&self, dec_key: AeadKey, dec_iv: &[u8], _: &[u8]) -> Box<dyn MessageDecrypter> {
+@@ -143,0 +144 @@
++        _: &[u8],
+@@ -181 +182 @@
+-    fn decrypter(&self, dec_key: AeadKey, iv: &[u8]) -> Box<dyn MessageDecrypter> {
++    fn decrypter(&self, dec_key: AeadKey, iv: &[u8], _: &[u8]) -> Box<dyn MessageDecrypter> {
+@@ -191 +192,7 @@
+-    fn encrypter(&self, enc_key: AeadKey, enc_iv: &[u8], _: &[u8]) -> Box<dyn MessageEncrypter> {
++    fn encrypter(
++        &self,
++        enc_key: AeadKey,
++        enc_iv: &[u8],
++        _: &[u8],
++        _: &[u8],
++    ) -> Box<dyn MessageEncrypter> {
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -80,0 +81,7 @@
++    /// TLS 1.3 certificate verification failed with an unknown issuer.
++    ///
++    /// The list contains the peer's trust anchor IDs in u8 length-prefixed
++    /// wire format. A retry must select a locally trusted ID and independently
++    /// verify the new handshake.
++    UnknownIssuerWithTrustAnchorIds(Vec<u8>),
++
+@@ -169,0 +177,2 @@
++    /// A peer sent an invalid TLS trust anchor ID list.
++    InvalidTrustAnchorIds,
+@@ -991,0 +1001,3 @@
++            }
++            Self::UnknownIssuerWithTrustAnchorIds(_) => {
++                write!(f, "invalid peer certificate: unknown issuer with alternate trust anchor IDs")
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -585,0 +586,2 @@
++    mod hello_authentication;
++    mod hello_profile;
+@@ -604,0 +607,2 @@
++    pub use hello_authentication::ClientHelloAuthentication;
++    pub use hello_profile::{ClientHelloProfile, TrustAnchorOfferObserver};
+--- a/src/msgs/deframer/buffers.rs
++++ b/src/msgs/deframer/buffers.rs
+@@ -158,0 +159,3 @@
++
++    #[cfg(feature = "std")]
++    reuse_read_buffer: bool,
+@@ -197,0 +201,6 @@
++    const INITIAL_READ_SIZE: usize = 4096;
++
++    pub(crate) fn enable_read_buffer_reuse(&mut self) {
++        self.reuse_read_buffer = true;
++    }
++
+@@ -208,3 +217,18 @@
+-        let new_bytes = rd.read(&mut self.buf[self.used..])?;
+-        self.used += new_bytes;
+-        Ok(new_bytes)
++        match rd.read(&mut self.buf[self.used..]) {
++            Ok(read) if read != 0 => {
++                self.used += read;
++                Ok(read)
++            }
++            result => {
++                if self.reuse_read_buffer
++                    && self.used == 0
++                    && self.buf.len() > Self::INITIAL_READ_SIZE
++                {
++                    self.buf
++                        .truncate(Self::INITIAL_READ_SIZE);
++                    self.buf
++                        .shrink_to(Self::INITIAL_READ_SIZE);
++                }
++                result
++            }
++        }
+@@ -220 +244 @@
+-        const READ_SIZE: usize = 4096;
++        let read_size = Self::INITIAL_READ_SIZE;
+@@ -241,3 +265,12 @@
+-        // Also, reduce the buffer size if there are neither full nor partial messages in it,
+-        // which usually means that the other side suspended sending data.
+-        let need_capacity = Ord::min(allow_max, self.used + READ_SIZE);
++        // With reuse enabled, an empty buffer stays expanded until a socket read
++        // stalls. This distinguishes consecutive large records from an idle peer.
++        let mut need_capacity = Ord::min(allow_max, self.used + read_size);
++        if !is_joining_hs && self.used >= read_size {
++            // Finish a partial record in one read when the socket has enough
++            // data. Keep the initial read and handshake limits unchanged.
++            let body_len = usize::from(u16::from_be_bytes([self.buf[3], self.buf[4]]));
++            let complete_record = 5 + body_len;
++            if complete_record <= allow_max {
++                need_capacity = Ord::max(need_capacity, complete_record);
++            }
++        }
+@@ -246 +279 @@
+-        } else if self.used == 0 || self.buf.len() > allow_max {
++        } else if (self.used == 0 && !self.reuse_read_buffer) || self.buf.len() > allow_max {
+@@ -266,0 +300,98 @@
++    }
++}
++
++#[cfg(all(test, feature = "std"))]
++mod tests {
++    use super::*;
++    use alloc::vec;
++
++    #[test]
++    fn reuse_reads_consecutive_records_and_shrinks_when_idle() {
++        struct WouldBlock;
++
++        impl io::Read for WouldBlock {
++            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
++                Err(io::ErrorKind::WouldBlock.into())
++            }
++        }
++
++        let mut buffer = DeframerVecBuffer::default();
++        buffer.enable_read_buffer_reuse();
++        let mut record = vec![0; 16_389];
++        record[..5].copy_from_slice(&[23, 3, 3, 0x40, 0]);
++        let mut input = record.as_slice();
++        assert_eq!(buffer.read(&mut input, false).unwrap(), 4096);
++        assert_eq!(buffer.read(&mut input, false).unwrap(), 12_293);
++        buffer.discard(record.len());
++
++        let mut input = record.as_slice();
++        assert_eq!(buffer.read(&mut input, false).unwrap(), record.len());
++        assert_eq!(buffer.filled(), record.as_slice());
++        buffer.discard(record.len());
++
++        assert_eq!(
++            buffer
++                .read(&mut &record[..1024], false)
++                .unwrap(),
++            1024
++        );
++        assert_eq!(
++            buffer
++                .read(&mut WouldBlock, false)
++                .unwrap_err()
++                .kind(),
++            io::ErrorKind::WouldBlock
++        );
++        assert_eq!(buffer.filled(), &record[..1024]);
++        assert_eq!(
++            buffer
++                .read(&mut &record[1024..], false)
++                .unwrap(),
++            15_365
++        );
++        assert_eq!(buffer.filled(), record.as_slice());
++        buffer.discard(record.len());
++
++        assert_eq!(
++            buffer
++                .read(&mut WouldBlock, false)
++                .unwrap_err()
++                .kind(),
++            io::ErrorKind::WouldBlock
++        );
++        assert_eq!(buffer.buf.len(), 4096);
++        assert_eq!(buffer.buf.capacity(), 4096);
++    }
++
++    #[test]
++    fn large_partial_record_can_be_completed_in_one_read() {
++        let mut buffer = DeframerVecBuffer::default();
++        let mut record = vec![0; 16_389];
++        record[..5].copy_from_slice(&[23, 3, 3, 0x40, 0]);
++        let mut input = record.as_slice();
++        assert_eq!(buffer.read(&mut input, false).unwrap(), 4096);
++        assert_eq!(buffer.read(&mut input, false).unwrap(), 12_293);
++        assert_eq!(buffer.filled(), record.as_slice());
++        buffer.discard(record.len());
++        assert_eq!(buffer.read(&mut input, false).unwrap(), 0);
++        assert_eq!(buffer.buf.len(), 4096);
++    }
++
++    #[test]
++    fn incomplete_or_invalid_record_keeps_bounded_read_size() {
++        for (length, joins_handshake) in [(0xffffu16, false), (0x4000, true)] {
++            let mut buffer = DeframerVecBuffer::default();
++            let mut prefix = vec![0; 4096];
++            let [high, low] = length.to_be_bytes();
++            prefix[..5].copy_from_slice(&[22, 3, 3, high, low]);
++            assert_eq!(
++                buffer
++                    .read(&mut prefix.as_slice(), joins_handshake)
++                    .unwrap(),
++                4096
++            );
++            buffer
++                .prepare_read(joins_handshake)
++                .unwrap();
++            assert_eq!(buffer.buf.len(), 8192);
++        }
+--- a/src/msgs/enums.rs
++++ b/src/msgs/enums.rs
+@@ -129,0 +130 @@
++        ServerPadding => 0x12e0,
+@@ -144,0 +146 @@
++        ApplicationSettings => 0x44cd,
+@@ -145,0 +148 @@
++        TrustAnchorIds => 0xca34,
+--- a/src/msgs/handshake.rs
++++ b/src/msgs/handshake.rs
+@@ -169,0 +170,3 @@
++    pub(crate) fn from_bytes(data: [u8; 32]) -> Self {
++        Self { data, len: 32 }
++    }
+@@ -419,0 +423,23 @@
++/// ALPS protocol list. Built-in profiles offer exactly one static name.
++#[derive(Clone, Debug)]
++pub(crate) enum ApplicationSettingsProtocols {
++    Static(&'static [u8]),
++    Received(Vec<ProtocolName>),
++}
++
++impl Codec<'_> for ApplicationSettingsProtocols {
++    fn encode(&self, bytes: &mut Vec<u8>) {
++        match self {
++            Self::Static(protocol) => {
++                let body = LengthPrefixedBuffer::new(ProtocolName::SIZE_LEN, bytes);
++                PayloadU8::<NonEmpty>::encode_slice(protocol, body.buf);
++            }
++            Self::Received(protocols) => protocols.encode(bytes),
++        }
++    }
++
++    fn read(reader: &mut Reader<'_>) -> Result<Self, InvalidMessage> {
++        Ok(Self::Received(Vec::read(reader)?))
++    }
++}
++
+@@ -887,0 +914,12 @@
++        /// Request the signed certificate timestamps list (RFC 6962).
++        ExtensionType::SCT =>
++            pub(crate) signed_certificate_timestamps_request: Option<()>,
++
++        /// ClientHello padding bytes (RFC 7685).
++        ExtensionType::Padding =>
++            pub(crate) padding: Option<Payload<'a>>,
++
++        /// Number of padding bytes to request from the server.
++        ExtensionType::ServerPadding =>
++            pub(crate) server_padding_request: Option<u16>,
++
+@@ -903,0 +942,8 @@
++        /// Protocols for which the client supports application settings.
++        ExtensionType::ApplicationSettings =>
++            pub(crate) application_settings_protocols: Option<ApplicationSettingsProtocols>,
++
++        /// Trust anchor IDs requested from the server.
++        ExtensionType::TrustAnchorIds =>
++            pub(crate) requested_trust_anchor_ids: Option<PayloadU16>,
++
+@@ -980,0 +1027,6 @@
++
++        /// Extra GREASE extension values used by opt-in client profiles.
++        pub(crate) profile_grease: Option<[u16; 3]>,
++
++        /// Preferred extension order for an opt-in client profile.
++        pub(crate) profile_extension_order: &'static [ExtensionType],
+@@ -988,0 +1041,3 @@
++            signed_certificate_timestamps_request,
++            padding,
++            server_padding_request,
+@@ -992,0 +1048,2 @@
++            application_settings_protocols,
++            requested_trust_anchor_ids,
+@@ -1012,0 +1070,2 @@
++            profile_grease,
++            profile_extension_order,
+@@ -1016,0 +1076,3 @@
++            signed_certificate_timestamps_request,
++            padding: padding.map(|bytes| bytes.into_owned()),
++            server_padding_request,
+@@ -1020,0 +1083,2 @@
++            application_settings_protocols,
++            requested_trust_anchor_ids,
+@@ -1040,0 +1105,2 @@
++            profile_grease,
++            profile_extension_order,
+@@ -1093,0 +1160,9 @@
++        if !self.profile_extension_order.is_empty() {
++            order.sort_by_key(|ext| {
++                self.profile_extension_order
++                    .iter()
++                    .position(|id| id == ext)
++                    .unwrap_or(self.profile_extension_order.len())
++            });
++        }
++
+@@ -1097,0 +1173,6 @@
++fn encode_profile_grease_tail(id: u16, output: &mut Vec<u8>) {
++    ExtensionType::from(id).encode(output);
++    1_u16.encode(output);
++    0_u8.encode(output);
++}
++
+@@ -1106,0 +1188,7 @@
++        let mut grease_tail = self
++            .profile_grease
++            .map(|[first, last, _]| {
++                ExtensionType::from(first).encode(body.buf);
++                0_u16.encode(body.buf);
++                last
++            });
+@@ -1108 +1196,26 @@
+-            self.encode_one(item, body.buf);
++            if matches!(item, ExtensionType::Padding | ExtensionType::PreSharedKey) {
++                if let Some(last) = grease_tail.take() {
++                    encode_profile_grease_tail(last, body.buf);
++                }
++            }
++            match (item, self.profile_grease, self.supported_versions) {
++                (ExtensionType::SupportedVersions, Some([_, _, grease]), Some(versions)) => {
++                    item.encode(body.buf);
++                    let extension = LengthPrefixedBuffer::new(ListLength::U16, body.buf);
++                    let list = LengthPrefixedBuffer::new(
++                        SupportedProtocolVersions::LIST_LENGTH,
++                        extension.buf,
++                    );
++                    ProtocolVersion::from(grease).encode(list.buf);
++                    if versions.tls13 {
++                        ProtocolVersion::TLSv1_3.encode(list.buf);
++                    }
++                    if versions.tls12 {
++                        ProtocolVersion::TLSv1_2.encode(list.buf);
++                    }
++                }
++                _ => self.encode_one(item, body.buf),
++            }
++        }
++        if let Some(last) = grease_tail {
++            encode_profile_grease_tail(last, body.buf);
+@@ -1201,0 +1315,12 @@
++        /// Opaque settings for the selected application protocol.
++        ExtensionType::ApplicationSettings =>
++            pub(crate) application_settings: Option<Payload<'a>>,
++
++        /// Trust anchor IDs available from this server.
++        ExtensionType::TrustAnchorIds =>
++            pub(crate) available_trust_anchor_ids: Option<PayloadU16<NonEmpty>>,
++
++        /// Acknowledgement of a request for zero server padding.
++        ExtensionType::ServerPadding =>
++            pub(crate) server_padding_ack: Option<()>,
++
+@@ -1261,0 +1387,3 @@
++            application_settings,
++            available_trust_anchor_ids,
++            server_padding_ack,
+@@ -1281,0 +1410,3 @@
++            application_settings: application_settings.map(|settings| settings.into_owned()),
++            available_trust_anchor_ids,
++            server_padding_ack,
+@@ -1731,0 +1863,4 @@
++        ExtensionType::SCT =>
++            pub(crate) signed_certificate_timestamps: Option<PayloadU16<NonEmpty>>,
++        ExtensionType::TrustAnchorIds =>
++            pub(crate) matched_trust_anchor: Option<()>,
+@@ -1738,0 +1874,2 @@
++            signed_certificate_timestamps: self.signed_certificate_timestamps,
++            matched_trust_anchor: self.matched_trust_anchor,
+@@ -1906,0 +2044,2 @@
++    /// TLS 1.2 client-only RSA key transport with the certified public key.
++    RSA,
+@@ -1978,0 +2118 @@
++            RSA => return Err(InvalidMessage::MissingKeyExchange),
+@@ -2118,0 +2259 @@
++            KeyExchangeAlgorithm::RSA => unreachable!("a NamedGroup is never an RSA key"),
+@@ -2144,0 +2286 @@
++            RSA => return Err(InvalidMessage::MissingKeyExchange),
 --- a/src/msgs/handshake_test.rs
 +++ b/src/msgs/handshake_test.rs
 @@ -845 +845 @@
 -            unknown_extensions: Default::default(),
 +            ..Default::default()
-@@ -965,0 +966 @@
+@@ -964,0 +965,2 @@
++                signed_certificate_timestamps: Some(PayloadU16::new(vec![0, 1, 1])),
 +                ..Default::default()
+--- a/src/server/hs.rs
++++ b/src/server/hs.rs
+@@ -581,0 +582 @@
++                KeyExchangeAlgorithm::RSA => unreachable!("a NamedGroup is never an RSA key"),
+--- a/src/suites.rs
++++ b/src/suites.rs
+@@ -154,0 +155,2 @@
++            Self::Tls12(tls12) if tls12.kx == KeyExchangeAlgorithm::RSA => &[],
++            #[cfg(feature = "tls12")]
+--- a/src/tls12/mod.rs
++++ b/src/tls12/mod.rs
+@@ -6 +6 @@
+-use zeroize::Zeroize;
++use zeroize::{Zeroize, Zeroizing};
+@@ -139,0 +140,31 @@
++    #[cfg(all(feature = "craftls-tls12-compat", not(feature = "fips")))]
++    pub(crate) fn from_rsa_premaster(
++        premaster: &[u8; 48],
++        ems_seed: Option<hash::Output>,
++        randoms: ConnectionRandoms,
++        suite: &'static Tls12CipherSuite,
++    ) -> Self {
++        let mut secrets = Self {
++            randoms,
++            suite,
++            master_secret: [0; 48],
++        };
++        let (label, seed) = match ems_seed {
++            Some(seed) => ("extended master secret", Seed::Ems(seed)),
++            None => (
++                "master secret",
++                Seed::Randoms(join_randoms(
++                    &secrets.randoms.client,
++                    &secrets.randoms.server,
++                )),
++            ),
++        };
++        suite.prf_provider.for_secret(
++            &mut secrets.master_secret,
++            premaster,
++            label.as_bytes(),
++            seed.as_ref(),
++        );
++        secrets
++    }
++
+@@ -159 +189,0 @@
+-        // Note: we don't implement any ciphersuites with nonzero mac_key_len.
+@@ -162,0 +193,3 @@
++        let mac_len = self.suite.aead_alg.mac_key_len();
++        let (client_mac, key_block) = key_block.split_at(mac_len);
++        let (server_mac, key_block) = key_block.split_at(mac_len);
+@@ -168 +201 @@
+-        let (write_key, write_iv, read_key, read_iv) = match side {
++        let (write_key, write_iv, write_mac, read_key, read_iv, read_mac) = match side {
+@@ -171,0 +205 @@
++                client_mac,
+@@ -173,0 +208 @@
++                server_mac,
+@@ -177,0 +213 @@
++                server_mac,
+@@ -179,0 +216 @@
++                client_mac,
+@@ -186 +223 @@
+-                .decrypter(AeadKey::new(read_key), read_iv),
++                .decrypter(AeadKey::new(read_key), read_iv, read_mac),
+@@ -189 +226 @@
+-                .encrypter(AeadKey::new(write_key), write_iv, extra),
++                .encrypter(AeadKey::new(write_key), write_iv, extra, write_mac),
+@@ -193 +230 @@
+-    fn make_key_block(&self) -> Vec<u8> {
++    fn make_key_block(&self) -> Zeroizing<Vec<u8>> {
+@@ -196 +233,2 @@
+-        let len = (shape.enc_key_len + shape.fixed_iv_len) * 2 + shape.explicit_nonce_len;
++        let len = (self.suite.aead_alg.mac_key_len() + shape.enc_key_len + shape.fixed_iv_len) * 2
++            + shape.explicit_nonce_len;
+@@ -198 +236 @@
+-        let mut out = vec![0u8; len];
++        let mut out = Zeroizing::new(vec![0u8; len]);
+@@ -262,0 +301,3 @@
++        if self.suite.aead_alg.mac_key_len() != 0 {
++            return Err(crypto::cipher::UnsupportedOperationError.into());
++        }

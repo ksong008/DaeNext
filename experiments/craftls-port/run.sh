@@ -5,8 +5,8 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 mkdir -p .work
 exec 9>.work/lock
 flock 9
-version=0.23.48
-digest=86c8de8f13bac4bb046743409c751e2343621c0293a805c143ede57c5c95c3f8
+version=0.23.49
+digest=4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f
 crate=".work/rustls-$version.crate"
 if [[ ! -f "$crate" ]]; then
     curl -fLsS --retry 2 --max-time 60 \
@@ -17,7 +17,7 @@ printf '%s  %s\n' "$digest" "$crate" | sha256sum --strict -c -
 temp=$(mktemp -d .work/rustls.XXXXXX)
 trap 'find "$temp" -xdev -depth -delete 2>/dev/null || true' EXIT
 tar -xzf "$crate" --strip-components=1 -C "$temp"
-patch --batch --forward -d "$temp" -p1 < "../../vendor/craftls/rustls-$version.patch"
+patch --batch --forward --fuzz=0 -d "$temp" -p1 < "../../vendor/craftls/rustls-$version.patch"
 diff -qr --exclude=testdata "$temp/src" ../../vendor/rustls/src
 cmp "$temp/Cargo.toml" ../../vendor/rustls/Cargo.toml
 if [[ "${1:-}" == --check-patch ]]; then

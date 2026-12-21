@@ -3,7 +3,8 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::ClientConfig;
+use super::{ClientConfig, KeyShareSelection, KeyShareSelector};
+use crate::crypto::SupportedKxGroup;
 use crate::NamedGroup;
 use crate::enums::{CipherSuite, SignatureScheme};
 use crate::error::Error;
@@ -218,7 +219,8 @@ impl ClientConfig {
     /// Apply a ClientHello profile using this config's existing crypto provider.
     ///
     /// Advertised algorithms remain backed by the provider. The caller supplies
-    /// its own ALPN list and verification settings.
+    /// its own ALPN list and verification settings. Applying a profile also
+    /// installs its initial key share selector.
     pub fn with_client_hello_profile(mut self, profile: ClientHelloProfile) -> Result<Self, Error> {
         if self.ech_mode.is_some()
             && !profile.uses_modern_chrome_tcp_extensions()
@@ -329,8 +331,50 @@ impl ClientConfig {
                     decoder.algorithm() != crate::CertificateCompressionAlgorithm::Brotli
                 }),
         }
+        self.kx_selector = match profile {
+            ClientHelloProfile::Firefox105 => &ProfileShares::Firefox,
+            ClientHelloProfile::Safari16_0
+            | ClientHelloProfile::Chrome133
+            | ClientHelloProfile::Chrome115Quic => &ProfileShares::WithHint,
+            _ => &ProfileShares::Fixed,
+        };
         self.hello_profile = Some(profile);
         Ok(self)
+    }
+}
+
+// Profiles sort the provider's groups before selecting the first flight.
+// Let rustls own all exchanges, including hybrid components and retries.
+#[derive(Debug)]
+enum ProfileShares {
+    Fixed,
+    WithHint,
+    Firefox,
+}
+
+impl KeyShareSelector for ProfileShares {
+    fn select_key_shares(
+        &self,
+        hint: Option<usize>,
+        supported: &[&'static dyn SupportedKxGroup],
+    ) -> KeyShareSelection {
+        let primary = match self {
+            Self::WithHint => hint.unwrap_or(0),
+            Self::Fixed | Self::Firefox => 0,
+        };
+        let Some(group) = supported.get(primary) else {
+            return KeyShareSelection::new();
+        };
+        let mut selected = KeyShareSelection::new().with(primary);
+        let extra = match group.name() {
+            NamedGroup::X25519MLKEM768 => NamedGroup::X25519,
+            NamedGroup::X25519 if matches!(self, Self::Firefox) => NamedGroup::secp256r1,
+            _ => return selected,
+        };
+        if let Some(index) = supported.iter().position(|group| group.name() == extra) {
+            selected.insert(index);
+        }
+        selected
     }
 }
 
@@ -391,24 +435,6 @@ impl ClientHelloProfile {
                 | Self::ChromeQuic
                 | Self::ChromeHybridQuic
                 | Self::Safari16_0
-        )
-    }
-
-    pub(super) fn additional_key_share_group(self, primary: NamedGroup) -> Option<NamedGroup> {
-        (self == Self::Firefox105 && primary == NamedGroup::X25519).then_some(NamedGroup::secp256r1)
-    }
-
-    pub(super) fn uses_cached_key_share_hint(self) -> bool {
-        !matches!(
-            self,
-            Self::ChromeDefault
-                | Self::Chrome102
-                | Self::Chrome132
-                | Self::Chrome152
-                | Self::Firefox105
-                | Self::ChromeQuic
-                | Self::ChromeHybridQuic
-                | Self::Chrome152Quic
         )
     }
 
