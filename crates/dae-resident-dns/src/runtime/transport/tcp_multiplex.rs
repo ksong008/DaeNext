@@ -32,21 +32,33 @@ enum ResidentDnsTcpMultiplexCommand {
 }
 
 struct ResidentDnsTcpMultiplexRequest {
-    reservation: ResidentDnsTcpReservationGuard,
     token: u64,
     payload: Vec<u8>,
     deadline: time::Instant,
-    response: tokio::sync::oneshot::Sender<Result<Vec<u8>, ProxyDnsRequestError>>,
+    response: ResidentDnsTcpResponse,
 }
 
 struct ResidentDnsTcpPendingRequest {
-    _reservation: ResidentDnsTcpReservationGuard,
     token: u64,
     original_id: u16,
     generation: u64,
     request: bytes::Bytes,
     deadline: time::Instant,
-    response: tokio::sync::oneshot::Sender<Result<Vec<u8>, ProxyDnsRequestError>>,
+    response: ResidentDnsTcpResponse,
+}
+
+struct ResidentDnsTcpResponse {
+    reservation: ResidentDnsTcpReservationGuard,
+    sender: tokio::sync::oneshot::Sender<Result<Vec<u8>, ProxyDnsRequestError>>,
+}
+
+impl ResidentDnsTcpResponse {
+    fn send(self, result: Result<Vec<u8>, ProxyDnsRequestError>) {
+        // Sending wakes the caller, which can immediately submit another query.
+        // On cancellation, field drop order also releases the slot first.
+        drop(self.reservation);
+        let _ = self.sender.send(result);
+    }
 }
 
 struct ResidentDnsTcpWrite {
@@ -144,7 +156,7 @@ impl ResidentDnsTcpMultiplexHandle {
             active: Arc::clone(&self.active),
         };
         let token = self.next_token.fetch_add(1, Ordering::Relaxed);
-        let (response, response_receiver) = tokio::sync::oneshot::channel();
+        let (sender, response_receiver) = tokio::sync::oneshot::channel();
         let mut cancellation = ResidentDnsTcpCancellationGuard {
             token,
             commands: self.commands.clone(),
@@ -157,11 +169,13 @@ impl ResidentDnsTcpMultiplexHandle {
                 ProxyDnsRequestFailure::Capacity,
                 self.commands.send(ResidentDnsTcpMultiplexCommand::Request(
                     ResidentDnsTcpMultiplexRequest {
-                        reservation,
                         token,
                         payload: payload.to_vec(),
                         deadline: context.deadline(),
-                        response,
+                        response: ResidentDnsTcpResponse {
+                            reservation,
+                            sender,
+                        },
                     },
                 )),
             )
@@ -448,11 +462,11 @@ fn admit_resident_dns_tcp_request(
     _lifecycle: &ResidentDnsTcpMultiplexLifecycle,
     _active_count: &AtomicUsize,
 ) {
-    if request.response.is_closed() {
+    if request.response.sender.is_closed() {
         return;
     }
     if request.deadline <= time::Instant::now() {
-        let _ = request.response.send(Err(ProxyDnsRequestError::deadline(
+        request.response.send(Err(ProxyDnsRequestError::deadline(
             ProxyDnsRequestStage::Pending,
         )));
         return;
@@ -461,7 +475,7 @@ fn admit_resident_dns_tcp_request(
     let original_id = match dns_packet_id(&payload) {
         Ok(id) => id,
         Err(error) => {
-            let _ = request.response.send(Err(ProxyDnsRequestError::new(
+            request.response.send(Err(ProxyDnsRequestError::new(
                 ProxyDnsRequestStage::Parse,
                 ProxyDnsRequestFailure::Protocol,
                 error,
@@ -472,7 +486,7 @@ fn admit_resident_dns_tcp_request(
     let id = match allocator.allocate(capacity) {
         Ok(id) => id,
         Err(error) => {
-            let _ = request.response.send(Err(ProxyDnsRequestError::new(
+            request.response.send(Err(ProxyDnsRequestError::new(
                 ProxyDnsRequestStage::Identifier,
                 ProxyDnsRequestFailure::Capacity,
                 error,
@@ -483,7 +497,7 @@ fn admit_resident_dns_tcp_request(
     payload[0..2].copy_from_slice(&id.to_be_bytes());
     if let Err(error) = DnsPacketView::parse(&payload) {
         allocator.release(id);
-        let _ = request.response.send(Err(ProxyDnsRequestError::new(
+        request.response.send(Err(ProxyDnsRequestError::new(
             ProxyDnsRequestStage::Parse,
             ProxyDnsRequestFailure::Protocol,
             format!("parse DNS TCP multiplex request: {error}"),
@@ -500,7 +514,7 @@ fn admit_resident_dns_tcp_request(
             tokio::sync::mpsc::error::TrySendError::Closed(_) => ProxyDnsRequestFailure::Network,
         };
         allocator.release(id);
-        let _ = request.response.send(Err(ProxyDnsRequestError::new(
+        request.response.send(Err(ProxyDnsRequestError::new(
             ProxyDnsRequestStage::Send,
             failure,
             "DNS TCP multiplex writer queue is unavailable",
@@ -512,7 +526,6 @@ fn admit_resident_dns_tcp_request(
     pending.insert(
         id,
         ResidentDnsTcpPendingRequest {
-            _reservation: request.reservation,
             token: request.token,
             original_id,
             generation,
@@ -532,7 +545,7 @@ fn discard_cancelled_resident_dns_tcp_requests(
 ) {
     let cancelled = pending
         .iter()
-        .filter_map(|(id, request)| request.response.is_closed().then_some(*id))
+        .filter_map(|(id, request)| request.response.sender.is_closed().then_some(*id))
         .collect::<Vec<_>>();
     for id in cancelled {
         let Some(request) = pending.remove(&id) else {
@@ -575,7 +588,7 @@ fn dispatch_resident_dns_tcp_response(
         response[0..2].copy_from_slice(&request.original_id.to_be_bytes());
         response
     });
-    let _ = request.response.send(result);
+    request.response.send(result);
 }
 
 fn validate_resident_dns_tcp_response(
@@ -646,7 +659,7 @@ fn expire_resident_dns_tcp_requests(
         };
         tokens.remove(&request.token);
         allocator.release(id);
-        let _ = request.response.send(Err(ProxyDnsRequestError::deadline(
+        request.response.send(Err(ProxyDnsRequestError::deadline(
             ProxyDnsRequestStage::Read,
         )));
     }
@@ -663,7 +676,7 @@ fn fail_all_resident_dns_tcp_requests(
     for (id, request) in pending.drain() {
         tokens.remove(&request.token);
         allocator.release(id);
-        let _ = request.response.send(Err(ProxyDnsRequestError::new(
+        request.response.send(Err(ProxyDnsRequestError::new(
             ProxyDnsRequestStage::Cleanup,
             ProxyDnsRequestFailure::Network,
             detail.to_owned(),
@@ -680,7 +693,7 @@ fn fail_queued_resident_dns_tcp_requests(
         let ResidentDnsTcpMultiplexCommand::Request(request) = command else {
             continue;
         };
-        let _ = request.response.send(Err(ProxyDnsRequestError::new(
+        request.response.send(Err(ProxyDnsRequestError::new(
             ProxyDnsRequestStage::Cleanup,
             ProxyDnsRequestFailure::Network,
             "DNS TCP multiplex connection stopped before request admission",
