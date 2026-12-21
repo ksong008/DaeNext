@@ -162,8 +162,8 @@ pub struct GrpcHunkReadBuffer {
     bytes: Vec<u8>,
     offset: usize,
     mode: GrpcMode,
-    decoded: Vec<u8>,
-    pending: VecDeque<Vec<u8>>,
+    // MultiHunk fields borrow this frame until the last field is consumed.
+    pending: VecDeque<std::range::Range<usize>>,
     idle: crate::relay_read_buffer::RelayIdleTimer,
 }
 
@@ -179,7 +179,6 @@ impl GrpcHunkReadBuffer {
             bytes: Vec::new(),
             offset: 0,
             mode,
-            decoded: Vec::new(),
             pending: VecDeque::new(),
             idle: crate::relay_read_buffer::RelayIdleTimer::default(),
         }
@@ -195,16 +194,14 @@ impl GrpcHunkReadBuffer {
             use std::future::Future;
 
             let result = read.as_mut().poll(cx);
-            let bytes_drained = self.offset == self.bytes.len();
             if result.is_pending()
-                && (self.decoded.capacity() != 0 || bytes_drained && self.bytes.capacity() != 0)
+                && self.is_empty()
+                && (self.bytes.capacity() != 0 || self.pending.capacity() != 0)
                 && self.idle.elapsed(cx)
             {
-                self.decoded = Vec::new();
-                if bytes_drained {
-                    self.bytes = Vec::new();
-                    self.offset = 0;
-                }
+                self.pending = VecDeque::new();
+                self.bytes = Vec::new();
+                self.offset = 0;
             }
             result
         })
@@ -226,9 +223,8 @@ impl GrpcHunkReadBuffer {
     }
 
     pub fn next_payload(&mut self) -> Result<Option<&[u8]>, String> {
-        if let Some(payload) = self.pending.pop_front() {
-            self.decoded = payload;
-            return Ok(Some(&self.decoded));
+        if let Some(range) = self.pending.pop_front() {
+            return Ok(Some(&self.bytes[range]));
         }
         let Some((message_start, message_len, consumed)) = (|| {
             let buffer = self.as_slice();
@@ -254,25 +250,26 @@ impl GrpcHunkReadBuffer {
             return Ok(None);
         };
         let message = &self.bytes[message_start..message_start + message_len];
-        self.decoded.clear();
-        match self.mode {
-            GrpcMode::Gun => self.decoded.extend_from_slice(
-                grpc_hunk_payload_ref(message)
-                    .map_err(|err| format!("decode gRPC Hunk protobuf payload: {err}"))?,
-            ),
+        let payload = match self.mode {
+            GrpcMode::Gun => grpc_hunk_payload_ref(message)
+                .map_err(|err| format!("decode gRPC Hunk protobuf payload: {err}"))?,
             GrpcMode::Multi => {
-                for payload in grpc_multi_hunk_payloads(message)
+                let mut fields = grpc_multi_hunk_payloads(message)
                     .map_err(|err| format!("decode gRPC MultiHunk protobuf payloads: {err}"))?
-                {
-                    self.pending.push_back(payload.to_vec());
+                    .into_iter();
+                let first = fields.next().unwrap_or_default();
+                for field in fields {
+                    let range = self
+                        .bytes
+                        .subslice_range(field)
+                        .ok_or_else(|| "MultiHunk field outside gRPC frame".to_owned())?;
+                    self.pending.push_back(range);
                 }
+                first
             }
-        }
+        };
         self.offset += consumed;
-        if self.mode == GrpcMode::Multi {
-            self.decoded = self.pending.pop_front().unwrap_or_default();
-        }
-        Ok(Some(&self.decoded))
+        Ok(Some(payload))
     }
 
     fn as_slice(&self) -> &[u8] {
@@ -280,7 +277,7 @@ impl GrpcHunkReadBuffer {
     }
 
     fn compact_if_worthwhile(&mut self) {
-        if self.offset == 0 {
+        if self.offset == 0 || !self.pending.is_empty() {
             return;
         }
         if self.offset >= self.bytes.len() {
