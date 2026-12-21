@@ -18,19 +18,21 @@ use self::shutdown::join_udp_tasks_until_deadline;
 
 pub(super) type SharedUdpSniffedDomain = Option<Arc<str>>;
 
-struct ResidentUdpProxyShardPacket {
-    key: Arc<UdpSessionKey>,
-    upstream: Arc<UdpSessionUpstream>,
+// Dispatch stays on this shard. Only a new driver and the session table
+// retain the pin's identity beyond this call.
+struct ResidentUdpProxyShardPacket<'a> {
+    key: &'a Arc<UdpSessionKey>,
+    upstream: &'a Arc<UdpSessionUpstream>,
     managed: ManagedUdpPacket,
     route: ResidentUdpRouteSelection,
-    sniffed_domain: SharedUdpSniffedDomain,
+    sniffed_domain: &'a str,
 }
 
-struct ResidentUdpDirectShardPacket {
+struct ResidentUdpDirectShardPacket<'a> {
     key: UdpDirectSessionKey,
     managed: ManagedDirectUdpPacket,
     route: ResidentUdpRouteSelection,
-    sniffed_domain: SharedUdpSniffedDomain,
+    sniffed_domain: &'a str,
 }
 
 struct ResidentUdpShardPacket {
