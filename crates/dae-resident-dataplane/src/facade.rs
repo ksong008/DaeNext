@@ -10,7 +10,8 @@ pub use super::defaults::{
 pub use super::dns::ResidentDnsReloadSnapshot;
 pub use super::events::{
     ResidentEventLogDecision, ResidentEventLogPolicy, ResidentEventLogPrefilter,
-    ResidentEventLogSink, ResidentEventMetadata, set_event_log_policies, set_event_log_sink,
+    ResidentEventLogSink, ResidentEventMetadata, set_checked_event_log_sink,
+    set_event_log_policies, set_event_log_sink,
 };
 pub use super::generation::{
     ResidentDataplaneGeneration, resident_dataplane_generation_lifetime_counts,

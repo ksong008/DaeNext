@@ -293,7 +293,7 @@ pub(super) struct ResidentEvent {
     decision: ResidentEventLogDecision,
     class: ResidentEventLifecycleClass,
     severity: ResidentEventSeverity,
-    priority: u8,
+    session_start: bool,
 }
 
 impl ResidentEvent {
@@ -302,12 +302,14 @@ impl ResidentEvent {
         let class = ResidentEventLifecycleClass::from_event_name(event_name);
         let severity = ResidentEventSeverity::from_event_name(event_name, class);
         let decision = event_log_decision(&value);
+        let session_start =
+            event_name.eq_ignore_ascii_case(ResidentEventKind::UdpSessionStarted.name());
         Self {
             value: EventBody::Ready(value),
             decision,
             class,
             severity,
-            priority: severity.priority(),
+            session_start,
         }
     }
 
@@ -327,7 +329,7 @@ impl ResidentEvent {
             decision,
             class,
             severity,
-            priority: severity.priority(),
+            session_start: metadata.kind == ResidentEventKind::UdpSessionStarted,
         }
     }
 
@@ -342,7 +344,7 @@ impl ResidentEvent {
             decision,
             class: metadata.class(),
             severity,
-            priority: severity.priority(),
+            session_start: metadata.kind == ResidentEventKind::UdpSessionStarted,
         }
     }
 
@@ -364,20 +366,12 @@ impl ResidentEvent {
         self.class.is_lossless(self.severity)
     }
 
-    /// Critical lifecycle events: Startup/Reload lifecycle classes and any
-    /// Fatal-severity event.
-    ///
-    /// These used to block on a full writer queue. Event submission is now
-    /// non-blocking (see `writer::submit_event`): when the bounded queue forces
-    /// a drop, the loss of a critical event is surfaced in the writer error
-    /// metrics instead of being silently counted.
+    /// Retain the public Startup classification and filtering of per-flow UDP
+    /// starts without letting them take the runtime's lifecycle reserve.
     pub(super) fn is_critical(&self) -> bool {
-        matches!(
-            (self.class, self.severity),
-            (ResidentEventLifecycleClass::Startup, _)
-                | (ResidentEventLifecycleClass::Reload, _)
-                | (_, ResidentEventSeverity::Fatal)
-        )
+        self.severity == ResidentEventSeverity::Fatal
+            || self.class == ResidentEventLifecycleClass::Reload
+            || (self.class == ResidentEventLifecycleClass::Startup && !self.session_start)
     }
 
     pub(super) fn should_persist(&self) -> bool {
@@ -397,7 +391,7 @@ impl ResidentEvent {
             map.entry("severity".to_owned())
                 .or_insert_with(|| json!(self.severity.as_str()));
             map.entry("priority".to_owned())
-                .or_insert_with(|| json!(self.priority));
+                .or_insert_with(|| json!(self.severity.priority()));
             map.entry("lifecycleClass".to_owned())
                 .or_insert_with(|| json!(self.class.as_str()));
             if let Some(level) = self.decision.level.as_deref() {

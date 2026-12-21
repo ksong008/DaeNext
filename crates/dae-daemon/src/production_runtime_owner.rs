@@ -35,7 +35,7 @@ use command::{
 };
 pub(crate) use dae_resident_dataplane::facade::{
     RESIDENT_MANUAL_PROBE_TASK_NAME, ResidentDnsReloadSnapshot, ResidentEventLogDecision,
-    ResidentEventLogPolicy, ResidentEventLogPrefilter, ResidentEventLogSink, ResidentEventMetadata,
+    ResidentEventLogPolicy, ResidentEventLogPrefilter, ResidentEventMetadata,
     ResidentManualProbeHandle, ResidentNodeSourceAdmission, ResidentTrafficCounters,
     effective_process_memory_capacity, fetch_http_url_via_default_proxy_async,
     resident_live_adapter_config_assessment, resident_live_adapter_entry_missing,

@@ -478,3 +478,52 @@ impl ProductLogRuntimeConfig {
 
 #[path = "writer_runtime/clear_recovery.rs"]
 mod recovery;
+
+#[test]
+fn critical_resident_event_waits_for_product_capacity_and_is_written_once() {
+    let (dir, state) = writer_fixture("critical-admission");
+    let config = ProductLogRuntimeConfig {
+        queue_capacity: 1,
+        submit_timeout: Duration::from_secs(4),
+        ..ProductLogRuntimeConfig::for_test()
+    };
+    let runtime = ProductLogRuntime::start_with_config(&dir, &state, config).unwrap();
+    let store = product_log_store(&dir).unwrap();
+    let blocked = store.lock().unwrap();
+    let enqueue = |msg| runtime.append_detached("error".to_owned(), msg, BTreeMap::new(), true);
+    enqueue("first").unwrap();
+    wait_until(Duration::from_secs(1), || {
+        runtime.snapshot()["queueDepth"] == 0
+    });
+    enqueue("second").unwrap();
+    assert_eq!(
+        enqueue("backpressure").unwrap_err().kind(),
+        io::ErrorKind::TimedOut
+    );
+    thread::scope(|scope| {
+        let pending = scope.spawn(|| {
+            dispatch_resident_event_product_log(
+                &dir,
+                &state,
+                &json!({"event":"resident_fatal_error"}),
+                true,
+            )
+        });
+        wait_until(Duration::from_secs(1), || {
+            runtime.snapshot()["queueDepth"] == 2
+        });
+        assert!(!pending.is_finished());
+        drop(blocked);
+        pending.join().unwrap().unwrap();
+    });
+    let logs = list_logs_value(&dir, &state, Some("all"), None, 100).unwrap();
+    let items = logs["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3);
+    assert_eq!(
+        items[2]["message"],
+        "resident dataplane resident fatal error"
+    );
+    assert_eq!(runtime.snapshot()["rejectedTotal"], 1);
+    drop(runtime);
+    fs::remove_dir_all(dir).unwrap();
+}

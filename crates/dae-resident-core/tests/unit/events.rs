@@ -86,6 +86,7 @@ fn direct_fallback_serializes_concurrent_sink_dispatch() {
                 persist_resident_event_direct(
                     &fallback_lock,
                     ResidentEvent::new(json!({"event": "fallback", "index": index})),
+                    false,
                 )
                 .unwrap();
             })

@@ -38,7 +38,7 @@ pub(super) fn deadline_after(timeout: Duration) -> Instant {
 }
 
 pub(super) fn send_command_until(
-    sender: &SyncSender<ResidentEventWriterCommand>,
+    sender: &commands::Sender<ResidentEventWriterCommand>,
     mut command: ResidentEventWriterCommand,
     deadline: Instant,
 ) -> std::io::Result<()> {
@@ -46,7 +46,7 @@ pub(super) fn send_command_until(
         match sender.try_send(command) {
             Ok(()) => return Ok(()),
             Err(TrySendError::Full(returned)) => command = returned,
-            Err(TrySendError::Disconnected(_)) => {
+            Err(TrySendError::Closed(_)) => {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::BrokenPipe,
                     "resident event writer channel disconnected",
