@@ -6,14 +6,18 @@ async fn udp_sniff_expiry_dispatches_without_a_followup_packet() {
     let generation = fixture.next();
     let event_file = fixture.owner.event_file();
     let event_lock = fixture.owner.event_lock();
-    let mut runtime = ResidentUdpGenerationRuntime::start(
-        &generation,
-        &event_file,
-        &event_lock,
-        &Arc::new(AtomicUsize::new(0)),
-        &Arc::new(ResidentUdpSessionAdmission::new(None)),
-        &Arc::new(tokio::sync::Notify::new()),
+    fixture
+        .coordinator
+        .publish(generation.token(), generation.clone());
+    let registry = GenerationRegistry::new(
+        fixture.coordinator.clone(),
+        fixture.owner.event_file(),
+        fixture.owner.event_lock(),
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(ResidentUdpSessionAdmission::new(None)),
+        Arc::default(),
     );
+    let mut runtime = registry.attach(&generation).unwrap();
     let router = Arc::new(test_udp_router_with_matcher(
         fallback_matcher("user:2", 0),
         TcpDialMode::DomainPlusPlus,
@@ -77,6 +81,9 @@ async fn udp_sniff_expiry_dispatches_without_a_followup_packet() {
     }
     assert_eq!(generation.metrics.snapshot()["udpSessionDispatchQueued"], 3);
     assert_eq!(runtime.shutdown().await["status"], "pass");
+    for owner in registry.take_all().into_values() {
+        assert_eq!(owner.shutdown().await["status"], "pass");
+    }
     assert_eq!(fixture.owner.shutdown()["status"], "pass");
 }
 

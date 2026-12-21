@@ -51,9 +51,7 @@ use self::ingress::recv_udp_batch_with_original_dst_async;
 use self::pinned_route::ResidentUdpRetainedResources;
 use self::pinned_route::{ResidentUdpPinnedRoute, retained_udp_resources_for_generation};
 use self::router::{ResidentUdpRouteSelection, ResidentUdpRouter, ResidentUdpSelection};
-use self::session_shards::{
-    ResidentUdpSessionShardHandle, ResidentUdpSessionShardPool, SharedUdpSniffedDomain,
-};
+use self::session_shards::{LocalSessions, ResidentUdpSessionShardPool, SharedUdpSniffedDomain};
 use self::shutdown_evidence::*;
 use self::sniff::{UdpSniffDecision, UdpSniffReady, UdpSnifferTable, udp_sniff_reroute_decision};
 use binding::{bind_manager_packet, dispatch_sniffed_packets};
@@ -63,6 +61,8 @@ use route_events::{
     append_udp_route_selection_failed, udp_direct_route_chosen_event, udp_route_chosen_event,
 };
 
+mod registry;
+use registry::{GenerationLease, GenerationRegistry};
 mod generation;
 use self::generation::admit_new_udp_generation;
 mod retirement;
@@ -170,16 +170,13 @@ impl UdpGenerationPin {
 
 struct ResidentUdpGenerationRuntime {
     generation_id: u64,
-    reload_generation: u64,
     drain_control: Arc<ResidentGenerationDrainControl>,
     router: Option<Arc<ResidentUdpRouter>>,
     runtime_config: ResidentUdpRuntimeConfig,
     sniffers: UdpSnifferTable,
-    reply_dispatcher: UdpReplyDispatcher,
-    udp_reply: UdpReplyHandle,
-    dns_runtime: Option<ResidentUdpDnsRuntime>,
-    session_shards: ResidentUdpSessionShardPool,
-    session_shard_handle: ResidentUdpSessionShardHandle,
+    dns: Option<ResidentDnsFastPathHandle>,
+    sessions: LocalSessions,
+    lease: GenerationLease,
 }
 
 pub(super) async fn run_resident_udp_session_manager_async(
@@ -287,8 +284,6 @@ pub(super) async fn run_resident_udp_session_manager_async(
         UdpBatchReceiver::new(initial_config.ingress_syscall_batch_limit);
     let ingress_drain_budget = initial_config.ingress_drain_budget;
     let mut ingress_packets = Vec::with_capacity(ingress_drain_budget.min(32));
-    let mut generations = HashMap::<u64, ResidentUdpGenerationRuntime>::new();
-    let mut pins = UdpGenerationPins::for_profile(initial_config.profile);
     let mut retired_shutdowns = JoinSet::new();
     let mut retired_component_shutdowns = JoinSet::new();
     let mut retired_shutdown_count = 0_u64;
@@ -299,20 +294,24 @@ pub(super) async fn run_resident_udp_session_manager_async(
     let mut retired_component_shutdown_failures = 0_u64;
     let mut retired_component_shutdown_forced = 0_u64;
     let mut retired_component_shutdown_degraded = 0_u64;
-    let start_generation = |generation: &ResidentDataplaneGeneration| {
-        ResidentUdpGenerationRuntime::start(
-            generation,
-            &event_file,
-            &event_lock,
-            &active_sessions,
-            &session_admission,
-            &maintenance_notify,
-        )
-    };
-    generations.insert(
-        initial_generation.id.get(),
-        start_generation(&initial_generation),
+    let registry = Arc::new(GenerationRegistry::new(
+        coordinator,
+        event_file.clone(),
+        event_lock.clone(),
+        active_sessions.clone(),
+        session_admission.clone(),
+        maintenance_notify.clone(),
+    ));
+    registry.prepare(&initial_generation);
+    let pool = ResidentUdpSessionShardPool::start(
+        initial_config,
+        event_file.clone(),
+        event_lock.clone(),
+        initial_generation.metrics.clone(),
+        registry.clone(),
     );
+    let handle = pool.handle();
+    let shutdown_timeout = initial_config.shutdown_timeout;
     let tcp_admission = initial_generation.tcp_admission.clone();
     admission_capacity
         .sample(&tcp_admission, &session_admission)
@@ -337,9 +336,6 @@ pub(super) async fn run_resident_udp_session_manager_async(
     let mut memory_maintenance = time::interval_at(time::Instant::now() + period, period);
     memory_maintenance.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
     let mut admission_samples = JoinSet::new();
-    let retirement = time::sleep(Duration::from_secs(1));
-    tokio::pin!(retirement);
-    let mut retirement_enabled = false;
     while !stop.load(Ordering::Relaxed) {
         let mut maintenance_due = false;
         tokio::select! {
@@ -352,7 +348,7 @@ pub(super) async fn run_resident_udp_session_manager_async(
             ) => {
                 match batch {
                     Ok(batch) => {
-                        let (mut epoch, mut active) = active_generation.load_versioned();
+                        let active = active_generation.load();
                         active.metrics.record_udp_ingress_batch(UdpIngressMetricObservation {
                             packets: ingress_packets.len(),
                             truncated: batch.truncated,
@@ -373,77 +369,10 @@ pub(super) async fn run_resident_udp_session_manager_async(
                                 || json!({"event": "udp_recvmmsg_fallback", "reason": reason}),
                             );
                         }
-                        let now = Instant::now();
                         for mut packet in ingress_packets.drain(..) {
-                            if !active_generation.is_current_publication(epoch) {
-                                (epoch, active) = active_generation.load_versioned();
+                            if admit_udp_payload(&mut packet.payload, &shared_payload_admission).is_ok() {
+                                handle.submit(packet);
                             }
-                            let mut pinned = packet.original_dst.and_then(|original_dst| {
-                                let key = UdpGenerationPinKey { peer: packet.peer, original_dst };
-                                let pin = pins.get_mut(&key)?;
-                                if pin.expires_at <= now {
-                                    retire_expired_udp_route(key, &pin, active.id.get(), &generations);
-                                    return None;
-                                }
-                                Some(pin)
-                            });
-                            let active_id = active.id.get();
-                            let mut requires_sni = false;
-                            let mut retired = None;
-                            if let Some(pin) = pinned.as_ref().filter(|pin| pin.generation != active_id) {
-                                let owner = generations.get_mut(&pin.generation);
-                                if owner.is_none() && !pin.follows_active_generation() {
-                                    active.metrics.udp_generation_pin_unavailable();
-                                }
-                                retired = owner.filter(|owner| pin.can_reuse_retired_owner(owner));
-                                if retired.is_none() {
-                                    // Never transfer an old decision to the newly admitted owner.
-                                    requires_sni = pin.requires_sni;
-                                    pinned = None;
-                                }
-                            }
-                            let (generation, current_id) = if let Some(owner) = retired {
-                                (owner, active_id)
-                            } else {
-                                // Keep the batch snapshot intact if admission selects a newer publication.
-                                let admitted;
-                                let current = if pinned.is_some() {
-                                    &active
-                                } else {
-                                    let Some(candidate) = admit_new_udp_generation(&coordinator) else {
-                                        active.metrics.udp_generation_admission_rejected();
-                                        continue;
-                                    };
-                                    admitted = candidate;
-                                    &admitted
-                                };
-                                let id = current.id.get();
-                                let runtime = generations.entry(id).or_insert_with(|| start_generation(current));
-                                if runtime.drain_control.udp_stop_is_requested() {
-                                    current.metrics.udp_generation_admission_rejected();
-                                    continue;
-                                }
-                                (runtime, id)
-                            };
-                            if admit_udp_payload(
-                                &mut packet.payload,
-                                &generation.runtime_config.payload_admission,
-                            ).is_err() {
-                                continue;
-                            }
-                            let (packet, requires_sni) = match pinned.as_deref_mut() {
-                                Some(pin) => match generation.dispatch_pinned(
-                                    packet, now, current_id, pin, &event_file, &event_lock,
-                                ) {
-                                    None => continue,
-                                    Some(recheck) => recheck,
-                                },
-                                None => (packet, requires_sni),
-                            };
-                            drop(pinned); // Publish any expiry change before rebinding this tuple.
-                            generation.bind_packet(
-                                requires_sni, packet, now, current_id, &mut pins, &event_file, &event_lock,
-                            );
                         }
                         if batch.budget_hit {
                             tokio::task::yield_now().await;
@@ -478,7 +407,7 @@ pub(super) async fn run_resident_udp_session_manager_async(
                     sample.apply(&tcp_admission, &session_admission, resident_memory_pressure());
                 }
             }
-            _ = &mut retirement, if retirement_enabled => maintenance_due = true,
+            _ = registry.released.notified() => registry.collect(&mut retired_shutdowns, &mut retired_component_shutdowns),
             _ = publication.changed() => maintenance_due = true,
             _ = maintenance_notify.notified() => maintenance_due = true,
             completed = retired_shutdowns.join_next(), if !retired_shutdowns.is_empty() => {
@@ -514,35 +443,17 @@ pub(super) async fn run_resident_udp_session_manager_async(
             _ = stop_listener.cancelled() => break,
         }
         if maintenance_due {
-            retire_idle_udp_generations(
-                &active_generation,
-                &mut pins,
-                &mut generations,
-                &mut retired_shutdowns,
-                &mut retired_component_shutdowns,
-                &event_file,
-                &event_lock,
-            );
-        }
-        let next_expiry = pins
-            .next_expiry()
-            .into_iter()
-            .chain(
-                generations
-                    .values()
-                    .filter_map(|runtime| runtime.sniffers.next_expiry()),
-            )
-            .min();
-        retirement_enabled = next_expiry.is_some();
-        if let Some(deadline) = next_expiry {
-            let deadline = time::Instant::from_std(deadline);
-            if retirement.deadline() != deadline {
-                retirement.as_mut().reset(deadline);
-            }
+            pool.maintain();
+            registry.collect(&mut retired_shutdowns, &mut retired_component_shutdowns);
         }
     }
 
-    drop(pins);
+    drop(handle);
+    let pool_report = pool.shutdown(time::Instant::now() + shutdown_timeout).await;
+    if !cleanup_report_passed(&pool_report) {
+        retired_component_shutdown_failures += 1;
+    }
+    let generations = registry.take_all();
     let active_generation_count = generations.len();
     for (_, generation) in generations {
         retired_shutdowns.spawn(generation.shutdown());
@@ -615,6 +526,7 @@ pub(super) async fn run_resident_udp_session_manager_async(
         "safetyStatus": if cleanup_passed { "pass" } else { "fail" },
         "graceful": graceful,
         "completionMode": completion_mode,
+        "physicalSessionShards": pool_report,
         "activeSessions": active_sessions,
         "sessionAdmission": session_admission.snapshot(),
         "queuedPayloadAdmission": queued_payload_admission,

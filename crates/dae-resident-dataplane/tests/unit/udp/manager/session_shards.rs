@@ -30,7 +30,7 @@ async fn dropping_session_shard_pool_aborts_shards() {
             event_file: PathBuf::new(),
             event_lock: Arc::new(Mutex::new(())),
         },
-        actor_stop: ResidentStopSignal::shared(),
+        maintenance: tokio::sync::watch::channel(()).0,
         stops: Vec::new(),
         tasks: vec![task],
     };

@@ -15,7 +15,16 @@ pub(super) const UDP_PACKET_SNIFFER_MAX_ENTRIES: usize = 1024;
 // Leave capacity for flows that cannot select an outbound without SNI.
 pub(super) const UDP_PACKET_SNIFFER_REQUIRED_RESERVE: usize = 128;
 
+struct SniffPermit(Arc<AtomicUsize>);
+
+impl Drop for SniffPermit {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 struct UdpPendingSniffer {
+    permit: Option<SniffPermit>,
     sniffer: QuicInitialSniffer,
     packets: Vec<UdpOriginalDstPacket>,
     retained_bytes: usize,
@@ -25,6 +34,7 @@ struct UdpPendingSniffer {
 }
 
 pub(super) struct UdpSnifferTable {
+    pub(super) used: Arc<AtomicUsize>,
     entries: HashMap<UdpGenerationPinKey, UdpPendingSniffer>,
     next_expiry: Option<Instant>,
     optional_wait: Duration,
@@ -35,6 +45,7 @@ impl UdpSnifferTable {
     pub(super) fn new(sniffing_timeout: Duration, metrics: Arc<ResidentDataplaneMetrics>) -> Self {
         Self {
             entries: HashMap::new(),
+            used: Arc::default(),
             next_expiry: None,
             optional_wait: sniffing_timeout.min(UDP_PACKET_SNIFFER_TTL),
             metrics,
@@ -152,8 +163,8 @@ pub(super) fn udp_sniff_reroute_decision(
     }
 
     let pending = sniffers.entries.remove(&key);
-    let continuing = pending.is_some();
-    let (entry, result) = match pending {
+
+    let (mut entry, result) = match pending {
         Some(mut entry) => {
             if entry.deadline <= now {
                 entry.packets.push(packet);
@@ -208,6 +219,7 @@ pub(super) fn udp_sniff_reroute_decision(
             };
             let retained_bytes = UdpPendingSniffer::retained_packet_bytes(&packet);
             let entry = UdpPendingSniffer {
+                permit: None,
                 sniffer,
                 packets: vec![packet],
                 retained_bytes,
@@ -242,9 +254,17 @@ pub(super) fn udp_sniff_reroute_decision(
             } else {
                 UDP_PACKET_SNIFFER_MAX_ENTRIES - UDP_PACKET_SNIFFER_REQUIRED_RESERVE
             };
-            if !continuing && sniffers.entries.len() >= limit {
-                expired.extend(sniffers.take_expired(now));
-                if sniffers.entries.len() >= limit {
+            if entry.permit.is_none() {
+                if sniffers.used.load(Ordering::Relaxed) >= limit {
+                    expired.extend(sniffers.take_expired(now));
+                }
+                if sniffers
+                    .used
+                    .try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+                        (used < limit).then_some(used + 1)
+                    })
+                    .is_err()
+                {
                     if entry.requires_sni {
                         sniffers.metrics.udp_sniff_capacity_rejected();
                         return UdpSniffDecision::CapacityRejected;
@@ -252,6 +272,7 @@ pub(super) fn udp_sniff_reroute_decision(
                     sniffers.metrics.udp_sniff_capacity_fallback();
                     return UdpSniffDecision::Ready(entry.into_ready(String::new()));
                 }
+                entry.permit = Some(SniffPermit(sniffers.used.clone()));
             }
             sniffers.next_expiry = Some(
                 sniffers

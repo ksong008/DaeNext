@@ -190,14 +190,18 @@ fn resident_dns_pin_follows_the_active_generation_after_reload() {
 async fn retired_udp_routes_need_a_live_owner_and_dns_always_rebinds() {
     let mut fixture = crate::generation_tests::Fixture::new();
     let generation = fixture.next();
-    let runtime = ResidentUdpGenerationRuntime::start(
-        &generation,
-        &fixture.owner.event_file(),
-        &fixture.owner.event_lock(),
-        &Arc::new(AtomicUsize::new(0)),
-        &Arc::new(ResidentUdpSessionAdmission::new(None)),
-        &Arc::new(tokio::sync::Notify::new()),
+    fixture
+        .coordinator
+        .publish(generation.token(), generation.clone());
+    let registry = GenerationRegistry::new(
+        fixture.coordinator.clone(),
+        fixture.owner.event_file(),
+        fixture.owner.event_lock(),
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(ResidentUdpSessionAdmission::new(None)),
+        Arc::default(),
     );
+    let runtime = registry.attach(&generation).unwrap();
     let key = UdpGenerationPinKey {
         peer: SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 53000),
         original_dst: SocketAddr::new(Ipv4Addr::new(192, 0, 2, 1).into(), 443),
@@ -244,7 +248,6 @@ async fn retired_udp_routes_need_a_live_owner_and_dns_always_rebinds() {
         &mut pins,
         &mut generations,
         &mut shutdowns,
-        &mut JoinSet::new(),
         &fixture.owner.event_file(),
         &fixture.owner.event_lock(),
     );
@@ -254,6 +257,9 @@ async fn retired_udp_routes_need_a_live_owner_and_dns_always_rebinds() {
         shutdowns.join_next().await.unwrap().unwrap()["status"],
         "pass"
     );
+    for owner in registry.take_all().into_values() {
+        assert_eq!(owner.shutdown().await["status"], "pass");
+    }
     assert_eq!(fixture.owner.shutdown()["status"], "pass");
 }
 
@@ -349,4 +355,40 @@ fn retired_unbound_udp_pin_lasts_only_while_rollback_or_sniffing_can_use_it() {
     assert!(retired_udp_pin_is_required(false, false, false));
     assert!(retired_udp_pin_is_required(false, true, true));
     assert!(!retired_udp_pin_is_required(false, true, false));
+}
+
+#[tokio::test]
+async fn shared_reply_and_dns_owner_outlives_the_last_shard_and_rejects_stale_attach() {
+    let mut fixture = crate::generation_tests::Fixture::new();
+    let generation = fixture.next();
+    fixture
+        .coordinator
+        .publish(generation.token(), generation.clone());
+    let registry = GenerationRegistry::new(
+        fixture.coordinator.clone(),
+        fixture.owner.event_file(),
+        fixture.owner.event_lock(),
+        Arc::default(),
+        Arc::new(ResidentUdpSessionAdmission::new(None)),
+        Arc::default(),
+    );
+    let first = registry.attach(&generation).unwrap();
+    let second = registry.attach(&generation).unwrap();
+    let next = fixture.next();
+    fixture.coordinator.publish(next.token(), next.clone());
+    assert!(registry.attach(&generation).is_none());
+    let mut shutdowns = JoinSet::new();
+    let mut components = JoinSet::new();
+    assert_eq!(first.shutdown().await["status"], "pass");
+    registry.collect(&mut shutdowns, &mut components);
+    assert!(shutdowns.is_empty());
+    assert!(components.is_empty());
+    assert_eq!(second.shutdown().await["status"], "pass");
+    registry.collect(&mut shutdowns, &mut components);
+    assert_eq!(shutdowns.len(), 1);
+    let report = shutdowns.join_next().await.unwrap().unwrap();
+    assert_eq!(report["status"], "pass");
+    assert_eq!(report["sessionShards"]["joined"], 2);
+    assert!(registry.take_all().is_empty());
+    assert_eq!(fixture.owner.shutdown()["status"], "pass");
 }

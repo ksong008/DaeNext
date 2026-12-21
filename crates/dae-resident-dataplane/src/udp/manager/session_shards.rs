@@ -8,13 +8,15 @@ use crate::ResidentStopSignal;
 use super::*;
 
 mod dispatch;
+mod ingress;
+pub(super) use worker::LocalSessions;
 mod reaper;
 mod shutdown;
 mod worker;
 
+use self::ingress::run_resident_udp_session_shard;
 use self::reaper::UdpSessionReaper;
 use self::shutdown::join_udp_tasks_until_deadline;
-use self::worker::run_resident_udp_session_shard;
 
 pub(super) type SharedUdpSniffedDomain = Option<Arc<str>>;
 
@@ -33,11 +35,9 @@ struct ResidentUdpDirectShardPacket {
     sniffed_domain: SharedUdpSniffedDomain,
 }
 
-enum ResidentUdpShardPacket {
-    RetireProxy(UdpSessionKey),
-    RetireDirect(UdpDirectSessionKey),
-    Proxy(ResidentUdpProxyShardPacket),
-    Direct(ResidentUdpDirectShardPacket),
+struct ResidentUdpShardPacket {
+    packet: UdpOriginalDstPacket,
+    _work: ResidentUdpWorkGuard,
 }
 
 #[derive(Clone)]
@@ -67,7 +67,7 @@ pub(super) struct ResidentUdpSessionShardHandle {
 
 pub(super) struct ResidentUdpSessionShardPool {
     handle: ResidentUdpSessionShardHandle,
-    actor_stop: SharedResidentStopSignal,
+    maintenance: tokio::sync::watch::Sender<()>,
     stops: Vec<oneshot::Sender<time::Instant>>,
     tasks: Vec<JoinHandle<Value>>,
 }
@@ -78,49 +78,28 @@ impl ResidentUdpSessionShardPool {
         event_file: PathBuf,
         event_lock: Arc<Mutex<()>>,
         metrics: Arc<ResidentDataplaneMetrics>,
-        udp_reply: UdpReplyHandle,
-        active_sessions: Arc<AtomicUsize>,
-        session_admission: Arc<ResidentUdpSessionAdmission>,
-        hysteria2_owner_registry: Option<Hysteria2OwnerRegistryHandle>,
-        tuic_owner_registry: Option<TuicOwnerRegistryHandle>,
-        juicity_owner_registry: Option<JuicityOwnerRegistryHandle>,
-        anytls_owner_registry: Option<AnyTlsOwnerRegistryHandle>,
+        registry: Arc<GenerationRegistry>,
     ) -> Self {
         let shard_count = runtime_config.runtime_shards.max(1);
         let queue_depth = runtime_config.per_shard_dispatch_queue_depth();
-        let actor_stop = ResidentStopSignal::shared();
-        let shared = Arc::new(UdpSessionSharedContext {
-            event_file: event_file.clone(),
-            event_lock: Arc::clone(&event_lock),
-            metrics: Arc::clone(&metrics),
-            udp_reply,
-            active_sessions,
-            hysteria2_owner_registry,
-            tuic_owner_registry,
-            juicity_owner_registry,
-            anytls_owner_registry,
-            session_idle_timeout: runtime_config.session_idle_timeout,
-            proxy_session_idle_timeout: runtime_config.proxy_session_idle_timeout,
-            response_buffer_idle_timeout: runtime_config.direct_response_buffer_idle_timeout,
-            outbound_send_batch_limit: runtime_config.outbound_send_batch_limit,
-            actor_stop: Arc::clone(&actor_stop),
-        });
-        let context = ResidentUdpSessionShardContext {
-            shared,
-            admission: session_admission,
-            session_queue_depth: runtime_config.session_queue_depth,
-            cleanup_queue_depth: runtime_config.per_shard_cleanup_queue_depth(),
-        };
+        let (maintenance, _) = tokio::sync::watch::channel(());
         let mut senders = Vec::with_capacity(shard_count);
         let mut stops = Vec::with_capacity(shard_count);
         let mut tasks = Vec::with_capacity(shard_count);
-        for shard_index in 0..shard_count {
+        for pins in UdpGenerationPins::split(runtime_config.profile, shard_count) {
             let (sender, receiver) = mpsc::channel(queue_depth);
             let (stop, stop_receiver) = oneshot::channel();
-            let shard_context = context.clone();
+            let registry = registry.clone();
+            let maintenance_rx = maintenance.subscribe();
             tasks.push(tokio::spawn(async move {
-                run_resident_udp_session_shard(shard_index, receiver, stop_receiver, shard_context)
-                    .await
+                run_resident_udp_session_shard(
+                    receiver,
+                    stop_receiver,
+                    registry,
+                    maintenance_rx,
+                    pins,
+                )
+                .await
             }));
             senders.push(sender);
             stops.push(stop);
@@ -134,10 +113,14 @@ impl ResidentUdpSessionShardPool {
         };
         Self {
             handle,
-            actor_stop,
+            maintenance,
             stops,
             tasks,
         }
+    }
+
+    pub(super) fn maintain(&self) {
+        self.maintenance.send_replace(());
     }
 
     pub(super) fn handle(&self) -> ResidentUdpSessionShardHandle {
@@ -146,7 +129,7 @@ impl ResidentUdpSessionShardPool {
 
     pub(super) async fn shutdown(mut self, deadline: time::Instant) -> Value {
         self.handle.closing.store(true, Ordering::Release);
-        self.actor_stop.store(true, Ordering::Release);
+
         let actor_deadline = deadline
             .checked_sub(RESIDENT_RUNTIME_FORCED_TASK_JOIN_GRACE)
             .unwrap_or(deadline);
