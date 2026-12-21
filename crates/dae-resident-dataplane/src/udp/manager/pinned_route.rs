@@ -105,13 +105,15 @@ impl ResidentUdpPinnedRoute {
                     );
                     return;
                 }
+                let lane_key;
                 let key = if upstream.force_proxy_packet
                     && resident_udp_dns_fast_path_applies(original_dst)
                 {
                     let lane = dns_request_dispatch_lane(&packet.payload, forced_dns_session_lanes);
-                    Arc::new(session_key.with_dispatch_lane_for_session(lane))
+                    lane_key = Arc::new(session_key.with_dispatch_lane_for_session(lane));
+                    &lane_key
                 } else {
-                    Arc::clone(session_key)
+                    session_key
                 };
                 let managed = ManagedUdpPacket {
                     work: None,
@@ -120,10 +122,10 @@ impl ResidentUdpPinnedRoute {
                 };
                 session_shards.try_dispatch_proxy(
                     key,
-                    Arc::clone(upstream),
+                    upstream,
                     managed,
                     *route,
-                    sniffed_domain.clone(),
+                    sniffed_domain.as_deref().unwrap_or_default(),
                 );
             }
             Self::Direct {
@@ -137,7 +139,12 @@ impl ResidentUdpPinnedRoute {
                     payload: packet.payload,
                     dscp: *dscp,
                 };
-                session_shards.try_dispatch_direct(key, managed, *route, sniffed_domain.clone());
+                session_shards.try_dispatch_direct(
+                    key,
+                    managed,
+                    *route,
+                    sniffed_domain.as_deref().unwrap_or_default(),
+                );
             }
             Self::Block {
                 route,

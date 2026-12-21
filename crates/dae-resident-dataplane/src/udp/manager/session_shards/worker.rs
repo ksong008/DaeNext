@@ -58,10 +58,10 @@ fn classify_session_send<Packet>(
 }
 
 fn handle_proxy_shard_packet(
-    packet: ResidentUdpProxyShardPacket,
+    packet: ResidentUdpProxyShardPacket<'_>,
     context: &ResidentUdpSessionShardContext,
     drivers: &mut Drivers,
-    sessions: &mut HashMap<UdpSessionKey, ResidentUdpProxyShardEntry>,
+    sessions: &mut HashMap<Arc<UdpSessionKey>, ResidentUdpProxyShardEntry>,
     next_actor_id: &mut u64,
 ) {
     let ResidentUdpProxyShardPacket {
@@ -75,45 +75,38 @@ fn handle_proxy_shard_packet(
     let peer = key.peer();
     let original_dst = key.original_destination();
     let dscp = managed.dscp;
+    let build_event = || {
+        build_proxy_route_event(
+            peer,
+            original_dst,
+            &route,
+            &upstream.proxy,
+            key,
+            sniffed_domain,
+            dscp,
+        )
+    };
     let mut route_event = None;
     for attempt in 0..2 {
         let (existed, result) = if let Some(entry) = sessions.get_mut(key.as_ref()) {
             (true, entry.flow.try_send(managed))
         } else {
             let Some(session) =
-                create_proxy_session(&key, &upstream, context, drivers, next_actor_id)
+                create_proxy_session(key, upstream, context, drivers, next_actor_id)
             else {
                 append_proxy_route_event(
                     context,
-                    route_event.take().or_else(|| {
-                        build_proxy_route_event(
-                            peer,
-                            original_dst,
-                            &route,
-                            &upstream.proxy,
-                            &key,
-                            sniffed_domain.as_deref().unwrap_or_default(),
-                            dscp,
-                        )
-                    }),
+                    route_event.take().or_else(build_event),
                     false,
                     UDP_ROUTE_REASON_LIMIT,
                 );
                 return;
             };
             if route_event.is_none() {
-                route_event = build_proxy_route_event(
-                    peer,
-                    original_dst,
-                    &route,
-                    &upstream.proxy,
-                    &key,
-                    sniffed_domain.as_deref().unwrap_or_default(),
-                    dscp,
-                );
+                route_event = build_event();
             }
             let result = sessions
-                .entry(key.as_ref().clone())
+                .entry(Arc::clone(key))
                 .or_insert(session)
                 .flow
                 .try_send(managed);
@@ -136,17 +129,7 @@ fn handle_proxy_shard_packet(
                 context.metrics.udp_session_queue_full();
                 append_proxy_route_event(
                     context,
-                    route_event.take().or_else(|| {
-                        build_proxy_route_event(
-                            peer,
-                            original_dst,
-                            &route,
-                            &upstream.proxy,
-                            &key,
-                            sniffed_domain.as_deref().unwrap_or_default(),
-                            dscp,
-                        )
-                    }),
+                    route_event.take().or_else(build_event),
                     false,
                     UDP_ROUTE_REASON_QUEUE_FULL,
                 );
@@ -163,24 +146,14 @@ fn handle_proxy_shard_packet(
     }
     append_proxy_route_event(
         context,
-        route_event.or_else(|| {
-            build_proxy_route_event(
-                peer,
-                original_dst,
-                &route,
-                &upstream.proxy,
-                &key,
-                sniffed_domain.as_deref().unwrap_or_default(),
-                dscp,
-            )
-        }),
+        route_event.or_else(build_event),
         false,
         UDP_ROUTE_REASON_SESSION_UNAVAILABLE,
     );
 }
 
 fn handle_direct_shard_packet(
-    packet: ResidentUdpDirectShardPacket,
+    packet: ResidentUdpDirectShardPacket<'_>,
     context: &ResidentUdpSessionShardContext,
     drivers: &Drivers,
     sessions: &mut HashMap<UdpDirectSessionKey, ResidentUdpDirectShardEntry>,
@@ -196,6 +169,8 @@ fn handle_direct_shard_packet(
     let peer = key.peer();
     let original_dst = key.original_destination();
     let dscp = managed.dscp;
+    let build_event =
+        || build_direct_route_event(peer, original_dst, &route, &key, sniffed_domain, dscp);
     let mut route_event = None;
     for attempt in 0..2 {
         let lookup_key = key.clone();
@@ -209,30 +184,14 @@ fn handle_direct_shard_packet(
                 else {
                     append_direct_route_event(
                         context,
-                        route_event.take().or_else(|| {
-                            build_direct_route_event(
-                                peer,
-                                original_dst,
-                                &route,
-                                &key,
-                                sniffed_domain.as_deref().unwrap_or_default(),
-                                dscp,
-                            )
-                        }),
+                        route_event.take().or_else(build_event),
                         false,
                         UDP_ROUTE_REASON_LIMIT,
                     );
                     return;
                 };
                 if route_event.is_none() {
-                    route_event = build_direct_route_event(
-                        peer,
-                        original_dst,
-                        &route,
-                        &key,
-                        sniffed_domain.as_deref().unwrap_or_default(),
-                        dscp,
-                    );
+                    route_event = build_event();
                 }
                 let result = entry.insert(session).flow.try_send(managed);
                 (false, result)
@@ -255,16 +214,7 @@ fn handle_direct_shard_packet(
                 context.metrics.udp_session_queue_full();
                 append_direct_route_event(
                     context,
-                    route_event.take().or_else(|| {
-                        build_direct_route_event(
-                            peer,
-                            original_dst,
-                            &route,
-                            &key,
-                            sniffed_domain.as_deref().unwrap_or_default(),
-                            dscp,
-                        )
-                    }),
+                    route_event.take().or_else(build_event),
                     false,
                     UDP_ROUTE_REASON_QUEUE_FULL,
                 );
@@ -281,16 +231,7 @@ fn handle_direct_shard_packet(
     }
     append_direct_route_event(
         context,
-        route_event.or_else(|| {
-            build_direct_route_event(
-                peer,
-                original_dst,
-                &route,
-                &key,
-                sniffed_domain.as_deref().unwrap_or_default(),
-                dscp,
-            )
-        }),
+        route_event.or_else(build_event),
         false,
         UDP_ROUTE_REASON_SESSION_UNAVAILABLE,
     );
@@ -455,7 +396,7 @@ fn cleanup_matches_actor(current_actor_id: u64, cleanup_actor_id: u64) -> bool {
 fn finish_proxy_session(
     key: &UdpSessionKey,
     id: u64,
-    sessions: &mut HashMap<UdpSessionKey, ResidentUdpProxyShardEntry>,
+    sessions: &mut HashMap<Arc<UdpSessionKey>, ResidentUdpProxyShardEntry>,
 ) {
     if sessions
         .get(key)

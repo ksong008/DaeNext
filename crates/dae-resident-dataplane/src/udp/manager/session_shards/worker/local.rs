@@ -4,7 +4,7 @@ use std::task::{Context, Poll};
 
 pub(in super::super::super) struct LocalSessions {
     context: ResidentUdpSessionShardContext,
-    proxy_sessions: HashMap<UdpSessionKey, ResidentUdpProxyShardEntry>,
+    proxy_sessions: HashMap<Arc<UdpSessionKey>, ResidentUdpProxyShardEntry>,
     direct_sessions: HashMap<UdpDirectSessionKey, ResidentUdpDirectShardEntry>,
     drivers: Drivers,
     next_actor_id: u64,
@@ -60,11 +60,11 @@ impl LocalSessions {
 
     pub(in super::super::super) fn try_dispatch_proxy(
         &mut self,
-        key: Arc<UdpSessionKey>,
-        upstream: Arc<UdpSessionUpstream>,
+        key: &Arc<UdpSessionKey>,
+        upstream: &Arc<UdpSessionUpstream>,
         mut managed: ManagedUdpPacket,
         route: ResidentUdpRouteSelection,
-        sniffed_domain: SharedUdpSniffedDomain,
+        sniffed_domain: &str,
     ) {
         self.context.metrics.udp_session_dispatch_queued();
         managed.work = Some(ResidentUdpWorkGuard::new(
@@ -91,7 +91,7 @@ impl LocalSessions {
         key: UdpDirectSessionKey,
         mut managed: ManagedDirectUdpPacket,
         route: ResidentUdpRouteSelection,
-        sniffed_domain: SharedUdpSniffedDomain,
+        sniffed_domain: &str,
     ) {
         self.context.metrics.udp_session_dispatch_queued();
         managed.work = Some(ResidentUdpWorkGuard::new(

@@ -175,3 +175,25 @@ fn udp_identity_distinguishes_socket_policy_destination_and_dns_lane() {
     ]);
     assert_eq!(keys.len(), 6);
 }
+
+#[test]
+fn shared_session_table_keys_support_borrowed_lookup_and_lane_retirement() {
+    let proxy = test_udp_proxy(ResidentProxyProtocolPlan::Socks5Tcp {
+        username: String::new(),
+        password: String::new(),
+    });
+    let peer = "127.0.0.1:53000".parse().unwrap();
+    let dst = "192.0.2.1:53".parse().unwrap();
+    let pinned = Arc::new(UdpSessionKey::new(&proxy, peer, dst));
+    let mut sessions = HashMap::new();
+    sessions.insert(Arc::clone(&pinned), 0);
+    let lane = Arc::new(pinned.with_dispatch_lane_for_session(1));
+    sessions.insert(Arc::clone(&lane), 1);
+    assert_eq!(sessions.get(pinned.as_ref()), Some(&0));
+    assert_eq!(Arc::strong_count(&pinned), 2);
+    let reconstructed = UdpSessionKey::with_dispatch_lane(&proxy, peer, dst, 1);
+    assert_eq!(sessions.remove(&reconstructed), Some(1));
+    assert_eq!(Arc::strong_count(&lane), 1);
+    assert_eq!(sessions.remove(pinned.as_ref()), Some(0));
+    assert_eq!(Arc::strong_count(&pinned), 1);
+}
