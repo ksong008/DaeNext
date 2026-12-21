@@ -74,3 +74,30 @@ fn logical_lease_and_queue_byte_admission_are_bounded() {
     subtract_count(&queued, 5);
     assert_eq!(queued.load(Ordering::Relaxed), 0);
 }
+
+#[test]
+fn rated_tuic_association_limits_reject_overflow_and_reuse_released_capacity() {
+    use dae_resident_core::ResidentRuntimeProfile::{Balanced, HighPerformance, LowMemory};
+
+    for (profile, limit) in [(LowMemory, 64), (Balanced, 256), (HighPerformance, 1_024)] {
+        let (sender, _receiver) = mpsc::channel(limit + 1);
+        let manager = Arc::new(TuicAssociationManager::new(
+            TuicOwnerResourceProfile::from_runtime_profile(profile),
+            Arc::new(TuicOwnerRegistryMetrics::default()),
+            sender,
+        ));
+        let mut active: Vec<_> = (0..limit).map(|_| manager.register().unwrap()).collect();
+        assert_eq!(manager.active_associations(), limit);
+        assert!(matches!(manager.register(), Err(e) if e.contains("association budget is full")));
+        let id = active.last().unwrap().0;
+        active.pop();
+        assert_eq!(manager.active_associations(), limit - 1);
+        let replacement = manager.register().unwrap();
+        assert_ne!(id, replacement.0);
+        assert_eq!(manager.active_associations(), limit);
+        drop(replacement);
+        drop(active);
+        assert_eq!(manager.active_associations(), 0);
+        manager.close();
+    }
+}
