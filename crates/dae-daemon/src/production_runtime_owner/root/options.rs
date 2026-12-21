@@ -9,10 +9,6 @@ pub(super) const PRODUCTION_NETNS: &str = "daens";
 pub(super) const PRODUCTION_HOST_IFACE: &str = "dae0";
 pub(super) const PRODUCTION_PEER_IFACE: &str = "dae0peer";
 
-pub(crate) fn set_resident_event_log_sink(sink: Option<ResidentEventLogSink>) {
-    dae_resident_dataplane::facade::set_event_log_sink(sink);
-}
-
 pub(crate) fn set_resident_event_log_policies(
     policy: Option<ResidentEventLogPolicy>,
     prefilter: Option<ResidentEventLogPrefilter>,

@@ -19,3 +19,48 @@ fn resident_event_classifier_matches_ascii_case_insensitive_names() {
     assert_eq!(startup.class(), ResidentEventLifecycleClass::Startup);
     assert_eq!(startup.severity, ResidentEventSeverity::Info);
 }
+
+#[derive(Debug)]
+struct SessionStart;
+
+impl super::super::ResidentEventRecord for SessionStart {
+    fn metadata(&self) -> ResidentEventMetadata {
+        ResidentEventMetadata::new(ResidentEventKind::UdpSessionStarted)
+    }
+    fn retained_bytes(&self) -> usize {
+        0
+    }
+    fn into_value(self: Box<Self>) -> Value {
+        json!({"event":"udp_session_started"})
+    }
+}
+
+#[test]
+fn udp_flow_start_keeps_public_metadata_without_using_lifecycle_reserve() {
+    use super::super::ResidentEventRecord;
+    let metadata = SessionStart.metadata();
+    let event = json!({"event":metadata.name()});
+    // Legacy name-based classification is Info, typed records are Debug.
+    let records = [
+        ResidentEvent::new(event.clone()),
+        ResidentEvent::from_metadata(event, metadata, ResidentEventLogDecision::default()),
+        ResidentEvent::from_record(
+            Box::new(SessionStart),
+            metadata,
+            ResidentEventLogDecision::default(),
+        ),
+    ];
+    for (record, (severity, priority)) in
+        records
+            .into_iter()
+            .zip([("info", 50), ("debug", 10), ("debug", 10)])
+    {
+        assert!(record.lossless());
+        assert!(!record.is_critical());
+        let value = record.into_serializable_value();
+        assert_eq!(value["lifecycleClass"], "startup");
+        assert_eq!(value["severity"], severity);
+        assert_eq!(value["priority"], priority);
+    }
+    assert!(ResidentEvent::new(json!({"event":"udp_session_manager_started"})).is_critical());
+}

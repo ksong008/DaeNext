@@ -1,12 +1,14 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwapOption;
 use serde_json::{Value, json};
+use tokio::sync::mpsc::{self as commands, error::TrySendError};
 
 use super::writer_metrics::ResidentEventWriterMetrics;
 use super::{
@@ -37,9 +39,10 @@ pub struct ResidentEventWriterHandle {
 
 #[derive(Debug)]
 struct ResidentEventWriterInner {
+    stopping: AtomicBool,
     path: PathBuf,
     lock: Arc<Mutex<()>>,
-    sender: SyncSender<ResidentEventWriterCommand>,
+    sender: commands::Sender<ResidentEventWriterCommand>,
     metrics: Arc<ResidentEventWriterMetrics>,
 }
 
@@ -48,7 +51,7 @@ enum ResidentEventWriterCommand {
     Event(ResidentEvent, super::writer_metrics::EventBytes),
     Prune(ResidentEventWriterAck),
     Clear(ResidentEventWriterAck),
-    Stop(ResidentEventWriterAck),
+    Stop,
 }
 
 type ResidentEventWriterAck = SyncSender<Result<(), String>>;
@@ -59,12 +62,33 @@ enum ResidentEventWriterExit {
     Panicked,
 }
 
+impl ResidentEventWriterInner {
+    fn request_stop(&self) {
+        // The flag survives a full queue. If the worker is asleep, wake it.
+        // A full channel already has work that will wake the receiver.
+        if !self.stopping.swap(true, Ordering::AcqRel) {
+            let _ = self.sender.try_send(ResidentEventWriterCommand::Stop);
+        }
+    }
+}
+
+impl Drop for ResidentEventWriterRuntime {
+    fn drop(&mut self) {
+        // Construction failures may bypass shutdown_until. Never join here.
+        if self.thread.is_some() {
+            clear_active_resident_event_writer(&self.handle.inner);
+            self.handle.inner.request_stop();
+        }
+    }
+}
+
 impl ResidentEventWriterRuntime {
     pub fn start(path: PathBuf, lock: Arc<Mutex<()>>, queue_capacity: usize) -> Self {
         let queue_capacity = queue_capacity.max(1);
-        let (sender, receiver) = mpsc::sync_channel(queue_capacity);
+        let (sender, mut receiver) = commands::channel(queue_capacity);
         let metrics = Arc::new(ResidentEventWriterMetrics::new(queue_capacity as u64));
         let inner = Arc::new(ResidentEventWriterInner {
+            stopping: AtomicBool::new(false),
             path,
             lock,
             sender,
@@ -77,14 +101,13 @@ impl ResidentEventWriterRuntime {
         let (completion_tx, completion_rx) = mpsc::sync_channel(1);
         let thread = thread::spawn(move || {
             let exit = match catch_unwind(AssertUnwindSafe(|| {
-                run_event_writer(Arc::clone(&thread_inner), receiver)
+                run_event_writer(&thread_inner, &mut receiver)
             })) {
-                Ok(()) => ResidentEventWriterExit::Completed,
+                Ok(exit) => exit,
                 Err(_) => {
-                    thread_inner.metrics.record_error(
-                        "resident event writer thread panicked; active writer cleared; \
-                         events fall back to direct sink dispatch",
-                    );
+                    thread_inner
+                        .metrics
+                        .record_error("resident event writer thread panicked");
                     clear_active_resident_event_writer(&thread_inner);
                     ResidentEventWriterExit::Panicked
                 }
@@ -127,6 +150,7 @@ impl ResidentEventWriterRuntime {
                 "schemaVersion": 1,
                 "owner": "resident-event-writer",
                 "status": "pass",
+                "criticalDeliveryPassed": !self.handle.inner.metrics.has_critical_failure(),
                 "stopError": Value::Null,
                 "threadJoined": true,
                 "threadTimedOut": false,
@@ -135,18 +159,22 @@ impl ResidentEventWriterRuntime {
                 "metrics": self.metrics_snapshot(),
             });
         }
-        let stop_result = self
-            .handle
-            .control_until(ResidentEventWriterCommand::Stop, deadline);
+        self.handle.inner.request_stop();
         let thread_exit = self.wait_for_completion_until(deadline);
         let thread_joined = thread_exit.is_some();
         let thread_panicked = thread_exit == Some(ResidentEventWriterExit::Panicked);
         let thread_timed_out = !thread_joined;
+        let stop_error = match thread_exit {
+            Some(ResidentEventWriterExit::Completed) => None,
+            Some(ResidentEventWriterExit::Panicked) => Some("resident event writer panicked"),
+            None => Some("resident event writer drain timed out"),
+        };
         json!({
             "schemaVersion": 1,
             "owner": "resident-event-writer",
-            "status": if stop_result.is_ok() && thread_joined && !thread_panicked { "pass" } else { "fail" },
-            "stopError": stop_result.err().map(|err| err.to_string()),
+            "status": if stop_error.is_none() { "pass" } else { "fail" },
+            "criticalDeliveryPassed": stop_error.is_none() && !self.handle.inner.metrics.has_critical_failure(),
+            "stopError": stop_error,
             "threadJoined": thread_joined,
             "threadTimedOut": thread_timed_out,
             "threadPanicked": thread_panicked,
@@ -213,69 +241,54 @@ impl ResidentEventWriterHandle {
     }
 }
 
-/// Enqueues an event without ever blocking the caller.
-///
-/// The caller is on an async hot path (accept loop / health scheduler / dns /
-/// udp). Submission is a single `try_send`: on a full or disconnected queue the
-/// event is dropped immediately and counted in the dropped metrics. Critical
-/// lifecycle events (Startup/Reload/Fatal) additionally surface their loss in
-/// the writer error metrics so operators can observe a missed critical event.
-/// Blocking delivery semantics survive only on the control plane
-/// (`control_until` / `send_command_until`), which runs off the async hot path.
-fn submit_event(inner: &ResidentEventWriterInner, event: ResidentEvent) {
+/// Packet traffic cannot exhaust the lifecycle reserve. A stalled sink
+/// cannot be given unlimited memory or allowed to block a Tokio worker.
+/// Exhausting the reserve is a visible delivery failure, including at stop.
+fn submit_event(
+    inner: &ResidentEventWriterInner,
+    event: ResidentEvent,
+) -> Result<(), ResidentEvent> {
     let class = event.class();
     let critical = event.is_critical();
-    let Some(bytes) = inner.metrics.reserve_bytes(event.retained_bytes()) else {
-        inner.metrics.dropped(class);
+    let metrics = &inner.metrics;
+    let reject = |reason: &str| {
+        metrics.dropped(class);
         if critical {
-            inner.metrics.record_error(format!(
-                "dropped critical resident event ({}), writer byte budget exhausted",
+            metrics.critical_failure(format!(
+                "critical {} event rejected: {reason}",
                 class.as_str()
             ));
         }
-        return;
     };
-    inner.metrics.command_enqueued();
+    let Some(bytes) = metrics.reserve_bytes(event.retained_bytes(), critical) else {
+        reject("writer byte budget exhausted");
+        return Ok(());
+    };
+    if !metrics.reserve_event(critical) {
+        reject("writer queue full");
+        return Ok(());
+    }
     match inner
         .sender
         .try_send(ResidentEventWriterCommand::Event(event, bytes))
     {
-        Ok(()) => {}
-        Err(TrySendError::Full(ResidentEventWriterCommand::Event(..))) => {
-            inner.metrics.command_rejected();
-            inner.metrics.dropped(class);
-            if critical {
-                inner.metrics.record_error(format!(
-                    "dropped critical resident event ({}); writer queue full — \
-                     submission is non-blocking on the async hot path",
-                    class.as_str()
-                ));
+        Ok(()) => Ok(()),
+        Err(error) => {
+            metrics.command_rejected();
+            match error {
+                TrySendError::Closed(ResidentEventWriterCommand::Event(event, _)) if critical => {
+                    Err(event)
+                }
+                TrySendError::Closed(_) => {
+                    reject("writer closed");
+                    metrics.record_error("resident event writer channel disconnected");
+                    Ok(())
+                }
+                TrySendError::Full(_) => {
+                    reject("writer queue full");
+                    Ok(())
+                }
             }
-        }
-        Err(TrySendError::Disconnected(ResidentEventWriterCommand::Event(..))) => {
-            inner.metrics.command_rejected();
-            inner.metrics.dropped(class);
-            inner
-                .metrics
-                .record_error("resident event writer channel disconnected");
-        }
-        Err(TrySendError::Full(command) | TrySendError::Disconnected(command)) => {
-            inner.metrics.command_rejected();
-            inner.metrics.record_error(format!(
-                "unexpected resident event writer command rejection: {}",
-                command.name()
-            ));
-        }
-    }
-}
-
-impl ResidentEventWriterCommand {
-    fn name(&self) -> &'static str {
-        match self {
-            Self::Event(..) => "event",
-            Self::Prune(_) => "prune",
-            Self::Clear(_) => "clear",
-            Self::Stop(_) => "stop",
         }
     }
 }
@@ -291,8 +304,7 @@ pub(super) fn submit_to_active_resident_event_writer(
     let Some(writer) = active.as_ref().filter(|writer| writer.path == path) else {
         return Err(event);
     };
-    submit_event(writer, event);
-    Ok(())
+    submit_event(writer, event)
 }
 
 fn set_active_resident_event_writer(writer: Option<&ResidentEventWriterHandle>) {
@@ -305,41 +317,70 @@ fn clear_active_resident_event_writer(writer: &Arc<ResidentEventWriterInner>) {
     let Some(slot) = ACTIVE_EVENT_WRITER.get() else {
         return;
     };
-    let active = slot.load();
-    // Identity, not path: a replacement writer on the same path must not be
-    // cleared by the old writer's thread exiting (panic or shutdown).  Only
-    // the exact instance that is currently active is removed.
-    if active
-        .as_ref()
-        .is_some_and(|current| Arc::ptr_eq(current, writer))
-    {
-        slot.store(None);
+    // A replacement may be published between the load and the clear.
+    // Compare the Arc identity in the same operation as the removal.
+    slot.compare_and_swap(writer, None);
+}
+
+fn write_event(inner: &ResidentEventWriterInner, event: ResidentEvent) -> ResidentEventWriterExit {
+    let critical = event.is_critical();
+    let class = event.class();
+    // The sink is external code. On a panic its side effects are unknown:
+    // report the failure without replaying it or discarding later records.
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        persist_resident_event_direct(&inner.lock, event, critical)
+    }));
+    let (message, exit) = match result {
+        Ok(Ok(outcome)) => {
+            if outcome.persisted {
+                inner.metrics.persisted();
+            } else {
+                inner.metrics.filtered();
+            }
+            if outcome.pruned {
+                inner.metrics.pruned();
+            }
+            return ResidentEventWriterExit::Completed;
+        }
+        Ok(Err(err)) => (
+            format!("persist resident event: {err}"),
+            ResidentEventWriterExit::Completed,
+        ),
+        Err(_) => (
+            "resident event sink panicked".to_owned(),
+            ResidentEventWriterExit::Panicked,
+        ),
+    };
+    inner.metrics.dropped(class);
+    if critical {
+        inner.metrics.critical_failure(message);
+    } else {
+        inner.metrics.record_error(message);
     }
+    exit
 }
 
 fn run_event_writer(
-    inner: Arc<ResidentEventWriterInner>,
-    receiver: Receiver<ResidentEventWriterCommand>,
-) {
-    while let Ok(command) = receiver.recv() {
-        inner.metrics.command_dequeued();
+    inner: &Arc<ResidentEventWriterInner>,
+    receiver: &mut commands::Receiver<ResidentEventWriterCommand>,
+) -> ResidentEventWriterExit {
+    let mut exit = ResidentEventWriterExit::Completed;
+    while let Some(command) = receiver.blocking_recv() {
+        // Close admission first, then drain even the records sent by producers
+        // that loaded the old Arc just before the runtime was unpublished.
+        if inner.stopping.load(Ordering::Acquire) && !receiver.is_closed() {
+            receiver.close();
+        }
+        if !matches!(command, ResidentEventWriterCommand::Stop) {
+            inner.metrics.command_dequeued();
+        }
         match command {
             ResidentEventWriterCommand::Event(event, bytes) => {
                 drop(bytes);
-                match persist_resident_event_direct(&inner.lock, event) {
-                    Ok(outcome) => {
-                        if outcome.persisted {
-                            inner.metrics.persisted();
-                        } else {
-                            inner.metrics.filtered();
-                        }
-                        if outcome.pruned {
-                            inner.metrics.pruned();
-                        }
-                    }
-                    Err(err) => inner
-                        .metrics
-                        .record_error(format!("persist resident event: {err}")),
+                if write_event(inner, event) == ResidentEventWriterExit::Panicked {
+                    exit = ResidentEventWriterExit::Panicked;
+                    clear_active_resident_event_writer(inner);
+                    receiver.close();
                 }
             }
             ResidentEventWriterCommand::Prune(ack) => {
@@ -353,12 +394,10 @@ fn run_event_writer(
                     .map_err(|err| err.to_string());
                 let _ = ack.send(result);
             }
-            ResidentEventWriterCommand::Stop(ack) => {
-                let _ = ack.send(Ok(()));
-                break;
-            }
+            ResidentEventWriterCommand::Stop => {}
         }
     }
+    exit
 }
 
 #[cfg(test)]

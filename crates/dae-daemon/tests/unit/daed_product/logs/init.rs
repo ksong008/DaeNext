@@ -15,6 +15,6 @@ pub(crate) fn refresh_log_policy_and_reset_runtime_cycle_logs(
 }
 
 pub(crate) fn clear_resident_event_product_log_sink() {
-    set_resident_event_log_sink(None);
+    dae_resident_dataplane::facade::set_event_log_sink(None);
     set_resident_event_log_policies(None, None);
 }

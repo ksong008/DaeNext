@@ -1,10 +1,11 @@
 use std::net::{IpAddr, SocketAddr};
 
 use super::*;
-pub(crate) fn append_resident_event_product_log(
+pub(crate) fn dispatch_resident_event_product_log(
     config_dir: &Path,
     state: &Path,
     event: &Value,
+    critical: bool,
 ) -> io::Result<()> {
     let Some(event_name) = event.get("event").and_then(Value::as_str) else {
         return Ok(());
@@ -14,7 +15,14 @@ pub(crate) fn append_resident_event_product_log(
     }
     let level = resident_event_product_log_level(event_name, event);
     let fields = resident_event_product_log_fields(event_name, event);
-    append_log_fields_for_config_detached(
+    // Only the resident writer waits for critical log admission. A completion
+    // timeout is ambiguous, so do not blindly retry an accepted append.
+    let append = if critical {
+        append_log_fields_for_config
+    } else {
+        append_log_fields_for_config_detached
+    };
+    append(
         config_dir,
         state,
         level,

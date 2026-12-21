@@ -56,19 +56,25 @@ pub(crate) fn resident_events_are_bridged_to_product_logs_with_runtime_level_fil
     set_metadata(&state, "runtime_log_level", "info").unwrap();
     initialize_log_store(&dir, &state).unwrap();
 
-    append_resident_event_product_log(
+    dispatch_resident_event_product_log(
         &dir,
         &state,
         &json!({"event": "tcp_worker_started", "proxy_count": 2, "dial_mode": "tls"}),
+        true,
     )
     .unwrap();
-    append_resident_event_product_log(
-            &dir,
-            &state,
-            &json!({"event": "tcp_connection_finished", "peer": "ignored-flow-source", "bytes_client_to_proxy": 128}),
-        )
-        .unwrap();
-    append_resident_event_product_log(
+    dispatch_resident_event_product_log(
+        &dir,
+        &state,
+        &json!({
+            "event": "tcp_connection_finished",
+            "peer": "ignored-flow-source",
+            "bytes_client_to_proxy": 128
+        }),
+        false,
+    )
+    .unwrap();
+    dispatch_resident_event_product_log(
         &dir,
         &state,
         &json!({
@@ -77,12 +83,14 @@ pub(crate) fn resident_events_are_bridged_to_product_logs_with_runtime_level_fil
             "dial_target": FLOW_FAILED_TARGET,
             "error": FLOW_FAILED_ERROR
         }),
+        false,
     )
     .unwrap();
-    append_resident_event_product_log(
+    dispatch_resident_event_product_log(
         &dir,
         &state,
         &json!({"event": "tcp_accept_failed", "error": FLOW_ACCEPT_ERROR}),
+        false,
     )
     .unwrap();
 
@@ -107,7 +115,7 @@ pub(crate) fn resident_events_are_bridged_to_product_logs_with_runtime_level_fil
     assert_eq!(items[1]["fields"]["error"], json!(FLOW_ACCEPT_ERROR));
 
     set_metadata(&state, "runtime_log_level", "debug").unwrap();
-    append_resident_event_product_log(
+    dispatch_resident_event_product_log(
         &dir,
         &state,
         &json!({
@@ -128,9 +136,10 @@ pub(crate) fn resident_events_are_bridged_to_product_logs_with_runtime_level_fil
             "executionDescriptor": tcp_execution_descriptor.clone(),
             "legacyExecution": "async-proxy-tls"
         }),
+        false,
     )
     .unwrap();
-    append_resident_event_product_log(
+    dispatch_resident_event_product_log(
         &dir,
         &state,
         &json!({
@@ -143,6 +152,7 @@ pub(crate) fn resident_events_are_bridged_to_product_logs_with_runtime_level_fil
             "executionDescriptor": udp_execution_descriptor.clone(),
             "legacyExecution": "vless-xudp"
         }),
+        false,
     )
     .unwrap();
     let info = list_logs_value(&dir, &state, Some("info"), None, 500).unwrap();

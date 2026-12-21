@@ -15,9 +15,9 @@ pub(crate) fn register_resident_event_product_log_sink(config_dir: &Path, state:
     let _ = refresh_resident_event_log_policy(config_dir, state);
     let config_dir = config_dir.to_path_buf();
     let state = state.to_path_buf();
-    set_resident_event_log_sink(Some(Arc::new(move |event| {
-        let _ = append_resident_event_product_log(&config_dir, &state, event);
-    })));
+    dae_resident_dataplane::facade::set_checked_event_log_sink(move |event, critical| {
+        dispatch_resident_event_product_log(&config_dir, &state, event, critical)
+    });
 }
 
 pub(crate) fn refresh_resident_event_log_policy(config_dir: &Path, state: &Path) -> io::Result<()> {

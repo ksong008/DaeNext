@@ -52,8 +52,10 @@ struct ResidentEventLogPolicies {
     prefilter: Option<ResidentEventLogPrefilter>,
 }
 
+type CheckedSink = dyn Fn(&Value, bool) -> io::Result<()> + Send + Sync;
+
 struct ResidentEventLogSinkHolder {
-    sink: ResidentEventLogSink,
+    sink: Box<CheckedSink>,
 }
 
 impl Default for ResidentEventLogDecision {
@@ -68,9 +70,27 @@ impl Default for ResidentEventLogDecision {
 }
 
 pub fn set_event_log_sink(sink: Option<ResidentEventLogSink>) {
+    if let Some(sink) = sink {
+        set_checked_event_log_sink(move |value, _| {
+            sink(value);
+            Ok(())
+        });
+    } else if let Some(slot) = EVENT_LOG_SINK.get() {
+        slot.store(None);
+    }
+}
+
+/// Install a sink that can report admission failures. The flag requests
+/// acknowledgement for critical records on the dedicated worker only.
+/// A caller using the direct fallback must not wait for the product queue.
+pub fn set_checked_event_log_sink(
+    sink: impl Fn(&Value, bool) -> io::Result<()> + Send + Sync + 'static,
+) {
     EVENT_LOG_SINK
         .get_or_init(ArcSwapOption::empty)
-        .store(sink.map(|sink| Arc::new(ResidentEventLogSinkHolder { sink })));
+        .store(Some(Arc::new(ResidentEventLogSinkHolder {
+            sink: Box::new(sink),
+        })));
 }
 
 pub fn set_event_log_policies(
@@ -175,7 +195,7 @@ fn append_resident_event(path: &Path, lock: &Mutex<()>, event: ResidentEvent) {
         Ok(()) => return,
         Err(event) => event,
     };
-    let _ = persist_resident_event_direct(lock, event);
+    let _ = persist_resident_event_direct(lock, event, false);
 }
 
 pub fn path_string(path: &Path) -> String {
@@ -189,14 +209,13 @@ fn current_unix() -> u64 {
         .as_secs()
 }
 
-fn dispatch_to_event_log_sink(value: &Value) {
-    let Some(slot) = EVENT_LOG_SINK.get() else {
-        return;
-    };
-    let sink = slot.load();
-    if let Some(sink) = sink.as_ref() {
-        (sink.sink)(value);
+fn dispatch_to_event_log_sink(value: &Value, confirm: bool) -> io::Result<()> {
+    if let Some(slot) = EVENT_LOG_SINK.get()
+        && let Some(sink) = slot.load().as_ref()
+    {
+        (sink.sink)(value, confirm)?;
     }
+    Ok(())
 }
 
 fn event_log_decision(value: &Value) -> ResidentEventLogDecision {
@@ -257,6 +276,7 @@ fn prune_resident_event_log_file_direct(path: &Path) -> io::Result<()> {
 fn persist_resident_event_direct(
     lock: &Mutex<()>,
     event: ResidentEvent,
+    confirm: bool,
 ) -> io::Result<ResidentEventPersistOutcome> {
     let persist = event.should_persist();
     if !persist {
@@ -269,8 +289,8 @@ fn persist_resident_event_direct(
     let _guard = lock
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    dispatch_to_event_log_sink(&value, confirm)?;
     EVENT_LOG_APPEND_COUNT.fetch_add(1, Ordering::Relaxed);
-    dispatch_to_event_log_sink(&value);
 
     Ok(ResidentEventPersistOutcome {
         persisted: true,

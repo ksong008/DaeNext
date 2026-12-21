@@ -308,12 +308,12 @@ pub(crate) fn resident_trace_events_respect_runtime_trace_threshold() {
     });
 
     set_metadata(&state, "runtime_log_level", "debug").unwrap();
-    append_resident_event_product_log(&dir, &state, &tcp_route_event).unwrap();
+    dispatch_resident_event_product_log(&dir, &state, &tcp_route_event, false).unwrap();
     let debug_all = list_logs_value(&dir, &state, Some("all"), None, 500).unwrap();
     assert_eq!(debug_all["items"].as_array().unwrap().len(), 0);
 
     set_metadata(&state, "runtime_log_level", "trace").unwrap();
-    append_resident_event_product_log(&dir, &state, &tcp_route_event).unwrap();
+    dispatch_resident_event_product_log(&dir, &state, &tcp_route_event, false).unwrap();
     let trace = list_logs_value(&dir, &state, Some("trace"), None, 500).unwrap();
     let trace_items = trace["items"].as_array().unwrap();
     assert_eq!(trace_items.len(), 1, "{trace}");
