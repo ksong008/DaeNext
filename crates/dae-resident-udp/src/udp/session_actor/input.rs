@@ -18,6 +18,14 @@ pub(super) enum Input {
 }
 pub(super) type Handoff = Arc<Mutex<Input>>;
 
+// The handoff only swaps complete enum values. Even after an unwind the
+// current variant still identifies who owns the packet.
+fn lock_input(handoff: &Handoff) -> std::sync::MutexGuard<'_, Input> {
+    handoff
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 pub(super) async fn receive(
     rx: &mut mpsc::Receiver<Packet>,
     handoff: Option<&Handoff>,
@@ -26,7 +34,7 @@ pub(super) async fn receive(
         return rx.recv().await;
     };
     std::future::poll_fn(|cx| {
-        let mut input = handoff.lock().unwrap();
+        let mut input = lock_input(handoff);
         if let Input::Offered(packet) = std::mem::take(&mut *input) {
             return Poll::Ready(Some(packet));
         }
@@ -71,7 +79,7 @@ impl Local {
             return Err(packet);
         };
         {
-            let mut input = self.input.lock().unwrap();
+            let mut input = lock_input(&self.input);
             if !matches!(*input, Input::Waiting) {
                 self.waker = Some(waker);
                 return Err(packet);
@@ -85,7 +93,7 @@ impl Local {
         } else {
             self.waker = Some(waker);
         }
-        let mut input = self.input.lock().unwrap();
+        let mut input = lock_input(&self.input);
         match std::mem::take(&mut *input) {
             Input::Offered(packet) => Err(packet),
             state => {
@@ -119,7 +127,11 @@ impl Future for UdpProxyDriver {
         match &mut self.get_mut().0 {
             Execution::Task(driver) => driver.as_mut().poll(cx),
             Execution::Local(driver) => {
-                let mut driver = driver.lock().unwrap();
+                // A partially polled future cannot safely be resumed after an
+                // unwind through the driver lock. Retire only this flow.
+                let Ok(mut driver) = driver.lock() else {
+                    return Poll::Ready(());
+                };
                 if driver
                     .waker
                     .as_ref()
@@ -185,7 +197,10 @@ impl UdpProxyFlow {
             && !self.sender.is_closed()
             && self.sender.capacity() == self.sender.max_capacity()
         {
-            packet = match local.lock().unwrap().offer(packet) {
+            let Ok(mut driver) = local.lock() else {
+                return Err(TrySendError::Closed(packet));
+            };
+            packet = match driver.offer(packet) {
                 Ok(()) => return Ok(()),
                 Err(returned) => returned,
             };
