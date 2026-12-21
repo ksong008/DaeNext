@@ -13,10 +13,7 @@ pub struct ResidentDataplaneRuntime {
 impl std::fmt::Debug for ResidentDataplaneRuntime {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ResidentDataplaneRuntime")
-            .field(
-                "active_reload_generation",
-                &self.coordinator.load().reload_generation,
-            )
+            .field("active_reload_generation", &self.owner.physical.id)
             .field(
                 "workload_shutdown_prepared",
                 &self.workload_shutdown.is_some(),
@@ -51,35 +48,35 @@ impl ResidentDataplaneRuntime {
     pub fn health_state_snapshots(&self) -> Vec<Value> {
         let generation = self.coordinator.load();
         generation
+            .services
             .groups
             .iter()
             .flat_map(|group| group.health_state_snapshots())
-            .map(|snapshot| {
-                resident_latency_snapshot_json(snapshot, generation.reload_generation.get())
-            })
+            .map(|snapshot| resident_latency_snapshot_json(snapshot, generation.physical.id.get()))
             .collect()
     }
 
     pub fn group_selector_snapshot_map(&self) -> BTreeMap<String, Value> {
-        resident_group_selector_snapshot_map(&self.coordinator.load().groups)
+        resident_group_selector_snapshot_map(&self.coordinator.load().services.groups)
     }
 
     pub fn manual_probe_handle(&self) -> ResidentManualProbeHandle {
-        self.coordinator.load().manual_probe_handle.clone()
+        self.coordinator.load().services.probes.clone()
     }
 
     pub fn dns_reload_snapshot(&self) -> Result<ResidentDnsReloadSnapshot, String> {
         self.coordinator
             .load()
-            .dns_reload_handle
+            .services
+            .dns
+            .plan
+            .reload_handle()
             .snapshot_for_reload()
     }
 
     pub fn shutdown(&mut self, steps: &mut Vec<Value>) {
         self.quiesce_workloads();
-        let generation = self.coordinator.load();
-        let reload_generation = generation.reload_generation.get();
-        drop(generation);
+        let reload_generation = self.owner.physical_generation();
         let workload = self
             .workload_shutdown
             .take()
@@ -221,11 +218,13 @@ impl ResidentDataplaneRuntime {
             &self.coordinator,
             next_token,
             built.generation,
-            |next| {
-                next.activate()?;
-                next.plan.dns.activate_domain_routing_generation()
+            |next| next.activate(),
+            || {
+                self.owner
+                    .physical
+                    .tcp_admission
+                    .set_policy(next_limit, automatic)
             },
-            || self.owner.tcp_admission().set_policy(next_limit, automatic),
         )?;
         Ok(json!({
             "status": "pass",
@@ -264,10 +263,17 @@ impl ResidentDataplaneRuntime {
             &self.coordinator,
             generation.token(),
             generation,
-            |previous| previous.plan.dns.activate_domain_routing_generation(),
+            |previous| {
+                previous
+                    .services
+                    .dns
+                    .plan
+                    .activate_domain_routing_generation()
+            },
             || {
                 self.owner
-                    .tcp_admission()
+                    .physical
+                    .tcp_admission
                     .set_policy(restored_limit, automatic)
             },
         )?;

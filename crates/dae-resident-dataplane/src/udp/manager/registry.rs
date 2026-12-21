@@ -109,7 +109,7 @@ impl GenerationRegistry {
         generation
             .drain_control
             .set_udp_maintenance_notify(maintenance_notify);
-        let plan = &generation.plan.udp;
+        let plan = &generation.services.udp;
         let config = plan.runtime_config.clone();
         session_admission.set_limit(config.session_admission_limit);
         session_admission.set_resource_budget(config.session_resource_budget_bytes());
@@ -121,13 +121,14 @@ impl GenerationRegistry {
             config.reply_socket_idle_timeout,
             config.reply_send_batch_limit,
             config.payload_admission.clone(),
-            Arc::clone(&generation.metrics),
+            Arc::clone(&generation.physical.metrics),
         );
         let udp_reply = reply_dispatcher.handle();
         let dns_runtime = ResidentUdpDnsRuntime::start(
-            plan.dns.clone(),
+            ResidentDnsDispatcher::new(generation.services.dns.plan.clone())
+                .with_resource_lease(generation.services.dns.lease.clone()),
             udp_reply.clone(),
-            Arc::clone(&generation.metrics),
+            Arc::clone(&generation.physical.metrics),
             config.dns_fast_path_concurrency,
             config.dns_fast_path_queue_depth,
         );
@@ -135,7 +136,7 @@ impl GenerationRegistry {
         generation.drain_control.register_udp_runtime();
         GenerationOwner {
             generation_id: generation.id.get(),
-            reload_generation: generation.reload_generation.get(),
+            reload_generation: generation.physical.id.get(),
             drain_control: generation.drain_control.clone(),
             runtime_config: config,
             stats: Arc::default(),
@@ -184,14 +185,14 @@ impl GenerationRegistry {
             dns: true,
         };
         let mut sniffers = UdpSnifferTable::new(
-            generation.plan.tcp_router.sniffing_timeout(),
-            generation.metrics.clone(),
+            generation.services.tcp_router.sniffing_timeout(),
+            generation.physical.metrics.clone(),
         );
         sniffers.used = self.sniffers.clone();
         ResidentUdpGenerationRuntime {
             generation_id: owner.generation_id,
             drain_control: owner.drain_control.clone(),
-            router: Some(generation.plan.udp.router.clone()),
+            router: Some(generation.services.udp.router.clone()),
             runtime_config: owner.runtime_config.clone(),
             sniffers,
             dns: owner.dns_runtime.as_ref().map(|dns| dns.handle.clone()),
@@ -244,9 +245,19 @@ impl GenerationRegistry {
 }
 
 impl GenerationOwner {
-    pub(super) async fn shutdown(self) -> Value {
-        self.drain_control.release_udp_router();
-        self.drain_control.release_udp_dns_runtime();
+    // Detach synchronously while removal is serialized. A delayed cleanup
+    // must never reset flags after the same generation has been reattached.
+    pub(super) fn shutdown(self) -> impl Future<Output = Value> {
+        if !self.router_released {
+            self.drain_control.release_udp_router();
+        }
+        if self.dns_runtime.is_some() {
+            self.drain_control.release_udp_dns_runtime();
+        }
+        self.drain()
+    }
+
+    async fn drain(self) -> Value {
         let Self {
             generation_id,
             reload_generation,

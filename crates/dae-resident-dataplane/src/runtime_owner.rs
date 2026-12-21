@@ -72,6 +72,16 @@ struct TransportOwners {
     xhttp_xmux_generation_owner: Option<tcp::XhttpXmuxGenerationOwnerHandle>,
 }
 
+/// Shared by every publication of one physical instance. The owner alone
+/// starts and stops workers. Snapshots cannot extend the worker lifetime.
+pub(crate) struct PhysicalResources {
+    pub(crate) id: PhysicalRuntimeId,
+    pub(crate) metrics: Arc<ResidentDataplaneMetrics>,
+    pub(crate) tcp_admission: tcp::ResidentTcpAdmission,
+    pub(crate) tcp_flows: tcp::ResidentTcpFlowRegistry,
+    pub(crate) udp_payload_admission: ResidentUdpPayloadAdmission,
+}
+
 pub(crate) struct ResidentRuntimeOwner {
     workload_stop: SharedResidentStopSignal,
     transport_stop: SharedResidentStopSignal,
@@ -80,12 +90,8 @@ pub(crate) struct ResidentRuntimeOwner {
     data_plane_executor: ResidentRuntimeExecutor,
     event_file: PathBuf,
     event_lock: Arc<Mutex<()>>,
-    reload_generation: u64,
-    metrics: Arc<ResidentDataplaneMetrics>,
+    pub(crate) physical: Arc<PhysicalResources>,
     udp_sessions_active: Arc<AtomicUsize>,
-    udp_payload_admission: ResidentUdpPayloadAdmission,
-    tcp_admission: tcp::ResidentTcpAdmission,
-    tcp_flows: tcp::ResidentTcpFlowRegistry,
     resource_config: ResidentRuntimeResourceConfig,
     event_writer: ResidentEventWriterRuntime,
     cleanup_inventory: ResidentRuntimeCleanupInventory,
@@ -95,7 +101,7 @@ pub(crate) struct ResidentRuntimeOwner {
 
 #[derive(Clone)]
 pub struct ResidentManualProbeHandle {
-    groups: Vec<Arc<plan::ResidentProxyGroupPlan>>,
+    groups: Arc<[Arc<plan::ResidentProxyGroupPlan>]>,
     manual_probe_index: Arc<ResidentManualProbeIndex>,
     reload_generation: u64,
     resource_config: ResidentRuntimeResourceConfig,
@@ -117,7 +123,7 @@ impl std::fmt::Debug for ResidentRuntimeOwner {
                     .saturating_add(usize::from(self.xhttp_xmux_owner_task.is_some())),
             )
             .field("event_file_status", &"disabled")
-            .field("reload_generation", &self.reload_generation)
+            .field("reload_generation", &self.physical.id.get())
             .field("resource_config", &self.resource_config.json())
             .field("manual_probe_runtime_persistent", &false)
             .field("event_writer", &self.event_writer.metrics_snapshot())
@@ -159,8 +165,13 @@ impl ResidentRuntimeOwner {
         let tcp_admission = tcp::ResidentTcpAdmission::new(tcp_limit, Arc::clone(&metrics));
         tcp_admission.set_policy(tcp_limit, resource_config.tcp_admission_automatic());
         Ok(Self {
-            tcp_flows: tcp::ResidentTcpFlowRegistry::default(),
-            tcp_admission,
+            physical: Arc::new(PhysicalResources {
+                id: PhysicalRuntimeId::new(reload_generation),
+                tcp_flows: tcp::ResidentTcpFlowRegistry::default(),
+                tcp_admission,
+                metrics,
+                udp_payload_admission,
+            }),
             workload_stop: ResidentStopSignal::shared(),
             transport_stop: ResidentStopSignal::shared(),
             tasks: Vec::new(),
@@ -168,10 +179,7 @@ impl ResidentRuntimeOwner {
             data_plane_executor,
             event_file,
             event_lock,
-            reload_generation,
-            metrics,
             udp_sessions_active,
-            udp_payload_admission,
             resource_config,
             event_writer,
             cleanup_inventory: ResidentRuntimeCleanupInventory::default(),
@@ -184,7 +192,7 @@ impl ResidentRuntimeOwner {
         &mut self,
         specs: ResidentProtocolOwnerSpecs,
     ) -> Result<(), String> {
-        let generation = self.reload_generation;
+        let generation = self.physical.id.get();
         let runtime = self.data_plane_handle();
         let stop = self.transport_stop_handle();
         let worker_threads = self.data_plane_worker_threads();
@@ -252,12 +260,12 @@ impl ResidentRuntimeOwner {
         &self.resource_config
     }
 
-    pub(crate) const fn physical_generation(&self) -> u64 {
-        self.reload_generation
+    pub(crate) fn physical_generation(&self) -> u64 {
+        self.physical.id.get()
     }
 
     pub(crate) fn udp_payload_admission(&self) -> ResidentUdpPayloadAdmission {
-        self.udp_payload_admission.clone()
+        self.physical.udp_payload_admission.clone()
     }
 
     pub(crate) fn install_hysteria2_owner_registry_task(
@@ -386,20 +394,12 @@ impl ResidentRuntimeOwner {
         Arc::clone(&self.event_lock)
     }
 
-    pub(crate) fn tcp_flows(&self) -> tcp::ResidentTcpFlowRegistry {
-        self.tcp_flows.clone()
-    }
-
-    pub(crate) fn tcp_admission(&self) -> tcp::ResidentTcpAdmission {
-        self.tcp_admission.clone()
-    }
-
     pub(crate) fn metrics(&self) -> Arc<ResidentDataplaneMetrics> {
-        Arc::clone(&self.metrics)
+        Arc::clone(&self.physical.metrics)
     }
 
     pub(crate) fn traffic_counters(&self) -> ResidentTrafficCounters {
-        self.metrics.traffic_counters()
+        self.physical.metrics.traffic_counters()
     }
 
     pub(super) fn read_handle(&self) -> ResidentRuntimeOwnerReadHandle {
@@ -409,18 +409,15 @@ impl ResidentRuntimeOwner {
                 self.resource_config.tcp_flow_stack_bytes.value(),
             ));
         ResidentRuntimeOwnerReadHandle {
-            tcp_admission: self.tcp_admission.clone(),
-            tcp_flows: self.tcp_flows.clone(),
-            metrics: Arc::clone(&self.metrics),
-            reload_generation: self.reload_generation,
+            physical: self.physical.clone(),
             runtime_owner: Arc::new(self.runtime_owner_value()),
             packet_session_manager: Arc::new(json!({
                 "schemaVersion": 1,
                 "manager": "resident-udp-session-manager",
-                "reloadGeneration": self.reload_generation,
+                "reloadGeneration": self.physical.id.get(),
             })),
             resources: Arc::new(resources),
-            udp_payload_admission: self.udp_payload_admission.clone(),
+
             event_writer: self.event_writer.read_handle(),
             hysteria2_owner_registry: self.transport_owners.hysteria2_owner_registry.clone(),
             tuic_owner_registry: self.transport_owners.tuic_owner_registry.clone(),
@@ -453,14 +450,14 @@ impl ResidentRuntimeOwner {
 
     pub(crate) fn manual_probe_handle(
         &self,
-        groups: &[Arc<plan::ResidentProxyGroupPlan>],
+        groups: Arc<[Arc<plan::ResidentProxyGroupPlan>]>,
         manual_probe_index: &Arc<ResidentManualProbeIndex>,
         resource_config: &ResidentRuntimeResourceConfig,
     ) -> ResidentManualProbeHandle {
         ResidentManualProbeHandle {
-            groups: groups.to_vec(),
+            groups,
             manual_probe_index: Arc::clone(manual_probe_index),
-            reload_generation: self.reload_generation,
+            reload_generation: self.physical.id.get(),
             resource_config: resource_config.clone(),
             hysteria2_owner_registry: self.transport_owners.hysteria2_owner_registry.clone(),
             tuic_owner_registry: self.transport_owners.tuic_owner_registry.clone(),
@@ -596,7 +593,7 @@ impl ResidentRuntimeOwner {
         json!({
             "schemaVersion": 1,
             "owner": "resident-runtime-owner",
-            "reloadGeneration": self.reload_generation,
+            "reloadGeneration": self.physical.id.get(),
             "taskCount": self.tasks.len().saturating_add(self.async_tasks.len()).saturating_add(usize::from(self.xhttp_xmux_owner_task.is_some())),
             "threadTaskCount": self.tasks.len(),
             "asyncTaskCount": self.async_tasks.len().saturating_add(usize::from(self.xhttp_xmux_owner_task.is_some())),
@@ -703,7 +700,7 @@ impl ResidentRuntimeOwner {
         json!({
             "schemaVersion": 1,
             "owner": "resident-runtime-owner",
-            "reloadGeneration": self.reload_generation,
+            "reloadGeneration": self.physical.id.get(),
             "taskCount": self.tasks.len().saturating_add(self.async_tasks.len()).saturating_add(usize::from(self.xhttp_xmux_owner_task.is_some())),
             "threadTaskCount": self.tasks.len(),
             "asyncTaskCount": self.async_tasks.len().saturating_add(usize::from(self.xhttp_xmux_owner_task.is_some())),

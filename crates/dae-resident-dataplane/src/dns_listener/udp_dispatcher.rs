@@ -6,9 +6,8 @@ use tokio::sync::mpsc;
 use super::*;
 
 pub(super) struct ResidentDnsUdpBindJob {
-    pub(super) dns_resources: dns::ResidentDnsResourceLease,
     pub(super) peer: SocketAddr,
-    pub(super) dns: Arc<ResidentDnsPlan>,
+    pub(super) dns: Arc<crate::generation::BoundDns>,
     pub(super) metrics: Arc<ResidentDataplaneMetrics>,
     pub(super) request: Vec<u8>,
     pub(super) flow_stop: SharedResidentStopSignal,
@@ -112,7 +111,6 @@ async fn run_resident_dns_udp_bind_worker_async(
 ) -> usize {
     run_bounded_udp_bind_futures(receiver, concurrency, move |job| {
         let ResidentDnsUdpBindJob {
-            dns_resources,
             peer,
             dns,
             metrics,
@@ -124,12 +122,11 @@ async fn run_resident_dns_udp_bind_worker_async(
         let event_file = event_file.clone();
         let event_lock = Arc::clone(&event_lock);
         async move {
-            // The plan alone does not keep its forwarders alive across publication.
-            let _dns_resources = dns_resources;
             let _ = run_until_resident_stop(
                 &flow_stop,
                 handle_resident_dns_udp_bind_packet_async(
-                    socket, local_addr, peer, dns, metrics, request, event_file, event_lock, permit,
+                    socket, local_addr, peer, &dns.plan, metrics, request, event_file, event_lock,
+                    permit,
                 ),
             )
             .await;

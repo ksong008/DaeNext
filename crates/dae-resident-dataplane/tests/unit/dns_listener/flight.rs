@@ -84,9 +84,11 @@ async fn tcp_dns_leader_rst_does_not_cancel_live_udp_follower() {
     assert!(
         dispatcher
             .try_dispatch(ResidentDnsUdpBindJob {
-                dns_resources,
                 peer,
-                dns: Arc::clone(&dns),
+                dns: Arc::new(crate::generation::BoundDns {
+                    plan: dns.clone(),
+                    lease: dns_resources
+                }),
                 metrics,
                 request: buf[..length].to_vec(),
                 flow_stop: Arc::clone(&stop),

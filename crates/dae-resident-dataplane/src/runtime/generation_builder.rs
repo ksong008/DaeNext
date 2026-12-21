@@ -51,7 +51,7 @@ pub(super) fn build_resident_dataplane_generation(
             .unwrap_or_else(|| "resident dataplane generation is disabled".to_owned()));
     }
     let reload_generation = owner.physical_generation();
-    let physical_runtime_id = PhysicalRuntimeId::new(reload_generation);
+
     let mut resource_config = ResidentRuntimeResourceConfig::from_config(&config);
     let process_resources = owner.resource_config();
     resource_config.tcp_flow_stack_bytes = process_resources.tcp_flow_stack_bytes.clone();
@@ -108,8 +108,8 @@ pub(super) fn build_resident_dataplane_generation(
     ));
     let manual_probe_plan_count = manual_probe_index.cached_plan_count();
     let manual_probe_unavailable_count = 0;
-    let runtime_groups = proxy_groups.values().cloned().collect::<Vec<_>>();
-    let health_groups = runtime_groups.clone();
+    let health_groups = proxy_groups.values().cloned().collect::<Vec<_>>();
+    let runtime_groups: Arc<[_]> = Arc::from(health_groups.as_slice());
     let health_group_count = health_groups.len();
     let health_candidate_count = health_groups
         .iter()
@@ -142,9 +142,9 @@ pub(super) fn build_resident_dataplane_generation(
     let (health_resuscitation, health_resuscitation_rx) =
         resident_health_resuscitation_channel(Arc::clone(&metrics));
     let health_resuscitation: Arc<dyn ResidentHealthResuscitation> = Arc::new(health_resuscitation);
-    let udp_proxy_groups = Arc::clone(&proxy_groups);
+
     let generation_id = next_resident_dataplane_generation_id();
-    let generation_token = GenerationToken::new(physical_runtime_id, generation_id);
+    let generation_token = GenerationToken::new(owner.physical.id, generation_id);
     let dns_domain_routing = domain_routing_map_id.map(|map_id| {
         Arc::new(dns::ResidentDnsDomainRouting::new_for_generation(
             map_id,
@@ -155,7 +155,7 @@ pub(super) fn build_resident_dataplane_generation(
     });
     let dns_upstream_router = Arc::new(dns::ResidentDnsUpstreamRouter::new(
         routing_matcher.clone(),
-        crate::plan::ResidentDnsProxyGroupSelector::shared(Arc::clone(&udp_proxy_groups)),
+        crate::plan::ResidentDnsProxyGroupSelector::shared(Arc::clone(&proxy_groups)),
         so_mark_from_dae,
         Some(Arc::clone(&health_resuscitation)),
     ));
@@ -204,7 +204,7 @@ pub(super) fn build_resident_dataplane_generation(
             "reason": "no resident DNS reload snapshot provided",
         }),
     };
-    let dns_reload_handle = dns.reload_handle();
+
     let (dns_resources, dns_resource_owner) = dns.resource_owner(owner.stop_handle())?;
     let tcp_router = Arc::new(ResidentTcpRouter::new(
         plan::ResidentTcpProxyGroupSelector::shared(Arc::clone(&proxy_groups)),
@@ -245,17 +245,18 @@ pub(super) fn build_resident_dataplane_generation(
     let generation_stop = ResidentStopSignal::shared();
     let generation_drain_control =
         ResidentGenerationDrainControl::new(generation_id, Arc::clone(&generation_stop));
-    let manual_probe_handle =
-        owner.manual_probe_handle(&runtime_groups, &manual_probe_index, &resource_config);
-    let udp_generation_plan = udp::ResidentUdpGenerationPlan::new(
-        udp_proxy_groups,
+    let manual_probe_handle = owner.manual_probe_handle(
+        runtime_groups.clone(),
+        &manual_probe_index,
+        &resource_config,
+    );
+    let udp_services = udp::UdpGenerationServices::new(
+        proxy_groups.clone(),
         default_outbound,
         routing_tuple_map_id,
         routing_matcher,
         tcp_dial_mode,
         so_mark_from_dae,
-        dns::ResidentDnsDispatcher::new(Arc::clone(&dns))
-            .with_resource_lease(dns_resources.clone()),
         udp_runtime_config.clone(),
         health_resuscitation,
         owner.hysteria2_owner_registry(),
@@ -281,24 +282,24 @@ pub(super) fn build_resident_dataplane_generation(
     let generation = Arc::new(ResidentDataplaneGeneration {
         plan: crate::generation::GenerationPlan {
             source: Arc::clone(&config),
-            tcp_router,
             tcp_runtime_config,
             tcp_admission_automatic: resource_config.tcp_admission_automatic(),
-            dns: Arc::clone(&dns),
-            udp: udp_generation_plan,
+        },
+        physical: owner.physical.clone(),
+        services: crate::generation::GenerationServices {
+            tcp_router,
+            dns: Arc::new(crate::generation::BoundDns {
+                plan: dns.clone(),
+                lease: dns_resources,
+            }),
+            udp: udp_services,
+            groups: runtime_groups,
+            probes: manual_probe_handle,
+            domain_routing_maintenance,
         },
         _lifetime: ResidentDataplaneGenerationLifetime::register(),
         id: generation_id,
-        reload_generation: physical_runtime_id,
-        tcp_admission: owner.tcp_admission(),
-        tcp_flows: owner.tcp_flows(),
-        dns_resources,
         drain_control: generation_drain_control,
-        metrics,
-        groups: runtime_groups,
-        manual_probe_handle,
-        dns_reload_handle,
-        domain_routing_maintenance,
     });
     if !health_groups.is_empty() {
         let event_file = owner.event_file();

@@ -53,7 +53,7 @@ pub(crate) use dae_resident_udp::*;
 mod worker;
 pub(super) use self::worker::*;
 mod manager;
-pub(crate) use self::manager::ResidentUdpGenerationPlan;
+pub(crate) use self::manager::UdpGenerationServices;
 use self::manager::*;
 mod proxy_dns_forwarder;
 pub(super) use self::proxy_dns_forwarder::*;

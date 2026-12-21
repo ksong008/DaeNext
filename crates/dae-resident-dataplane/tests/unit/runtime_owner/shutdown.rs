@@ -72,7 +72,11 @@ fn resident_runtime_shutdown_reports_worker_panics_without_blocking_join() {
 #[test]
 fn resident_runtime_shutdown_reports_retained_queued_payload_bytes() {
     let mut owner = test_owner(3, "resident-runtime-owner-payload-test");
-    let retained = owner.udp_payload_admission.try_acquire(256).unwrap();
+    let retained = owner
+        .physical
+        .udp_payload_admission
+        .try_acquire(256)
+        .unwrap();
 
     let evidence = owner.shutdown_with_grace(Duration::from_millis(25));
 
@@ -81,14 +85,18 @@ fn resident_runtime_shutdown_reports_retained_queued_payload_bytes() {
     assert_eq!(evidence["completionMode"], "incomplete");
     assert_eq!(evidence["udp_payload_admission"]["currentBytes"], 256);
     drop(retained);
-    assert_eq!(owner.udp_payload_admission.current(), 0);
+    assert_eq!(owner.physical.udp_payload_admission.current(), 0);
 }
 
 #[test]
 fn resident_runtime_checks_shared_payload_after_all_consumer_owners_join() {
     let mut owner = test_owner(3_001, "resident-runtime-shared-payload-test");
-    let retained = owner.udp_payload_admission.try_acquire(382).unwrap();
-    let admission = owner.udp_payload_admission.clone();
+    let retained = owner
+        .physical
+        .udp_payload_admission
+        .try_acquire(382)
+        .unwrap();
+    let admission = owner.physical.udp_payload_admission.clone();
     let reporter = owner.cleanup_reporter("udp-session-manager");
     let stop = owner.stop_handle();
     let (finished, consumer) = tokio::sync::oneshot::channel();
@@ -316,8 +324,14 @@ fn resident_runtime_shutdown_waits_for_active_tcp_and_udp_workload_release() {
         drop(connection);
     });
     started_rx.recv_timeout(Duration::from_secs(1)).unwrap();
-    assert_eq!(owner.metrics.snapshot()["activeTcpConnections"], json!(1));
-    assert_eq!(owner.metrics.snapshot()["activeUdpSessions"], json!(1));
+    assert_eq!(
+        owner.physical.metrics.snapshot()["activeTcpConnections"],
+        json!(1)
+    );
+    assert_eq!(
+        owner.physical.metrics.snapshot()["activeUdpSessions"],
+        json!(1)
+    );
 
     let evidence = owner.shutdown_with_grace(Duration::from_secs(1));
 

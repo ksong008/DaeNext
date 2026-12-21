@@ -86,9 +86,8 @@ const UDP_ROUTE_REASON_QUEUED: &str = "queued packet for resident UDP session";
 const UDP_GENERATION_PIN_MAX_ENTRIES: usize = 4096;
 
 #[derive(Clone)]
-pub(crate) struct ResidentUdpGenerationPlan {
+pub(crate) struct UdpGenerationServices {
     router: Arc<ResidentUdpRouter>,
-    dns: ResidentDnsDispatcher,
     runtime_config: ResidentUdpRuntimeConfig,
     hysteria2_owner_registry: Option<Hysteria2OwnerRegistryHandle>,
     tuic_owner_registry: Option<TuicOwnerRegistryHandle>,
@@ -96,7 +95,7 @@ pub(crate) struct ResidentUdpGenerationPlan {
     anytls_owner_registry: Option<AnyTlsOwnerRegistryHandle>,
 }
 
-impl ResidentUdpGenerationPlan {
+impl UdpGenerationServices {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         proxy_groups: SharedResidentProxyGroupMap,
@@ -105,7 +104,6 @@ impl ResidentUdpGenerationPlan {
         routing_matcher: RoutingMatcher,
         dial_mode: TcpDialMode,
         so_mark_from_dae: u32,
-        dns: ResidentDnsDispatcher,
         runtime_config: ResidentUdpRuntimeConfig,
         health_resuscitation: Arc<dyn ResidentHealthResuscitation>,
         hysteria2_owner_registry: Option<Hysteria2OwnerRegistryHandle>,
@@ -123,7 +121,6 @@ impl ResidentUdpGenerationPlan {
                 so_mark_from_dae,
                 health_resuscitation,
             )?),
-            dns,
             runtime_config,
             hysteria2_owner_registry,
             tuic_owner_registry,
@@ -191,7 +188,7 @@ pub(super) async fn run_resident_udp_session_manager_async(
     let mut publication = active_generation.subscribe_publication();
     let maintenance_notify = Arc::new(tokio::sync::Notify::new());
     let initial_generation = active_generation.load();
-    let initial_plan = &initial_generation.plan.udp;
+    let initial_plan = &initial_generation.services.udp;
     let initial_config = &initial_plan.runtime_config;
     let shared_payload_admission = initial_config.payload_admission.clone();
     let session_admission = Arc::new(ResidentUdpSessionAdmission::new(
@@ -306,12 +303,12 @@ pub(super) async fn run_resident_udp_session_manager_async(
         initial_config,
         event_file.clone(),
         event_lock.clone(),
-        initial_generation.metrics.clone(),
+        initial_generation.physical.metrics.clone(),
         registry.clone(),
     );
     let handle = pool.handle();
     let shutdown_timeout = initial_config.shutdown_timeout;
-    let tcp_admission = initial_generation.tcp_admission.clone();
+    let tcp_admission = initial_generation.physical.tcp_admission.clone();
     admission_capacity
         .sample(&tcp_admission, &session_admission)
         .apply(
@@ -348,7 +345,7 @@ pub(super) async fn run_resident_udp_session_manager_async(
                 match batch {
                     Ok(batch) => {
                         let active = active_generation.load();
-                        active.metrics.record_udp_ingress_batch(UdpIngressMetricObservation {
+                        active.physical.metrics.record_udp_ingress_batch(UdpIngressMetricObservation {
                             packets: ingress_packets.len(),
                             truncated: batch.truncated,
                             control_truncated: batch.control_truncated,

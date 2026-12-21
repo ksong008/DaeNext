@@ -10,12 +10,11 @@ use dae_resident_core::ResidentDataplaneMetrics;
 use super::sniff::{UDP_PACKET_SNIFFER_MAX_ENTRIES, UDP_PACKET_SNIFFER_REQUIRED_RESERVE};
 use super::*;
 
-impl ResidentUdpGenerationPlan {
+impl UdpGenerationServices {
     pub(crate) fn for_generation_test(
         plan: &crate::plan::ResidentDataplanePlan,
         groups: SharedResidentProxyGroupMap,
         matcher: RoutingMatcher,
-        dns: ResidentDnsDispatcher,
         runtime_config: ResidentUdpRuntimeConfig,
     ) -> Self {
         Self {
@@ -31,7 +30,6 @@ impl ResidentUdpGenerationPlan {
                 )
                 .unwrap(),
             ),
-            dns,
             runtime_config,
             hysteria2_owner_registry: None,
             tuic_owner_registry: None,
@@ -67,7 +65,7 @@ async fn udp_new_work_reselects_between_batch_packets_and_rejects_stopped_active
     next.request_stop();
     assert!(admit_new_udp_generation(&fixture.coordinator).is_none());
     assert!(
-        next.metrics.snapshot()["udpGenerationSnapshotReselected"]
+        next.physical.metrics.snapshot()["udpGenerationSnapshotReselected"]
             .as_u64()
             .unwrap()
             >= 2
@@ -99,7 +97,7 @@ fn udp_generation_runtime_keeps_a_drain_control_instead_of_the_heavy_generation(
     let registry = include_str!("../../../src/udp/manager/registry.rs");
     assert!(registry.contains("dns_runtime: Option<ResidentUdpDnsRuntime>"));
     assert!(!registry.contains("generation: Arc<ResidentDataplaneGeneration>"));
-    assert!(!source.contains("plan: ResidentUdpGenerationPlan"));
+    assert!(!source.contains("plan: UdpGenerationServices"));
     assert!(!source.contains("generation: Arc<ResidentDataplaneGeneration>"));
 }
 

@@ -82,7 +82,7 @@ impl ResidentManualProbeHandle {
                     };
                     let latency_ms = family_result.get("latencyMs").and_then(Value::as_i64);
                     for link in &links {
-                        for group in &self.groups {
+                        for group in self.groups.iter() {
                             let _ = group.record_manual_health_state_for_link(
                                 link,
                                 network_type,
@@ -100,7 +100,7 @@ impl ResidentManualProbeHandle {
                 continue;
             };
             for link in &links {
-                for group in &self.groups {
+                for group in self.groups.iter() {
                     let _ = group.record_manual_latency_result_for_link(
                         link,
                         network_type,
