@@ -232,12 +232,23 @@ fn resident_runtime_profiles_bound_tcp_and_udp_resources() {
     );
     assert_eq!(
         ResidentRuntimeProfile::LowMemory.udp_runtime_shards_default(64),
-        1
+        2
     );
     assert_eq!(
         ResidentRuntimeProfile::Balanced.udp_runtime_shards_default(1),
         1
     );
+    for (profile, depth, per_shard) in [
+        (ResidentRuntimeProfile::LowMemory, 256, 128),
+        (ResidentRuntimeProfile::Balanced, 512, 128),
+        (ResidentRuntimeProfile::HighPerformance, 2_048, 256),
+    ] {
+        assert_eq!(profile.udp_dispatch_queue_depth_default(), depth);
+        assert_eq!(
+            depth.div_ceil(profile.udp_runtime_shards_default(8)),
+            per_shard
+        );
+    }
     assert!(
         ResidentRuntimeProfile::LowMemory.udp_session_soft_watermark_default()
             < ResidentRuntimeProfile::Balanced.udp_session_soft_watermark_default()

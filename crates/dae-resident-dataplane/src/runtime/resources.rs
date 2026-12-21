@@ -43,9 +43,20 @@ impl ResidentRuntimeResourceConfig {
             runtime_profile.profile.udp_session_soft_watermark_default();
         let udp_session_queue_depth_default =
             runtime_profile.profile.udp_session_queue_depth_default();
-        let udp_runtime_shards_default = runtime_profile
-            .profile
-            .udp_runtime_shards_default(available_parallelism);
+        let tcp_runtime_workers = effective_resident_usize(
+            "resident_tcp_runtime_workers",
+            Some(RESIDENT_TCP_RUNTIME_WORKERS_ENV),
+            None,
+            global.resident_tcp_runtime_workers,
+            tcp_runtime_workers_default,
+            RESIDENT_TCP_RUNTIME_WORKERS_MIN,
+            RESIDENT_TCP_RUNTIME_WORKERS_MAX,
+        );
+        let udp_runtime_shards_default = default_udp_shards(
+            runtime_profile.profile,
+            available_parallelism,
+            tcp_runtime_workers.value(),
+        );
         let udp_dispatch_queue_depth_default =
             runtime_profile.profile.udp_dispatch_queue_depth_default();
         let dns_fast_path_concurrency_default =
@@ -72,15 +83,7 @@ impl ResidentRuntimeResourceConfig {
                 RESIDENT_TCP_FLOW_STACK_BYTES_MIN,
                 RESIDENT_TCP_FLOW_STACK_BYTES_MAX,
             ),
-            tcp_runtime_workers: effective_resident_usize(
-                "resident_tcp_runtime_workers",
-                Some(RESIDENT_TCP_RUNTIME_WORKERS_ENV),
-                None,
-                global.resident_tcp_runtime_workers,
-                tcp_runtime_workers_default,
-                RESIDENT_TCP_RUNTIME_WORKERS_MIN,
-                RESIDENT_TCP_RUNTIME_WORKERS_MAX,
-            ),
+            tcp_runtime_workers,
             tcp_connection_limit: effective_resident_usize(
                 "resident_tcp_connection_limit",
                 Some(RESIDENT_TCP_CONNECTION_LIMIT_ENV),
@@ -489,6 +492,20 @@ impl EffectiveResidentValueSource {
     }
 }
 
+// Low-memory SOCKS5 drivers share the shard's poll loop. Use the second
+// shard only when the shared executor can poll both concurrently.
+fn default_udp_shards(
+    profile: ResidentRuntimeProfile,
+    available_parallelism: usize,
+    data_plane_workers: usize,
+) -> usize {
+    let parallelism = match profile {
+        ResidentRuntimeProfile::LowMemory => available_parallelism.min(data_plane_workers),
+        _ => available_parallelism,
+    };
+    profile.udp_runtime_shards_default(parallelism)
+}
+
 fn effective_resident_usize(
     config_key: &'static str,
     env: Option<&'static str>,
@@ -532,3 +549,7 @@ fn read_env_usize(name: &'static str) -> Option<usize> {
         .ok()
         .and_then(|value| value.trim().parse::<usize>().ok())
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/runtime/resources.rs"]
+mod tests;

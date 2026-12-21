@@ -131,7 +131,7 @@ pub fn resident_runtime_defaults_contract() -> Value {
             },
             "runtimeShards": {
                 "env": RESIDENT_UDP_RUNTIME_SHARDS_ENV,
-                "defaultPolicy": "available_parallelism clamped by runtimeProfile",
+                "defaultPolicy": "available_parallelism capped by runtimeProfile and, for low-memory, by shared data-plane workers",
                 "min": RESIDENT_UDP_RUNTIME_SHARDS_MIN,
                 "max": RESIDENT_UDP_RUNTIME_SHARDS_MAX,
             },
