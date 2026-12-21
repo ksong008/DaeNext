@@ -29,6 +29,7 @@ pub(super) fn retire_idle_udp_generations(
     let now = Instant::now();
     let active_id = active_generation.load().id.get();
     for runtime in generations.values_mut() {
+        runtime.retained = ResidentUdpRetainedResources::default();
         runtime.dispatch_expired_sniffers(now, active_id, pins, event_file, event_lock);
     }
     pins.retain(|key, pin| {
@@ -39,15 +40,19 @@ pub(super) fn retire_idle_udp_generations(
         if pin.generation == active_id {
             return true;
         }
-        let Some(runtime) = generations.get(&pin.generation) else {
+        let Some(runtime) = generations.get_mut(&pin.generation) else {
             return false;
         };
-        pin.can_reuse_retired_owner(runtime)
+        let keep = pin.can_reuse_retired_owner(runtime)
             && retired_udp_pin_is_required(
                 pin.route.is_some(),
                 runtime.drain_control.stop_is_requested(),
                 runtime.has_pending_sniffer(*key),
-            )
+            );
+        if keep {
+            runtime.retained.include(pin);
+        }
+        keep
     });
     // The retained pins decide ownership. A stop arriving after retain() will
     // trigger another pass and must not orphan a pin in this one.
@@ -55,7 +60,7 @@ pub(super) fn retire_idle_udp_generations(
         if *id == active_id {
             return false;
         }
-        let retained = retained_udp_resources_for_generation(pins.as_map(), *id);
+        let retained = runtime.retained;
         if !retained.has_pin {
             return true;
         }

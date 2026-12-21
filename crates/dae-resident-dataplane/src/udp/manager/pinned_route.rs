@@ -185,19 +185,14 @@ impl ResidentUdpPinnedRoute {
     }
 }
 
-pub(super) fn retained_udp_resources_for_generation(
-    pins: &HashMap<UdpGenerationPinKey, UdpGenerationPin>,
-    generation: u64,
-) -> ResidentUdpRetainedResources {
-    let mut retained = ResidentUdpRetainedResources::default();
-    for pin in pins.values().filter(|pin| pin.generation == generation) {
-        retained.has_pin = true;
+impl ResidentUdpRetainedResources {
+    pub(super) fn include(&mut self, pin: &UdpGenerationPin) {
+        self.has_pin = true;
         if let Some(route) = pin.route.as_ref().filter(|_| !pin.recheck_quic) {
-            retained.dns_runtime |= route.uses_dns_fast_path();
+            self.dns_runtime |= route.uses_dns_fast_path();
         } else {
-            retained.router = true;
-            retained.dns_runtime = true;
+            self.router = true;
+            self.dns_runtime = true;
         }
     }
-    retained
 }

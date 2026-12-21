@@ -197,6 +197,7 @@ impl GenerationRegistry {
             dns: owner.dns_runtime.as_ref().map(|dns| dns.handle.clone()),
             sessions: LocalSessions::new(generation, self, owner.udp_reply.clone()),
             lease,
+            retained: ResidentUdpRetainedResources::default(),
         }
     }
 

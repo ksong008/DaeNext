@@ -136,33 +136,19 @@ fn dispatch_batch(
         let (generation, current_id) = if let Some(owner) = retired {
             (owner, active_id)
         } else {
-            // Keep the batch snapshot intact if admission selects a newer publication.
-            let admitted;
-            let current = if pinned.is_some() {
-                &active
+            let runtime = if pinned.is_some() {
+                generations
+                    .get_mut(&active_id)
+                    .filter(|owner| !owner.drain_control.udp_stop_is_requested())
             } else {
-                let Some(candidate) = admit_new_udp_generation(&registry.coordinator) else {
-                    active.metrics.udp_generation_admission_rejected();
-                    continue;
-                };
-                admitted = candidate;
-                &admitted
+                admit_new_udp_generation(&registry.coordinator)
+                    .and_then(|candidate| attach_admitted(generations, registry, candidate))
             };
-            let id = current.id.get();
-            let runtime = match generations.entry(id) {
-                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-                std::collections::hash_map::Entry::Vacant(entry) => {
-                    let Some(partition) = registry.attach(current) else {
-                        current.metrics.udp_generation_admission_rejected();
-                        continue;
-                    };
-                    entry.insert(partition)
-                }
-            };
-            if runtime.drain_control.udp_stop_is_requested() {
-                current.metrics.udp_generation_admission_rejected();
+            let Some(runtime) = runtime else {
+                active.metrics.udp_generation_admission_rejected();
                 continue;
-            }
+            };
+            let id = runtime.generation_id;
             (runtime, id)
         };
         let (packet, requires_sni) = match pinned.as_deref_mut() {
@@ -191,3 +177,36 @@ fn dispatch_batch(
         );
     }
 }
+
+// A reload can race the first attachment of this shard. No dispatch has
+// happened yet, so one fresh admission can safely acquire the winning owner.
+fn attach_admitted<'a>(
+    generations: &'a mut HashMap<u64, ResidentUdpGenerationRuntime>,
+    registry: &GenerationRegistry,
+    mut candidate: Arc<ResidentDataplaneGeneration>,
+) -> Option<&'a mut ResidentUdpGenerationRuntime> {
+    use std::collections::hash_map::Entry;
+    for attempt in 0..2 {
+        let id = candidate.id.get();
+        match generations.entry(id) {
+            Entry::Occupied(entry) if !entry.get().drain_control.udp_stop_is_requested() => break,
+            Entry::Vacant(entry) => {
+                if let Some(partition) = registry.attach(&candidate) {
+                    entry.insert(partition);
+                    break;
+                }
+            }
+            _ => {}
+        }
+        if attempt == 1 {
+            return None;
+        }
+        candidate.metrics.udp_generation_snapshot_reselected();
+        candidate = admit_new_udp_generation(&registry.coordinator)?;
+    }
+    generations.get_mut(&candidate.id.get())
+}
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/udp/manager/session_shards/ingress.rs"]
+mod tests;

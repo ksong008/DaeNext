@@ -130,9 +130,6 @@ impl UdpGenerationPins {
         self.next_expiry = next_expiry;
     }
 
-    pub(super) fn as_map(&self) -> &HashMap<UdpGenerationPinKey, UdpGenerationPin> {
-        &self.entries
-    }
     pub(super) fn next_expiry(&self) -> Option<Instant> {
         self.next_expiry
     }

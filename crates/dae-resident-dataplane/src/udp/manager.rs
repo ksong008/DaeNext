@@ -47,9 +47,7 @@ use self::dns_fast_path::{
 };
 use self::dns_runtime::ResidentUdpDnsRuntime;
 use self::ingress::recv_udp_batch_with_original_dst_async;
-#[cfg(test)]
-use self::pinned_route::ResidentUdpRetainedResources;
-use self::pinned_route::{ResidentUdpPinnedRoute, retained_udp_resources_for_generation};
+use self::pinned_route::{ResidentUdpPinnedRoute, ResidentUdpRetainedResources};
 use self::router::{ResidentUdpRouteSelection, ResidentUdpRouter, ResidentUdpSelection};
 use self::session_shards::{LocalSessions, ResidentUdpSessionShardPool, SharedUdpSniffedDomain};
 use self::shutdown_evidence::*;
@@ -177,6 +175,7 @@ struct ResidentUdpGenerationRuntime {
     dns: Option<ResidentDnsFastPathHandle>,
     sessions: LocalSessions,
     lease: GenerationLease,
+    retained: ResidentUdpRetainedResources,
 }
 
 pub(super) async fn run_resident_udp_session_manager_async(

@@ -215,3 +215,9 @@ fn fixed_shards_share_the_pin_budget_and_return_unused_slots() {
     drop(shards);
     assert_eq!(used.load(Ordering::Relaxed), 0);
 }
+
+impl UdpGenerationPins {
+    pub(in super::super) fn as_map(&self) -> &HashMap<UdpGenerationPinKey, UdpGenerationPin> {
+        &self.entries
+    }
+}
