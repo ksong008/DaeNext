@@ -3,6 +3,7 @@ use foreign_types::ForeignTypeRef;
 
 const CHROME_132_FINGERPRINT: &str = "chrome_132";
 const CHROME_152_FINGERPRINT: &str = "chrome_152";
+const CHROME_155_FINGERPRINT: &str = "chrome_155";
 const FIREFOX_150_FINGERPRINT: &str = "firefox_150";
 const SAFARI_27_2_FINGERPRINT: &str = "safari_27_2";
 
@@ -53,7 +54,7 @@ const CHROME_132_SIGNATURES: &str = concat!(
     "ecdsa_secp384r1_sha384:rsa_pss_rsae_sha384:rsa_pkcs1_sha384:",
     "rsa_pss_rsae_sha512:rsa_pkcs1_sha512",
 );
-const CHROME_152_SIGNATURES: &str = concat!(
+const CHROME_MLDSA_SIGNATURES: &str = concat!(
     "mldsa44:mldsa65:mldsa87:",
     "ecdsa_secp256r1_sha256:rsa_pss_rsae_sha256:rsa_pkcs1_sha256:",
     "ecdsa_secp384r1_sha384:rsa_pss_rsae_sha384:rsa_pkcs1_sha384:",
@@ -102,12 +103,12 @@ pub(super) fn configure_utls_template_boring_context(
     fingerprint: &ResidentUtlsFingerprintPlan,
     system_ca: Option<&SystemCaSnapshot>,
 ) -> Result<(), String> {
-    let browser_options = match fingerprint.name.as_str() {
-        CHROME_132_FINGERPRINT | CHROME_152_FINGERPRINT => Some((
+    let browser_options = match fingerprint.canonical.as_str() {
+        CHROME_132_FINGERPRINT | CHROME_152_FINGERPRINT | CHROME_155_FINGERPRINT => Some((
             "X25519MLKEM768:X25519:P-256:P-384",
             CHROME_132_TLS12_CIPHERS,
-            if fingerprint.name == CHROME_152_FINGERPRINT {
-                CHROME_152_SIGNATURES
+            if fingerprint.canonical != CHROME_132_FINGERPRINT {
+                CHROME_MLDSA_SIGNATURES
             } else {
                 CHROME_132_SIGNATURES
             },
@@ -132,10 +133,15 @@ pub(super) fn configure_utls_template_boring_context(
             .map_err(|err| format!("configure BoringSSL profile {}: {err}", fingerprint.name))?;
         builder.enable_ocsp_stapling();
         builder.enable_signed_cert_timestamps();
-        if fingerprint.name == CHROME_152_FINGERPRINT {
+        if matches!(
+            fingerprint.canonical.as_str(),
+            CHROME_152_FINGERPRINT | CHROME_155_FINGERPRINT
+        ) {
+            unsafe { boring_sys::SSL_CTX_set_grease_sigalgs_enabled(builder.as_ptr(), 1) };
+        }
+        if fingerprint.canonical == CHROME_152_FINGERPRINT {
             // The connector and its session cache are keyed by the CA snapshot identity.
             unsafe {
-                boring_sys::SSL_CTX_set_grease_sigalgs_enabled(builder.as_ptr(), 1);
                 boring_sys::DAE_SSL_CTX_enable_zero_server_padding(builder.as_ptr());
             }
             if let Some(ca) = system_ca {
@@ -145,7 +151,7 @@ pub(super) fn configure_utls_template_boring_context(
                     })?;
             }
         }
-        return if fingerprint.name == SAFARI_27_2_FINGERPRINT {
+        return if fingerprint.canonical == SAFARI_27_2_FINGERPRINT {
             builder
                 .add_certificate_compression_algorithm(ResidentZlibCertCompressor)
                 .map_err(|err| format!("enable BoringSSL zlib cert compression: {err}"))
@@ -173,7 +179,7 @@ pub(super) fn chrome_152_trust_anchors<'a>(
     system_ca: Option<&'a SystemCaSnapshot>,
 ) -> &'a [u8] {
     match (fingerprint, system_ca) {
-        (Some(fingerprint), Some(ca)) if fingerprint.name == CHROME_152_FINGERPRINT => {
+        (Some(fingerprint), Some(ca)) if fingerprint.canonical == CHROME_152_FINGERPRINT => {
             ca.chrome_152_trust_anchor_ids()
         }
         _ => &[],
@@ -229,8 +235,8 @@ fn configure_utls_template_boring_ssl_for_fingerprint(
     label: &str,
 ) -> Result<(), String> {
     if matches!(
-        fingerprint.name.as_str(),
-        CHROME_132_FINGERPRINT | CHROME_152_FINGERPRINT
+        fingerprint.canonical.as_str(),
+        CHROME_132_FINGERPRINT | CHROME_152_FINGERPRINT | CHROME_155_FINGERPRINT
     ) {
         ssl.set_enable_ech_grease(true);
         if alpn.iter().any(|protocol| protocol == "h2") {
@@ -238,7 +244,7 @@ fn configure_utls_template_boring_ssl_for_fingerprint(
         }
         return Ok(());
     }
-    if fingerprint.name == FIREFOX_150_FINGERPRINT {
+    if fingerprint.canonical == FIREFOX_150_FINGERPRINT {
         ssl.set_enable_ech_grease(true);
         let groups = [
             boring_sys::SSL_GROUP_X25519_MLKEM768 as u16,

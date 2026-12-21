@@ -283,6 +283,16 @@ async fn chrome_profiles_complete_h3_with_x25519_and_hybrid_peers() {
             &[0x11ec, 29][..],
             c"X25519MLKEM768",
         ),
+        (
+            ResidentXhttpQuicTlsProvider::Chrome155,
+            &[0x11ec, 29][..],
+            c"X25519",
+        ),
+        (
+            ResidentXhttpQuicTlsProvider::Chrome155,
+            &[0x11ec, 29][..],
+            c"X25519MLKEM768",
+        ),
     ] {
         check_chrome_client_hello(provider, expected_shares, server_group).await;
     }
@@ -430,6 +440,14 @@ async fn check_chrome_client_hello(
         assert!(extensions.iter().copied().any(is_grease));
         assert!(extensions.contains(&5) && extensions.contains(&18));
         assert!(groups.iter().copied().any(is_grease));
+    }
+    if tls_provider == ResidentXhttpQuicTlsProvider::Chrome155 {
+        assert_eq!(hello_extension(&record, 0x44cd), [0, 3, 2, b'h', b'3']);
+        assert!(extensions.contains(&0xfe0d));
+        assert!(!extensions.contains(&0x12e0) && !extensions.contains(&0xca34));
+        let sig = numeric_profile_values(profile.signature_schemes.as_ref().unwrap());
+        assert!(is_grease(sig[0]));
+        assert_eq!(&sig[1..4], &[0x0904, 0x0905, 0x0906]);
     }
     let shares: Vec<_> = numeric_profile_values(profile.key_share_groups.as_ref().unwrap())
         .into_iter()

@@ -145,15 +145,15 @@ pub(crate) fn assert_datapath_and_outbound_underlay_contract(report: &Value) {
     );
     assert_eq!(
         report["outbound_fingerprint_underlay_typed_report"]["template_coverage"]["supported_fingerprints"],
-        49
+        50
     );
     assert_eq!(
         report["outbound_fingerprint_underlay_typed_report"]["template_coverage"]["exact_fixtures"],
-        16
+        14
     );
     assert_eq!(
         report["outbound_fingerprint_underlay_typed_report"]["template_coverage"]["family_approximations"],
-        29
+        32
     );
     assert_eq!(
         report["outbound_fingerprint_underlay_typed_report"]["template_coverage"]["randomized"],

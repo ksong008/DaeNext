@@ -280,3 +280,41 @@ async fn safari_27_2_clienthello_uses_observed_groups_and_zlib() {
     assert!(!extensions.contains(&0x44cd));
     assert!(!extensions.contains(&0xfe0d));
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn browser_aliases_send_modern_native_profiles() {
+    for (family, canonical) in [
+        ("chrome", CHROME_155_FINGERPRINT),
+        ("firefox", FIREFOX_150_FINGERPRINT),
+        ("safari", SAFARI_27_2_FINGERPRINT),
+    ] {
+        let auto = format!("{family}_auto");
+        for name in [family, &auto, canonical] {
+            let fp = resolve_utls_client_hello_id(name).unwrap();
+            let record = capture_client_hello_record(test_tls_proxy(&fp))
+                .await
+                .unwrap();
+            let profile = parse_utls_client_hello_record(&record).unwrap();
+            let extensions = normalized_u16_values(&profile.extension_types);
+            let shares = normalized_optional_u16_values(&profile.key_share_groups);
+            assert_eq!(profile.alpn.as_deref().unwrap(), ["h2", "http/1.1"]);
+            assert!(extensions.contains(&0x0012));
+            assert!(!extensions.contains(&0x12e0) && !extensions.contains(&0xca34));
+            assert_eq!(extensions.contains(&0xfe0d), family != "safari");
+            assert_eq!(extensions.contains(&0x44cd), family == "chrome");
+            if family == "firefox" {
+                assert_eq!(shares, [0x11ec, 29, 23]);
+            } else {
+                assert_eq!(shares, [0x0a0a, 0x11ec, 29]);
+            }
+            if family == "chrome" {
+                assert_eq!(
+                    &normalized_optional_u16_values(&profile.signature_schemes)[..4],
+                    &[0x0a0a, 0x0904, 0x0905, 0x0906]
+                );
+            }
+            let compression = if family == "safari" { 1 } else { 2 };
+            assert_eq!(extension_body(&record, 0x001b), [2, 0, compression]);
+        }
+    }
+}

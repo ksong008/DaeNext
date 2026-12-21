@@ -97,12 +97,26 @@ fn case_utls_template_normalizer_preserves_family_without_string_matching_runtim
 fn case_runtime_utls_template_coverage_reports_exact_and_non_exact_modes_honestly() {
     let coverage = utls_template_coverage();
 
-    assert_eq!(coverage.supported_fingerprints, 49);
+    assert_eq!(coverage.supported_fingerprints, 50);
     assert!(coverage.exact_fixtures > 0);
     assert!(coverage.family_approximations > 0);
     assert!(coverage.randomized > 0);
-    assert_eq!(coverage.exact_fixtures, 16);
+    assert_eq!(coverage.exact_fixtures, 14);
     assert_eq!(coverage.unsupported_exact_templates, 0);
+    for name in [
+        "chrome_155",
+        "firefox",
+        "firefox_auto",
+        "firefox_150",
+        "safari",
+        "safari_auto",
+        "safari_27_2",
+    ] {
+        assert_eq!(
+            resolve_utls_template_mode(name).unwrap(),
+            UtlsTemplateMode::FamilyApproximation
+        );
+    }
     assert_eq!(
         resolve_utls_template_mode("safari_27_2").unwrap(),
         UtlsTemplateMode::FamilyApproximation

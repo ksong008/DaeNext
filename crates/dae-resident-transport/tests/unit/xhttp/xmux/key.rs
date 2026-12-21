@@ -50,7 +50,7 @@ fn chrome_fingerprint() -> ResidentUtlsFingerprintPlan {
         source: "link fp",
         requested: "chrome".to_owned(),
         name: "chrome".to_owned(),
-        canonical: "chrome_auto".to_owned(),
+        canonical: "chrome_155".to_owned(),
         family: dae_outbound::shared_transport::UTLS_FAMILY_CHROME.to_owned(),
         client: "Chrome".to_owned(),
         randomized: false,
@@ -193,7 +193,7 @@ fn primary_h3_quic_tls_provider_partitions_xmux_key() {
     let chrome = primary_key(&chrome_proxy, &chrome_endpoint, &resolved, 0, false);
     assert_ne!(standard, chrome);
     assert!(format!("{standard:?}").contains("quic_tls_provider: Some(Boring)"));
-    assert!(format!("{chrome:?}").contains("quic_tls_provider: Some(ChromeBoring)"));
+    assert!(format!("{chrome:?}").contains("quic_tls_provider: Some(Chrome155)"));
 }
 
 #[test]
@@ -212,7 +212,7 @@ fn download_h3_uses_the_endpoint_fingerprint_provider() {
     )
     .unwrap();
 
-    assert!(format!("{key:?}").contains("quic_tls_provider: Some(ChromeBoring)"));
+    assert!(format!("{key:?}").contains("quic_tls_provider: Some(Chrome155)"));
 }
 
 #[test]

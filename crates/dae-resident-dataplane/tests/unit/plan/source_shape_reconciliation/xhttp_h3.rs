@@ -73,13 +73,18 @@ fn builder_xhttp_h3_admits_chrome_profiles() {
     for (fingerprint, provider, name) in [
         (
             "chrome",
-            ResidentXhttpQuicTlsProvider::ChromeBoring,
-            "quinn-boringssl-chrome",
+            ResidentXhttpQuicTlsProvider::Chrome155,
+            "quinn-boringssl-chrome-155",
         ),
         (
             "chrome_auto",
-            ResidentXhttpQuicTlsProvider::ChromeBoring,
-            "quinn-boringssl-chrome",
+            ResidentXhttpQuicTlsProvider::Chrome155,
+            "quinn-boringssl-chrome-155",
+        ),
+        (
+            "chrome_155",
+            ResidentXhttpQuicTlsProvider::Chrome155,
+            "quinn-boringssl-chrome-155",
         ),
         (
             "chrome_132",
@@ -141,7 +146,7 @@ fn builder_xhttp_h3_download_rejects_unsupported_fingerprint() {
     let extra = r#"{"downloadSettings":{"address":"download.transport.invalid","port":18444,"network":"xhttp","security":"tls","tlsSettings":{"serverName":"download.sni.invalid","alpn":["h3"],"allowInsecure":true,"fingerprint":"chrome_102"},"xhttpSettings":{"host":"download.host.invalid","path":"/down","mode":"packet-up"}}}"#;
     let error = build(&vless_xhttp_parser_fixture_url("packet-up", "h2", extra)).unwrap_err();
     assert!(error.contains(
-        "download xHTTP HTTP/3 QUIC TLS supports only chrome/chrome_auto/chrome_132/chrome_152"
+        "download xHTTP HTTP/3 QUIC TLS supports only chrome/chrome_auto/chrome_132/chrome_152/chrome_155"
     ));
 }
 
@@ -153,7 +158,9 @@ fn builder_xhttp_h3_rejects_other_fingerprints() {
 
     let error = build(&link.export_url()).unwrap_err();
     assert!(
-        error.contains("supports only chrome/chrome_auto/chrome_132/chrome_152 fingerprints"),
+        error.contains(
+            "supports only chrome/chrome_auto/chrome_132/chrome_152/chrome_155 fingerprints"
+        ),
         "{error}"
     );
 }

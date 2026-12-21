@@ -47,8 +47,6 @@ pub fn resolve_utls_runtime_template(
         "360_11_0" => Some(&other::BROWSER_360_11_0),
         "chrome_102" => Some(&chrome::CHROME_102),
         "edge_106" => Some(&chrome::EDGE_106),
-        "firefox" => Some(&firefox::FIREFOX),
-        "firefox_auto" => Some(&firefox::FIREFOX_AUTO),
         "firefox_55" => Some(&firefox::FIREFOX_55),
         "firefox_56" => Some(&firefox::FIREFOX_56),
         "firefox_63" => Some(&firefox::FIREFOX_63),

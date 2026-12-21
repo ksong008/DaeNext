@@ -225,32 +225,6 @@ macro_rules! firefox_template {
     };
 }
 
-pub(super) const FIREFOX: UtlsRuntimeTemplate = firefox_template!(
-    "firefox",
-    "firefox_auto",
-    FIREFOX_CURRENT_CIPHERS,
-    FIREFOX_CURRENT_EXTENSIONS,
-    FIREFOX_TLS13_SUPPORTED_VERSIONS,
-    FIREFOX_SUPPORTED_GROUPS,
-    FIREFOX_KEY_SHARES,
-    FIREFOX_DELEGATED_CREDENTIAL_SIGNATURE_SCHEMES,
-    Some(FIREFOX_RECORD_SIZE_LIMIT),
-    Some(508)
-);
-
-pub(super) const FIREFOX_AUTO: UtlsRuntimeTemplate = firefox_template!(
-    "firefox_auto",
-    "firefox_auto",
-    FIREFOX_CURRENT_CIPHERS,
-    FIREFOX_CURRENT_EXTENSIONS,
-    FIREFOX_TLS13_SUPPORTED_VERSIONS,
-    FIREFOX_SUPPORTED_GROUPS,
-    FIREFOX_KEY_SHARES,
-    FIREFOX_DELEGATED_CREDENTIAL_SIGNATURE_SCHEMES,
-    Some(FIREFOX_RECORD_SIZE_LIMIT),
-    Some(508)
-);
-
 pub(super) const FIREFOX_55: UtlsRuntimeTemplate = firefox_template!(
     "firefox_55",
     "firefox_55",

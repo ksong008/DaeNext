@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn case_utls_fingerprint_map_covers_native_client_hello_ids() {
-    assert_eq!(shared_transport::supported_utls_fingerprint_count(), 49);
+    assert_eq!(shared_transport::supported_utls_fingerprint_count(), 50);
     let names = shared_transport::utls_fingerprint_names();
     for expected in [
         "random",
@@ -14,6 +14,7 @@ fn case_utls_fingerprint_map_covers_native_client_hello_ids() {
         "firefox_105",
         "firefox_150",
         "chrome",
+        "chrome_155",
         "chrome_auto",
         "chrome_102",
         "chrome_132",
@@ -37,11 +38,23 @@ fn case_utls_fingerprint_map_covers_native_client_hello_ids() {
 
 #[test]
 fn case_utls_fingerprint_aliases_match_native_boundaries() {
-    let chrome = shared_transport::resolve_utls_client_hello_id("chrome").unwrap();
-    assert_eq!(chrome.canonical, "chrome_auto");
-    assert_eq!(chrome.family, "chrome");
-    assert!(chrome.auto_alias);
-
+    for (family, version) in [
+        ("chrome", "chrome_155"),
+        ("firefox", "firefox_150"),
+        ("safari", "safari_27_2"),
+    ] {
+        let auto = format!("{family}_auto");
+        for name in [family, &auto, version] {
+            let fingerprint = shared_transport::resolve_utls_client_hello_id(name).unwrap();
+            assert_eq!(fingerprint.family, family);
+            assert_eq!(fingerprint.canonical, version);
+            assert_eq!(fingerprint.auto_alias, name == family);
+            assert_eq!(
+                fingerprint.alpn_policy,
+                if name == version { "fixed" } else { "auto" }
+            );
+        }
+    }
     let randomized = shared_transport::resolve_utls_client_hello_id("randomized").unwrap();
     assert_eq!(randomized.canonical, "random");
     assert!(randomized.randomized);

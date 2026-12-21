@@ -74,7 +74,7 @@ pub const SUPPORTED_UTLS_FINGERPRINTS: &[UtlsFingerprint] = &[
     ),
     fp(
         "firefox",
-        "firefox_auto",
+        "firefox_150",
         "firefox",
         "Firefox",
         true,
@@ -83,7 +83,7 @@ pub const SUPPORTED_UTLS_FINGERPRINTS: &[UtlsFingerprint] = &[
     ),
     fp(
         "firefox_auto",
-        "firefox_auto",
+        "firefox_150",
         "firefox",
         "Firefox",
         false,
@@ -164,7 +164,7 @@ pub const SUPPORTED_UTLS_FINGERPRINTS: &[UtlsFingerprint] = &[
     ),
     fp(
         "chrome",
-        "chrome_auto",
+        "chrome_155",
         "chrome",
         "Chrome",
         true,
@@ -173,12 +173,21 @@ pub const SUPPORTED_UTLS_FINGERPRINTS: &[UtlsFingerprint] = &[
     ),
     fp(
         "chrome_auto",
-        "chrome_auto",
+        "chrome_155",
         "chrome",
         "Chrome",
         false,
         false,
         UTLS_ALPN_POLICY_AUTO,
+    ),
+    fp(
+        "chrome_155",
+        "chrome_155",
+        "chrome",
+        "Chrome",
+        false,
+        false,
+        UTLS_ALPN_POLICY_FIXED,
     ),
     fp(
         "chrome_58",
@@ -380,7 +389,7 @@ pub const SUPPORTED_UTLS_FINGERPRINTS: &[UtlsFingerprint] = &[
     ),
     fp(
         "safari",
-        "safari_auto",
+        "safari_27_2",
         "safari",
         "Safari",
         true,
@@ -389,7 +398,7 @@ pub const SUPPORTED_UTLS_FINGERPRINTS: &[UtlsFingerprint] = &[
     ),
     fp(
         "safari_auto",
-        "safari_auto",
+        "safari_27_2",
         "safari",
         "Safari",
         false,

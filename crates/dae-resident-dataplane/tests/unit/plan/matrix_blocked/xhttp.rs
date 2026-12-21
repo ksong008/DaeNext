@@ -223,7 +223,7 @@ fn resident_dataplane_plan_admits_vless_xhttp_reality_download_settings() {
     assert!(download.allow_insecure);
     assert_eq!(
         download.utls_fingerprint.as_ref().unwrap().canonical,
-        "chrome_auto"
+        "chrome_155"
     );
     let reality = download.reality.as_ref().unwrap();
     assert_eq!(

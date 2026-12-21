@@ -27,6 +27,14 @@ const FIXTURE_REALITY_PUBLIC_KEY: [u8; 32] = [
 ];
 
 #[tokio::test(flavor = "current_thread")]
+async fn browser_defaults_verify_certificates_and_resume_tls13() {
+    for name in ["chrome_auto", "firefox", "safari"] {
+        verify_certificate_and_resumption(name, None, false).await;
+    }
+    verify_tls12_and_retry_group(CHROME_155_FINGERPRINT).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn safari_27_2_verifies_zlib_certificates_and_resumes_tls13() {
     verify_certificate_and_resumption(SAFARI_27_2_FINGERPRINT, None, false).await;
 }
@@ -107,7 +115,7 @@ async fn verify_certificate_and_resumption(
         acceptor.set_sigalgs_list(signatures).unwrap();
     }
     let zlib_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    if name == SAFARI_27_2_FINGERPRINT {
+    if resolve_utls_client_hello_id(name).unwrap().canonical == SAFARI_27_2_FINGERPRINT {
         acceptor
             .add_certificate_compression_algorithm(TestZlibCompressor(Arc::clone(&zlib_calls)))
             .unwrap();
@@ -244,7 +252,7 @@ async fn verify_certificate_and_resumption(
     })
     .await
     .unwrap();
-    if name == SAFARI_27_2_FINGERPRINT {
+    if resolve_utls_client_hello_id(name).unwrap().canonical == SAFARI_27_2_FINGERPRINT {
         assert_eq!(zlib_calls.load(std::sync::atomic::Ordering::Relaxed), 4);
     }
 }

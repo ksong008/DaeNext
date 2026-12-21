@@ -23,6 +23,7 @@ pub enum ResidentXhttpQuicTlsProvider {
     ChromeBoring,
     ChromeBoringHybrid,
     Chrome152,
+    Chrome155,
 }
 
 impl ResidentXhttpQuicTlsProvider {
@@ -35,13 +36,16 @@ impl ResidentXhttpQuicTlsProvider {
         {
             match (fingerprint.canonical.as_str(), fingerprint.name.as_str()) {
                 ("chrome_auto", "chrome" | "chrome_auto") => return Ok(Self::ChromeBoring),
+                ("chrome_155", "chrome" | "chrome_auto" | "chrome_155") => {
+                    return Ok(Self::Chrome155);
+                }
                 ("chrome_132", "chrome_132") => return Ok(Self::ChromeBoringHybrid),
                 ("chrome_152", "chrome_152") => return Ok(Self::Chrome152),
                 _ => {}
             }
         }
         Err(format!(
-            "xHTTP HTTP/3 QUIC TLS supports only chrome/chrome_auto/chrome_132/chrome_152 fingerprints; requested {}",
+            "xHTTP HTTP/3 QUIC TLS supports only chrome/chrome_auto/chrome_132/chrome_152/chrome_155 fingerprints; requested {}",
             fingerprint.name
         ))
     }
@@ -52,6 +56,7 @@ impl ResidentXhttpQuicTlsProvider {
             Self::ChromeBoring => "quinn-boringssl-chrome",
             Self::ChromeBoringHybrid => "quinn-boringssl-chrome-hybrid",
             Self::Chrome152 => "quinn-boringssl-chrome-152",
+            Self::Chrome155 => "quinn-boringssl-chrome-155",
         }
     }
 }

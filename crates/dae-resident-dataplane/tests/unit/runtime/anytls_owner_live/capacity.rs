@@ -10,7 +10,7 @@ fn anytls_owner_identity_partitions_tls_security_and_parent_transport() {
         source: "link fp",
         requested: "chrome".to_owned(),
         name: "chrome".to_owned(),
-        canonical: "chrome_auto".to_owned(),
+        canonical: "chrome_155".to_owned(),
         family: dae_outbound::shared_transport::UTLS_FAMILY_CHROME.to_owned(),
         client: "chrome".to_owned(),
         randomized: false,

@@ -13,6 +13,7 @@ pub(super) fn xhttp_h3_boring_policy(
             BoringQuicClientHelloProfile::ChromeHybrid
         }
         ResidentXhttpQuicTlsProvider::Chrome152 => BoringQuicClientHelloProfile::Chrome152,
+        ResidentXhttpQuicTlsProvider::Chrome155 => BoringQuicClientHelloProfile::Chrome155,
     };
     BoringQuicClientPolicy::new([b"h3".as_slice()])
         .map(|policy| {

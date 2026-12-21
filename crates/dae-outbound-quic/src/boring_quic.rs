@@ -39,6 +39,7 @@ pub enum BoringQuicClientHelloProfile {
     Chrome,
     ChromeHybrid,
     Chrome152,
+    Chrome155,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -353,6 +354,28 @@ fn build_boring_quic_client_crypto_with_session_cache(
         configure_chrome_152(&mut crypto, ca)?;
         mtc_trust = ca.is_some_and(SystemCaSnapshot::has_mtc_trust);
     }
+    if policy.client_hello == BoringQuicClientHelloProfile::Chrome155 {
+        let ctx = crypto.ctx_mut().as_ptr();
+        let sigalgs = [
+            0x0904, 0x0905, 0x0906, 0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601,
+        ];
+        let configured = unsafe {
+            boring_sys::SSL_CTX_set_grease_sigalgs_enabled(ctx, 1);
+            boring_sys::SSL_CTX_set_verify_algorithm_prefs(ctx, sigalgs.as_ptr(), sigalgs.len())
+        };
+        if configured != 1 {
+            return Err(OutboundError::BadSharedTransport(format!(
+                "configure BoringSSL Chrome 155 QUIC signatures: {}",
+                boring_v4_compat::error::ErrorStack::get()
+            )));
+        }
+    }
+    if matches!(
+        policy.client_hello,
+        BoringQuicClientHelloProfile::Chrome152 | BoringQuicClientHelloProfile::Chrome155
+    ) {
+        configure_chrome_h3(&mut crypto);
+    }
     crypto
         .ctx_mut()
         .enable_early_data(policy.zero_rtt && !mtc_trust);
@@ -390,6 +413,7 @@ fn session_cache_namespace(
         BoringQuicClientHelloProfile::Chrome => 1,
         BoringQuicClientHelloProfile::ChromeHybrid => 2,
         BoringQuicClientHelloProfile::Chrome152 => 3,
+        BoringQuicClientHelloProfile::Chrome155 => 4,
     }]);
     digest.update([u8::from(policy.zero_rtt)]);
     for protocol in &policy.alpn {
@@ -441,9 +465,9 @@ fn configure_client_hello_profile(
     let curves = match profile {
         BoringQuicClientHelloProfile::Generic => return Ok(()),
         BoringQuicClientHelloProfile::Chrome => c"X25519:P-256:P-384",
-        BoringQuicClientHelloProfile::ChromeHybrid | BoringQuicClientHelloProfile::Chrome152 => {
-            c"X25519MLKEM768:X25519:P-256:P-384"
-        }
+        BoringQuicClientHelloProfile::ChromeHybrid
+        | BoringQuicClientHelloProfile::Chrome152
+        | BoringQuicClientHelloProfile::Chrome155 => c"X25519MLKEM768:X25519:P-256:P-384",
     };
     let configured = unsafe {
         boring_sys::SSL_CTX_set_grease_enabled(
@@ -484,8 +508,6 @@ fn configure_chrome_152(
     crypto: &mut quinn_boring::ClientConfig,
     system_ca: Option<&SystemCaSnapshot>,
 ) -> Result<(), OutboundError> {
-    use foreign_types::ForeignTypeRef;
-
     let ctx = crypto.ctx_mut().as_ptr();
     let sigalgs = [
         0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601, 0x0201,
@@ -507,6 +529,12 @@ fn configure_chrome_152(
             ))
         })?;
     }
+    Ok(())
+}
+
+fn configure_chrome_h3(crypto: &mut quinn_boring::ClientConfig) {
+    use foreign_types::ForeignTypeRef;
+
     crypto.set_ssl_configuration(|ssl| {
         let h3 = b"h3";
         unsafe {
@@ -525,7 +553,6 @@ fn configure_chrome_152(
         }
         Ok(())
     });
-    Ok(())
 }
 
 /// Upper bound for a decompressed TLS certificate chain accepted by the

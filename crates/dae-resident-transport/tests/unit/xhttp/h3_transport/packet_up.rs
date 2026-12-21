@@ -326,6 +326,7 @@ fn h3_ech_fails_closed_for_every_quic_tls_provider() {
         ResidentXhttpQuicTlsProvider::Boring,
         ResidentXhttpQuicTlsProvider::ChromeBoring,
         ResidentXhttpQuicTlsProvider::ChromeBoringHybrid,
+        ResidentXhttpQuicTlsProvider::Chrome155,
     ] {
         let error = match build_xhttp_h3_client_config(&endpoint, provider, None) {
             Ok(_) => panic!("{} silently accepted ECH", provider.as_str()),
@@ -344,7 +345,7 @@ fn h3_download_provider_and_session_namespace_follow_the_endpoint_plan() {
         source: "downloadSettings.tlsSettings.fingerprint",
         requested: "chrome".to_owned(),
         name: "chrome".to_owned(),
-        canonical: "chrome_auto".to_owned(),
+        canonical: "chrome_155".to_owned(),
         family: dae_outbound::shared_transport::UTLS_FAMILY_CHROME.to_owned(),
         client: "Chrome".to_owned(),
         randomized: false,
@@ -353,7 +354,7 @@ fn h3_download_provider_and_session_namespace_follow_the_endpoint_plan() {
     });
     let provider =
         xhttp_h3_tls_provider(&endpoint, QuicEndpointIdentityRole::XhttpDownload).unwrap();
-    assert_eq!(provider, ResidentXhttpQuicTlsProvider::ChromeBoring);
+    assert_eq!(provider, ResidentXhttpQuicTlsProvider::Chrome155);
 
     let primary = xhttp_h3_session_namespace(
         &endpoint,
