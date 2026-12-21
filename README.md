@@ -139,6 +139,17 @@ shard with two shards or 256 with one. `RESIDENT_UDP_DISPATCH_QUEUE_DEPTH`
 overrides the total for both dispatch and replies. The low-memory profile
 keeps its separate 32-slot session queue and 8 MiB queued payload budget.
 
+| Profile | TUIC UDP associations per connection | Juicity connections per pool | Usable streams per connection | Reserved streams per connection | Usable streams per pool |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Low memory | 64 | 2 | 32 | 1 | 64 |
+| Balanced | 256 | 4 | 64 | 3 | 256 |
+| High performance | 1,024 | 8 | 128 | 5 | 1,024 |
+
+Juicity shares its usable stream slots between TCP and UDP. These are local
+admission limits. Peer flow control, active leases, memory pressure and
+endpoint budgets can reduce actual concurrency. Hysteria2 uses automatic
+admission with separate soft watermarks.
+
 Automatic TCP and UDP admission responds to resource pressure at runtime.
 Aya sets map limits when it loads the BPF object. The runtime profile supplies
 the defaults and `RESIDENT_EBPF_MAP_PROFILE` can select a different map profile.
