@@ -694,3 +694,80 @@ fn shared_address_mirror_preserves_other_owners_on_failure_and_removal() {
     }
     assert!(view().is_empty());
 }
+
+#[test]
+fn rollback_deletes_ips_removed_while_the_previous_bank_was_inactive() {
+    let fence = ResidentDomainRoutingMapOwner::default();
+    let mut old = DomainRoutingOwner::default();
+    let mut candidate = DomainRoutingOwner::default();
+    let removed = ip_to_key("192.0.2.11".parse().unwrap());
+    let shared = ip_to_key("192.0.2.12".parse().unwrap());
+    let candidate_only = ip_to_key("192.0.2.13".parse().unwrap());
+    let mut banks = HashMap::new();
+    let mut write =
+        |id: u32, updates: &[DomainRoutingStateEntry], deletes: &[DomainRoutingIpKey]| {
+            let bank = banks.entry(id).or_insert_with(HashMap::new);
+            for entry in updates {
+                bank.insert(entry.key, entry.bitmap);
+            }
+            for key in deletes {
+                assert!(
+                    bank.remove(key).is_some(),
+                    "deleted a key from the wrong bank"
+                );
+            }
+            Ok(())
+        };
+    fence
+        .activate_with(generation(1), 7, &old, &mut write)
+        .unwrap();
+    for event in [
+        DomainRoutingDnsEvent::from_keys("expires", &[1], [removed, shared]),
+        DomainRoutingDnsEvent::from_keys("kept", &[2], [shared]),
+    ] {
+        fence
+            .apply_event_with(generation(1), 7, &mut old, event, &mut write)
+            .unwrap();
+    }
+    fence
+        .apply_event_with(
+            generation(2),
+            8,
+            &mut candidate,
+            DomainRoutingDnsEvent::from_keys("new", &[4], [candidate_only, removed]),
+            |_, _, _| panic!("candidate must remain private"),
+        )
+        .unwrap();
+    fence
+        .activate_with(generation(2), 8, &candidate, &mut write)
+        .unwrap();
+    fence
+        .apply_event_with(
+            generation(1),
+            7,
+            &mut old,
+            DomainRoutingDnsEvent::remove("expires"),
+            |_, _, _| panic!("inactive generation wrote to a map"),
+        )
+        .unwrap();
+
+    // A failed rollback must leave B2 active and B1's pending deletes retryable.
+    let failed = fence.activate_with(generation(1), 7, &old, |_, _, _| {
+        Err(io::Error::other("injected write failure"))
+    });
+    assert!(failed.is_err());
+    assert_eq!(fence.gate().active(), Some(generation(2)));
+    fence
+        .activate_with(generation(1), 7, &old, &mut write)
+        .unwrap();
+    assert_eq!(fence.gate().active(), Some(generation(1)));
+    assert!(!banks[&7].contains_key(&removed));
+    assert_eq!(banks[&7][&shared][0], 2);
+    assert_eq!(banks[&8][&removed][0], 4);
+    assert_eq!(banks[&8][&candidate_only][0], 4);
+    fence
+        .activate_with(generation(1), 7, &old, |_, _, _| {
+            panic!("rollback did not synchronize the published bitmap")
+        })
+        .unwrap();
+}
