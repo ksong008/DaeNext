@@ -22,7 +22,7 @@ pub(super) fn retire_idle_udp_generations(
     active_generation: &ActiveGenerationSlot<ResidentDataplaneGeneration>,
     pins: &mut UdpGenerationPins,
     generations: &mut HashMap<u64, ResidentUdpGenerationRuntime>,
-    shutdowns: &mut JoinSet<Value>,
+    mut retire: impl FnMut(ResidentUdpGenerationRuntime),
     event_file: &Path,
     event_lock: &Arc<Mutex<()>>,
 ) {
@@ -71,6 +71,6 @@ pub(super) fn retire_idle_udp_generations(
         }
         false
     }) {
-        shutdowns.spawn(runtime.shutdown());
+        retire(runtime);
     }
 }

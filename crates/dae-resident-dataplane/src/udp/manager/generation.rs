@@ -183,8 +183,19 @@ impl ResidentUdpGenerationRuntime {
         self.sniffers.contains_key(&key)
     }
 
-    pub(super) async fn shutdown(self) -> Value {
-        let deadline = time::Instant::now() + self.runtime_config.shutdown_timeout;
+    pub(super) async fn shutdown_on(
+        self,
+        pool_stop: impl Future<Output = Option<time::Instant>>,
+    ) -> Value {
+        let local = time::Instant::now() + self.runtime_config.shutdown_timeout;
+        // Retiring partitions can already be draining when the pool stops.
+        // Respect the earlier deadline without restarting either timer.
+        let deadline = async move {
+            tokio::select! {
+                _ = time::sleep_until(local) => {},
+                limit = pool_stop => time::sleep_until(limit.unwrap_or(local).min(local)).await,
+            }
+        };
         let passed = self.sessions.shutdown(deadline).await;
         self.lease.finish(passed);
         json!({"status":if passed {"pass"} else {"fail"}})

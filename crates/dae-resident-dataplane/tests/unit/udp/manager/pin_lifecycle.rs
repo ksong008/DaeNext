@@ -247,7 +247,9 @@ async fn retired_udp_routes_need_a_live_owner_and_dns_always_rebinds() {
         &slot,
         &mut pins,
         &mut generations,
-        &mut shutdowns,
+        |runtime| {
+            shutdowns.spawn(runtime.shutdown());
+        },
         &fixture.owner.event_file(),
         &fixture.owner.event_lock(),
     );

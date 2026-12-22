@@ -97,6 +97,7 @@ impl ResidentUdpSessionShardPool {
                     registry,
                     maintenance_rx,
                     pins,
+                    HashMap::new(),
                 )
                 .await
             }));
