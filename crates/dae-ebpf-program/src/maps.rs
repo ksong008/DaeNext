@@ -8,7 +8,7 @@ use aya_ebpf::{
             BPF_MAP_TYPE_PERCPU_ARRAY, BPF_MAP_TYPE_SK_STORAGE, BPF_MAP_TYPE_SOCKMAP,
         },
     },
-    btf_maps::{Array, ArrayOfMaps, LpmTrie},
+    btf_maps::{Array, ArrayOfMaps, LpmTrie, LruHashMap},
     macros::{btf_map, map},
 };
 
@@ -176,6 +176,17 @@ static LPM_ARRAY_MAP: ArrayOfMaps<
     LpmTrie<[u32; 4], u32, { MAX_LPM_SIZE as usize }>,
     { MAX_LPM_NUM as usize },
 > = ArrayOfMaps::new();
+
+// A tiny template suffices for LRU hashes: the concrete map capacity
+// follows the resident profile. No second full table at initial load.
+#[btf_map(name = "domain_banks")]
+static DOMAIN_BANKS: ArrayOfMaps<LruHashMap<[u32; 4], [u32; 32], 1>, 2> = ArrayOfMaps::new();
+
+#[cfg(not(test))]
+#[inline(always)]
+pub(crate) fn domain_banks_ptr() -> *mut c_void {
+    ptr::addr_of!(DOMAIN_BANKS).cast_mut().cast()
+}
 
 #[btf_map(name = "active_policy")]
 static ACTIVE_POLICY: ArrayOfMaps<Array<[u8; 24 * 1025], 1>, 1> = ArrayOfMaps::new();

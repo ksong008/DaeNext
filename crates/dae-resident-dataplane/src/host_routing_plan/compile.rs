@@ -60,7 +60,6 @@ pub(super) fn add_function_match_sets(
             Ok(())
         }
         "ip" | "sip" | "mac" => {
-            let lpm_index = plan.lpm_sets.len() as u32;
             let prefixes = match function.name.as_str() {
                 "mac" => values
                     .iter()
@@ -68,8 +67,29 @@ pub(super) fn add_function_match_sets(
                     .collect::<Result<Vec<_>, _>>()?,
                 _ => parse_ip_prefix_group(param_key, &values)?,
             };
+            let mut prefixes = prefixes;
+            prefixes.sort_unstable_by_key(|prefix| (prefix.addr(), prefix.bits()));
+            prefixes.dedup();
+            if prefixes.len() > dae_ebpf_support::abi::MAX_LPM_SIZE as usize {
+                return Err(format!(
+                    "resident LPM prefix limit exceeded: {}",
+                    prefixes.len()
+                ));
+            }
             let prefixes = resolver.shared_prefix_set(prefixes)?;
-            plan.lpm_sets.push(prefixes);
+            // Both address directions can reference the same immutable trie.
+            let lpm_index = match plan
+                .lpm_sets
+                .iter()
+                .position(|set| std::sync::Arc::ptr_eq(set, &prefixes) || set == &prefixes)
+            {
+                Some(index) => index as u32,
+                None => {
+                    let index = plan.lpm_sets.len() as u32;
+                    plan.lpm_sets.push(prefixes);
+                    index
+                }
+            };
             let mut raw = [0_u8; 16];
             raw[..4].copy_from_slice(&lpm_index.to_le_bytes());
             let kind = match function.name.as_str() {

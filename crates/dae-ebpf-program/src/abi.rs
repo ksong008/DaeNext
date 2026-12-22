@@ -1,7 +1,5 @@
 pub use dae_ebpf_abi::*;
 
-pub const MAX_LPM_NUM: u32 = MAX_MATCH_SET_LEN + 8;
-pub const MAX_LPM_SIZE: u32 = 2_048_000;
 pub const MAX_DST_MAPPING_NUM: u32 = 65_536 * 2;
 pub const MAX_COOKIE_PID_PNAME_MAPPING_NUM: u32 = 65_536;
 pub const MAX_DOMAIN_ROUTING_NUM: u32 = 65_536;

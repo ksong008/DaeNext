@@ -171,7 +171,10 @@ fn lookup_lpm_map(index: *const u32) -> *mut c_void {
 }
 
 #[inline(always)]
-fn lookup_domain_route(ip: *const BpfIpBytes) -> *mut BpfDomainRouting {
+fn lookup_domain_route(
+    _selected: *mut policy::Policy,
+    ip: *const BpfIpBytes,
+) -> *mut BpfDomainRouting {
     let map = maps::domain_routing_map_ptr();
     #[cfg(test)]
     {
@@ -179,6 +182,22 @@ fn lookup_domain_route(ip: *const BpfIpBytes) -> *mut BpfDomainRouting {
     }
     #[cfg(not(test))]
     {
+        if !_selected.is_null() {
+            let layout = unsafe { (*_selected).domain_layout };
+            if layout >= 2 {
+                let index = layout - 2;
+                let inner = unsafe {
+                    helpers::bpf_map_lookup_elem(
+                        maps::domain_banks_ptr(),
+                        ptr::addr_of!(index).cast(),
+                    )
+                };
+                if inner.is_null() {
+                    return ptr::null_mut();
+                }
+                return unsafe { helpers::bpf_map_lookup_elem(inner, ip.cast()).cast() };
+            }
+        }
         unsafe { helpers::bpf_map_lookup_elem(map, ip.cast::<c_void>()) }.cast::<BpfDomainRouting>()
     }
 }
@@ -275,7 +294,7 @@ unsafe fn domain_bitmap_hit_cached(ctx: *mut RouteCtx, index: u32) -> bool {
                 route_state_or(ctx, ROUTE_PACKET_DEPENDENT);
             }
             let params = (*ctx).params;
-            let domain = lookup_domain_route(ptr::addr_of!((*params).daddr));
+            let domain = lookup_domain_route((*ctx).policy, ptr::addr_of!((*params).daddr));
             if domain.is_null() {
                 ptr::addr_of_mut!((*ctx).domain_absent).write_volatile(1);
                 return false;

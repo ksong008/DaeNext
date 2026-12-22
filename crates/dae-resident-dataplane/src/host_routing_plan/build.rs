@@ -29,6 +29,9 @@ pub fn build_routing_plan_with_geodata_resolver(
     };
     for (index, rule) in rules.iter().enumerate() {
         if let Err(err) = compile_rule(&mut plan, &groups, resolver, rule) {
+            if err.starts_with("resident LPM prefix limit exceeded:") {
+                return Err(err);
+            }
             return Err(format!(
                 "resident routing rule {index} failed after generic optimization: {err}; rule={}",
                 rule.to_config_string(false, false, true)
