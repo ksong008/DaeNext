@@ -21,3 +21,30 @@ fn brutal_window_tracks_target_rate_and_bounded_loss_compensation() {
     assert_eq!(controller.acknowledgement_rate, 1.0);
     assert_eq!(controller.window(1_000_000), 200_000);
 }
+
+#[test]
+fn authentication_switches_bbr_feedback_to_brutal_and_reno_never_tracks() {
+    let now = Instant::now();
+    let runtime =
+        Arc::new(Hysteria2CongestionRuntime::new(Default::default(), 2_000_000, 0).unwrap());
+    let mut cc = runtime.clone().build(now, 1200);
+    let id = cc.track_packet(now, 0, 1200);
+    assert_ne!(id, 0);
+    assert_eq!(cc.window(), 240000);
+    runtime.apply_server_response(false, 1_000_000);
+    assert_eq!(cc.track_packet(now, 1200, 1200), 0);
+    cc.packet_outcome(id, 1200, PacketOutcome::Acked);
+    cc.finish_feedback(now, 0, false, Duration::from_millis(20));
+    assert_eq!(cc.window(), BRUTAL_INITIAL_WINDOW_BYTES);
+    assert_eq!(cc.metrics().pacing_rate, Some(8_000_000));
+    runtime.apply_server_response(true, 0);
+    assert_eq!(cc.window(), 240000);
+    assert_ne!(cc.track_packet(now, 0, 1200), 0);
+    let config = Hysteria2CongestionConfig {
+        controller: Hysteria2CongestionController::Reno,
+        ..Default::default()
+    };
+    let mut reno =
+        Arc::new(Hysteria2CongestionRuntime::new(config, 0, 0).unwrap()).build(now, 1200);
+    assert_eq!(reno.track_packet(now, 0, 1200), 0);
+}
