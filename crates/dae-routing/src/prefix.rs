@@ -19,13 +19,18 @@ pub struct SharedIpPrefixSet {
     lookup: IpPrefixLookup,
 }
 
-impl SharedIpPrefixSet {
-    pub fn new(prefixes: impl IntoIterator<Item = IpPrefix>) -> Self {
-        let prefixes: Arc<[IpPrefix]> = Arc::from(prefixes.into_iter().collect::<Vec<_>>());
+impl From<Arc<[IpPrefix]>> for SharedIpPrefixSet {
+    fn from(prefixes: Arc<[IpPrefix]>) -> Self {
         Self {
             lookup: IpPrefixLookup::for_prefixes(&prefixes),
             prefixes,
         }
+    }
+}
+
+impl SharedIpPrefixSet {
+    pub fn new(prefixes: impl IntoIterator<Item = IpPrefix>) -> Self {
+        Self::from(prefixes.into_iter().collect::<Arc<[_]>>())
     }
 
     pub fn as_slice(&self) -> &[IpPrefix] {

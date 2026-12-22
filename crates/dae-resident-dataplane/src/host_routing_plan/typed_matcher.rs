@@ -43,14 +43,11 @@ pub(crate) fn userspace_matcher_typed_sets(
         .lpm_sets
         .iter()
         .enumerate()
-        .map(|(index, prefixes)| {
-            let prefixes = prefixes.iter().cloned().collect::<Vec<_>>();
-            Ok(RoutingSharedLpmSet {
-                index: index as u32,
-                prefixes: SharedIpPrefixSet::new(prefixes),
-            })
+        .map(|(index, prefixes)| RoutingSharedLpmSet {
+            index: index as u32,
+            prefixes: SharedIpPrefixSet::from(std::sync::Arc::clone(prefixes)),
         })
-        .collect::<Result<Vec<_>, String>>()?;
+        .collect();
     let matches = plan
         .matches
         .iter()
@@ -104,3 +101,7 @@ pub(crate) fn match_set_typed(set: &MatchSetBytes) -> Result<RoutingMatchSet, St
         must: set.must,
     })
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/host_routing_plan/typed_matcher.rs"]
+mod tests;
