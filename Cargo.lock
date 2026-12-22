@@ -766,6 +766,7 @@ dependencies = [
  "dae-golden",
  "libc",
  "serde_json",
+ "socket2",
 ]
 
 [[package]]

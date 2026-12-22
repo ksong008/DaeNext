@@ -624,12 +624,8 @@ fn publish_test_image(loaded: &AyaUserspaceLoadedObject, depth: u32, generation:
     image[..4].copy_from_slice(&generation.to_ne_bytes());
     image[4..8].copy_from_slice(&depth.to_ne_bytes());
     image[8..12].copy_from_slice(&1u32.to_ne_bytes());
-    for (index, rule) in image
-        .chunks_exact_mut(24)
-        .skip(1)
-        .take(depth as usize)
-        .enumerate()
-    {
+    let (rows, _) = image.as_chunks_mut::<24>();
+    for (index, rule) in rows[1..].iter_mut().take(depth as usize).enumerate() {
         lookup_map_elem_bytes(
             map_fd(loaded, "routing_map"),
             &(index as u32).to_ne_bytes(),
