@@ -1,3 +1,4 @@
+use crate::udp_pressure::{self, DIRECTION};
 use core::{ffi::c_void, ptr};
 
 use crate::abi::{BpfTuplesKey, BpfUdpConnState, BpfUdpStateMetrics};
@@ -93,7 +94,9 @@ unsafe fn refresh_state_timer(
                 ArmError::Start => METRIC_TIMER_START_FAILURE,
             });
             if udp_timer::abandon(lock, stamp) {
-                let _ = helpers::bpf_map_delete_elem(map, key.cast());
+                if helpers::bpf_map_delete_elem(map, key.cast()) == 0 {
+                    udp_pressure::account(DIRECTION, udp_pressure::ABANDONED);
+                }
                 return ptr::null_mut();
             }
         }
@@ -149,17 +152,22 @@ extern "C" fn refresh_udp_conn_state_timer_cb(
         if take_first_wakeup(state) {
             crate::redirect_udp::first_wakeup(key);
         }
-        match udp_timer::expire(
+        let event = match udp_timer::expire(
             ptr::addr_of_mut!((*state).lock),
             ptr::addr_of_mut!((*state).last_seen_ns),
             udp_timer::deadline_ns(crate::abi::param_udp_state_idle_timeout_ns()),
             |left| helpers::bpf_timer_start(ptr::addr_of_mut!((*state).timer).cast(), left, 0) == 0,
         ) {
             Ok(false) => return 0,
-            Ok(true) => {}
-            Err(()) => increment_udp_state_metric(METRIC_TIMER_START_FAILURE),
+            Ok(true) => udp_pressure::EXPIRED,
+            Err(()) => {
+                increment_udp_state_metric(METRIC_TIMER_START_FAILURE);
+                udp_pressure::ABANDONED
+            }
+        };
+        if helpers::bpf_map_delete_elem(maps::udp_conn_state_map_ptr(), key.cast()) == 0 {
+            udp_pressure::account(DIRECTION, event);
         }
-        let _ = helpers::bpf_map_delete_elem(maps::udp_conn_state_map_ptr(), key.cast());
     }
     0
 }
@@ -184,19 +192,29 @@ pub(super) unsafe fn refresh_udp_conn_state(
 
     unsafe {
         let new_state = BpfUdpConnState::new(is_wan_ingress_direction);
-        if helpers::bpf_map_update_elem(
-            maps::udp_conn_state_map_ptr(),
-            key.cast::<c_void>(),
-            ptr::addr_of!(new_state).cast::<c_void>(),
-            BPF_NOEXIST,
-        ) != 0
-        {
+        let admitted = udp_pressure::reserve(DIRECTION, (*key).dport);
+        let result = if admitted {
+            let result = helpers::bpf_map_update_elem(
+                maps::udp_conn_state_map_ptr(),
+                key.cast::<c_void>(),
+                ptr::addr_of!(new_state).cast::<c_void>(),
+                BPF_NOEXIST,
+            );
+            udp_pressure::account(DIRECTION, result);
+            result
+        } else {
+            -7
+        };
+        if result != 0 {
             let raced_state =
                 helpers::bpf_map_lookup_elem(maps::udp_conn_state_map_ptr(), key.cast::<c_void>())
                     .cast::<BpfUdpConnState>();
             if !raced_state.is_null() {
                 increment_udp_state_metric(METRIC_STATE_REFRESH);
                 return (refresh_state_timer(key, raced_state, false, time), false);
+            }
+            if !admitted {
+                udp_pressure::account(DIRECTION, udp_pressure::REJECTED);
             }
             increment_udp_state_metric(METRIC_INSERT_FAILURE);
             return (ptr::null_mut(), false);

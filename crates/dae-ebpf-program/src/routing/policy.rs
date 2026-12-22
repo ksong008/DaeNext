@@ -88,12 +88,12 @@ pub(super) unsafe fn domain_action(
     if policy::tag(generation(selected), wan, info.is_ipv4 != 0) != tag {
         return CACHE_MISS;
     }
-    let domain = lookup_domain_route(selected, &info.dip);
     if cached as u8 != WORD_MARKER {
-        return if domain.is_null() { action } else { CACHE_MISS };
-    }
-    if domain.is_null() {
-        return CACHE_MISS;
+        return if lookup_domain_word(selected, &info.dip, 0).is_none() {
+            action
+        } else {
+            CACHE_MISS
+        };
     }
 
     // A parallel publisher can replace the descriptor. Read the two fields
@@ -107,7 +107,7 @@ pub(super) unsafe fn domain_action(
         return CACHE_MISS;
     };
     let word = ((descriptor >> RULE_BITS) & 31) as usize;
-    if unsafe { (*domain).bitmap[word] } != (cached >> 8) as u32 {
+    if lookup_domain_word(selected, &info.dip, word) != Some((cached >> 8) as u32) {
         return CACHE_MISS;
     }
     let index = (descriptor as u32) & (MAX_MATCH_SET_LEN - 1);

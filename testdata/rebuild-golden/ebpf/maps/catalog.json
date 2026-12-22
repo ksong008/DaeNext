@@ -49,6 +49,15 @@
     {
       "flags": 0,
       "key_size": 4,
+      "max_entries": 2,
+      "name": "domain_small",
+      "pinning": "PinNone",
+      "type": "ArrayOfMaps",
+      "value_size": 4
+    },
+    {
+      "flags": 0,
+      "key_size": 4,
       "max_entries": 1,
       "name": "active_policy",
       "pinning": "PinNone",
@@ -144,6 +153,15 @@
       "pinning": "PinNone",
       "type": "Hash",
       "value_size": 40
+    },
+    {
+      "flags": 0,
+      "key_size": 4,
+      "max_entries": 2,
+      "name": "udp_pressure",
+      "pinning": "PinNone",
+      "type": "Array",
+      "value_size": 72
     },
     {
       "flags": 0,

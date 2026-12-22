@@ -58,6 +58,7 @@ impl NativeEbpfRuntimeReadHandle {
                     "redirectTrackGeneration": self.redirect_generation.map(|generation| generation.to_string()),
                     "redirectTrackMigration": "fresh-unpinned-map-per-runtime",
                     "udpStateMetrics": metrics,
+                    "udpPressure": self.udp_pressure_map_id.and_then(pressure_snapshot),
                     "tproxyMetrics": tproxy_metrics,
                 }),
                 Some(Err(error)) => json!({
@@ -89,4 +90,30 @@ impl NativeEbpfRuntimeReadHandle {
             })
         }
     }
+}
+
+#[cfg(feature = "native-ebpf")]
+fn pressure_snapshot(id: u32) -> Option<Value> {
+    use dae_ebpf_support::{ValidatedRuntimeMapHandle, abi::BpfUdpPressure};
+    let map = ValidatedRuntimeMapHandle::open_by_id(id).ok()?;
+    let read = |row: u32| {
+        let mut bytes = [0u8; size_of::<BpfUdpPressure>()];
+        map.lookup_elem_bytes(&row.to_ne_bytes(), &mut bytes).ok()?;
+        // SAFETY: fixed-size repr(C) consisting solely of unsigned integers.
+        let p = unsafe { bytes.as_ptr().cast::<BpfUdpPressure>().read_unaligned() };
+        Some(json!({
+            "capacity": p.capacity,
+            "occupied": p.occupied(),
+            "pending": p.pending,
+            "peak": p.peak,
+            "dnsReserve": p.capacity >> 8,
+            "expiredTotal": p.expired,
+            "abandonedTotal": p.abandoned,
+            "reserveRejectedTotal": p.reserved_rejects,
+            "fullTotal": p.full,
+            "noMemoryTotal": p.no_memory,
+            "otherErrorsTotal": p.other_errors,
+        }))
+    };
+    Some(json!({"direction": read(0)?, "reply": read(1)?}))
 }

@@ -188,6 +188,15 @@ pub(crate) fn domain_banks_ptr() -> *mut c_void {
     ptr::addr_of!(DOMAIN_BANKS).cast_mut().cast()
 }
 
+#[btf_map(name = "domain_small")]
+static DOMAIN_SMALL: ArrayOfMaps<LruHashMap<[u32; 4], [u32; 8], 1>, 2> = ArrayOfMaps::new();
+
+#[cfg(not(test))]
+#[inline(always)]
+pub(crate) fn domain_small_ptr() -> *mut c_void {
+    ptr::addr_of!(DOMAIN_SMALL).cast_mut().cast()
+}
+
 #[btf_map(name = "active_policy")]
 static ACTIVE_POLICY: ArrayOfMaps<Array<[u8; 24 * 1025], 1>, 1> = ArrayOfMaps::new();
 
@@ -226,6 +235,14 @@ static COOKIE_PID_MAP: RawMap = RawMap::new(
     0,
     PIN_BY_NAME,
 );
+
+#[btf_map(name = "udp_pressure")]
+static UDP_PRESSURE: Array<crate::abi::BpfUdpPressure, 2> = Array::new();
+
+#[inline(always)]
+pub(crate) fn udp_pressure_ptr() -> *mut c_void {
+    ptr::addr_of!(UDP_PRESSURE).cast_mut().cast()
+}
 
 #[map(name = "udp_state_metrics")]
 static UDP_STATE_METRICS: RawMap = RawMap::new(

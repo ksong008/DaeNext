@@ -358,6 +358,14 @@ fn load_embedded_native_object(
 ) -> Result<dae_ebpf_support::AyaUserspaceLoadedObject, String> {
     std::fs::create_dir_all(pin_root)
         .map_err(|err| format!("native eBPF pin root create failed: {err}"))?;
+    // Resident DNS always lives in a replaceable bank. Keep the standalone
+    // command-loader map valid without pinning another full LRU for life.
+    let mut overrides = map_profile.max_entries_overrides().to_vec();
+    for (name, count) in &mut overrides {
+        if *name == "domain_routing_map" {
+            *count = 1;
+        }
+    }
     dae_ebpf_support::aya_loader::load_aya_userspace_object_bytes_with_pname_btf(
         dae_ebpf_support::AyaUserspaceBytesLoaderOptions {
             object_label,
@@ -366,7 +374,7 @@ fn load_embedded_native_object(
             map_pin_path: Some(pin_root),
             allow_unsupported_maps: true,
             allowed_unsupported_map_names: dae_ebpf_support::DEFAULT_ALLOWED_UNSUPPORTED_MAP_NAMES,
-            max_entries_overrides: map_profile.max_entries_overrides(),
+            max_entries_overrides: &overrides,
             prepin_lpm_array_map: false,
             target_btf_required: pname_btf.is_some(),
         },

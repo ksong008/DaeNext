@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 
 mod lpm_batch;
 mod publication;
+#[cfg(feature = "native-ebpf")]
+pub(super) use maps::create_domain_map;
 pub(super) use publication::RoutingOwner;
 mod maps;
 mod plan;

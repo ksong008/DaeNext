@@ -20,6 +20,44 @@ impl NativeEbpfRuntimeState {
         self.lan_attached
     }
 
+    #[cfg(feature = "native-ebpf")]
+    pub(in crate::production_runtime_owner) fn install_domain_bank(
+        &mut self,
+        compact: bool,
+    ) -> Result<(), String> {
+        let profile = self
+            .load_input
+            .as_ref()
+            .ok_or("missing native map profile")?
+            .map_profile
+            .profile;
+        let capacity = profile
+            .max_entries_overrides()
+            .iter()
+            .find(|(name, _)| *name == "domain_routing_map")
+            .ok_or("missing domain capacity")?
+            .1;
+        let name = if compact {
+            "domain_small"
+        } else {
+            "domain_banks"
+        };
+        let outer_id = self
+            .loaded_map_id(name)
+            .ok_or("missing native domain banks")?;
+        let outer = dae_ebpf_support::ValidatedRuntimeMapHandle::open_by_id(outer_id)
+            .map_err(|e| e.to_string())?;
+        let bank = crate::production_runtime_owner::resident_routing::create_domain_map(
+            capacity, compact,
+        )?;
+        outer
+            .update_elem_bytes(&1u32.to_ne_bytes(), &bank.as_raw_fd().to_ne_bytes())
+            .map_err(|e| format!("install initial domain bank: {e}"))?;
+        self.loaded_map_ids
+            .insert("domain_routing_map".into(), bank.info().id);
+        Ok(())
+    }
+
     pub(in crate::production_runtime_owner) fn loaded_map_id(&self, name: &str) -> Option<u32> {
         #[cfg(feature = "native-ebpf")]
         {
@@ -109,6 +147,7 @@ impl NativeEbpfRuntimeState {
                 map_profile: profile.map(|selection| selection.profile),
                 map_profile_source: profile.map(|selection| selection.source),
                 udp_state_capacity,
+                udp_pressure_map_id: self.loaded_map_id("udp_pressure"),
                 udp_state_metrics_map_id: self
                     .loaded
                     .as_ref()

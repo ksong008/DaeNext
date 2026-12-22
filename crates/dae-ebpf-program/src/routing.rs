@@ -171,34 +171,53 @@ fn lookup_lpm_map(index: *const u32) -> *mut c_void {
 }
 
 #[inline(always)]
-fn lookup_domain_route(
+fn lookup_domain_word(
     _selected: *mut policy::Policy,
     ip: *const BpfIpBytes,
-) -> *mut BpfDomainRouting {
+    word: usize,
+) -> Option<u32> {
     let map = maps::domain_routing_map_ptr();
     #[cfg(test)]
-    {
-        cache_tests::lookup_domain_route(map, ip)
-    }
+    let value = cache_tests::lookup_domain_route(map, ip);
     #[cfg(not(test))]
-    {
-        if !_selected.is_null() {
-            let layout = unsafe { (*_selected).domain_layout };
-            if layout >= 2 {
-                let index = layout - 2;
-                let inner = unsafe {
-                    helpers::bpf_map_lookup_elem(
-                        maps::domain_banks_ptr(),
-                        ptr::addr_of!(index).cast(),
-                    )
-                };
-                if inner.is_null() {
-                    return ptr::null_mut();
+    let value: *mut BpfDomainRouting = unsafe {
+        // The initial resident bank occupies slot 1 until the first layout
+        // change commits. Command loaders can still use the standalone map.
+        let initial = _selected.is_null();
+        let layout = if initial {
+            5
+        } else {
+            (*_selected).domain_layout
+        };
+        let index = layout & 1;
+        if layout >= 4 {
+            let inner =
+                helpers::bpf_map_lookup_elem(maps::domain_small_ptr(), ptr::addr_of!(index).cast());
+            if !inner.is_null() {
+                let value = helpers::bpf_map_lookup_elem(inner, ip.cast()).cast::<[u32; 8]>();
+                if value.is_null() || word >= 8 {
+                    return None;
                 }
-                return unsafe { helpers::bpf_map_lookup_elem(inner, ip.cast()).cast() };
+                return Some((*value)[word & 7]);
+            }
+            if !initial {
+                return None;
             }
         }
-        unsafe { helpers::bpf_map_lookup_elem(map, ip.cast::<c_void>()) }.cast::<BpfDomainRouting>()
+        let inner =
+            helpers::bpf_map_lookup_elem(maps::domain_banks_ptr(), ptr::addr_of!(index).cast());
+        if !inner.is_null() {
+            helpers::bpf_map_lookup_elem(inner, ip.cast()).cast()
+        } else if initial || layout < 2 {
+            helpers::bpf_map_lookup_elem(map, ip.cast()).cast()
+        } else {
+            return None;
+        }
+    };
+    if value.is_null() {
+        None
+    } else {
+        Some(unsafe { (*value).bitmap[word & 31] })
     }
 }
 
@@ -294,13 +313,15 @@ unsafe fn domain_bitmap_hit_cached(ctx: *mut RouteCtx, index: u32) -> bool {
                 route_state_or(ctx, ROUTE_PACKET_DEPENDENT);
             }
             let params = (*ctx).params;
-            let domain = lookup_domain_route((*ctx).policy, ptr::addr_of!((*params).daddr));
-            if domain.is_null() {
+            let Some(domain) = lookup_domain_word(
+                (*ctx).policy,
+                ptr::addr_of!((*params).daddr),
+                word_index as usize,
+            ) else {
                 ptr::addr_of_mut!((*ctx).domain_absent).write_volatile(1);
                 return false;
-            }
-            ptr::addr_of_mut!((*ctx).domain_word)
-                .write_volatile((*domain).bitmap[word_index as usize]);
+            };
+            ptr::addr_of_mut!((*ctx).domain_word).write_volatile(domain);
             ptr::addr_of_mut!((*ctx).domain_word_index).write_volatile(word_index);
         }
         let bit_index = index & 31;

@@ -200,6 +200,31 @@ pub fn apply_domain_routing_map_by_id(
     deletes: &[[u32; 4]],
 ) -> io::Result<DomainRoutingMapApplyReport> {
     let map = ValidatedRuntimeMapHandle::open_by_id(map_id)?;
+    apply_domain_entries(&map, updates, deletes)
+}
+
+fn domain_value_width(value_size: u32, updates: &[DomainRoutingMapEntry]) -> io::Result<usize> {
+    let width = value_size as usize;
+    if !matches!(width, 32 | 128)
+        || (width == 32
+            && updates
+                .iter()
+                .any(|e| e.value.bitmap[8..].iter().any(|&word| word != 0)))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "incompatible domain bitmap width",
+        ));
+    }
+    Ok(width)
+}
+
+fn apply_domain_entries(
+    map: &ValidatedRuntimeMapHandle,
+    updates: &[DomainRoutingMapEntry],
+    deletes: &[[u32; 4]],
+) -> io::Result<DomainRoutingMapApplyReport> {
+    let width = domain_value_width(map.info().value_size, updates)?;
     let mut snapshots = Vec::with_capacity(updates.len().saturating_add(deletes.len()));
     let mut seen =
         std::collections::HashSet::with_capacity(updates.len().saturating_add(deletes.len()));
@@ -212,7 +237,7 @@ pub fn apply_domain_routing_map_by_id(
             continue;
         }
         let mut old_value = [0_u8; size_of::<BpfDomainRouting>()];
-        let old_value = match map.lookup_elem_bytes(plain_bytes(&key), &mut old_value) {
+        let old_value = match map.lookup_elem_bytes(plain_bytes(&key), &mut old_value[..width]) {
             Ok(()) => Some(old_value),
             Err(error) if error.raw_os_error() == Some(libc::ENOENT) => None,
             Err(error) => return Err(error),
@@ -221,11 +246,12 @@ pub fn apply_domain_routing_map_by_id(
     }
 
     for entry in updates {
-        if let Err(err) = map.update_elem_bytes(plain_bytes(&entry.key), plain_bytes(&entry.value))
+        if let Err(err) =
+            map.update_elem_bytes(plain_bytes(&entry.key), &plain_bytes(&entry.value)[..width])
         {
             return Err(domain_routing_apply_error(
                 err,
-                rollback_domain_routing_snapshot(&map, &snapshots),
+                rollback_domain_routing_snapshot(map, &snapshots),
             ));
         }
     }
@@ -235,7 +261,7 @@ pub fn apply_domain_routing_map_by_id(
         {
             return Err(domain_routing_apply_error(
                 err,
-                rollback_domain_routing_snapshot(&map, &snapshots),
+                rollback_domain_routing_snapshot(map, &snapshots),
             ));
         }
     }
@@ -252,7 +278,10 @@ fn rollback_domain_routing_snapshot(
     let mut first_error = None;
     for (key, old_value) in snapshots.iter().rev() {
         let result = match old_value {
-            Some(old_value) => map.update_elem_bytes(plain_bytes(key), old_value),
+            Some(old_value) => map.update_elem_bytes(
+                plain_bytes(key),
+                &old_value[..map.info().value_size as usize],
+            ),
             None => map.delete_elem_bytes(plain_bytes(key)),
         };
         if let Err(error) = result
@@ -283,19 +312,24 @@ pub fn apply_domain_routing_map_diff_by_id(
     desired: &[DomainRoutingMapEntry],
 ) -> io::Result<RuntimeMapUpdateDiffReport> {
     let map = ValidatedRuntimeMapHandle::open_by_id(map_id)?;
-    apply_runtime_map_update_diff(
+    // Plan the entire diff before writing. Both entry points validate bitmap
+    // width and restore the touched keys on a partial kernel failure.
+    let mut updates = Vec::new();
+    let mut deletes = Vec::new();
+    let report = apply_runtime_map_update_diff(
         current.iter().map(|entry| (entry.key, entry.value)),
         desired.iter().map(|entry| (entry.key, entry.value)),
-        |key, value| map.update_elem_bytes(plain_bytes(key), plain_bytes(value)),
-        |key| {
-            if let Err(err) = map.delete_elem_bytes(plain_bytes(key))
-                && err.raw_os_error() != Some(libc::ENOENT)
-            {
-                return Err(err);
-            }
+        |&key, &value| {
+            updates.push(DomainRoutingMapEntry { key, value });
             Ok(())
         },
-    )
+        |&key| {
+            deletes.push(key);
+            Ok(())
+        },
+    )?;
+    apply_domain_entries(&map, &updates, &deletes)?;
+    Ok(report)
 }
 
 fn plain_bytes<T>(value: &T) -> &[u8] {
@@ -404,3 +438,7 @@ struct BpfMapCreateAttr {
     btf_vmlinux_value_type_id: u32,
     map_extra: u64,
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/routing_maps.rs"]
+mod tests;

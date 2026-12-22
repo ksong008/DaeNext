@@ -4,6 +4,7 @@ use crate::abi::{
     BpfRedirectEntry, BpfRedirectKey, BpfTuplesKey, BpfUdpConnState, BpfUdpRedirect,
     param_udp_state_idle_timeout_ns,
 };
+use crate::udp_pressure::{self, REPLY};
 use crate::udp_timer::{self, Touch};
 use crate::{helpers, maps, packet::IPPROTO_UDP};
 use core::{ffi::c_void, ptr};
@@ -47,7 +48,9 @@ unsafe fn access(
         )
         .is_ok();
         if !armed && udp_timer::abandon(lock, stamp) {
-            let _ = helpers::bpf_map_delete_elem(map, key.cast());
+            if helpers::bpf_map_delete_elem(map, key.cast()) == 0 {
+                udp_pressure::account(REPLY, udp_pressure::ABANDONED);
+            }
             return false;
         }
         udp_timer::touch(lock, stamp, time, armed, update) == Touch::Live
@@ -111,14 +114,22 @@ pub unsafe fn store(
                 ..Default::default()
             };
             // A concurrent creator or a still-live downstream mapping wins.
-            inserted = helpers::bpf_map_update_elem(
-                map,
-                key.cast(),
-                ptr::addr_of!(initial).cast(),
-                BPF_NOEXIST,
-            ) == 0;
+            let admitted = udp_pressure::reserve(REPLY, (*key).dport);
+            if admitted {
+                let result = helpers::bpf_map_update_elem(
+                    map,
+                    key.cast(),
+                    ptr::addr_of!(initial).cast(),
+                    BPF_NOEXIST,
+                );
+                inserted = result == 0;
+                udp_pressure::account(REPLY, result);
+            }
             value = helpers::bpf_map_lookup_elem(map, key.cast()).cast();
             if value.is_null() {
+                if !admitted {
+                    udp_pressure::account(REPLY, udp_pressure::REJECTED);
+                }
                 return false;
             }
         }
@@ -162,7 +173,7 @@ unsafe fn reclaim(key: *const BpfRedirectKey, value: *mut BpfUdpRedirect, first:
     unsafe {
         let map = maps::redirect_track_map_ptr(IPPROTO_UDP);
         let timer = ptr::addr_of_mut!((*value).timer);
-        match udp_timer::expire(
+        let event = match udp_timer::expire(
             ptr::addr_of_mut!((*value).lock),
             ptr::addr_of_mut!((*value).last_seen_ns),
             timeout_ns(),
@@ -175,10 +186,15 @@ unsafe fn reclaim(key: *const BpfRedirectKey, value: *mut BpfUdpRedirect, first:
             },
         ) {
             Ok(false) => return,
-            Ok(true) => {}
-            Err(()) => crate::tproxy::redirect_update_failed(),
+            Ok(true) => udp_pressure::EXPIRED,
+            Err(()) => {
+                crate::tproxy::redirect_update_failed();
+                udp_pressure::ABANDONED
+            }
+        };
+        if helpers::bpf_map_delete_elem(map, key.cast()) == 0 {
+            udp_pressure::account(REPLY, event);
         }
-        let _ = helpers::bpf_map_delete_elem(map, key.cast());
     }
 }
 
