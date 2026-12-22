@@ -5,8 +5,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use dae_product_core::{product_civil_from_days, product_iso8601_utc};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
-use crate::{GeodataKind, advise_file_dontneed, sha256_file, summarize_geodata_file};
+use crate::GeodataKind;
+use crate::file::{hex_encode, with_geodata_summary};
 
 pub fn geodata_resource_status(dir: &Path, kind: GeodataKind) -> Value {
     match geodata_resource_status_result(dir, kind) {
@@ -17,10 +19,10 @@ pub fn geodata_resource_status(dir: &Path, kind: GeodataKind) -> Value {
 
 pub fn geodata_resource_status_result(dir: &Path, kind: GeodataKind) -> io::Result<Value> {
     let path = dir.join(kind.file_name());
-    let summary = summarize_geodata_file(kind, &path)?;
-    let sha256 = sha256_file(&path)?;
-    let _ = advise_file_dontneed(&path);
-    geodata_resource_status_from_parts(dir, kind, summary, sha256)
+    with_geodata_summary(kind, &path, |summary, bytes, metadata| {
+        let sha256 = hex_encode(&Sha256::digest(bytes));
+        geodata_resource_status_value(dir, kind, metadata, summary, sha256)
+    })
 }
 
 pub fn geodata_resource_status_from_parts(

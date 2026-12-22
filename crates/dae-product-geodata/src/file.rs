@@ -3,35 +3,44 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{self, Read};
 use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 pub fn summarize_geodata_file(
     kind: GeodataKind,
     path: &Path,
 ) -> io::Result<dae_geodata::GeoDataSummary> {
-    validate_geodata_file_size(path)?;
-    match MappedGeodataFile::open(path) {
-        Ok(mapped) => {
-            let summary = kind.summarize(mapped.as_slice()).map_err(|err| {
-                io::Error::new(io::ErrorKind::InvalidData, format!("parse geodata: {err}"))
-            });
-            let _ = mapped.advise_dontneed();
-            summary
-        }
+    with_geodata_summary(kind, path, |summary, _, _| summary)
+}
+
+// Keep the mapping alive through the last consumer, including the status digest.
+pub(super) fn with_geodata_summary<T>(
+    kind: GeodataKind,
+    path: &Path,
+    finish: impl FnOnce(dae_geodata::GeoDataSummary, &[u8], &fs::Metadata) -> T,
+) -> io::Result<T> {
+    let (file, metadata) = open_geodata_file(path)?;
+    let inspect = |bytes: &[u8]| {
+        let summary = kind.summarize(bytes).map_err(|err| {
+            io::Error::new(io::ErrorKind::InvalidData, format!("parse geodata: {err}"))
+        })?;
+        Ok(finish(summary, bytes, &metadata))
+    };
+    let len = metadata.len() as usize;
+    let result = match MappedGeodataFile::map(&file, len) {
+        Ok(mapped) => inspect(mapped.as_slice()),
         Err(_) => {
-            let data = fs::read(path)?;
-            let summary = kind.summarize(&data).map_err(|err| {
-                io::Error::new(io::ErrorKind::InvalidData, format!("parse geodata: {err}"))
-            });
-            let _ = advise_file_dontneed(path);
-            summary
+            let mut data = vec![0; len];
+            (&file).read_exact(&mut data).and_then(|()| inspect(&data))
         }
-    }
+    };
+    // Advise the original inode only after the final read and unmap.
+    let _ = advise_open_file_dontneed(&file);
+    result
 }
 
 pub fn sha256_file(path: &Path) -> io::Result<String> {
-    validate_geodata_file_size(path)?;
-    let mut file = fs::File::open(path)?;
+    let (mut file, _) = open_geodata_file(path)?;
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; 64 * 1024];
     loop {
@@ -45,8 +54,20 @@ pub fn sha256_file(path: &Path) -> io::Result<String> {
     Ok(hex_encode(&hasher.finalize()))
 }
 
-fn validate_geodata_file_size(path: &Path) -> io::Result<()> {
-    let len = fs::metadata(path)?.len();
+fn open_geodata_file(path: &Path) -> io::Result<(fs::File, fs::Metadata)> {
+    // Validate the open inode without blocking on an accidental FIFO.
+    let file = fs::File::options()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "expected a regular geodata file",
+        ));
+    }
+    let len = metadata.len();
     if len == 0 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -59,7 +80,7 @@ fn validate_geodata_file_size(path: &Path) -> io::Result<()> {
             format!("geodata asset exceeds {GEODATA_HTTP_BODY_LIMIT} bytes"),
         ));
     }
-    Ok(())
+    Ok((file, metadata))
 }
 
 pub fn advise_file_dontneed(path: &Path) -> io::Result<()> {
@@ -85,31 +106,12 @@ fn advise_open_file_dontneed(file: &fs::File) -> io::Result<()> {
 struct MappedGeodataFile {
     ptr: std::ptr::NonNull<u8>,
     len: usize,
-    file: fs::File,
 }
 
 impl MappedGeodataFile {
-    fn open(path: &Path) -> io::Result<Self> {
-        let file = fs::File::open(path)?;
-        let len_u64 = file.metadata()?.len();
-        let len = usize::try_from(len_u64).map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("geodata asset {} is too large to map", path.display()),
-            )
-        })?;
-        if len == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("geodata asset {} is empty", path.display()),
-            ));
-        }
-        if len_u64 > GEODATA_HTTP_BODY_LIMIT as u64 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("geodata asset exceeds {GEODATA_HTTP_BODY_LIMIT} bytes"),
-            ));
-        }
+    fn map(file: &fs::File, len: usize) -> io::Result<Self> {
+        // SAFETY: the nonempty length is bounded by the validated file metadata.
+        // The updater publishes replacements by rename and never truncates live data.
         let mapped = unsafe {
             libc::mmap(
                 std::ptr::null_mut(),
@@ -125,32 +127,27 @@ impl MappedGeodataFile {
         }
         let ptr = std::ptr::NonNull::new(mapped.cast::<u8>())
             .ok_or_else(|| io::Error::other("mmap returned a null pointer"))?;
-        Ok(Self { ptr, len, file })
+        Ok(Self { ptr, len })
     }
 
     fn as_slice(&self) -> &[u8] {
+        // SAFETY: this read-only view is bounded by the lifetime of the mapping.
         unsafe { std::slice::from_raw_parts(self.ptr.as_ptr(), self.len) }
-    }
-
-    fn advise_dontneed(&self) -> io::Result<()> {
-        #[cfg(target_os = "linux")]
-        unsafe {
-            let _ = libc::madvise(self.ptr.as_ptr().cast(), self.len, libc::MADV_DONTNEED);
-        }
-        advise_open_file_dontneed(&self.file)
     }
 }
 
 impl Drop for MappedGeodataFile {
     fn drop(&mut self) {
-        let _ = self.advise_dontneed();
+        // SAFETY: the mapping is private and is no longer borrowed by the reader.
         unsafe {
+            #[cfg(target_os = "linux")]
+            let _ = libc::madvise(self.ptr.as_ptr().cast(), self.len, libc::MADV_DONTNEED);
             libc::munmap(self.ptr.as_ptr().cast(), self.len);
         }
     }
 }
 
-fn hex_encode(bytes: &[u8]) -> String {
+pub(super) fn hex_encode(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut output = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
@@ -159,3 +156,7 @@ fn hex_encode(bytes: &[u8]) -> String {
     }
     output
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/file.rs"]
+mod tests;
