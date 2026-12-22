@@ -78,6 +78,8 @@ mod interface_monitor;
 use self::interface_monitor::*;
 mod binding_registry;
 use self::binding_registry::*;
+mod topology_lease;
+use topology_lease::{TopologyIdentity, TopologyLease};
 mod start_flow;
 use self::start_flow::*;
 mod cgroup_attach;

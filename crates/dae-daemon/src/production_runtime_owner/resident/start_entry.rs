@@ -52,28 +52,32 @@ pub(crate) fn start_prepared_resident_production_runtime(
     let lan_ifaces = configured_lan_ifaces(&prepared.config);
     let wan_ifaces = configured_wan_ifaces(&prepared.config)?;
     let ResidentPreparedGeneration {
+        topology,
         config,
         geodata_asset_dirs: _,
         geodata,
         dataplane,
     } = prepared;
-    start_with_options(ResidentRuntimeStartContext {
-        options,
-        artifacts: ResidentRuntimeArtifactPaths {
-            artifact_dir,
-            start_file,
-            cleanup_file,
+    start_with_topology(
+        ResidentRuntimeStartContext {
+            options,
+            artifacts: ResidentRuntimeArtifactPaths {
+                artifact_dir,
+                start_file,
+                cleanup_file,
+            },
+            config,
+            geodata,
+            dataplane,
+            interfaces: ResidentRuntimeStartInterfaces {
+                lan: lan_ifaces,
+                wan: wan_ifaces,
+            },
+            latency_seed,
+            dns_reload_snapshot,
         },
-        config,
-        geodata,
-        dataplane,
-        interfaces: ResidentRuntimeStartInterfaces {
-            lan: lan_ifaces,
-            wan: wan_ifaces,
-        },
-        latency_seed,
-        dns_reload_snapshot,
-    })
+        topology,
+    )
 }
 
 pub(super) fn resident_runtime_options(

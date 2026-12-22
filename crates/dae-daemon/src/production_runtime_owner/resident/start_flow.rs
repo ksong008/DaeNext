@@ -3,30 +3,19 @@ use super::*;
 mod checks;
 mod params;
 
-pub(super) struct ResidentRuntimeArtifactPaths {
-    pub(super) artifact_dir: PathBuf,
-    pub(super) start_file: PathBuf,
-    pub(super) cleanup_file: PathBuf,
-}
+mod context;
+pub(super) use context::*;
 
-pub(super) struct ResidentRuntimeStartInterfaces {
-    pub(super) lan: Vec<String>,
-    pub(super) wan: Vec<String>,
-}
-
-pub(super) struct ResidentRuntimeStartContext<'a> {
-    pub(super) options: ProductionRuntimeOwnerOptions,
-    pub(super) artifacts: ResidentRuntimeArtifactPaths,
-    pub(super) config: Arc<Config>,
-    pub(super) geodata: ResidentGeodataStore,
-    pub(super) dataplane: ResidentPreparedDataplane,
-    pub(super) interfaces: ResidentRuntimeStartInterfaces,
-    pub(super) latency_seed: &'a [Value],
-    pub(super) dns_reload_snapshot: Option<ResidentDnsReloadSnapshot>,
-}
-
+#[cfg(test)]
 pub(super) fn start_with_options(
     context: ResidentRuntimeStartContext<'_>,
+) -> Result<ResidentProductionRuntime, String> {
+    start_with_topology(context, None)
+}
+
+pub(super) fn start_with_topology(
+    context: ResidentRuntimeStartContext<'_>,
+    topology: Option<TopologyLease>,
 ) -> Result<ResidentProductionRuntime, String> {
     let ResidentRuntimeStartContext {
         options,
@@ -52,7 +41,8 @@ pub(super) fn start_with_options(
     let config = config_owner.as_ref();
     let startup_plan = Arc::clone(prepared_dataplane.routing_plan());
     let mut prepared_dataplane = Some(prepared_dataplane);
-    let checks = checks::check_startup(&options, &lan_ifaces, &wan_ifaces)?;
+    let reuse = topology.is_some();
+    let checks = checks::check_startup(&options, &lan_ifaces, &wan_ifaces, topology.as_ref())?;
 
     let runtime_generation = next_resident_runtime_generation();
 
@@ -74,16 +64,24 @@ pub(super) fn start_with_options(
     let mut start_evidence_writer = None;
     let (interface_attach_options, resident_interface_backend_policy) =
         resident_interface_attach_options(&options, &lan_ifaces, &wan_ifaces);
+    // From here the normal startup unwind owns topology cleanup.
+    if let Some(lease) = topology {
+        lease.claim()?;
+    }
     let result = (|| {
         let mut ok = true;
         executed_steps.push(resident_interface_backend_policy.clone());
-        ok &= setup_runtime_topology(&mut executed_steps, &options);
+        if reuse {
+            executed_steps.push(json!({"name":"reuse-production-topology","status":"pass"}));
+        } else {
+            ok &= setup_runtime_topology(&mut executed_steps, &options);
+        }
         let (topology_values, dae0_ifindex, dae0_mac, dae0peer_mac, dae_netns_id) =
             read_topology_values(&mut executed_steps, &options);
         let topology_readiness =
             checks::resident_topology_readiness(dae0_ifindex, dae0_mac, dae0peer_mac);
         ok &= topology_readiness["status"].as_str() == Some("pass");
-        if let (true, Some(dae0_mac)) = (ok, dae0_mac) {
+        if let (true, Some(dae0_mac)) = (ok && !reuse, dae0_mac) {
             ok &= setup_production_ip_datapath(&mut executed_steps, dae0_mac);
         }
         let (param_image, native_preparation) = params::prepare_param_images(
@@ -723,9 +721,15 @@ pub(super) fn start_with_options(
             .as_ref()
             .map(ResidentInterfaceMonitorRuntime::read_handle),
     ));
-    let routing_owner =
-        RoutingOwner::from_native(&native_runtime, startup_plan, &discovered_routing_map_ids);
+    let routing_owner = RoutingOwner::from_native(
+        &native_runtime,
+        config,
+        startup_plan,
+        &discovered_routing_map_ids,
+    );
     Ok(ResidentProductionRuntime {
+        transfer: None,
+        topology: TopologyIdentity::read(),
         routing_owner,
         runtime_generation,
         binding_registry,

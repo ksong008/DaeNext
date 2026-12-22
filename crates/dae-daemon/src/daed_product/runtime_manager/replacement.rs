@@ -110,6 +110,10 @@ pub(super) fn replace_prepared_product_runtime_with_config_content(
         .flatten();
     let latency_seed =
         runtime_health_seed_snapshots(latency_seed.iter().cloned().chain(live_latency_seed));
+    let mut prepared = prepared;
+    if let Some(ProductRuntimeInstance::Resident(old)) = previous_runtime.as_ref() {
+        prepared.request_topology(old);
+    }
     let previous_cleanup_report = if previous_runtime_was_running {
         cleanup_replacement_before_start(inner, lifecycle_epoch, previous_runtime)?
     } else {

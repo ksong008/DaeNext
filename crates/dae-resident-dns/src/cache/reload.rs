@@ -15,6 +15,22 @@ struct SnapshotEntry {
 }
 
 impl ResidentDnsRuntimeCacheSnapshot {
+    pub(crate) fn routing_candidates(
+        &self,
+    ) -> impl Iterator<Item = (&DnsCacheKey, &Arc<DnsCacheEntry>)> {
+        let now = unix_now();
+        let valid = self.epoch == Some(crate::clock::cache_epoch());
+        self.entries
+            .iter()
+            .filter(move |v| {
+                valid
+                    && !v.entry.ips.is_empty()
+                    && v.entry.cache_expires_at() > now
+                    && !matches!(v.key.scope, ResidentDnsResponseCacheScope::Reject)
+            })
+            .map(|v| (&v.key.base, &v.entry))
+    }
+
     pub fn entry_count(&self) -> usize {
         self.entries.len()
     }

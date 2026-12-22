@@ -45,8 +45,7 @@ pub(super) fn publish_resident_runtime_generation(
         let state = inner
             .lock()
             .map_err(|_| "product runtime manager lock poisoned".to_owned())?;
-        // Only live publications reach this point. A routing change was
-        // admitted only after comparing the compiled domain layout.
+        // A new bitmap layout is rebuilt in a separate map before activation.
         let preserve_dns_cache = state
             .config
             .as_ref()

@@ -16,6 +16,43 @@ pub struct ResidentDnsDomainRoutingRestoreReport {
 }
 
 impl ResidentDnsDomainRoutingReloadSnapshot {
+    // Previously unmatched answers have no old bitmap owner. Re-evaluate
+    // them against new rules, but never override a live owner or choose
+    // arbitrarily between conflicting upstream views of one name.
+    pub(crate) fn include_unmatched<'a>(
+        &mut self,
+        candidates: impl Iterator<Item = (&'a DnsCacheKey, &'a Arc<DnsCacheEntry>)>,
+    ) {
+        if self
+            .epoch
+            .is_some_and(|epoch| epoch != crate::clock::cache_epoch())
+        {
+            return;
+        }
+        self.epoch = Some(crate::clock::cache_epoch());
+        let mut missing = std::collections::BTreeMap::new();
+        for (key, entry) in candidates {
+            missing
+                .entry(key)
+                .and_modify(|old: &mut Option<&Arc<DnsCacheEntry>>| {
+                    if old.is_some_and(|v| v.ips != entry.ips) {
+                        *old = None;
+                    } else if old.is_some_and(|v| v.cache_expires_at() > entry.cache_expires_at()) {
+                        *old = Some(entry);
+                    }
+                })
+                .or_insert(Some(entry));
+        }
+        for (key, _) in &self.accepted_responses {
+            missing.remove(key);
+        }
+        self.accepted_responses.extend(
+            missing
+                .into_iter()
+                .filter_map(|(key, v)| v.map(|entry| (key.clone(), Arc::clone(entry)))),
+        );
+    }
+
     pub fn entry_count(&self) -> usize {
         self.accepted_responses.len()
     }
