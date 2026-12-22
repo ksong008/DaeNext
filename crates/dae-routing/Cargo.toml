@@ -8,6 +8,7 @@ repository.workspace = true
 [dependencies]
 aho-corasick.workspace = true
 dae-core-types.workspace = true
+hashbrown.workspace = true
 regex.workspace = true
 serde_json.workspace = true
 

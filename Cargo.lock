@@ -1276,6 +1276,7 @@ dependencies = [
  "dae-geodata",
  "dae-golden",
  "dae-sniffing",
+ "hashbrown 0.15.5",
  "regex",
  "serde_json",
 ]
