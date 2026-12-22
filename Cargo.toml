@@ -45,6 +45,7 @@ members = [
     "crates/dae-trace",
 ]
 exclude = [
+    "vendor/quinn-proto",
     "vendor/rustls",
     "vendor/craftls-aws-lc-record",
 ]
@@ -72,6 +73,7 @@ panic = "unwind"
 strip = true
 
 [patch.crates-io]
+quinn-proto = { path = "vendor/quinn-proto" }
 rustls = { path = "vendor/rustls" }
 
 [workspace.package]
