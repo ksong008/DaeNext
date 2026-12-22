@@ -1,3 +1,4 @@
+use crate::quic_parallel::{self, Demand, Extra, Stream};
 use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -26,6 +27,8 @@ use crate::{
     wait_quic_endpoint_idle_after_close_or_stop,
 };
 
+mod acquire;
+use self::acquire::handle_juicity_acquire;
 mod build;
 use self::build::{
     handle_juicity_build_completion, remove_empty_juicity_pool, spawn_juicity_transport_build,
@@ -242,6 +245,7 @@ impl Drop for JuicityEndpointDrainGuard {
 }
 
 struct JuicitySharedTransport {
+    demand: Arc<Demand>,
     connection: quinn::Connection,
     instance_id: u64,
     active_leases: AtomicUsize,
@@ -269,6 +273,7 @@ impl JuicitySharedTransport {
                 Ok(_) => {
                     self.metrics.logical_lease_opened();
                     return Some(JuicityTransportLease {
+                        _stream: None,
                         shared: Arc::clone(self),
                     });
                 }
@@ -279,6 +284,7 @@ impl JuicitySharedTransport {
 }
 
 pub struct JuicityTransportLease {
+    _stream: Option<Stream>,
     shared: Arc<JuicitySharedTransport>,
 }
 
@@ -319,6 +325,7 @@ impl Drop for JuicityTransportLease {
 }
 
 struct JuicityOwnedTransport {
+    extra: Option<Arc<Extra>>,
     shared: Arc<JuicitySharedTransport>,
     endpoint: ObservedQuicEndpoint,
     auth_stream: JuicityAuthStream,
@@ -341,6 +348,7 @@ impl JuicityOwnedTransport {
 }
 
 struct JuicityAcquireCommand {
+    extra: Option<Arc<Extra>>,
     key: JuicityOwnerKey,
     binding: ResidentProxyBinding,
     caller: QuicEndpointCallerClass,
@@ -367,10 +375,26 @@ impl JuicityOwnerPool {
         }
     }
 
-    fn try_lease(&self) -> Option<JuicityTransportLease> {
+    fn try_lease(&self, extra: &Option<Arc<Extra>>) -> Option<JuicityTransportLease> {
         self.transports
             .iter()
+            .filter(|transport| match (&transport.extra, extra) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                _ => false,
+            })
             .find_map(|transport| transport.shared.try_lease())
+            .or_else(|| {
+                if extra.is_some() {
+                    return None;
+                }
+                self.transports.iter().find_map(|transport| {
+                    let guard = transport.extra.as_ref()?.spill()?;
+                    let mut lease = transport.shared.try_lease()?;
+                    lease._stream = Some(guard);
+                    Some(lease)
+                })
+            })
     }
 }
 
@@ -398,44 +422,6 @@ pub struct JuicityOwnerRegistryHandle {
 }
 
 impl JuicityOwnerRegistryHandle {
-    pub async fn acquire(
-        &self,
-        binding: ResidentProxyBinding,
-        caller: QuicEndpointCallerClass,
-        deadline: AbsoluteDeadline,
-    ) -> Result<JuicityTransportLease, String> {
-        let key = JuicityOwnerKey::for_binding(&binding)?;
-        if key.generation != self.generation {
-            return Err(format!(
-                "Juicity owner generation mismatch: requested={} active={}",
-                key.generation.get(),
-                self.generation.get()
-            ));
-        }
-        let (response, receiver) = oneshot::channel();
-        let command = JuicityOwnerCommand::Acquire(JuicityAcquireCommand {
-            key,
-            binding,
-            caller,
-            deadline,
-            response,
-        });
-        let remaining = deadline
-            .remaining_at(Instant::now())
-            .ok_or_else(|| "Juicity owner acquisition deadline elapsed".to_owned())?;
-        time::timeout(remaining, self.sender.send(command))
-            .await
-            .map_err(|_| "Juicity owner command deadline elapsed".to_owned())?
-            .map_err(|_| "Juicity owner registry is closed".to_owned())?;
-        let remaining = deadline
-            .remaining_at(Instant::now())
-            .ok_or_else(|| "Juicity owner acquisition deadline elapsed".to_owned())?;
-        time::timeout(remaining, receiver)
-            .await
-            .map_err(|_| "Juicity owner acquisition deadline elapsed".to_owned())?
-            .map_err(|_| "Juicity owner registry stopped during acquisition".to_owned())?
-    }
-
     pub fn metrics_snapshot(&self) -> serde_json::Value {
         serde_json::json!({
             "schemaVersion": 1,
@@ -621,7 +607,10 @@ async fn run_juicity_owner_registry(
                         {
                             let transport = pool.transports.swap_remove(position);
                             physical_slots = physical_slots.saturating_sub(1);
-                            metrics.remote_closes.fetch_add(1, Ordering::Relaxed);
+                            // An idle parallel lane is closed locally by its watcher.
+                            if !matches!(transport.shared.connection.close_reason(), Some(quinn::ConnectionError::LocallyClosed)) {
+                                metrics.remote_closes.fetch_add(1, Ordering::Relaxed);
+                            }
                             metrics.physical_owner_closed();
                             transport.close(&stop).await;
                         }
@@ -661,100 +650,6 @@ async fn run_juicity_owner_registry(
         let _ = session_cache.clear();
     }
     ownership_reconciler.finish_shutdown();
-}
-
-#[allow(clippy::too_many_arguments)]
-fn handle_juicity_acquire(
-    command: JuicityAcquireCommand,
-    pools: &mut HashMap<JuicityOwnerKey, JuicityOwnerPool>,
-    cooldowns: &mut VecDeque<(JuicityOwnerKey, Instant)>,
-    tasks: &mut JoinSet<JuicityOwnerTaskCompletion>,
-    physical_slots: &mut usize,
-    next_instance_id: &mut u64,
-    resources: JuicityOwnerResourceProfile,
-    metrics: Arc<JuicityOwnerMetrics>,
-    session_cache: Option<dae_outbound_quic::boring_quic::BoringQuicSessionCache>,
-) {
-    let now = Instant::now();
-    while cooldowns.front().is_some_and(|(_, expiry)| *expiry <= now) {
-        cooldowns.pop_front();
-    }
-    if cooldowns
-        .iter()
-        .any(|(key, expiry)| key == &command.key && *expiry > now)
-    {
-        metrics
-            .retry_cooldown_rejections
-            .fetch_add(1, Ordering::Relaxed);
-        let _ = command.response.send(Err(format!(
-            "Juicity owner retry cooldown is active for {}",
-            command.key.report_identity()
-        )));
-        return;
-    }
-
-    if let Some(pool) = pools.get(&command.key)
-        && let Some(lease) = pool.try_lease()
-    {
-        metrics.cumulative_reuses.fetch_add(1, Ordering::Relaxed);
-        let _ = command.response.send(Ok(lease));
-        return;
-    }
-
-    let is_new_pool = !pools.contains_key(&command.key);
-    let pool = pools
-        .entry(command.key.clone())
-        .or_insert_with(JuicityOwnerPool::new);
-    if is_new_pool {
-        metrics.pool_opened();
-    }
-    if pool.waiters.len() >= resources.command_queue_depth() {
-        metrics
-            .waiter_limit_rejections
-            .fetch_add(1, Ordering::Relaxed);
-        let _ = command
-            .response
-            .send(Err("Juicity owner waiter budget is full".to_owned()));
-        return;
-    }
-    if pool.building {
-        pool.waiters.push_back(command);
-        metrics.waiter_queued();
-        return;
-    }
-    if pool.transports.len() >= resources.connections_per_pool() {
-        metrics
-            .pool_capacity_rejections
-            .fetch_add(1, Ordering::Relaxed);
-        let _ = command.response.send(Err(format!(
-            "Juicity connection pool is at its bounded capacity ({})",
-            resources.connections_per_pool()
-        )));
-        return;
-    }
-    if *physical_slots >= resources.owner_limit() {
-        metrics
-            .owner_limit_rejections
-            .fetch_add(1, Ordering::Relaxed);
-        let _ = command.response.send(Err(format!(
-            "Juicity physical owner budget is full ({})",
-            resources.owner_limit()
-        )));
-        remove_empty_juicity_pool(&command.key, pools, &metrics);
-        return;
-    }
-
-    pool.waiters.push_back(command);
-    metrics.waiter_queued();
-    spawn_juicity_transport_build(
-        pool,
-        tasks,
-        physical_slots,
-        next_instance_id,
-        resources,
-        metrics,
-        session_cache,
-    );
 }
 
 #[cfg(any(test, feature = "test-support"))]

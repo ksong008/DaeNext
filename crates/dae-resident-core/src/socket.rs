@@ -27,6 +27,7 @@ struct SocketBufferSetting {
 #[serde(rename_all = "camelCase")]
 struct UdpSocketBufferObservation {
     requested_bytes: usize,
+    requested_send_bytes: usize,
     receive: SocketBufferSetting,
     send: SocketBufferSetting,
 }
@@ -44,7 +45,11 @@ static UDP_SOCKET_BUFFERS: std::sync::OnceLock<std::sync::Mutex<UdpSocketBufferO
     std::sync::OnceLock::new();
 
 pub fn apply_udp_socket_buffer_tuning(fd: i32, bytes: usize) {
-    let observation = tune_udp_socket_buffers(fd, bytes);
+    apply_udp_socket_buffer_sizes(fd, bytes, bytes);
+}
+
+pub fn apply_udp_socket_buffer_sizes(fd: i32, receive: usize, send: usize) {
+    let observation = tune_udp_socket_buffers(fd, receive, send);
     let mut observations = UDP_SOCKET_BUFFERS
         .get_or_init(Default::default)
         .lock()
@@ -61,7 +66,7 @@ pub fn apply_udp_socket_buffer_tuning(fd: i32, bytes: usize) {
     // This is bounded process-level observation history, not a live-fd registry.
     observations
         .last_observation_per_request
-        .retain(|old| old.requested_bytes != bytes);
+        .retain(|old| old.requested_bytes != receive || old.requested_send_bytes != send);
     if observations.last_observation_per_request.len() == 8 {
         observations.last_observation_per_request.remove(0);
     }
@@ -80,8 +85,8 @@ pub fn udp_socket_buffer_tuning_snapshot() -> serde_json::Value {
     })
 }
 
-fn tune_udp_socket_buffers(fd: i32, bytes: usize) -> UdpSocketBufferObservation {
-    let tune = |option| {
+fn tune_udp_socket_buffers(fd: i32, receive: usize, send: usize) -> UdpSocketBufferObservation {
+    let tune = |option, bytes| {
         let set_errno = set_socket_buffer_bytes(fd, option, bytes)
             .err()
             .and_then(|error| error.raw_os_error());
@@ -93,9 +98,10 @@ fn tune_udp_socket_buffers(fd: i32, bytes: usize) -> UdpSocketBufferObservation 
         }
     };
     UdpSocketBufferObservation {
-        requested_bytes: bytes,
-        receive: tune(libc::SO_RCVBUF),
-        send: tune(libc::SO_SNDBUF),
+        requested_bytes: receive,
+        requested_send_bytes: send,
+        receive: tune(libc::SO_RCVBUF, receive),
+        send: tune(libc::SO_SNDBUF, send),
     }
 }
 

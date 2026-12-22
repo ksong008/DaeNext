@@ -5,16 +5,18 @@ use std::sync::Arc;
 use rand::{RngExt, SeedableRng};
 use rand_pcg::Pcg32;
 
-use crate::congestion::ControllerMetrics;
 use crate::congestion::bbr::bw_estimation::BandwidthEstimation;
 use crate::congestion::bbr::min_max::MinMax;
+use crate::congestion::ControllerMetrics;
 use crate::connection::RttEstimator;
 use crate::{Duration, Instant};
 
-use super::{BASE_DATAGRAM_SIZE, Controller, ControllerFactory};
+use super::{Controller, ControllerFactory, BASE_DATAGRAM_SIZE};
 
+mod batch_window;
 mod bw_estimation;
 mod min_max;
+use batch_window::BatchWindow;
 
 /// Experimental! Use at your own risk.
 ///
@@ -26,6 +28,7 @@ mod min_max;
 pub struct Bbr {
     config: Arc<BbrConfig>,
     current_mtu: u64,
+    batch: BatchWindow,
     max_bandwidth: BandwidthEstimation,
     acked_bytes: u64,
     mode: Mode,
@@ -67,6 +70,7 @@ impl Bbr {
         Self {
             config,
             current_mtu: current_mtu as u64,
+            batch: BatchWindow::default(),
             max_bandwidth: BandwidthEstimation::default(),
             acked_bytes: 0,
             mode: Mode::Startup,
@@ -306,8 +310,15 @@ impl Bbr {
         }
     }
 
-    fn calculate_cwnd(&mut self, bytes_acked: u64, excess_acked: u64) {
+    fn calculate_cwnd(
+        &mut self,
+        now: Instant,
+        bytes_acked: u64,
+        excess_acked: u64,
+        app_limited: bool,
+    ) {
         if self.mode == Mode::ProbeRtt {
+            self.batch.reset();
             return;
         }
         let mut target_window = self.get_target_cwnd(self.cwnd_gain);
@@ -318,6 +329,18 @@ impl Bbr {
             // Add the most recent excess acked.  Because CWND never decreases in
             // STARTUP, this will automatically create a very localized max filter.
             target_window += excess_acked;
+        }
+        // Only raise the target. Keep ACK-clocked growth and the normal
+        // recovery cap, and never override the ProbeRTT window.
+        if self.config.short_path_batching {
+            let eligible = self.mode == Mode::ProbeBw
+                && !self.recovery_state.in_recovery()
+                && !app_limited
+                && target_window < 64 * self.current_mtu;
+            let floor = self
+                .batch
+                .observe(now, bytes_acked, self.current_mtu, eligible);
+            target_window = target_window.max(floor);
         }
         // Instead of immediately setting the target CWND as the new one, BBR grows
         // the CWND towards |target_window| by only increasing it |bytes_acked| at a
@@ -408,6 +431,10 @@ impl Controller for Bbr {
         self.max_bandwidth
             .on_ack(now, sent, bytes, self.round_count, app_limited);
         self.acked_bytes += bytes;
+        if self.config.short_path_batching {
+            self.batch.short_path =
+                rtt.min() < Duration::from_millis(1) && rtt.get() < Duration::from_millis(3);
+        }
         if self.is_min_rtt_expired(now, app_limited) || self.min_rtt > rtt.min() {
             self.min_rtt = rtt.min();
         }
@@ -458,7 +485,7 @@ impl Controller for Bbr {
 
         // After the model is updated, recalculate the pacing rate and congestion window.
         self.calculate_pacing_rate();
-        self.calculate_cwnd(bytes_acked, excess_acked);
+        self.calculate_cwnd(now, bytes_acked, excess_acked, app_limited);
         self.calculate_recovery_window(bytes_acked, self.loss_state.lost_bytes, in_flight);
 
         self.prev_in_flight_count = in_flight;
@@ -467,11 +494,16 @@ impl Controller for Bbr {
 
     fn on_congestion_event(
         &mut self,
-        _now: Instant,
+        now: Instant,
         _sent: Instant,
         _is_persistent_congestion: bool,
         lost_bytes: u64,
     ) {
+        if self.config.short_path_batching {
+            // Includes ECN even when lost_bytes is zero.
+            self.batch.reset();
+            self.batch.congestion = Some(now);
+        }
         self.loss_state.lost_bytes += lost_bytes;
     }
 
@@ -499,6 +531,13 @@ impl Controller for Bbr {
         }
     }
 
+    fn clone_for_path(&self, now: Instant, mtu: u16) -> Box<dyn Controller> {
+        if self.config.short_path_batching {
+            return self.config.clone().build(now, mtu);
+        }
+        self.clone_box()
+    }
+
     fn clone_box(&self) -> Box<dyn Controller> {
         Box::new(self.clone())
     }
@@ -515,10 +554,18 @@ impl Controller for Bbr {
 /// Configuration for the [`Bbr`] congestion controller
 #[derive(Debug, Clone)]
 pub struct BbrConfig {
+    short_path_batching: bool,
     initial_window: u64,
 }
 
 impl BbrConfig {
+    /// Permit bounded recovery of a persistently small window on a fast,
+    /// sub-millisecond path. Disabled by default.
+    pub fn short_path_batching(&mut self, enabled: bool) -> &mut Self {
+        self.short_path_batching = enabled;
+        self
+    }
+
     /// Default limit on the amount of outstanding data in bytes.
     ///
     /// Recommended value: `min(10 * max_datagram_size, max(2 * max_datagram_size, 14720))`
@@ -531,6 +578,7 @@ impl BbrConfig {
 impl Default for BbrConfig {
     fn default() -> Self {
         Self {
+            short_path_batching: false,
             initial_window: K_MAX_INITIAL_CONGESTION_WINDOW * BASE_DATAGRAM_SIZE,
         }
     }

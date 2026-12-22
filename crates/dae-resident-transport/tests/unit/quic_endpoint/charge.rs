@@ -66,3 +66,19 @@ impl QuicEndpointCharge {
         Self::for_socket_count(endpoint_config, max_receive_segments, 1, uses_http3)
     }
 }
+
+#[test]
+fn socket_reserve_includes_the_selected_receive_and_send_request() {
+    let model = charge_model_json();
+    let expected = 2
+        * (model["udpSocketReceiveRequestBytes"].as_u64().unwrap()
+            + model["udpSocketSendRequestBytes"].as_u64().unwrap());
+    assert_eq!(model["safetyReserve"]["underlaySocketBytesEach"], expected);
+    let charge = QuicEndpointCharge::before_socket(
+        &quinn_boring::helpers::default_endpoint_config(),
+        QuicEndpointUnderlay::Ordinary,
+        false,
+    )
+    .unwrap();
+    assert_eq!(charge.underlay_socket_bytes, expected);
+}

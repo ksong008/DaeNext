@@ -1,3 +1,4 @@
+use crate::quic_parallel::{self, Demand, Extra, Stream};
 mod acquire;
 mod metrics;
 mod registry;
@@ -430,6 +431,7 @@ struct Hysteria2LogicalLeaseReservation {
 }
 
 pub struct Hysteria2SharedTransport {
+    demand: Arc<Demand>,
     instance_id: u64,
     _identity: RedactedOwnerIdentity,
     remote: SocketAddr,
@@ -448,6 +450,7 @@ impl Hysteria2SharedTransport {
         }
         let reservation = self.leases.reserve()?;
         Ok(Hysteria2TransportLease {
+            _stream: None,
             transport: Arc::clone(self),
             _reservation: reservation,
         })
@@ -486,6 +489,7 @@ impl Drop for Hysteria2SharedTransport {
 }
 
 pub struct Hysteria2TransportLease {
+    _stream: Option<Stream>,
     transport: Arc<Hysteria2SharedTransport>,
     _reservation: Hysteria2LogicalLeaseReservation,
 }
@@ -499,12 +503,14 @@ pub struct Hysteria2UdpSessionLease {
 }
 
 struct Hysteria2OwnedTransport {
+    extra: Option<Arc<Extra>>,
     shared: Arc<Hysteria2SharedTransport>,
     cell: Arc<Hysteria2OwnerCell>,
     _auth_session: Hysteria2AuthenticatedSession,
 }
 
 struct Hysteria2BuildCommand {
+    extra: Option<Arc<Extra>>,
     key: Hysteria2OwnerKey,
     cell: Arc<Hysteria2OwnerCell>,
     builder: SingleFlightBuilder<Hysteria2SharedTransport>,

@@ -7,11 +7,58 @@ impl Hysteria2OwnerRegistryHandle {
         caller: QuicEndpointCallerClass,
         deadline: AbsoluteDeadline,
     ) -> Result<Hysteria2TransportLease, String> {
+        // Fixed bandwidth is per connection. A second transport would double
+        // the configured rate, and would duplicate port-hopping sockets.
+        let ordinary = matches!(
+            &binding.plan().handler,
+            ResidentProxyProtocolPlan::Hysteria2QuicTcp {
+                max_tx: 0, max_rx: 0, port_hop_ports, ..
+            } if port_hop_ports.is_empty()
+        );
+        if !ordinary
+            || caller != QuicEndpointCallerClass::TcpData
+            || self.resources
+                == Hysteria2OwnerResourceProfile::from_runtime_profile(
+                    dae_resident_core::ResidentRuntimeProfile::LowMemory,
+                )
+        {
+            return self.acquire_owner(binding, caller, deadline, None).await;
+        }
+        let primary = self
+            .acquire_owner(binding.clone(), caller, deadline, None)
+            .await?;
+        let owner = &primary.transport;
+        let (stream, secondary) = owner
+            .demand
+            .select(deadline, |extra, until| {
+                self.acquire_owner(binding, caller, until, Some((owner.instance_id, extra)))
+            })
+            .await;
+        let mut lease = secondary.unwrap_or(primary);
+        lease._stream = Some(stream);
+        Ok(lease)
+    }
+
+    async fn acquire_owner(
+        &self,
+        binding: ResidentProxyBinding,
+        caller: QuicEndpointCallerClass,
+        deadline: AbsoluteDeadline,
+        extra: Option<(u64, Arc<Extra>)>,
+    ) -> Result<Hysteria2TransportLease, String> {
         let mut key = Hysteria2OwnerKey::for_binding(&binding);
         // A saturated stream connection can overflow the peer's QUIC
         // packet queue. All proxied UDP sessions for this binding share a
         // separate connection under the same binding budget.
         key.datagram_only = caller == QuicEndpointCallerClass::UdpData;
+
+        if let Some((instance_id, _)) = &extra {
+            let mut digest = Sha256::new();
+            digest.update(b"dae/parallel-tcp/v1");
+            digest.update(key.digest);
+            digest.update(instance_id.to_be_bytes());
+            key.digest = digest.finalize().into();
+        }
         if key.generation != self.generation {
             return Err(format!(
                 "Hysteria2 owner generation mismatch: requested={} active={}",
@@ -66,6 +113,7 @@ impl Hysteria2OwnerRegistryHandle {
             SingleFlightDecision::Build(builder) => {
                 let (response, receiver) = oneshot::channel();
                 let command = Hysteria2OwnerCommand::Build(Hysteria2BuildCommand {
+                    extra: extra.map(|(_, lane)| lane),
                     key,
                     cell: Arc::clone(&cell),
                     builder,

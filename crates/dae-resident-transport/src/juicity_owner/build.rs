@@ -23,6 +23,7 @@ pub(super) fn spawn_juicity_transport_build(
     let binding = build.binding.clone();
     let caller = build.caller;
     let deadline = build.deadline;
+    let extra = build.extra.clone();
     tasks.spawn(async move {
         JuicityOwnerTaskCompletion::Build(JuicityBuildCompletion {
             key,
@@ -35,7 +36,11 @@ pub(super) fn spawn_juicity_transport_build(
                 metrics,
                 session_cache,
             )
-            .await,
+            .await
+            .map(|mut transport| {
+                transport.extra = extra;
+                transport
+            }),
         })
     });
 }
@@ -63,8 +68,9 @@ pub(super) fn handle_juicity_build_completion(
             let connection = transport.shared.connection.clone();
             let instance_id = transport.shared.instance_id;
             let key = completion.key.clone();
+            let extra = transport.extra.clone();
             tasks.spawn(async move {
-                let _ = connection.closed().await;
+                let _ = quic_parallel::watch(extra, connection.clone(), connection.closed()).await;
                 JuicityOwnerTaskCompletion::Closed(JuicityCloseEvent { key, instance_id })
             });
             pool.transports.push(transport);
@@ -74,10 +80,17 @@ pub(super) fn handle_juicity_build_completion(
                     let _ = waiter
                         .response
                         .send(Err("Juicity owner acquisition deadline elapsed".to_owned()));
-                } else if let Some(lease) = pool.try_lease() {
+                } else if let Some(lease) = pool.try_lease(&waiter.extra) {
                     metrics.waiter_removed();
                     let _ = waiter.response.send(Ok(lease));
                 } else {
+                    if waiter.extra.is_some() {
+                        metrics.waiter_removed();
+                        let _ = waiter
+                            .response
+                            .send(Err("Juicity parallel transport full".to_owned()));
+                        continue;
+                    }
                     pool.waiters.push_front(waiter);
                     break;
                 }
@@ -119,12 +132,17 @@ pub(super) fn handle_juicity_build_completion(
             }
         }
         Err(error) => {
+            let parallel = pool.waiters.front().is_some_and(|w| w.extra.is_some());
             metrics
                 .cumulative_build_failures
                 .fetch_add(1, Ordering::Relaxed);
             while let Some(waiter) = pool.waiters.pop_front() {
                 metrics.waiter_removed();
                 let _ = waiter.response.send(Err(error.clone()));
+            }
+            if parallel {
+                remove_empty_juicity_pool(&completion.key, pools, &metrics);
+                return;
             }
             if cooldowns.len() >= resources.owner_limit() {
                 cooldowns.pop_front();
@@ -216,7 +234,9 @@ async fn build_juicity_transport(
     cancellation_guard.disarm();
     endpoint.mark_ready();
     Ok(JuicityOwnedTransport {
+        extra: None,
         shared: Arc::new(JuicitySharedTransport {
+            demand: Arc::default(),
             connection,
             instance_id,
             active_leases: AtomicUsize::new(0),

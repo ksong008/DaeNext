@@ -179,6 +179,8 @@ pub(super) async fn run_hysteria2_owner_registry(
                             let instance_id = owner.shared.instance_id;
                             let udp_sessions = Arc::clone(&owner.shared.udp_sessions);
                             let reader_metrics = Arc::clone(&metrics);
+                            let extra = owner.extra.clone();
+                            let watch_connection = connection.clone();
                             let previous = owners.insert(completion.key, owner);
                             metrics.owner_opened();
                             if let Some(previous) = previous {
@@ -193,13 +195,13 @@ pub(super) async fn run_hysteria2_owner_registry(
                             }
                             tasks.spawn(async move {
                                 Hysteria2RegistryTaskCompletion::Transport(
-                                    run_hysteria2_transport_reader(
+                                    quic_parallel::watch(extra, watch_connection, run_hysteria2_transport_reader(
                                         completion.key,
                                         instance_id,
                                         connection,
                                         udp_sessions,
                                         reader_metrics,
-                                    )
+                                    ))
                                     .await,
                                 )
                             });
@@ -360,6 +362,7 @@ async fn run_hysteria2_owner_build(
                     Hysteria2BuildCompletion {
                         key: command.key,
                         owner: Some(Hysteria2OwnedTransport {
+                            extra: command.extra,
                             shared,
                             cell: Arc::clone(&command.cell),
                             _auth_session: auth_session,

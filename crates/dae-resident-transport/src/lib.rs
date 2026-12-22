@@ -44,6 +44,7 @@ pub use pooled_reader::PooledReader;
 mod quic_candidate_race;
 mod quic_connections;
 mod quic_endpoint;
+mod quic_parallel;
 mod quic_transport;
 mod relay_read_buffer;
 pub use relay_read_buffer::RelayReadBuffer;

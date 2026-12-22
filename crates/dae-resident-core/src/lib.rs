@@ -73,7 +73,8 @@ pub use session_admission::{
     UDP_DIRECT_SESSION_RESERVATION_BYTES, UDP_SESSION_RESERVATION_BYTES,
 };
 pub use socket::{
-    apply_udp_socket_buffer_tuning, set_socket_mark, udp_socket_buffer_tuning_snapshot,
+    apply_udp_socket_buffer_sizes, apply_udp_socket_buffer_tuning, set_socket_mark,
+    udp_socket_buffer_tuning_snapshot,
 };
 pub use stop_signal::{
     ResidentStopListener, ResidentStopSignal, SharedResidentStopSignal, run_until_resident_stop,
