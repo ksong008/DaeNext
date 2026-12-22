@@ -111,6 +111,15 @@ impl PreparedProductRuntime {
         Ok(())
     }
 
+    pub(super) fn request_topology(&mut self, old: &ResidentProductRuntimeSlot) {
+        if let Some(next) = self.resident.as_mut() {
+            let _ = old.with_runtime_result("prepare topology transfer", |runtime| {
+                next.request_topology(runtime);
+                Ok(())
+            });
+        }
+    }
+
     pub(in crate::daed_product) fn discard_preparation(&mut self) {
         self.resident = None;
     }
@@ -149,14 +158,14 @@ impl PreparedProductRuntime {
             _ => RuntimeTransitionClass::KernelRebind,
         };
         // Before compilation retain the conservative rebind decision. The
-        // commit preflight checks the actual compiled DNS layout and owner.
+        // commit preflight checks the native owner and stable outbound IDs.
         if transition == RuntimeTransitionClass::KernelRebind
             && let (Some(ProductRuntimeInstance::Resident(slot)), Some(active), Some(prepared)) = (
                 &state.runtime,
                 state.config.as_deref(),
                 self.resident.as_ref(),
             )
-            && routing_swap_compatible(active, &self.config)
+            && !physical_bindings_changed(active, &self.config)
             && slot.with_runtime(|runtime| prepared.supports_routing_swap(runtime)) == Some(true)
         {
             return RuntimeTransitionClass::GenerationSwap;

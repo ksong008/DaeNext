@@ -1,5 +1,6 @@
 use super::*;
 pub(crate) struct ResidentPreparedGeneration {
+    pub(super) topology: Option<TopologyLease>,
     pub(super) config: Arc<Config>,
     pub(super) geodata_asset_dirs: Vec<PathBuf>,
     pub(super) geodata: ResidentGeodataStore,
@@ -11,7 +12,7 @@ impl ResidentPreparedGeneration {
         runtime
             .routing_owner
             .as_ref()
-            .is_some_and(|owner| owner.compatible(self.dataplane.routing_plan()))
+            .is_some_and(|owner| owner.accepts(&self.config))
             && (!resident_routing_requires_process_name(&self.config)
                 || runtime.native_runtime.cgroup_attached())
     }
@@ -43,6 +44,7 @@ pub(crate) fn prepare_with_previous(
     };
     validate_prepared_dataplane(&dataplane)?;
     Ok(ResidentPreparedGeneration {
+        topology: None,
         config,
         geodata_asset_dirs,
         geodata,

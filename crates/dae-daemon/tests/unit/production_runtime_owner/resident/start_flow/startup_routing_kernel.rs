@@ -472,6 +472,44 @@ fn verify_live_reload(runtime: &mut ResidentProductionRuntime, config: &Config, 
             1
         );
     }
+    // A new bitmap bank is invisible before publication. Restoring the
+    // previous generation must also restore its negative cache and free the bank.
+    let banks = dae_ebpf_support::ValidatedRuntimeMapHandle::open_by_id(
+        runtime
+            .native_runtime
+            .loaded_map_id("domain_banks")
+            .unwrap(),
+    )
+    .unwrap();
+    let previous = runtime.active_generation_snapshot().unwrap();
+    let mut domain_config = config.clone();
+    domain_config.routing=dae_config::schema::build_config(&dae_config::parser::parse_config(
+        "global {}\nrouting { domain(full: bank.example) -> block\nl4proto(tcp) -> proxy\nfallback: direct }"
+    ).unwrap()).unwrap().routing;
+    let domain_candidate = || {
+        prepare_resident_production_generation(
+            Arc::new(domain_config.clone()),
+            Vec::<PathBuf>::new(),
+        )
+        .unwrap()
+    };
+    runtime
+        .publish_prepared_generation(domain_candidate(), &[], true)
+        .unwrap();
+    assert_action(100, u32::MAX);
+    let bank_id = lookup(&banks, 0).unwrap();
+    let bank = dae_ebpf_support::ValidatedRuntimeMapHandle::open_by_id(bank_id).unwrap();
+    let mut key = [0u8; 16];
+    key[10..].copy_from_slice(&[255, 255, 198, 51, 100, 2]);
+    let mut bitmap = [0u8; 128];
+    bitmap[..4].copy_from_slice(&1u32.to_ne_bytes());
+    bank.update_elem_bytes(&key, &bitmap).unwrap();
+    assert_action(100, 2);
+    drop(bank);
+    runtime.restore_active_generation(&previous).unwrap();
+    assert_eq!(lookup(&banks, 0), None);
+    assert!(dae_ebpf_support::ValidatedRuntimeMapHandle::open_by_id(bank_id).is_err());
+    assert_action(100, 2);
     // A disabled selector must fail the publication, drop every staged
     // trie, and leave the current generation and its cache authoritative.
     let active = runtime.active_generation_snapshot().unwrap();
@@ -495,6 +533,13 @@ fn verify_live_reload(runtime: &mut ResidentProductionRuntime, config: &Config, 
             .unwrap_err()
             .contains("select routing generation")
     );
+    assert!(
+        runtime
+            .publish_prepared_generation(domain_candidate(), &[], true)
+            .unwrap_err()
+            .contains("select routing generation")
+    );
+    assert_eq!(lookup(&banks, 0), None);
     assert_eq!(lookup(&selected, 0), Some(image_id));
     assert_eq!(
         (0..3)

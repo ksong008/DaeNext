@@ -198,6 +198,7 @@ impl ResidentDataplaneRuntime {
         prepared: ResidentPreparedDataplane,
         latency_seed: &[Value],
         dns_reload_snapshot: Option<&ResidentDnsReloadSnapshot>,
+        selected_domain_map_id: Option<u32>,
         publish_policy: impl FnOnce() -> Result<(), String>,
     ) -> Result<Value, String> {
         let started = Instant::now();
@@ -206,7 +207,7 @@ impl ResidentDataplaneRuntime {
             config,
             prepared,
             routing_tuple_map_id: self.routing_tuple_map_id,
-            domain_routing_map_id: self.domain_routing_map_id,
+            domain_routing_map_id: selected_domain_map_id.or(self.domain_routing_map_id),
             domain_routing_fence: Arc::clone(&self.domain_routing_fence),
             latency_seed,
             dns_reload_snapshot,

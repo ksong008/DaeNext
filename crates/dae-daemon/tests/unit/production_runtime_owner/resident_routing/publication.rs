@@ -21,6 +21,7 @@ fn reuse_reordered_tries_without_recycling_live_or_quarantined_slots() {
         slots: vec![1, 3],
         generation: 1,
         handle: None,
+        domain: DomainBank::default(),
     };
     let desired = plan("sip(198.51.100.2) -> direct\ndip(203.0.113.9) -> block");
     let pending = BTreeSet::from([0]);
@@ -44,4 +45,115 @@ fn domain_layout_ignores_unrelated_rules_but_compares_patterns() {
     assert!(layout_matches(&a, &b));
     assert!(!layout_matches(&a, &c));
     assert!(!layout_matches(&a, &plan("")));
+}
+
+#[test]
+fn identical_sets_share_an_index_but_different_sets_do_not() {
+    let p = plan(
+        "dip(192.0.2.1,192.0.2.2) -> block\nsip(192.0.2.2,192.0.2.1,192.0.2.1) -> direct\ndip(192.0.2.3) -> block",
+    );
+    assert_eq!(p.lpm_sets.len(), 2);
+    let encoded = encode(&p, &[2055, 2048], 37).unwrap();
+    for (n, slot) in [2055u32, 2055, 2048].into_iter().enumerate() {
+        let offset = 24 * (1 + n);
+        assert_eq!(encoded[offset..offset + 4], slot.to_ne_bytes());
+    }
+}
+
+#[test]
+fn consecutive_disjoint_policies_fit_while_retired_slots_are_excluded() {
+    let make = |net| {
+        plan(
+            &(0..1023)
+                .map(|n| {
+                    format!(
+                        "dip(198.{net}.{}.{}) -> {}",
+                        n / 256,
+                        n % 256,
+                        if n % 2 == 0 { "block" } else { "direct" }
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+    };
+    let plans = [make(18), make(19)];
+    let mut current = Image {
+        plan: plans[0].clone(),
+        slots: (10..1033).collect(),
+        generation: 1,
+        handle: None,
+        domain: DomainBank::default(),
+    };
+    let pending = (0..10).collect();
+    assert_eq!(plans[0].lpm_sets.len(), 1023);
+    for i in 1..=4 {
+        let next = plans[i % 2].clone();
+        let slots = allocate(&current, &next, MAX_LPM_NUM, &pending).unwrap();
+        assert!(
+            slots
+                .indices
+                .iter()
+                .all(|slot| !current.slots.contains(slot) && !pending.contains(slot))
+        );
+        assert!(slots.indices.iter().all(|slot| *slot < MAX_LPM_NUM));
+        current.plan = next;
+        current.slots = slots.indices;
+    }
+    assert!(allocate(&current, &plans[1], 1032, &BTreeSet::new()).is_err());
+}
+
+#[test]
+fn static_and_union_limits_take_precedence_over_cleanup() {
+    let current = Image {
+        plan: plan("dip(192.0.2.1) -> block"),
+        slots: vec![0],
+        generation: 1,
+        handle: None,
+        domain: DomainBank::default(),
+    };
+    let two = plan(
+        "dip(192.0.2.3) -> block
+sip(192.0.2.4) -> direct",
+    );
+    let reserved = BTreeSet::from([1]);
+    for (cap, prefix) in [
+        (1, "resident LPM set limit exceeded:"),
+        (2, "insufficient LPM slots"),
+        (3, "resident LPM cleanup pending:"),
+    ] {
+        assert!(
+            allocate(&current, &two, cap, &reserved)
+                .unwrap_err()
+                .starts_with(prefix)
+        );
+    }
+    assert!(allocate(&current, &two, 3, &BTreeSet::new()).is_ok());
+}
+
+#[test]
+fn retired_outbound_numbers_cannot_alias_new_groups() {
+    let config = |names: &[&str]| {
+        let groups = names
+            .iter()
+            .map(|name| format!("{name} {{ policy: fixed }}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        build_config(
+            &parse_config(&format!(
+                "global {{}}\ngroup {{\n{groups}\n}}\nrouting {{ fallback: direct }}"
+            ))
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    let ab = config(&["a", "b"]);
+    let first = Outbounds::default().extend(&ab).unwrap();
+    let original = first.ids(&ab);
+    let bc = config(&["b", "c"]);
+    let next = first.extend(&bc).unwrap();
+    let ids = next.ids(&bc);
+    assert_eq!(ids[0], original[1]);
+    assert!(!original.contains(&ids[1]));
+    assert_eq!(next.ids(&ab), original);
 }

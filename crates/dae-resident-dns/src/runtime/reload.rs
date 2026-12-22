@@ -29,6 +29,12 @@ impl ResidentDnsReloadSnapshot {
                 .unwrap_or(0)
     }
 
+    pub fn prepare_domain_layout_change(&mut self) {
+        self.domain_routing
+            .get_or_insert_with(Default::default)
+            .include_unmatched(self.response_cache.routing_candidates());
+    }
+
     pub fn is_empty(&self) -> bool {
         self.entry_count() == 0
     }

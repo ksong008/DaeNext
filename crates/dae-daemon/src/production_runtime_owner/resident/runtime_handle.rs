@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 #[derive(Debug)]
 pub struct ResidentProductionRuntime {
+    pub(super) topology: Option<TopologyIdentity>,
+    pub(super) transfer: Option<Arc<std::sync::atomic::AtomicBool>>,
     pub(super) runtime_generation: u64,
     pub(super) routing_owner: Option<RoutingOwner>,
     pub(super) binding_registry: ResidentDatapathBindingRegistry,
@@ -32,6 +34,16 @@ pub(crate) struct ResidentActiveGenerationSnapshot {
 }
 
 impl ResidentProductionRuntime {
+    pub(crate) fn policy_snapshot(&self) -> Option<((u64, u32), (usize, usize))> {
+        let owner = self.routing_owner.as_ref()?;
+        (!self.cleaned && self.dataplane.is_some()).then(|| {
+            (
+                (self.runtime_generation, owner.generation()),
+                owner.slot_counts(),
+            )
+        })
+    }
+
     pub(crate) fn active_generation_snapshot(&self) -> Option<ResidentActiveGenerationSnapshot> {
         if self.cleaned {
             return None;
@@ -54,36 +66,56 @@ impl ResidentProductionRuntime {
         if self.cleaned {
             return Err("cannot publish a generation on a cleaned resident runtime".to_owned());
         }
-        let dns_reload_snapshot = preserve_dns_cache
+        let mut dns_reload_snapshot = preserve_dns_cache
             .then(|| self.dns_reload_snapshot())
             .transpose()?
             .filter(|snapshot| !snapshot.is_empty());
         let ResidentPreparedGeneration {
+            topology: _,
             config,
             geodata_asset_dirs: _,
             geodata: _,
-            dataplane: prepared,
+            dataplane: mut prepared,
         } = prepared;
         let owner = &mut self.routing_owner;
         let before = owner.as_ref().map(RoutingOwner::generation);
-        let staged = match owner.as_mut() {
-            Some(owner) => owner.prepare(Arc::clone(prepared.routing_plan()))?,
-            None => None,
+        let candidate = Arc::clone(prepared.routing_plan());
+        let publish = || -> Result<Value, String> {
+            let current_domain = owner.as_ref().map(RoutingOwner::domain_id);
+            let staged = match owner.as_mut() {
+                Some(owner) => owner.prepare(&config, &mut prepared)?,
+                None => None,
+            };
+            let next_domain = staged.as_ref().map(|s| s.domain_id()).or(current_domain);
+            if next_domain != current_domain
+                && let Some(snapshot) = dns_reload_snapshot.as_mut()
+            {
+                snapshot.prepare_domain_layout_change();
+            }
+            self.dataplane
+                .as_mut()
+                .ok_or_else(|| "resident dataplane is not active".to_owned())?
+                .publish_prepared_generation(
+                    config,
+                    prepared,
+                    latency_seed,
+                    dns_reload_snapshot.as_ref(),
+                    next_domain,
+                    || match staged {
+                        Some(staged) => staged.publish(),
+                        None => Ok(()),
+                    },
+                )
         };
-        let mut report = self
-            .dataplane
-            .as_mut()
-            .ok_or_else(|| "resident dataplane is not active".to_owned())?
-            .publish_prepared_generation(
-                config,
-                prepared,
-                latency_seed,
-                dns_reload_snapshot.as_ref(),
-                || match staged {
-                    Some(staged) => staged.publish(),
-                    None => Ok(()),
-                },
-            )?;
+        let mut report = publish().map_err(|error| {
+            let Some(active) = owner.as_ref() else {
+                return error;
+            };
+            let (reused, required) = active.demand(&candidate);
+            // Keep the two request-local counters with this failure across
+            // legacy String boundaries, including coalesced reloads.
+            format!("{error} [LPM demand {reused}/{required}]")
+        })?;
         let after = owner.as_ref().map(RoutingOwner::generation);
         report["routingGeneration"] = json!(after);
         report["routingSwapped"] = json!(after != before);
@@ -317,12 +349,23 @@ impl ResidentProductionRuntime {
         );
 
         let phase_started = Instant::now();
-        cleanup_production_topology(
-            &mut self.cleanup_steps,
-            native_peer_attached,
-            native_host_attached,
-            self.native_backend_requested,
-        );
+        let transferred = binding_cleanup_ok && self.release_topology();
+        if transferred {
+            self.cleanup_steps
+                .push(json!({"name":"transfer-production-topology","status":"pass"}));
+        } else if self.topology.is_some_and(|id| !id.matches())
+            && !runtime_resource_leftovers(false).is_empty()
+        {
+            self.cleanup_steps
+                .push(json!({"name":"production-topology-identity-changed","status":"fail"}));
+        } else {
+            cleanup_production_topology(
+                &mut self.cleanup_steps,
+                native_peer_attached,
+                native_host_attached,
+                self.native_backend_requested,
+            );
+        }
         push_cleanup_phase_timing(
             &mut phase_timings,
             "production_topology_cleanup",
@@ -344,7 +387,10 @@ impl ResidentProductionRuntime {
 
         let phase_started = Instant::now();
         let after_pin_snapshot = bpf_dae_snapshot();
-        let leftovers_after_cleanup = runtime_resource_leftovers(false);
+        let mut leftovers_after_cleanup = runtime_resource_leftovers(false);
+        if transferred {
+            leftovers_after_cleanup.retain(|s| !TopologyLease::owns(s));
+        }
         let sys_fs_bpf_dae_mutated = self.before_pin_snapshot != after_pin_snapshot;
         push_cleanup_phase_timing(
             &mut phase_timings,

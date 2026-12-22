@@ -9,6 +9,10 @@ const ZERO: [u8; 4] = [0; 4];
 
 #[derive(Debug)]
 pub(in crate::production_runtime_owner) struct RoutingOwner {
+    connectivity: Map,
+    outbounds: Outbounds,
+    banks: Map,
+    domain_capacity: u32,
     selector: Map,
     tries: Map,
     current: Image,
@@ -24,6 +28,13 @@ struct Image {
     slots: Vec<u32>,
     // None selects the bootstrap routing_map.
     handle: Option<Map>,
+    domain: DomainBank,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct DomainBank {
+    id: u32,
+    slot: Option<u32>,
 }
 
 impl Image {
@@ -47,41 +58,10 @@ fn layout_matches(previous: &Plan, next: &Plan) -> bool {
         .eq(next.domain_sets.iter().map(|s| &s.values))
 }
 
-struct Slots {
-    indices: Vec<u32>,
-    create: Vec<(usize, u32)>,
-}
-
-fn allocate(
-    current: &Image,
-    plan: &Plan,
-    capacity: u32,
-    unavailable: &BTreeSet<u32>,
-) -> Result<Slots, String> {
-    let mut used = unavailable.clone();
-    used.extend(current.slots.iter().copied());
-    let mut free = (0..capacity).filter(|slot| !used.contains(slot));
-    let mut slots = Slots {
-        indices: Vec::with_capacity(plan.lpm_sets.len()),
-        create: Vec::new(),
-    };
-    for (index, set) in plan.lpm_sets.iter().enumerate() {
-        let slot = if let Some(old) = current.plan.lpm_sets.iter().position(|s| s == set) {
-            current.slots[old]
-        } else if let Some((_, slot)) = slots.create.iter().find(|(i, _)| &plan.lpm_sets[*i] == set)
-        {
-            *slot
-        } else {
-            let slot = free.next().ok_or_else(|| {
-                format!("insufficient LPM slots for atomic routing update (capacity {capacity}, occupied {})",used.len())
-            })?;
-            slots.create.push((index, slot));
-            slot
-        };
-        slots.indices.push(slot);
-    }
-    Ok(slots)
-}
+mod allocation;
+mod outbounds;
+use allocation::{Slots, allocate};
+use outbounds::Outbounds;
 
 fn encode(plan: &Plan, slots: &[u32], generation: u32) -> Result<Vec<u8>, String> {
     if plan.matches.len() > MAX_MATCH_SET_LEN
@@ -95,8 +75,7 @@ fn encode(plan: &Plan, slots: &[u32], generation: u32) -> Result<Vec<u8>, String
     let mut bytes = vec![0; size_of::<BpfMatchSet>() * (MAX_MATCH_SET_LEN + 1)];
     bytes[..4].copy_from_slice(&generation.to_ne_bytes());
     bytes[4..8].copy_from_slice(&(plan.matches.len() as u32).to_ne_bytes());
-    // Layout IDs are local to the owning domain map. An incompatible
-    // domain layout requires a fresh physical map.
+    // The bootstrap map is layout 1. Staged banks use 2 or 3.
     bytes[8..12].copy_from_slice(&1u32.to_ne_bytes());
     for (dst, rule) in bytes.chunks_exact_mut(24).skip(1).zip(&plan.matches) {
         dst.copy_from_slice(&rule.bytes);
@@ -114,7 +93,7 @@ fn encode(plan: &Plan, slots: &[u32], generation: u32) -> Result<Vec<u8>, String
     Ok(bytes)
 }
 
-fn check_budget(plan: &Plan, slots: &Slots) -> Result<(), String> {
+fn check_budget(plan: &Plan, slots: &Slots, domain_capacity: u32) -> Result<(), String> {
     // Allow for a leaf and an intermediate node per new prefix. This is
     // a pressure check, not a reservation or exact kernel accounting.
     let prefixes: usize = slots
@@ -124,6 +103,7 @@ fn check_budget(plan: &Plan, slots: &Slots) -> Result<(), String> {
         .sum();
     let estimate = prefixes
         .saturating_mul(160)
+        .saturating_add((domain_capacity as usize).saturating_mul(256))
         .saturating_add(slots.create.len() * 8192 + 65536);
     let available = std::fs::read_to_string("/proc/meminfo")
         .ok()
@@ -173,6 +153,7 @@ fn check_budget(plan: &Plan, slots: &Slots) -> Result<(), String> {
 impl RoutingOwner {
     pub(in crate::production_runtime_owner) fn from_native(
         native: &NativeEbpfRuntimeState,
+        config: &dae_config::Config,
         plan: Arc<Plan>,
         routing_ids: &[Option<u32>],
     ) -> Option<Self> {
@@ -197,6 +178,7 @@ impl RoutingOwner {
         if selector.info().map_type != 12
             || selector.info().max_entries != 1
             || tries.info().map_type != 12
+            || tries.info().max_entries != MAX_LPM_NUM
             || selector
                 .lookup_elem_bytes(&ZERO, &mut [0; 4])
                 .err()?
@@ -205,12 +187,20 @@ impl RoutingOwner {
         {
             return None;
         }
-        Some(Self::new(selector, tries, plan, generation))
-    }
-
-    fn new(selector: Map, tries: Map, plan: Arc<Plan>, generation: u32) -> Self {
+        let domain = open("domain_routing_map")?;
+        let banks = open("domain_banks")?;
+        if domain.info().map_type != 9
+            || banks.info().map_type != 12
+            || banks.info().max_entries != 2
+        {
+            return None;
+        }
         let slots = (0..plan.lpm_sets.len() as u32).collect();
-        Self {
+        Some(Self {
+            connectivity: open("outbound_connectivity_map")?,
+            outbounds: Outbounds::default().extend(config)?,
+            banks,
+            domain_capacity: domain.info().max_entries,
             selector,
             tries,
             current: Image {
@@ -218,19 +208,51 @@ impl RoutingOwner {
                 slots,
                 generation,
                 handle: None,
+                domain: DomainBank {
+                    id: domain.info().id,
+                    slot: None,
+                },
             },
             rollback: None,
             last_generation: generation,
             pending_cleanup: BTreeSet::new(),
-        }
+        })
     }
 
-    pub(in crate::production_runtime_owner) fn compatible(&self, plan: &Plan) -> bool {
-        layout_matches(&self.current.plan, plan)
+    pub(in crate::production_runtime_owner) fn accepts(&self, config: &dae_config::Config) -> bool {
+        self.outbounds.extend(config).is_some()
+    }
+
+    pub(in crate::production_runtime_owner) fn domain_id(&self) -> u32 {
+        self.current.domain.id
+    }
+
+    fn retire_domain(&self, bank: DomainBank) {
+        if let Some(slot) = bank.slot
+            && bank != self.current.domain
+            && let Err(e) = self.banks.delete_elem_bytes(&slot.to_ne_bytes())
+            && e.raw_os_error() != Some(libc::ENOENT)
+        {
+            // The slot is unreachable and will be overwritten before reuse.
+            eprintln!("failed to release inactive domain bank {slot}: {e}");
+        }
     }
 
     pub(in crate::production_runtime_owner) fn generation(&self) -> u32 {
         self.current.generation
+    }
+
+    pub(in crate::production_runtime_owner) fn slot_counts(&self) -> (usize, usize) {
+        (self.current.slots.len(), self.pending_cleanup.len())
+    }
+
+    pub(in crate::production_runtime_owner) fn demand(&self, plan: &Plan) -> (usize, usize) {
+        let reused = plan
+            .lpm_sets
+            .iter()
+            .filter(|s| self.current.plan.lpm_sets.contains(s))
+            .count();
+        (reused, plan.lpm_sets.len() - reused)
     }
 
     fn collect(&mut self) {
@@ -250,6 +272,7 @@ impl RoutingOwner {
         let active: BTreeSet<_> = self.current.slots.iter().copied().collect();
         self.pending_cleanup
             .extend(image.slots.iter().copied().filter(|s| !active.contains(s)));
+        self.retire_domain(image.domain);
         drop(image);
         self.collect();
     }
@@ -282,12 +305,20 @@ impl RoutingOwner {
 
     pub(in crate::production_runtime_owner) fn prepare(
         &mut self,
-        plan: Arc<Plan>,
+        config: &dae_config::Config,
+        prepared: &mut dae_resident_dataplane::facade::ResidentPreparedDataplane,
     ) -> Result<Option<PreparedRouting<'_>>, String> {
-        if !self.compatible(&plan) {
-            return Err("DNS layout requires a new domain routing map".into());
-        }
-        if self.current.plan.matches == plan.matches && self.current.plan.lpm_sets == plan.lpm_sets
+        let outbounds = self
+            .outbounds
+            .extend(config)
+            .ok_or("stable outbound IDs exhausted")?;
+        prepared.assign_outbound_ids(&outbounds.ids(config))?;
+        let plan = Arc::clone(prepared.routing_plan());
+        let same_layout = layout_matches(&self.current.plan, &plan);
+        if same_layout
+            && outbounds == self.outbounds
+            && self.current.plan.matches == plan.matches
+            && self.current.plan.lpm_sets == plan.lpm_sets
         {
             return Ok(None);
         }
@@ -299,16 +330,32 @@ impl RoutingOwner {
             .checked_add(1)
             .filter(|v| *v <= ROUTING_POLICY_MAX_GENERATION)
             .ok_or_else(|| "routing cache generation exhausted".to_owned())?;
-        self.collect();
-        let slots = allocate(
-            &self.current,
-            &plan,
-            self.tries.info().max_entries,
-            &self.pending_cleanup,
-        )?;
-        check_budget(&plan, &slots)?;
-        let bytes = encode(&plan, &slots.indices, generation)?;
+        let capacity = self.tries.info().max_entries;
+        let slots = match allocate(&self.current, &plan, capacity, &self.pending_cleanup) {
+            Err(e) if e.starts_with("resident LPM cleanup pending:") => {
+                // A failed deletion can clear on retry. Don't sleep in the commit section.
+                self.collect();
+                allocate(&self.current, &plan, capacity, &self.pending_cleanup)?
+            }
+            result => result?,
+        };
+        let reserve = if same_layout { 0 } else { self.domain_capacity };
+        check_budget(&plan, &slots, reserve).or_else(|_| check_budget(&plan, &slots, reserve))?;
+        let mut bytes = encode(&plan, &slots.indices, generation)?;
+        let mut domain = self.current.domain;
+        let mut fresh = None;
+        if !same_layout {
+            let map = maps::create_domain_map(self.domain_capacity)?;
+            let slot = if domain.slot == Some(0) { 1u32 } else { 0 };
+            domain = DomainBank {
+                id: map.info().id,
+                slot: Some(slot),
+            };
+            fresh = Some((slot, map));
+        }
+        bytes[8..12].copy_from_slice(&domain.slot.map_or(1, |s| 2 + s).to_ne_bytes());
         let next = Image {
+            domain,
             plan,
             slots: slots.indices,
             generation,
@@ -317,17 +364,29 @@ impl RoutingOwner {
         // Until selection succeeds, staged slots are unreachable. On error
         // remove only the subset installed by this transaction.
         let mut staged = PreparedRouting {
+            new_keys: outbounds.new_keys(&self.outbounds, config),
+            seeded: 0,
+            outbounds,
             owner: self,
             installed: Vec::new(),
             next: None,
+            staged_bank: None,
         };
+        if let Some((slot, map)) = fresh {
+            staged
+                .owner
+                .banks
+                .update_elem_bytes(&slot.to_ne_bytes(), &map.as_raw_fd().to_ne_bytes())
+                .map_err(|e| maps::allocation_error("prepare domain bank", e))?;
+            staged.staged_bank = Some(domain);
+        }
         for (index, slot) in slots.create {
             let map = maps::create_lpm_map(&next.plan.lpm_sets[index])?;
             staged
                 .owner
                 .tries
                 .update_elem_bytes(&slot.to_ne_bytes(), &map.as_raw_fd().to_ne_bytes())
-                .map_err(|e| format!("stage LPM slot {slot}: {e}"))?;
+                .map_err(|e| maps::allocation_error(&format!("stage LPM slot {slot}"), e))?;
             staged.installed.push(slot);
         }
         staged.next = Some(next);
@@ -338,16 +397,35 @@ impl RoutingOwner {
 pub(in crate::production_runtime_owner) struct PreparedRouting<'a> {
     owner: &'a mut RoutingOwner,
     next: Option<Image>,
+    staged_bank: Option<DomainBank>,
     installed: Vec<u32>,
+    new_keys: Vec<[u8; 3]>,
+    seeded: usize,
+    outbounds: Outbounds,
 }
 
 impl PreparedRouting<'_> {
+    pub(in crate::production_runtime_owner) fn domain_id(&self) -> u32 {
+        self.staged_bank.unwrap_or(self.owner.current.domain).id
+    }
     pub(in crate::production_runtime_owner) fn publish(mut self) -> Result<(), String> {
         let next = self
             .next
             .take()
             .ok_or_else(|| "missing staged policy".to_owned())?;
+        for key in &self.new_keys {
+            self.owner
+                .connectivity
+                .update_elem_bytes(key, &1u32.to_ne_bytes())
+                .map_err(|e| maps::allocation_error("seed new outbound connectivity", e))?;
+            self.seeded += 1;
+        }
         next.select(&self.owner.selector)?;
+        // Only a successful selection can expose these IDs to in-flight
+        // packets. Keep them reserved through a later persistence rollback.
+        self.owner.outbounds = std::mem::take(&mut self.outbounds);
+        self.seeded = 0;
+        self.staged_bank = None;
         self.installed.clear();
         self.owner.last_generation = next.generation;
         self.owner.rollback = Some(std::mem::replace(&mut self.owner.current, next));
@@ -357,6 +435,16 @@ impl PreparedRouting<'_> {
 
 impl Drop for PreparedRouting<'_> {
     fn drop(&mut self) {
+        for key in &self.new_keys[..self.seeded] {
+            if let Err(error) = self.owner.connectivity.delete_elem_bytes(key)
+                && error.raw_os_error() != Some(libc::ENOENT)
+            {
+                eprintln!("failed to remove unpublished outbound key {key:?}: {error}");
+            }
+        }
+        if let Some(bank) = self.staged_bank.take() {
+            self.owner.retire_domain(bank);
+        }
         if !self.installed.is_empty() {
             self.owner.pending_cleanup.extend(self.installed.drain(..));
             self.owner.collect();

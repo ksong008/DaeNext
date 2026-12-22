@@ -4,7 +4,14 @@ pub(super) fn check_startup(
     options: &ProductionRuntimeOwnerOptions,
     lan_ifaces: &[String],
     wan_ifaces: &[String],
+    topology: Option<&TopologyLease>,
 ) -> Result<Vec<Value>, String> {
+    if let Some(lease) = topology {
+        if !options.native_ebpf_requested || !options.execute {
+            return Err("topology transfer requires native execution".into());
+        }
+        lease.check()?;
+    }
     let mut checks = preflight_checks(options);
     checks.extend(resident_interface_validation_checks(lan_ifaces, wan_ifaces));
     checks.extend(resident_kernel_feature_checks(lan_ifaces, wan_ifaces));
@@ -19,7 +26,10 @@ pub(super) fn check_startup(
         return Err(failure(preflight_blockers(&checks, true)));
     }
     let names_in_use = production_names_check_failed(&checks);
-    if options.execute && (options.native_ebpf_requested || names_in_use) {
+    if topology.is_some() {
+        checks.retain(|item| item["name"] != "production-names-free");
+        checks.push(json!({"name":"production-topology-verified","status":"pass"}));
+    } else if options.execute && (options.native_ebpf_requested || names_in_use) {
         cleanup_stale_production_owner_after_crash(
             lan_ifaces,
             wan_ifaces,

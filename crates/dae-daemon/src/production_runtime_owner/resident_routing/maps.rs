@@ -30,6 +30,11 @@ pub(super) fn update_lpm_array_map(
     lpm_sets: &[SharedResidentIpPrefixSet],
     previous: Option<&[SharedResidentIpPrefixSet]>,
 ) -> Result<(), String> {
+    if lpm_array_map.info().map_type != 12
+        || lpm_array_map.info().max_entries != dae_ebpf_support::abi::MAX_LPM_NUM
+    {
+        return Err("incompatible resident lpm_array_map capacity or type".into());
+    }
     for (index, prefixes) in lpm_sets.iter().enumerate() {
         if previous.and_then(|sets| sets.get(index)) == Some(prefixes) {
             continue;
@@ -155,6 +160,30 @@ pub(super) fn resident_outbound_connectivity_entries(
     entries
 }
 
+pub(super) fn allocation_error(operation: &str, err: io::Error) -> String {
+    if matches!(
+        err.raw_os_error(),
+        Some(libc::ENOMEM | libc::EAGAIN | libc::ENOSPC)
+    ) {
+        format!("resident policy allocation temporarily unavailable: {operation}: {err}")
+    } else {
+        format!("{operation}: {err}")
+    }
+}
+
+pub(super) fn create_domain_map(capacity: u32) -> Result<ValidatedRuntimeMapHandle, String> {
+    let fd = create_bpf_map(CreateBpfMapSpec {
+        name: "domain_routing_map",
+        map_type: 9,
+        key_size: 16,
+        value_size: 128,
+        max_entries: capacity,
+        map_flags: 0,
+    })
+    .map_err(|e| allocation_error("create domain routing map", e))?;
+    ValidatedRuntimeMapHandle::from_owned_fd(fd).map_err(|e| e.to_string())
+}
+
 pub(super) fn create_image(bytes: &[u8]) -> Result<ValidatedRuntimeMapHandle, String> {
     let fd = create_bpf_map(CreateBpfMapSpec {
         name: "routing_image",
@@ -164,7 +193,7 @@ pub(super) fn create_image(bytes: &[u8]) -> Result<ValidatedRuntimeMapHandle, St
         max_entries: 1,
         map_flags: 0,
     })
-    .map_err(|e| format!("create routing image: {e}"))?;
+    .map_err(|e| allocation_error("create routing image", e))?;
     let map = ValidatedRuntimeMapHandle::from_owned_fd(fd).map_err(|e| e.to_string())?;
     map.update_elem_bytes(&0u32.to_ne_bytes(), bytes)
         .map_err(|e| format!("fill routing image: {e}"))?;
@@ -181,7 +210,7 @@ pub(super) fn create_lpm_map(prefixes: &[IpPrefix]) -> Result<ValidatedRuntimeMa
             max_entries: LPM_MAX_ENTRIES,
             map_flags: BPF_F_NO_PREALLOC,
         })
-        .map_err(|err| format!("create resident LPM trie map failed: {err}"))?,
+        .map_err(|err| allocation_error("create resident LPM trie map failed", err))?,
     )
     .map_err(|err| format!("create resident LPM trie map failed: {err}"))?;
     let one = 1_u32.to_ne_bytes();
@@ -199,8 +228,9 @@ pub(super) fn create_lpm_map(prefixes: &[IpPrefix]) -> Result<ValidatedRuntimeMa
                     batch_supported = false;
                 }
                 Err(error) => {
-                    return Err(format!(
-                        "batch update resident LPM trie map failed: {error}"
+                    return Err(allocation_error(
+                        "batch update resident LPM trie map failed",
+                        error,
                     ));
                 }
             }
@@ -210,7 +240,7 @@ pub(super) fn create_lpm_map(prefixes: &[IpPrefix]) -> Result<ValidatedRuntimeMa
         for prefix in chunk {
             let key = prefix_to_lpm_key(prefix);
             map.update_elem_bytes(&key, &one)
-                .map_err(|err| format!("update resident LPM trie map failed: {err}"))?;
+                .map_err(|err| allocation_error("update resident LPM trie map failed", err))?;
         }
     }
     Ok(map)

@@ -109,7 +109,7 @@ pub fn routing_swap_compatible(active: &Config, desired: &Config) -> bool {
             .eq(desired.group.iter().map(|g| &g.name))
 }
 
-fn physical_bindings_changed(active: &Config, desired: &Config) -> bool {
+pub fn physical_bindings_changed(active: &Config, desired: &Config) -> bool {
     active.dns.bind != desired.dns.bind
         || active.global.resident_runtime_profile() != desired.global.resident_runtime_profile()
         || active.global.tproxy_port != desired.global.tproxy_port

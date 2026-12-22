@@ -14,6 +14,40 @@ impl ResidentPreparedDataplane {
         &self.routing_plan
     }
 
+    /// Translate compiler offsets to physical IDs in both matchers and
+    /// in the handoff lookup. Built-in actions never appear in this table.
+    pub fn assign_outbound_ids(&mut self, ids: &[u8]) -> Result<(), String> {
+        let mut remap = BTreeMap::new();
+        for (offset, &id) in ids.iter().enumerate() {
+            let old = OutboundIndex::try_from_user_offset(offset)
+                .map_err(|e| e.to_string())?
+                .value();
+            if !(OutboundIndex::USER_DEFINED_MIN.value()..=OutboundIndex::USER_DEFINED_MAX.value())
+                .contains(&id)
+                || remap.values().any(|&v| v == id)
+            {
+                return Err("invalid stable outbound assignment".into());
+            }
+            remap.insert(old, id);
+        }
+        if remap.iter().all(|(from, to)| from == to) {
+            return Ok(());
+        }
+        let map = |id| remap.get(&id).copied().unwrap_or(id);
+        self.plan.proxies = std::mem::take(&mut self.plan.proxies)
+            .into_iter()
+            .map(|(key, group)| (map(key), group))
+            .collect();
+        self.plan.default_outbound = self.plan.default_outbound.map(map);
+        let plan = Arc::make_mut(&mut self.routing_plan);
+        for rule in &mut plan.matches {
+            rule.outbound = map(rule.outbound);
+            rule.bytes[18] = rule.outbound;
+        }
+        self.routing_matcher = crate::host_routing_plan::matcher_for_plan(plan)?;
+        Ok(())
+    }
+
     /// Reuse only the immutable node descriptions from a compatible generation.
     /// Routing, DNS, health, execution bindings and selectors are always rebuilt.
     pub fn for_reload(
