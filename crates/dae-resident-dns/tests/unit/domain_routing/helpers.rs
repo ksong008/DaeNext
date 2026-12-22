@@ -28,7 +28,7 @@ impl ResidentDomainRoutingMapOwner {
         Self {
             inner: gate.resource(ResidentDomainRoutingMapState {
                 map_id: Some(map_id),
-                published: HashMap::new(),
+                ..Default::default()
             }),
         }
     }

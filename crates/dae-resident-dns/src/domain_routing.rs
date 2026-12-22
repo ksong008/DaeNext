@@ -54,6 +54,9 @@ struct ResidentDomainRoutingMapState {
     map_id: Option<u32>,
     // The active generation alone owns DNS keys and per-bit reference counts.
     published: HashMap<DomainRoutingIpKey, [u32; 32]>,
+    // Only the immediately preceding bank can be restored. Its bitmaps are
+    // republished from the tracker, so only the keys are needed for deletes.
+    previous_bank: Option<(u32, Vec<DomainRoutingIpKey>)>,
 }
 
 #[derive(Debug)]
@@ -506,20 +509,26 @@ impl ResidentDomainRoutingMapOwner {
                 .iter()
                 .map(|e| (e.key, e.bitmap))
                 .collect::<HashMap<_, _>>();
+            let same_bank = state.map_id == Some(map_id);
             let mut deletes = Vec::new();
-            if state.map_id == Some(map_id) {
+            let obsolete = |key: &&DomainRoutingIpKey| !published.contains_key(*key);
+            if same_bank {
                 updates.retain(|e| state.published.get(&e.key) != Some(&e.bitmap));
-                deletes.extend(
-                    state
-                        .published
-                        .keys()
-                        .filter(|key| !published.contains_key(*key))
-                        .copied(),
-                );
-                deletes.sort_unstable();
+                deletes.extend(state.published.keys().filter(obsolete).copied());
+            } else if let Some((previous_id, keys)) = &state.previous_bank
+                && *previous_id == map_id
+            {
+                deletes.extend(keys.iter().filter(obsolete).copied());
             }
+            deletes.sort_unstable();
             if !updates.is_empty() || !deletes.is_empty() {
                 apply(map_id, &updates, &deletes)?;
+            }
+            // Keep the rollback baseline intact until the map transaction succeeds.
+            if !same_bank {
+                state.previous_bank = state
+                    .map_id
+                    .map(|id| (id, state.published.keys().copied().collect()));
             }
             state.map_id = Some(map_id);
             state.published = published;
