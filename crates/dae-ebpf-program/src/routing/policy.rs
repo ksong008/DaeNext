@@ -83,7 +83,12 @@ pub(super) unsafe fn domain_action(
     cached: u64,
 ) -> i64 {
     let action = (cached & ACTION_MASK) as i64;
-    let domain = lookup_domain_route(&info.dip);
+    // Validate even negative DNS cache hits against the selected bank.
+    let selected = policy::active();
+    if policy::tag(generation(selected), wan, info.is_ipv4 != 0) != tag {
+        return CACHE_MISS;
+    }
+    let domain = lookup_domain_route(selected, &info.dip);
     if cached as u8 != WORD_MARKER {
         return if domain.is_null() { action } else { CACHE_MISS };
     }
@@ -106,7 +111,6 @@ pub(super) unsafe fn domain_action(
         return CACHE_MISS;
     }
     let index = (descriptor as u32) & (MAX_MATCH_SET_LEN - 1);
-    let selected = policy::active();
     let rule = unsafe { policy::rule(selected, index) };
     if rule.is_null() {
         return CACHE_MISS;
@@ -117,9 +121,5 @@ pub(super) unsafe fn domain_action(
     } else {
         unsafe { ptr::addr_of!((*rule).outbound).read_volatile() }
     };
-    // Validate the exact image that supplied the action.
-    if policy::tag(generation(selected), wan, info.is_ipv4 != 0) != tag {
-        return CACHE_MISS;
-    }
     ((cached & MUST_BIT) | ((mark as u64) << 8) | outbound as u64) as i64
 }

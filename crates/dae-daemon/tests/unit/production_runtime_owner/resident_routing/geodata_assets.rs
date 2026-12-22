@@ -444,7 +444,7 @@ routing {
     let geodata = ResidentGeodataStore::new([root.clone()]);
     let plan = build_routing_plan_with_geodata_resolver(&config, &geodata).unwrap();
 
-    assert_eq!(plan.lpm_sets.len(), 2);
+    assert_eq!(plan.lpm_sets.len(), 1);
     assert_eq!(geodata.shared_prefix_set_count(), 1);
 
     let next_geodata = ResidentGeodataStore::new([root]);

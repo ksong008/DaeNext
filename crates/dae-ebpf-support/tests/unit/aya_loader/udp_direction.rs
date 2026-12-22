@@ -658,3 +658,63 @@ fn publish_test_image(loaded: &AyaUserspaceLoadedObject, depth: u32, generation:
     )
     .unwrap();
 }
+
+#[test]
+#[ignore = "native test for the expanded outer map"]
+fn dynamic_policy_uses_all_twelve_slot_bits() {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    let mut loaded = loaded_with_timeout(None);
+    let name = "tproxy_lan_ingress_l2";
+    load(&mut loaded, name);
+    let (pkt, _, key) = flow(false);
+    assert_eq!(dae_ebpf_abi::MAX_LPM_NUM, 2056);
+    let outer = map_fd(&loaded, "lpm_array_map");
+    let routes = map_fd(&loaded, "routing_map");
+    let mut rule = BpfMatchSet {
+        kind: dae_ebpf_abi::MATCH_TYPE_IP_SET,
+        outbound: 1,
+        ..Default::default()
+    };
+    let fallback = BpfMatchSet {
+        kind: crate::MATCH_TYPE_FALLBACK,
+        outbound: 2,
+        ..Default::default()
+    };
+    update_map_elem_bytes(routes, &1u32.to_ne_bytes(), bytes(&fallback)).unwrap();
+    for (i, slot) in [7u32, 2047, 2048, 2055, 2056].into_iter().enumerate() {
+        let args = [11u32, 20, 4, dae_ebpf_abi::MAX_LPM_SIZE, 1];
+        // SAFETY: the array holds the initialized map creation fields.
+        let fd = unsafe {
+            libc::syscall(
+                libc::SYS_bpf,
+                0,
+                args.as_ptr(),
+                std::mem::size_of_val(&args),
+            )
+        };
+        assert!(fd >= 0);
+        // SAFETY: successful BPF_MAP_CREATE returns a newly owned fd.
+        let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
+        if slot != 7 {
+            let mut ip = [0u8; 20];
+            ip[..4].copy_from_slice(&128u32.to_ne_bytes());
+            ip[4..].copy_from_slice(bytes(&key.dip));
+            update_map_elem_bytes(fd.as_raw_fd(), &ip, &1u32.to_ne_bytes()).unwrap();
+        }
+        let r = update_map_elem_bytes(outer, &slot.to_ne_bytes(), &fd.as_raw_fd().to_ne_bytes());
+        if slot == 2056 {
+            assert!(r.is_err());
+            println!("slot {slot} out of range");
+            continue;
+        }
+        r.unwrap();
+        rule.value[..4].copy_from_slice(&slot.to_ne_bytes());
+        update_map_elem_bytes(routes, &0u32.to_ne_bytes(), bytes(&rule)).unwrap();
+        publish_test_image(&loaded, 2, 2 + i as u32);
+        for _ in 0..2 {
+            let actual = run(&loaded, name, &pkt, 0);
+            assert_eq!(actual, if slot == 7 { 7 } else { 2 }, "slot {slot}");
+            println!("slot {slot} action {actual}");
+        }
+    }
+}

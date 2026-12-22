@@ -386,6 +386,9 @@ impl BpfLpmKey {
 
 pub const TASK_COMM_LEN: usize = 16;
 pub const MAX_MATCH_SET_LEN: u32 = 32 * 32;
+/// Disjoint active and staged policies plus eight spare (allocatable) entries.
+pub const MAX_LPM_NUM: u32 = 2 * MAX_MATCH_SET_LEN + 8;
+pub const MAX_LPM_SIZE: u32 = 2_048_000;
 /// The last array slot is outside the rule loop. A zero generation or an
 /// unpublished slot disables UDP caching, including for legacy writers.
 pub const ROUTING_POLICY_SLOT: u32 = MAX_MATCH_SET_LEN;

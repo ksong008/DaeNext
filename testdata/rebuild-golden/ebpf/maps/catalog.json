@@ -40,6 +40,15 @@
     {
       "flags": 0,
       "key_size": 4,
+      "max_entries": 2,
+      "name": "domain_banks",
+      "pinning": "PinNone",
+      "type": "ArrayOfMaps",
+      "value_size": 4
+    },
+    {
+      "flags": 0,
+      "key_size": 4,
       "max_entries": 1,
       "name": "active_policy",
       "pinning": "PinNone",
@@ -49,7 +58,7 @@
     {
       "flags": 0,
       "key_size": 4,
-      "max_entries": 1032,
+      "max_entries": 2056,
       "name": "lpm_array_map",
       "pinning": "PinByName",
       "type": "ArrayOfMaps",
