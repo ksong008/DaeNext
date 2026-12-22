@@ -1,4 +1,5 @@
 use super::*;
+use crate::plan::ResidentUdpExecutorFactory;
 use mpsc::error::TrySendError;
 use std::pin::Pin;
 use std::task::{Context, Poll, Waker};
@@ -162,8 +163,10 @@ impl UdpProxyFlow {
             && key.original_destination().port() != RESIDENT_DNS_DEFAULT_PORT
             && upstream.proxy.chain_parent.is_none()
             && matches!(
-                upstream.proxy.handler,
-                ResidentProxyProtocolPlan::Socks5Tcp { .. }
+                upstream.proxy.execution().udp,
+                ResidentUdpExecutorFactory::Socks5Associate
+                    | ResidentUdpExecutorFactory::Hysteria2Datagram
+                    | ResidentUdpExecutorFactory::TuicPacket(TuicUdpRelayMode::Native)
             );
         let input = local.then(Handoff::default);
         let future: Driver = Box::pin(drive_proxy(key, upstream, context, rx, input.clone()));

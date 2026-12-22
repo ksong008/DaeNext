@@ -51,7 +51,7 @@ async fn reply_handle_waits_for_bounded_queue_capacity() {
     let (sender, mut receiver) = mpsc::channel(1);
     let metrics = Arc::new(ResidentDataplaneMetrics::default());
     let handle = UdpReplyHandle {
-        senders: Arc::new(vec![sender]),
+        lanes: Arc::new(vec![ReplyLane::new(sender)]),
         closing: Arc::new(AtomicBool::new(false)),
         metrics: Arc::clone(&metrics),
         payload_admission: ResidentUdpPayloadAdmission::new(1, 1024),
@@ -59,7 +59,8 @@ async fn reply_handle_waits_for_bounded_queue_capacity() {
     let target: SocketAddr = "127.0.0.1:53".parse().unwrap();
     let peer: SocketAddr = "127.0.0.1:10000".parse().unwrap();
     let (response, _response_rx) = oneshot::channel();
-    handle.senders[0]
+    handle.lanes[0]
+        .sender
         .try_send(UdpReplyRequest {
             work: ResidentUdpWorkGuard::new(
                 Arc::clone(&handle.metrics),
@@ -118,7 +119,7 @@ async fn detached_reply_uses_the_bounded_queue_without_a_waiter_task() {
     let metrics = Arc::new(ResidentDataplaneMetrics::default());
     let payload_admission = ResidentUdpPayloadAdmission::new(1, 1024);
     let handle = UdpReplyHandle {
-        senders: Arc::new(vec![sender]),
+        lanes: Arc::new(vec![ReplyLane::new(sender)]),
         closing: Arc::new(AtomicBool::new(false)),
         metrics,
         payload_admission: payload_admission.clone(),
@@ -174,7 +175,10 @@ async fn blocked_reply_shard_does_not_delay_an_independent_shard() {
     let metrics = Arc::new(ResidentDataplaneMetrics::default());
     let payload_admission = ResidentUdpPayloadAdmission::new(1, 1024);
     let handle = UdpReplyHandle {
-        senders: Arc::new(vec![first_sender, second_sender]),
+        lanes: Arc::new(vec![
+            ReplyLane::new(first_sender),
+            ReplyLane::new(second_sender),
+        ]),
         closing: Arc::new(AtomicBool::new(false)),
         metrics,
         payload_admission: payload_admission.clone(),
@@ -192,7 +196,8 @@ async fn blocked_reply_shard_does_not_delay_an_independent_shard() {
     let first_peer = peers[0].expect("a tuple must hash to the first shard");
     let second_peer = peers[1].expect("a tuple must hash to the second shard");
     let occupied_payload = payload_admission.try_acquire(1).unwrap();
-    handle.senders[0]
+    handle.lanes[0]
+        .sender
         .try_send(UdpReplyRequest {
             work: ResidentUdpWorkGuard::new(
                 Arc::clone(&handle.metrics),
