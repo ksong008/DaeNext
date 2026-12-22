@@ -82,6 +82,16 @@ impl Default for DnsCacheStore {
 }
 
 impl DnsCacheStore {
+    /// Release excess buckets after a burst without evicting any responses.
+    pub fn trim_sparse_entries(&mut self) {
+        if let DnsCacheEntries::Map { entries, .. } = &mut self.entries
+            && entries.capacity() >= 256
+            && entries.len() <= entries.capacity() / 4
+        {
+            entries.shrink_to(entries.len() * 2);
+        }
+    }
+
     pub fn new(capacity: usize) -> Self {
         Self {
             capacity,

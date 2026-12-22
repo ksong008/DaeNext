@@ -1,7 +1,9 @@
 use super::*;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+const TRIM_IDLE_DELAY: Duration = Duration::from_secs(30);
 
 const DOMAIN_ROUTING_MAINTENANCE_RETRY_DELAY: Duration = Duration::from_secs(1);
 
@@ -127,6 +129,31 @@ impl ResidentDnsDomainRouting {
         Ok(state.cache.next_expiry_unix())
     }
 
+    fn trim_sparse_tables(&self, observed_generation: u64) -> Result<(), String> {
+        let _admission = self.dispatch.blocking_lock();
+        let _mutation = self.lock_mutation()?;
+        // A writer ahead of us in the queue can end the quiet period.
+        if self.maintenance.generation() != Some(observed_generation) {
+            return Ok(());
+        }
+        {
+            let mut state = self.lock_state()?;
+            state.owner.trim_sparse_tables();
+            state.cache.trim_sparse_entries();
+        }
+        self.fence
+            .inner
+            .with_active(self.generation, |state| {
+                let table = &mut state.published;
+                if table.capacity() >= 256 && table.len() <= table.capacity() / 4 {
+                    table.shrink_to(table.len() * 2);
+                }
+                Ok::<_, io::Error>(())
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     fn sweep_expired(&self) -> Result<(), String> {
         // This function runs on the maintenance OS thread. FIFO admission is
         // shared with async commits; release it after each bounded batch.
@@ -140,10 +167,16 @@ fn run_domain_routing_maintenance(
     signal: ResidentDnsDomainRoutingMaintenanceSignal,
 ) {
     let mut last_error = None;
+    let mut observed_generation = None;
+    let mut next_trim = None;
     loop {
         let Some(generation) = signal.generation() else {
             return;
         };
+        if observed_generation != Some(generation) {
+            observed_generation = Some(generation);
+            next_trim = Some(Instant::now() + TRIM_IDLE_DELAY);
+        }
         let next_expiry = match domain_routing.next_expiry_unix() {
             Ok(next_expiry) => next_expiry,
             Err(error) => {
@@ -165,10 +198,20 @@ fn run_domain_routing_maintenance(
                 }
             } else {
                 last_error = None;
+                next_trim = Some(Instant::now() + TRIM_IDLE_DELAY);
             }
             continue;
         }
         last_error = None;
+        // Trim once after a quiet period. With no subsequent changes the
+        // worker can sleep until the next expiry, notification or shutdown.
+        if next_trim.is_some_and(|deadline| Instant::now() >= deadline) {
+            if let Err(error) = domain_routing.trim_sparse_tables(generation) {
+                report_maintenance_error(&mut last_error, error);
+            }
+            next_trim = None;
+            continue;
+        }
         let timeout = next_expiry.map(|deadline| {
             Duration::from_secs(
                 deadline
@@ -177,7 +220,9 @@ fn run_domain_routing_maintenance(
                     .unwrap_or(u64::MAX),
             )
         });
-        if signal.wait_for_change(generation, timeout) {
+        let trim_wait =
+            next_trim.map(|deadline| deadline.saturating_duration_since(Instant::now()));
+        if signal.wait_for_change(generation, timeout.into_iter().chain(trim_wait).min()) {
             return;
         }
     }

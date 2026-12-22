@@ -135,3 +135,56 @@ fn failed_expiry_removal_keeps_cache_and_owner_for_retry() {
     assert_eq!(state.cache.len(), 1);
     assert_eq!(state.owner.tracker().owner_count(), 1);
 }
+
+#[test]
+fn idle_trim_rechecks_writers_and_preserves_live_routes() {
+    let routing = test_domain_routing();
+    let token = routing.generation;
+    let capacity = || {
+        routing
+            .fence
+            .inner
+            .with_active(token, |state| {
+                Ok::<_, io::Error>(state.published.capacity())
+            })
+            .unwrap()
+            .unwrap()
+    };
+    let apply = |event| {
+        let mut state = routing.state.lock().unwrap();
+        routing.apply_event(&mut state.owner, event).unwrap();
+    };
+    let ip = [0, 0, 65535, 1];
+    apply(DomainRoutingDnsEvent::from_keys("keep", &[2], [ip]));
+    apply(DomainRoutingDnsEvent::from_keys(
+        "burst",
+        &[1],
+        (1..=512).map(|i| [0, 0, 65535, i]),
+    ));
+    let generation = routing.maintenance.generation().unwrap();
+    apply(DomainRoutingDnsEvent::remove("burst"));
+    routing.maintenance.notify_deadline_changed();
+    let before = capacity();
+    assert!(before >= 256);
+    routing.trim_sparse_tables(generation).unwrap();
+    assert_eq!(capacity(), before);
+    routing
+        .trim_sparse_tables(routing.maintenance.generation().unwrap())
+        .unwrap();
+    assert!(capacity() < before);
+    let entries = routing.state.lock().unwrap().owner.tracker().entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].bitmap[0], 2);
+    routing
+        .fence
+        .inner
+        .with_active(token, |state| {
+            assert_eq!(state.published.len(), 1);
+            assert_eq!(state.published[&ip], entries[0].bitmap);
+            Ok::<_, io::Error>(())
+        })
+        .unwrap()
+        .unwrap();
+    apply(DomainRoutingDnsEvent::remove("keep"));
+    assert_eq!(routing.state.lock().unwrap().owner.tracker().ip_count(), 0);
+}

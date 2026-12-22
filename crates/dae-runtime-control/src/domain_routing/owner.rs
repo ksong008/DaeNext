@@ -1,5 +1,16 @@
 use super::*;
 impl DomainRoutingOwner {
+    /// Called by idle maintenance only. Leave headroom for the next burst.
+    pub fn trim_sparse_tables(&mut self) {
+        fn trim<K: Eq + std::hash::Hash, V>(table: &mut std::collections::HashMap<K, V>) {
+            if table.capacity() >= 256 && table.len() <= table.capacity() / 4 {
+                table.shrink_to(table.len() * 2);
+            }
+        }
+        trim(&mut self.tracker.owners);
+        trim(&mut self.tracker.ips);
+    }
+
     pub fn map_id(&self) -> Option<u32> {
         self.map_id
     }

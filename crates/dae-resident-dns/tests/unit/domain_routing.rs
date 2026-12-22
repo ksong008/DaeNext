@@ -427,7 +427,7 @@ fn published_generation_fences_late_writes_from_retired_generation() {
     let entries = fence
         .inner
         .with_active(generation(2), |state| {
-            Ok::<_, io::Error>(state.tracker.entries())
+            Ok::<_, io::Error>(published_entries(state))
         })
         .unwrap()
         .unwrap();
@@ -459,7 +459,7 @@ fn domain_routing_fence_rejects_a_generation_bound_to_another_map() {
     let entries = fence
         .inner
         .with_active(generation(1), |state| {
-            Ok::<_, io::Error>(state.tracker.entries())
+            Ok::<_, io::Error>(published_entries(state))
         })
         .unwrap()
         .unwrap();
@@ -552,7 +552,7 @@ fn activation_serializes_with_an_in_flight_old_generation_write() {
     let entries = fence
         .inner
         .with_active(generation(2), |state| {
-            Ok::<_, io::Error>(state.tracker.entries())
+            Ok::<_, io::Error>(published_entries(state))
         })
         .unwrap()
         .unwrap();
@@ -582,7 +582,7 @@ fn same_logical_id_from_another_physical_runtime_cannot_write() {
     let entries = fence
         .inner
         .with_active(generation_for(9, 1), |state| {
-            Ok::<_, io::Error>(state.tracker.entries())
+            Ok::<_, io::Error>(published_entries(state))
         })
         .unwrap()
         .unwrap();
@@ -626,4 +626,71 @@ fn bpf_commit_keeps_committed_cache_readable_and_releases_state_lock() {
     assert_eq!(state.cache.len(), 1);
     assert_eq!(state.owner.tracker().owner_count(), 1);
     assert!(!state.owner_checked_out);
+}
+
+fn published_entries(state: &ResidentDomainRoutingMapState) -> Vec<DomainRoutingStateEntry> {
+    let mut entries = state
+        .published
+        .iter()
+        .map(|(&key, &bitmap)| DomainRoutingStateEntry { key, bitmap })
+        .collect::<Vec<_>>();
+    entries.sort_unstable_by_key(|e| e.key);
+    entries
+}
+
+#[test]
+fn shared_address_mirror_preserves_other_owners_on_failure_and_removal() {
+    let token = GenerationToken::new(PhysicalRuntimeId::new(0), LogicalGenerationId::new(0));
+    let fence = ResidentDomainRoutingMapOwner::with_gate_and_map(
+        Arc::new(GenerationGate::new(Some(token))),
+        1,
+    );
+    let mut owner = DomainRoutingOwner::default();
+    let ip = [0, 0, 65535, 1];
+    let view = || {
+        fence
+            .inner
+            .with_active(token, |s| Ok::<_, io::Error>(published_entries(s)))
+            .unwrap()
+            .unwrap()
+    };
+    fence
+        .apply_events_with(
+            token,
+            1,
+            &mut owner,
+            [
+                DomainRoutingDnsEvent::from_keys("first", &[1], [ip]),
+                DomainRoutingDnsEvent::from_keys("second", &[2], [ip]),
+            ],
+            |_, _, _| Ok(()),
+        )
+        .unwrap();
+    assert_eq!(view()[0].bitmap[0], 3);
+    assert!(
+        fence
+            .apply_event_with(
+                token,
+                1,
+                &mut owner,
+                DomainRoutingDnsEvent::remove("second"),
+                |_, _, _| Err(io::Error::other("injected failure"))
+            )
+            .is_err()
+    );
+    assert_eq!(view()[0].bitmap[0], 3);
+    assert_eq!(view(), owner.tracker().entries());
+    for key in ["second", "first"] {
+        fence
+            .apply_event_with(
+                token,
+                1,
+                &mut owner,
+                DomainRoutingDnsEvent::remove(key),
+                |_, _, _| Ok(()),
+            )
+            .unwrap();
+        assert_eq!(view(), owner.tracker().entries());
+    }
+    assert!(view().is_empty());
 }
