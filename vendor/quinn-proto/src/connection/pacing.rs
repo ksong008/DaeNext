@@ -18,6 +18,8 @@ pub(super) struct Pacer {
     last_mtu: u16,
     tokens: u64,
     prev: Instant,
+    explicit_rate: Option<std::num::NonZeroU64>,
+    fractional: u32,
 }
 
 impl Pacer {
@@ -30,12 +32,72 @@ impl Pacer {
             last_mtu: mtu,
             tokens: capacity,
             prev: now,
+            explicit_rate: None,
+            fractional: 0,
         }
     }
 
     /// Record that a packet has been transmitted.
     pub(super) fn on_transmit(&mut self, packet_length: u16) {
         self.tokens = self.tokens.saturating_sub(packet_length.into())
+    }
+
+    /// Explicit rates already include the controller's compensation. Neither
+    /// Quinn's 1.25 gain nor the window/RTT estimate applies to this budget.
+    pub(super) fn delay_with_rate(
+        &mut self,
+        rtt: Duration,
+        bytes: u64,
+        mtu: u16,
+        window: u64,
+        now: Instant,
+        rate: Option<std::num::NonZeroU64>,
+    ) -> Option<Instant> {
+        let Some(rate) = rate else {
+            if self.explicit_rate.is_some() {
+                *self = Self::new(rtt, window, mtu, now);
+            }
+            return self.delay(rtt, bytes, mtu, window, now);
+        };
+        const SECOND: u128 = 1_000_000_000;
+        let mtu = u64::from(mtu);
+        let bps = rate.get();
+        // Allow for timer granularity. Quinn can check a new datagram while
+        // the preceding GSO segment is still pending accounting.
+        let capacity = (bps / 250).clamp(2 * mtu, MAX_BURST_SIZE * mtu);
+        if self.explicit_rate.is_none() {
+            // Never transfer a handshake burst into the negotiated budget.
+            self.tokens = mtu;
+            self.prev = now;
+        }
+        let previous = self.explicit_rate.replace(rate).unwrap_or(rate);
+        if self.prev == now && self.tokens >= bytes && previous == rate && self.tokens <= capacity {
+            return None;
+        }
+
+        // Credit elapsed time at the previous rate. Preserve sub-byte credit
+        // across repeated polls and never grant new credit for a clock rewind.
+        let elapsed = now.saturating_duration_since(self.prev).as_nanos();
+        self.prev = now.max(self.prev);
+        let accrued = elapsed
+            .saturating_mul(u128::from(previous.get()))
+            .saturating_add(u128::from(self.fractional));
+        let credit = u128::from(self.tokens) + accrued / SECOND;
+        self.tokens = credit.min(u128::from(capacity)) as u64;
+        self.fractional = if self.tokens == capacity {
+            0
+        } else {
+            (accrued % SECOND) as u32
+        };
+        if self.tokens >= bytes {
+            return None;
+        }
+
+        // Batch wakeups for fast links. Slow links wait for a single packet.
+        let goal = bytes.max((bps / 2_000).min(capacity));
+        let missing = u128::from(goal - self.tokens) * SECOND - u128::from(self.fractional);
+        let ns = missing.div_ceil(u128::from(bps));
+        Some(self.prev + Duration::from_nanos(ns.min(u128::from(u64::MAX)) as u64))
     }
 
     /// Return how long we need to wait before sending `bytes_to_send`
@@ -160,21 +222,15 @@ mod tests {
         let new_instant = old_instant + Duration::from_micros(15);
         let rtt = Duration::from_micros(400);
 
-        assert!(
-            Pacer::new(rtt, 30000, 1500, new_instant)
-                .delay(Duration::from_micros(0), 0, 1500, 1, old_instant)
-                .is_none()
-        );
-        assert!(
-            Pacer::new(rtt, 30000, 1500, new_instant)
-                .delay(Duration::from_micros(0), 1600, 1500, 1, old_instant)
-                .is_none()
-        );
-        assert!(
-            Pacer::new(rtt, 30000, 1500, new_instant)
-                .delay(Duration::from_micros(0), 1500, 1500, 3000, old_instant)
-                .is_none()
-        );
+        assert!(Pacer::new(rtt, 30000, 1500, new_instant)
+            .delay(Duration::from_micros(0), 0, 1500, 1, old_instant)
+            .is_none());
+        assert!(Pacer::new(rtt, 30000, 1500, new_instant)
+            .delay(Duration::from_micros(0), 1600, 1500, 1, old_instant)
+            .is_none());
+        assert!(Pacer::new(rtt, 30000, 1500, new_instant)
+            .delay(Duration::from_micros(0), 1500, 1500, 3000, old_instant)
+            .is_none());
     }
 
     #[test]
@@ -304,5 +360,119 @@ mod tests {
             None
         );
         assert_eq!(pacer.tokens, pacer.capacity);
+    }
+}
+
+#[cfg(test)]
+mod rate_tests {
+    use super::*;
+    use std::num::NonZeroU64;
+
+    #[test]
+    fn explicit_rate_is_in_bytes_and_excludes_window_gain() {
+        let t = Instant::now();
+        let rtt = Duration::from_micros(100);
+        let mut pacer = Pacer::new(rtt, u64::MAX / 10000, 1200, t);
+        let rate = NonZeroU64::new(1_200_000);
+        assert_eq!(
+            pacer.delay_with_rate(rtt, 1200, 1200, 240000, t, rate),
+            None
+        );
+        pacer.on_transmit(1200);
+        let deadline = t + Duration::from_millis(1);
+        assert_eq!(
+            pacer.delay_with_rate(rtt, 1200, 1200, 240000, t, rate),
+            Some(deadline)
+        );
+        assert_eq!(
+            pacer.delay_with_rate(rtt, 1200, 1200, 480000, deadline, rate),
+            None
+        );
+        pacer.on_transmit(1200);
+        assert_eq!(pacer.tokens, 0);
+        assert_eq!(
+            pacer.delay_with_rate(rtt, 1200, 1200, 240000, deadline, None),
+            None
+        );
+        assert_eq!(pacer.tokens, optimal_capacity(rtt, 240000, 1200));
+        assert!(pacer.explicit_rate.is_none());
+    }
+
+    #[test]
+    fn changing_rates_preserves_elapsed_credit_and_bounds_gso_bursts() {
+        let t = Instant::now();
+        let rtt = Duration::from_millis(80);
+        let mut pacer = Pacer::new(rtt, 4800, 1200, t);
+        let send_at = |pacer: &mut Pacer, dt, bps| {
+            pacer.delay_with_rate(
+                rtt,
+                2400,
+                1200,
+                4800,
+                t + Duration::from_millis(dt),
+                NonZeroU64::new(bps),
+            )
+        };
+        assert_eq!(
+            send_at(&mut pacer, 0, 120_000),
+            Some(t + Duration::from_millis(10))
+        );
+        assert_eq!(
+            send_at(&mut pacer, 5, 60_000),
+            Some(t + Duration::from_millis(15))
+        );
+        assert_eq!(send_at(&mut pacer, 15, 60_000), None);
+        pacer.on_transmit(1200);
+        pacer.on_transmit(1200);
+        assert_eq!(send_at(&mut pacer, 1015, 60_000), None);
+        assert_eq!(pacer.tokens, 2400);
+        pacer.on_transmit(1200);
+        pacer.on_transmit(1200);
+        assert_eq!(
+            send_at(&mut pacer, 1015, 60_000),
+            Some(t + Duration::from_millis(1055))
+        );
+    }
+
+    #[test]
+    fn sub_byte_polls_and_rewound_clocks_cannot_create_or_lose_credit() {
+        let t = Instant::now();
+        let mut p = Pacer::new(Duration::ZERO, 5000, 1200, t);
+        let check = |p: &mut Pacer, ms| {
+            p.delay_with_rate(
+                Duration::ZERO,
+                1200,
+                1200,
+                5000,
+                t + Duration::from_millis(ms),
+                NonZeroU64::new(100),
+            )
+        };
+        assert_eq!(check(&mut p, 0), None);
+        p.on_transmit(1200);
+        for ms in [1, 2, 5, 3, 9, 31, 11999] {
+            assert_eq!(check(&mut p, ms), Some(t + Duration::from_secs(12)));
+        }
+        assert_eq!(check(&mut p, 12000), None);
+    }
+
+    #[test]
+    fn high_rate_credit_stays_bounded_after_idle() {
+        let t = Instant::now();
+        let mut p = Pacer::new(Duration::ZERO, u32::MAX.into(), 1200, t);
+        for dt in [0, 60] {
+            assert_eq!(
+                p.delay_with_rate(
+                    Duration::ZERO,
+                    1200,
+                    1200,
+                    u64::MAX,
+                    t + Duration::from_secs(dt),
+                    NonZeroU64::new(u64::MAX)
+                ),
+                None
+            );
+        }
+        assert_eq!(p.tokens, MAX_BURST_SIZE * 1200);
     }
 }

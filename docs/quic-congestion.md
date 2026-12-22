@@ -2,14 +2,47 @@
 
 The Hysteria2 and Juicity `bbr` path uses the local BBRv2 controller. Hysteria2
 still negotiates Brutal when a positive upload budget is agreed. TUIC selects
-Quinn's own controller. The configuration schema, TLS provider and Quinn
-pacing algorithm are unchanged.
+Quinn's own controller. The configuration schema and TLS provider are unchanged.
+Quinn's default pacer remains in use unless Brutal is negotiated.
 
 The initial window is 240,000 bytes. The minimum is four current MTUs.
 After full bandwidth is reached, only ProbeBW on a path with minimum RTT
 below 1 ms can raise the target window to the smaller of half a millisecond
 of estimated delivery and 64 MTUs. ACK growth and the current mode's limits
 still apply. This allowance does not apply in Startup, Drain or ProbeRTT.
+
+## Hysteria2 receive credit
+
+The [Hysteria client reference](https://v2.hysteria.network/docs/advanced/Full-Client-Config/)
+recommends a 2:5 ratio between stream and connection receive windows.
+The balanced profile uses the reference settings.
+
+| Profile | Stream credit | Connection credit |
+| --- | ---: | ---: |
+| Low memory | 3 MiB | 7.5 MiB |
+| Balanced | 8 MiB | 20 MiB |
+| High performance | 16 MiB | 40 MiB |
+
+These limits govern unread stream data for all Hysteria2 congestion modes.
+They do not reserve that much memory at connection startup. QUIC DATAGRAM
+queues and kernel socket buffers have separate limits. TUIC and Juicity
+continue to use Quinn's stream default and their existing connection budgets.
+
+## Brutal pacing
+
+The controller supplies a byte rate only when authentication negotiates
+a positive effective upload budget. The pacer applies the compensated
+rate once, without Quinn's window-based gain. Metrics report bits per second.
+The bucket allows up to four milliseconds of credit, bounded between two
+and 256 datagrams. The sender can coalesce wakeups for up to half a
+millisecond of credit. On small bandwidth-delay products a four-MTU
+congestion window floor leaves room for delayed ACKs and pending segments.
+
+A negotiated rate is a transport target. Protocol overhead, packet loss,
+loss compensation and timer granularity affect application throughput.
+Check the negotiated controller and effective transmit rate in the
+Hysteria2 owner metrics before comparing runs. A server responding with
+`auto` selects the configured BBR or Reno fallback.
 
 ## Source and upgrade notes
 
@@ -24,7 +57,7 @@ still apply. This allowance does not apply in Startup, Drain or ProbeRTT.
   archive's SHA-256 is `2f4bfc015262b9df63c8845072ce59068853ff5872180c2ce2f13038b970e560`.
   Preserve its MIT or Apache-2.0 license. Review the patch against the new
   upstream version before updating the workspace lockfile.
-- The Quinn changes are in `src/congestion.rs`, `src/connection/{mod,paths,packet_builder,spaces}.rs`
+- The Quinn changes are in `src/congestion.rs`, `src/connection/{mod,paths,packet_builder,spaces,pacing}.rs`
   and the feedback tests. Congestion-controlled packets may carry one 64-bit
   token. Only opt-in controllers return a nonzero token. Controllers never
   infer packet identity from a timestamp or a datagram's last packet number.

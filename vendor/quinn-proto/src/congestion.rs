@@ -26,6 +26,12 @@ pub enum PacketOutcome {
 
 /// Common interface for different congestion controllers
 pub trait Controller: Send + Sync {
+    /// Optional explicit pacing budget in bytes per second, including loss
+    /// compensation. The default retains Quinn's congestion-window pacer.
+    fn pacing_rate_bytes_per_second(&self) -> Option<std::num::NonZeroU64> {
+        None
+    }
+
     /// Start an optional delivery sample. Return a path-local token, or zero
     /// to opt out. Called once per in-flight packet, including coalesced packets.
     fn track_packet(&mut self, _sent: Instant, _prior_in_flight: u64, _size: u16) -> u64 {
