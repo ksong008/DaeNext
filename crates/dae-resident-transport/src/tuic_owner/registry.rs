@@ -133,6 +133,8 @@ pub(super) async fn run_tuic_owner_registry(
                             let leases = Arc::clone(&owner.shared.leases);
                             let associations = Arc::clone(&owner.shared.udp_associations);
                             let control_metrics = Arc::clone(&metrics);
+                            let extra = owner.extra.clone();
+                            let watch_connection = connection.clone();
                             let previous = owners.insert(completion.key, owner);
                             metrics.owner_opened();
                             if let Some(previous) = previous {
@@ -148,7 +150,7 @@ pub(super) async fn run_tuic_owner_registry(
                             let read_connection = connection.clone();
                             tasks.spawn(async move {
                                 TuicRegistryTaskCompletion::Transport(
-                                    run_tuic_transport_reader(
+                                    quic_parallel::watch(extra, watch_connection, run_tuic_transport_reader(
                                         completion.key,
                                         instance_id,
                                         read_connection,
@@ -156,7 +158,7 @@ pub(super) async fn run_tuic_owner_registry(
                                         reader_metrics,
                                         udp_relay_mode,
                                         resources,
-                                    )
+                                    ))
                                     .await,
                                 )
                             });
@@ -349,6 +351,7 @@ async fn run_tuic_owner_build(
                     TuicBuildCompletion {
                         key: command.key,
                         owner: Some(TuicOwnedTransport {
+                            extra: command.extra,
                             shared,
                             cell: Arc::clone(&command.cell),
                             control_receiver: Some(control_receiver),

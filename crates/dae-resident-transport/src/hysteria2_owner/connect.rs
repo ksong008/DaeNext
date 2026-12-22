@@ -182,6 +182,7 @@ pub(super) async fn build_hysteria2_transport(
     let instance_id = metrics.next_transport_instance();
     Ok((
         Hysteria2SharedTransport {
+            demand: Arc::default(),
             instance_id,
             _identity: identity,
             remote,

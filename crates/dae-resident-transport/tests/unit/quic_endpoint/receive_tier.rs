@@ -47,3 +47,12 @@ async fn every_replacement_disables_gro_before_advertising_a_smaller_slab() {
         }
     }
 }
+
+#[test]
+fn socket_requests_follow_the_profile_without_expanding_the_send_queue() {
+    use ResidentRuntimeProfile::*;
+    assert_eq!(receive_bytes_for(LowMemory), 256 * 1024);
+    assert_eq!(receive_bytes_for(Balanced), 1024 * 1024);
+    assert_eq!(receive_bytes_for(HighPerformance), 2 * 1024 * 1024);
+    assert_eq!(super::super::QUIC_UDP_SOCKET_BUFFER_BYTES, 256 * 1024);
+}

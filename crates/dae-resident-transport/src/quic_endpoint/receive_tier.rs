@@ -10,6 +10,18 @@ use std::{
     task::{Context, Poll},
 };
 
+pub(super) fn socket_receive_bytes() -> usize {
+    receive_bytes_for(ResidentRuntimeProfileSelection::selected().profile)
+}
+
+fn receive_bytes_for(profile: ResidentRuntimeProfile) -> usize {
+    match profile {
+        ResidentRuntimeProfile::LowMemory => super::QUIC_UDP_SOCKET_BUFFER_BYTES,
+        ResidentRuntimeProfile::Balanced => 1024 * 1024,
+        ResidentRuntimeProfile::HighPerformance => 2 * 1024 * 1024,
+    }
+}
+
 pub(super) fn selected_segments() -> usize {
     segments_for_profile(ResidentRuntimeProfileSelection::selected().profile)
 }

@@ -86,7 +86,13 @@ pub(crate) fn tuic_transport_config(
     let mut transport = quinn::TransportConfig::default();
     crate::receive_budget::QuicReceiveBudget::default().apply(&mut transport);
     if let Some(congestion) = congestion {
-        congestion.install(&mut transport);
+        if congestion == QuicCongestionController::Bbr {
+            let mut config = quinn::congestion::BbrConfig::default();
+            config.short_path_batching(true);
+            transport.congestion_controller_factory(Arc::new(config));
+        } else {
+            congestion.install(&mut transport);
+        }
     }
     transport.keep_alive_interval(Some(Duration::from_secs(DEFAULT_TUIC_KEEPALIVE_SECS)));
     transport.max_idle_timeout(Some(

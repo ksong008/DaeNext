@@ -1,3 +1,4 @@
+use crate::quic_parallel::{self, Demand, Extra, Stream};
 mod associations;
 mod io;
 mod registry;
@@ -295,6 +296,7 @@ impl Drop for TuicLogicalLeaseReservation {
 }
 
 pub struct TuicSharedTransport {
+    demand: Arc<Demand>,
     instance_id: u64,
     _identity: RedactedOwnerIdentity,
     remote: SocketAddr,
@@ -314,6 +316,7 @@ impl TuicSharedTransport {
         }
         let reservation = self.leases.reserve()?;
         Ok(TuicTransportLease {
+            _stream: None,
             transport: Arc::clone(self),
             _reservation: reservation,
         })
@@ -360,6 +363,7 @@ impl Drop for TuicSharedTransport {
 }
 
 pub struct TuicTransportLease {
+    _stream: Option<Stream>,
     transport: Arc<TuicSharedTransport>,
     _reservation: TuicLogicalLeaseReservation,
 }
@@ -459,12 +463,14 @@ impl TuicUdpAssociationLease {
 }
 
 struct TuicOwnedTransport {
+    extra: Option<Arc<Extra>>,
     shared: Arc<TuicSharedTransport>,
     cell: Arc<TuicOwnerCell>,
     control_receiver: Option<mpsc::Receiver<u16>>,
 }
 
 struct TuicBuildCommand {
+    extra: Option<Arc<Extra>>,
     key: TuicOwnerKey,
     cell: Arc<TuicOwnerCell>,
     builder: SingleFlightBuilder<TuicSharedTransport>,
@@ -711,6 +717,7 @@ async fn build_tuic_transport(
     let instance_id = NEXT_INSTANCE_ID.fetch_add(1, Ordering::Relaxed).max(1);
     Ok((
         TuicSharedTransport {
+            demand: Arc::default(),
             instance_id,
             _identity: key.redacted_identity(),
             remote,

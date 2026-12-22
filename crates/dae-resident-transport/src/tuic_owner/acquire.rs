@@ -7,7 +7,45 @@ impl TuicOwnerRegistryHandle {
         caller: QuicEndpointCallerClass,
         deadline: AbsoluteDeadline,
     ) -> Result<TuicTransportLease, String> {
-        let key = TuicOwnerKey::for_binding(&binding)?;
+        if caller != QuicEndpointCallerClass::TcpData
+            || self.resources
+                == TuicOwnerResourceProfile::from_runtime_profile(
+                    dae_resident_core::ResidentRuntimeProfile::LowMemory,
+                )
+        {
+            return self.acquire_owner(binding, caller, deadline, None).await;
+        }
+        let primary = self
+            .acquire_owner(binding.clone(), caller, deadline, None)
+            .await?;
+        let owner = &primary.transport;
+        let (stream, secondary) = owner
+            .demand
+            .select(deadline, |extra, until| {
+                self.acquire_owner(binding, caller, until, Some((owner.instance_id, extra)))
+            })
+            .await;
+        let mut lease = secondary.unwrap_or(primary);
+        lease._stream = Some(stream);
+        Ok(lease)
+    }
+
+    async fn acquire_owner(
+        &self,
+        binding: ResidentProxyBinding,
+        caller: QuicEndpointCallerClass,
+        deadline: AbsoluteDeadline,
+        extra: Option<(u64, Arc<Extra>)>,
+    ) -> Result<TuicTransportLease, String> {
+        let mut key = TuicOwnerKey::for_binding(&binding)?;
+
+        if let Some((instance_id, _)) = &extra {
+            let mut digest = Sha256::new();
+            digest.update(b"dae/parallel-tcp/v1");
+            digest.update(key.digest);
+            digest.update(instance_id.to_be_bytes());
+            key.digest = digest.finalize().into();
+        }
         if key.generation != self.generation {
             return Err(format!(
                 "TUIC owner generation mismatch: requested={} active={}",
@@ -61,6 +99,7 @@ impl TuicOwnerRegistryHandle {
             SingleFlightDecision::Build(builder) => {
                 let (response, receiver) = oneshot::channel();
                 let command = TuicOwnerCommand::Build(TuicBuildCommand {
+                    extra: extra.map(|(_, lane)| lane),
                     key,
                     cell: Arc::clone(&cell),
                     builder,

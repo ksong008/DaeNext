@@ -6,7 +6,7 @@ pub(super) const QUIC_ENDPOINT_CHARGE_SCHEMA: &str = "quinn-endpoint-charge";
 pub(super) const QUIC_ENDPOINT_CHARGE_SCHEMA_VERSION: u64 = 3;
 pub(super) const QUIC_ENDPOINT_CHARGE_MODEL: &str =
     "quinn-0.11-endpoint-and-underlay-safety-reserve";
-pub(super) const QUIC_ENDPOINT_CHARGE_MODEL_VERSION: u64 = 6;
+pub(super) const QUIC_ENDPOINT_CHARGE_MODEL_VERSION: u64 = 7;
 
 const QUINN_RECEIVE_DATAGRAM_LIMIT_BYTES: u64 = 64 * 1024;
 const QUINN_GRO_RECEIVE_SEGMENTS: usize = 64;
@@ -24,19 +24,24 @@ pub(super) struct QuicEndpointSafetyChargeProfile {
 impl QuicEndpointSafetyChargeProfile {
     // These are accounting reserves, not an exact RSS claim. Admission is deliberately outside
     // this model; a later measured profile can replace the values without changing the formula.
-    const OBSERVABILITY_BASELINE: Self = Self {
-        quic_transport_bytes: NonZeroU64::new(256 * 1024).unwrap(),
-        http3_bytes: NonZeroU64::new(256 * 1024).unwrap(),
-        tls_bytes: NonZeroU64::new(128 * 1024).unwrap(),
-        // Reserve for bounded QUIC receive and send queues, including HY2/TUIC bursts.
-        queue_bytes: NonZeroU64::new(
-            dae_outbound_quic::PROXY_DATAGRAM_RECEIVE_BUFFER_BYTES as u64 + 64 * 1024,
-        )
-        .unwrap(),
-        // Linux doubles each requested RCVBUF/SNDBUF for skb accounting.
-        underlay_socket_bytes: NonZeroU64::new(super::QUIC_UDP_SOCKET_BUFFER_BYTES as u64 * 4)
+    fn selected() -> Self {
+        Self {
+            quic_transport_bytes: NonZeroU64::new(256 * 1024).unwrap(),
+            http3_bytes: NonZeroU64::new(256 * 1024).unwrap(),
+            tls_bytes: NonZeroU64::new(128 * 1024).unwrap(),
+            // Reserve for bounded QUIC receive and send queues, including HY2/TUIC bursts.
+            queue_bytes: NonZeroU64::new(
+                dae_outbound_quic::PROXY_DATAGRAM_RECEIVE_BUFFER_BYTES as u64 + 64 * 1024,
+            )
             .unwrap(),
-    };
+            // Linux doubles each requested RCVBUF/SNDBUF for skb accounting.
+            underlay_socket_bytes: NonZeroU64::new(
+                2 * (super::receive_tier::socket_receive_bytes()
+                    + super::QUIC_UDP_SOCKET_BUFFER_BYTES) as u64,
+            )
+            .unwrap(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -106,7 +111,7 @@ impl QuicEndpointCharge {
             .checked_mul(receive_segments)
             .and_then(|value| value.checked_mul(batch_size))
             .ok_or_else(|| "QUIC receive-slab charge overflow".to_owned())?;
-        let profile = QuicEndpointSafetyChargeProfile::OBSERVABILITY_BASELINE;
+        let profile = QuicEndpointSafetyChargeProfile::selected();
         let quic_transport_bytes = profile.quic_transport_bytes.get();
         let http3_bytes = if uses_http3 {
             profile.http3_bytes.get()
@@ -157,7 +162,7 @@ fn conservative_platform_receive_segments() -> usize {
 }
 
 pub(super) fn charge_model_json() -> serde_json::Value {
-    let profile = QuicEndpointSafetyChargeProfile::OBSERVABILITY_BASELINE;
+    let profile = QuicEndpointSafetyChargeProfile::selected();
     serde_json::json!({
         "schema": QUIC_ENDPOINT_CHARGE_SCHEMA,
         "schemaVersion": QUIC_ENDPOINT_CHARGE_SCHEMA_VERSION,
@@ -166,7 +171,9 @@ pub(super) fn charge_model_json() -> serde_json::Value {
         "quinnReceivePayloadCapBytes": QUINN_RECEIVE_DATAGRAM_LIMIT_BYTES,
         "quinnUdpBatchSize": quinn::udp::BATCH_SIZE,
         "udpSocketBufferRequestBytes": super::QUIC_UDP_SOCKET_BUFFER_BYTES,
-        "udpSocketBufferPolicy": "fixed QUIC request; independent of RESIDENT_UDP_SOCKET_BUFFER_BYTES",
+        "udpSocketReceiveRequestBytes": super::receive_tier::socket_receive_bytes(),
+        "udpSocketSendRequestBytes": super::QUIC_UDP_SOCKET_BUFFER_BYTES,
+        "udpSocketBufferPolicy": "profile receive, fixed send; independent of RESIDENT_UDP_SOCKET_BUFFER_BYTES",
         "preSocketOrdinaryReceiveSegments": conservative_platform_receive_segments(),
         "preSocketSalamanderReceiveSegments": QUINN_SINGLE_DATAGRAM_RECEIVE_SEGMENTS,
         "portHoppingSocketCountSource": "runtimeProfile",
