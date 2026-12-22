@@ -39,7 +39,7 @@ impl CertificateChain {
         quic_server_config(
             &self.material.leaf_identity,
             &[DEFAULT_HYSTERIA2_ALPN.as_bytes().to_vec()],
-            Arc::new(hysteria2_transport_config(0, None).unwrap()),
+            Arc::new(hysteria2_transport_config(0, None, Default::default()).unwrap()),
         )
         .unwrap()
     }
@@ -288,7 +288,7 @@ fn udp_wrapper_overhead_is_accounted_in_quinn_mtu_discovery() {
     assert_eq!(hysteria2_mtu_discovery_upper_bound(0).unwrap(), 1_452);
     assert_eq!(hysteria2_mtu_discovery_upper_bound(8).unwrap(), 1_444);
     assert!(
-        hysteria2_transport_config(8, None).is_ok(),
+        hysteria2_transport_config(8, None, Default::default()).is_ok(),
         "a Salamander-sized UDP wrapper overhead must produce a valid Quinn transport config"
     );
     assert!(
@@ -303,5 +303,8 @@ fn udp_wrapper_overhead_is_accounted_in_quinn_mtu_discovery() {
 
 #[tokio::test]
 async fn hysteria2_receive_queue_preserves_a_multiplexed_udp_burst() {
-    crate::datagram_tests::assert_receive_burst(hysteria2_transport_config(0, None).unwrap()).await;
+    crate::datagram_tests::assert_receive_burst(
+        hysteria2_transport_config(0, None, Default::default()).unwrap(),
+    )
+    .await;
 }

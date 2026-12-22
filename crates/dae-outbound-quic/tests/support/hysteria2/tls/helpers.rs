@@ -9,7 +9,7 @@ pub fn build_hysteria2_server_config(
     let config = crate::test_support::quic_server_config(
         &identity,
         &[DEFAULT_HYSTERIA2_ALPN.as_bytes().to_vec()],
-        Arc::new(hysteria2_transport_config(0, None)?),
+        Arc::new(hysteria2_transport_config(0, None, Default::default())?),
     )
     .map_err(|err| bad_tls(format!("Hysteria2 Rustls server QUIC TLS: {err}")))?;
     Ok((config, cert_der))

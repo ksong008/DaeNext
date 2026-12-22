@@ -5,6 +5,7 @@ use dae_outbound_core::error::OutboundError;
 
 use super::Hysteria2CongestionRuntime;
 use super::tls_policy::{Hysteria2ApplicationProtocol, Hysteria2TlsIdentity};
+use crate::receive_budget::QuicReceiveBudget;
 
 pub const DEFAULT_HYSTERIA2_ALPN: &str = Hysteria2ApplicationProtocol::Http3.wire_value();
 pub const DEFAULT_HYSTERIA2_SERVER_NAME: &str = "localhost";
@@ -50,7 +51,7 @@ pub fn build_hysteria2_runtime_client_config_with_session_cache(
         udp_packet_overhead,
         congestion,
         session_cache,
-        crate::receive_budget::QuicReceiveBudget::default(),
+        QuicReceiveBudget::default(),
     )
 }
 
@@ -59,10 +60,9 @@ pub fn build_hysteria2_runtime_client_config_with_receive_budget(
     udp_packet_overhead: usize,
     congestion: Option<Arc<Hysteria2CongestionRuntime>>,
     session_cache: Option<crate::runtime_tls::QuicSessionCache>,
-    receive_budget: crate::receive_budget::QuicReceiveBudget,
+    receive_budget: QuicReceiveBudget,
 ) -> Result<quinn::ClientConfig, OutboundError> {
-    let mut transport = hysteria2_transport_config(udp_packet_overhead, congestion.clone())?;
-    receive_budget.apply(&mut transport);
+    let transport = hysteria2_transport_config(udp_packet_overhead, congestion, receive_budget)?;
     let transport = Arc::new(transport);
     let mut policy = crate::runtime_tls::QuicClientPolicy::new([identity
         .application_protocol()
@@ -80,9 +80,20 @@ pub fn build_hysteria2_runtime_client_config_with_receive_budget(
 pub(crate) fn hysteria2_transport_config(
     udp_packet_overhead: usize,
     congestion: Option<Arc<Hysteria2CongestionRuntime>>,
+    receive_budget: QuicReceiveBudget,
 ) -> Result<quinn::TransportConfig, OutboundError> {
     let mut transport = quinn::TransportConfig::default();
-    crate::receive_budget::QuicReceiveBudget::default().apply(&mut transport);
+    // Hysteria's recommended stream:connection credit ratio is 2:5.
+    // Keep the low-memory connection limit within its previous 8 MiB budget.
+    let stream_bytes: u32 = match receive_budget {
+        QuicReceiveBudget::LowMemory => 3,
+        QuicReceiveBudget::Balanced => 8,
+        QuicReceiveBudget::HighPerformance => 16,
+    } * 1024
+        * 1024;
+    transport
+        .stream_receive_window(stream_bytes.into())
+        .receive_window((stream_bytes / 2 * 5).into());
     transport.keep_alive_interval(Some(Duration::from_secs(DEFAULT_HYSTERIA2_KEEPALIVE_SECS)));
     transport.max_idle_timeout(Some(
         Duration::from_secs(DEFAULT_HYSTERIA2_MAX_IDLE_TIMEOUT_SECS)

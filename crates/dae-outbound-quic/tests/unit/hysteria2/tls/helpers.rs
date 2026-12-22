@@ -4,7 +4,7 @@ pub(super) fn build_hysteria2_test_client_config(
     identity: &Hysteria2TlsIdentity,
     system_ca: Option<Arc<crate::system_ca::SystemCaSnapshot>>,
 ) -> Result<quinn::ClientConfig, OutboundError> {
-    let transport = Arc::new(hysteria2_transport_config(0, None)?);
+    let transport = Arc::new(hysteria2_transport_config(0, None, Default::default())?);
     let mut policy = crate::runtime_tls::QuicClientPolicy::new([identity
         .application_protocol()
         .wire_value()
