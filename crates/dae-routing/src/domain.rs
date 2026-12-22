@@ -1,5 +1,6 @@
+use hashbrown::HashTable;
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::hash::{BuildHasher, Hasher, RandomState};
 use std::sync::{Arc, Weak};
 
 use aho_corasick::AhoCorasick;
@@ -63,16 +64,91 @@ struct SharedDomainSetInner {
 
 #[derive(Debug)]
 enum SharedDomainSetIndex {
-    Full(HashSet<String>),
+    Full(PatternIndex),
     Keyword(AhoCorasick),
-    Suffix(SuffixDomainSetIndex),
+    Suffix(PatternIndex),
     Regex(RegexSet),
 }
 
 #[derive(Debug)]
-struct SuffixDomainSetIndex {
-    exact_or_subdomain: HashSet<String>,
-    subdomain_only: HashSet<String>,
+struct PatternIndex {
+    hash: RandomState,
+    slots: HashTable<u32>,
+    position_mask: u32,
+    has_leading_dot: bool,
+}
+
+// Low bits address the immutable pattern slice. Spare bits carry a hash
+// fingerprint so most misses never need to fetch a String. Even when no
+// bits are spare, a hit always requires equality with the full pattern.
+impl PatternIndex {
+    fn new(patterns: &[String]) -> Option<Self> {
+        let count = u32::try_from(patterns.len()).ok()?;
+        let position_mask = count
+            .checked_next_power_of_two()
+            .map_or(u32::MAX, |n| n - 1);
+        let hash = RandomState::new();
+        let mut slots = HashTable::with_capacity(patterns.len());
+        let mut has_leading_dot = false;
+        for (i, pattern) in (0..count).zip(patterns) {
+            has_leading_dot |= pattern.starts_with('.');
+            let h = Self::pattern_hash(&hash, pattern);
+            let tag = h as u32 & !position_mask;
+            slots
+                .entry(
+                    h,
+                    |&slot| {
+                        slot & !position_mask == tag
+                            && &patterns[(slot & position_mask) as usize] == pattern
+                    },
+                    |&slot| Self::pattern_hash(&hash, &patterns[(slot & position_mask) as usize]),
+                )
+                .or_insert(tag | i);
+        }
+        Some(Self {
+            hash,
+            slots,
+            position_mask,
+            has_leading_dot,
+        })
+    }
+
+    // Each key is one normalized string. Feed its bytes in one write
+    // using the same per-index seed for insertion, rehashing and lookup.
+    fn pattern_hash(hash: &RandomState, name: &str) -> u64 {
+        let mut state = hash.build_hasher();
+        state.write(name.as_bytes());
+        state.finish()
+    }
+
+    fn contains(&self, patterns: &[String], name: &str) -> bool {
+        let h = Self::pattern_hash(&self.hash, name);
+        let mask = self.position_mask;
+        let tag = h as u32 & !mask;
+        self.slots
+            .find(h, |&slot| {
+                slot & !mask == tag && patterns[(slot & mask) as usize] == name
+            })
+            .is_some()
+    }
+
+    fn matches_suffix(&self, patterns: &[String], domain: &str) -> bool {
+        let mut candidate = domain;
+        loop {
+            if (!self.has_leading_dot || !candidate.starts_with('.'))
+                && self.contains(patterns, candidate)
+            {
+                return true;
+            }
+            let Some(dot) = candidate.find('.') else {
+                return false;
+            };
+            if self.has_leading_dot && self.contains(patterns, &candidate[dot..]) {
+                return true;
+            }
+            candidate = &candidate[dot + 1..];
+        }
+    }
 }
 
 impl SharedDomainSet {
@@ -119,17 +195,11 @@ impl SharedDomainSet {
         }
     }
 
-    fn matches(&self, domain: &str) -> bool {
-        let domain = normalize_query_domain(domain);
+    fn matches_normalized(&self, domain: &str) -> bool {
         if let Some(index) = self.inner.index.as_ref() {
-            return index.matches(domain.as_ref());
+            return index.matches(domain, self.patterns());
         }
-        linear_domain_set_matches(
-            self.key(),
-            domain.as_ref(),
-            self.patterns(),
-            self.inner.regex.as_ref(),
-        )
+        linear_domain_set_matches(self.key(), domain, self.patterns(), &self.inner.regex)
     }
 }
 
@@ -214,16 +284,10 @@ impl DomainMatcher {
             if set.bit_index >= self.bit_length || bitmap_has(bitmap, set.bit_index) {
                 continue;
             }
-            if set.matches(domain.as_ref()) {
+            if set.data.matches_normalized(&domain) {
                 bitmap[set.bit_index / 32] |= 1 << (set.bit_index % 32);
             }
         }
-    }
-}
-
-impl DomainSet {
-    fn matches(&self, domain: &str) -> bool {
-        self.data.matches(domain)
     }
 }
 
@@ -233,12 +297,7 @@ impl SharedDomainSetIndex {
             return Ok(None);
         }
         match key {
-            DomainKey::Full => Ok(Some(Self::Full(
-                patterns
-                    .iter()
-                    .map(|pattern| pattern.trim_end_matches('.').to_ascii_lowercase())
-                    .collect(),
-            ))),
+            DomainKey::Full => Ok(PatternIndex::new(patterns).map(Self::Full)),
             DomainKey::Keyword => {
                 if patterns.iter().any(String::is_empty) {
                     return Ok(None);
@@ -252,52 +311,17 @@ impl SharedDomainSetIndex {
                         ))
                     })
             }
-            DomainKey::Suffix => Ok(Some(Self::Suffix(SuffixDomainSetIndex::new(patterns)))),
+            DomainKey::Suffix => Ok(PatternIndex::new(patterns).map(Self::Suffix)),
             DomainKey::Regex => Ok(Some(Self::Regex(regex_set(patterns)?))),
         }
     }
 
-    fn matches(&self, domain: &str) -> bool {
+    fn matches(&self, domain: &str, patterns: &[String]) -> bool {
         match self {
-            Self::Full(index) => index.contains(domain),
+            Self::Full(index) => index.contains(patterns, domain),
             Self::Keyword(index) => index.is_match(domain),
-            Self::Suffix(index) => index.matches(domain),
+            Self::Suffix(index) => index.matches_suffix(patterns, domain),
             Self::Regex(regex) => regex.is_match(domain),
-        }
-    }
-}
-
-impl SuffixDomainSetIndex {
-    fn new(patterns: &[String]) -> Self {
-        let mut exact_or_subdomain = HashSet::with_capacity(patterns.len());
-        let mut subdomain_only = HashSet::new();
-        for pattern in patterns {
-            if let Some(stripped) = pattern.strip_prefix('.') {
-                subdomain_only.insert(stripped.to_owned());
-            } else {
-                exact_or_subdomain.insert(pattern.to_owned());
-            }
-        }
-        Self {
-            exact_or_subdomain,
-            subdomain_only,
-        }
-    }
-
-    fn matches(&self, domain: &str) -> bool {
-        let mut candidate = domain;
-        let mut parent_suffix = false;
-        loop {
-            if self.exact_or_subdomain.contains(candidate)
-                || (parent_suffix && self.subdomain_only.contains(candidate))
-            {
-                return true;
-            }
-            let Some((_, next)) = candidate.split_once('.') else {
-                return false;
-            };
-            candidate = next;
-            parent_suffix = true;
         }
     }
 }

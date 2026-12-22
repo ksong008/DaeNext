@@ -1,5 +1,11 @@
 use super::*;
 
+impl SharedDomainSet {
+    fn matches(&self, domain: &str) -> bool {
+        self.matches_normalized(&normalize_query_domain(domain))
+    }
+}
+
 #[test]
 fn domain_matcher_bitmap_matches_golden_fixture() {
     let fixture = dae_golden::load_json("routing/domain_matcher/basic_bitmap.json").unwrap();
@@ -140,4 +146,125 @@ fn u32_array(value: &serde_json::Value) -> Vec<u32> {
         .iter()
         .map(|value| u32::try_from(value.as_u64().unwrap()).unwrap())
         .collect()
+}
+
+#[test]
+fn position_index_agrees_with_linear_matcher_on_normalized_patterns() {
+    for key in [DomainKey::Full, DomainKey::Suffix] {
+        let mut patterns = (0..50)
+            .map(|i| format!("domain{i}.org"))
+            .collect::<Vec<_>>();
+        patterns.extend(
+            [
+                "EXAMPLE.COM.",
+                "example.com",
+                ".only.org",
+                "..nested.org",
+                "",
+            ]
+            .map(str::to_owned),
+        );
+        let set = SharedDomainSet::from_vec(patterns, key).unwrap();
+        for query in [
+            "Only.org",
+            "a.only.org.",
+            "b.a.only.org",
+            "x.example.com",
+            "EXAMPLE.com.",
+            "example.comm",
+            "domain48.org",
+            "a..nested.org",
+            "a.nested.org",
+            "..",
+            "a..domain1.org",
+        ] {
+            assert_eq!(
+                set.matches(query),
+                linear_domain_set_matches(key, &normalize_query_domain(query), set.patterns(), &[]),
+                "{key:?} {query}"
+            );
+        }
+    }
+}
+
+#[test]
+fn rebuilt_suffix_index_keeps_previous_queries_isolated() {
+    let build = |pattern: &str| {
+        let mut names = (0..DOMAIN_SET_INDEX_MIN_PATTERNS)
+            .map(|i| format!("name{i}.example"))
+            .collect::<Vec<_>>();
+        names.push(pattern.to_owned());
+        SharedDomainSet::from_vec(names, DomainKey::Suffix).unwrap()
+    };
+    let previous = build("Old.Example.");
+    let current = build(".new.example");
+    for (name, old, new) in [
+        ("old.example", true, false),
+        ("www.OLD.example.", true, false),
+        ("new.example", false, false),
+        ("a.new.EXAMPLE.", false, true),
+        ("anew.example", false, false),
+        ("x.name3.example", true, true),
+        ("name3.example.net", false, false),
+    ] {
+        assert_eq!(previous.matches(name), old, "{name}");
+        assert_eq!(current.matches(name), new, "{name}");
+    }
+    assert_eq!(previous.patterns().last().unwrap(), "old.example");
+    assert_eq!(current.patterns().last().unwrap(), ".new.example");
+}
+
+#[test]
+fn indexed_patterns_keep_the_last_position_across_power_of_two_boundaries() {
+    for count in [32, 33, 63, 64, 65, 1025] {
+        let mut names: Vec<_> = (0..count).map(|i| format!("name{i}.example")).collect();
+        names[1] = "NAME0.EXAMPLE.".to_owned();
+        let set = SharedDomainSet::from_vec(names, DomainKey::Full).unwrap();
+        let Some(SharedDomainSetIndex::Full(index)) = set.inner.index.as_ref() else {
+            panic!("expected a full domain index")
+        };
+        assert_eq!(index.slots.len(), count - 1);
+        for pattern in set.patterns() {
+            assert!(index.contains(set.patterns(), pattern));
+        }
+        assert!(!set.matches("missing.example"));
+    }
+}
+
+#[test]
+fn a_matching_fingerprint_alone_cannot_match_a_domain() {
+    let patterns = vec![String::from("stored.example")];
+    let mut index = PatternIndex::new(&patterns).unwrap();
+    let other = "other.example";
+    let h = PatternIndex::pattern_hash(&index.hash, other);
+    // Put the wrong pattern in the exact bucket with the queried fingerprint.
+    index.slots.clear();
+    index
+        .slots
+        .insert_unique(h, h as u32 & !index.position_mask, |_| h);
+    assert!(!index.contains(&patterns, other));
+}
+
+#[test]
+fn bitmap_normalizes_once_for_all_kinds_and_preserves_suffix_boundaries() {
+    let mut matcher = DomainMatcher::new(3);
+    for (bit, key, extra) in [
+        (0, DomainKey::Full, "api.example.net"),
+        (1, DomainKey::Suffix, ".example.net"),
+        (2, DomainKey::Keyword, "api"),
+    ] {
+        let patterns = (0..32)
+            .map(|i| format!("unused{i}.example"))
+            .chain([extra.to_owned()]);
+        matcher.add_set(bit, patterns, key).unwrap();
+    }
+    for (query, bits) in [
+        ("API.Example.Net.", 7),
+        ("Example.NET", 0),
+        ("api.other.example.net", 6),
+        ("api.otherexample.net", 4),
+        ("api.example.net.invalid", 4),
+    ] {
+        assert_eq!(matcher.match_domain_bitmap(query), [bits], "{query}");
+    }
 }
