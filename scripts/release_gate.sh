@@ -42,6 +42,10 @@ run_step "native BPF object contracts" scripts/check_native_bpf_objects.sh
 run_step "workspace check" cargo check --workspace --all-targets "${cargo_profile_args[@]}"
 run_step "workspace library tests" cargo test --workspace --lib "${cargo_profile_args[@]}" -- --test-threads=1
 run_step "isolated QUIC library tests" cargo test -p dae-outbound-quic --lib "${cargo_profile_args[@]}" -- --test-threads=1
+# The patched Quinn crate has its own lockfile and is outside the workspace.
+run_step "Quinn packet feedback and recovery" cargo test --locked \
+  --manifest-path vendor/quinn-proto/Cargo.toml --lib \
+  --no-default-features --features rustls-aws-lc-rs,log,bloom -- --test-threads=1
 # Cargo's --lib selection omits the public contracts in each crate's tests/ directory.
 run_step "daemon identity integration test" cargo test -p dae-product-identity --test daemon_identity "${cargo_profile_args[@]}"
 run_step "QUIC protocol integration tests" cargo test -p dae-outbound-quic --test quic_protocols "${cargo_profile_args[@]}"

@@ -41,7 +41,8 @@ still apply. This allowance does not apply in Startup, Drain or ProbeRTT.
 ## Validation
 
 Run the workspace and vendored tests separately because the vendor directory
-is excluded from the workspace.
+is excluded from the workspace. The release gate runs the independent Quinn
+suite with AWS-LC. The second command below checks its default features.
 
 ```sh
 cargo test --locked -p dae-outbound-quic --all-features --tests
