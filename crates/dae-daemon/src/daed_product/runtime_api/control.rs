@@ -1,4 +1,6 @@
 use super::*;
+mod failure;
+use failure::reload_error;
 
 #[derive(Clone)]
 pub(in crate::daed_product) struct RuntimeReloadHttpContext {
@@ -32,15 +34,18 @@ pub(in crate::daed_product) fn api_runtime_reload_with_context(
     cancelled: impl Fn() -> bool,
 ) -> HttpResponse {
     let reload_started_at = Instant::now();
+    let before = context.runtime.policy_snapshot().map(|s| s.0);
+    let invalid =
+        |message: &str| reload_error(400, message, before, context.runtime.policy_snapshot());
     let body = match json_body(request) {
         Ok(body) if body.is_object() => body,
-        Ok(_) => return HttpResponse::json(400, json!({"error": "reload body must be an object"})),
-        Err(error) => return HttpResponse::json(400, json!({"error": error})),
+        Ok(_) => return invalid("reload body must be an object"),
+        Err(error) => return invalid(&error.to_string()),
     };
     let dry = match body.get("dry") {
         Some(Value::Bool(dry)) => *dry,
         None => false,
-        _ => return HttpResponse::json(400, json!({"error": "dry must be a boolean"})),
+        _ => return invalid("dry must be a boolean"),
     };
     if dry {
         let plan = match prepare_runtime_reload_preview(&context.state) {
@@ -57,7 +62,12 @@ pub(in crate::daed_product) fn api_runtime_reload_with_context(
                     err.api_log_message(),
                     fields,
                 );
-                return HttpResponse::json(err.http_status(), json!({"error": err.to_string()}));
+                return reload_error(
+                    err.http_status(),
+                    &err.to_string(),
+                    before,
+                    context.runtime.policy_snapshot(),
+                );
             }
         };
         let preview = plan.report(Some(&context.config_dir), true);
@@ -111,7 +121,12 @@ pub(in crate::daed_product) fn api_runtime_reload_with_context(
                 err.api_log_message(),
                 fields,
             );
-            return HttpResponse::json(err.http_status(), json!({"error": err.to_string()}));
+            return reload_error(
+                err.http_status(),
+                &err.to_string(),
+                before,
+                context.runtime.policy_snapshot(),
+            );
         }
     };
     let mut fields = BTreeMap::new();

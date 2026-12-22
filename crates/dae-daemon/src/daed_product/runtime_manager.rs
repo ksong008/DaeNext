@@ -431,6 +431,18 @@ impl ProductRuntimeManager {
         )
     }
 
+    pub(super) fn policy_snapshot(&self) -> Option<((u64, u32), (usize, usize))> {
+        let runtime = {
+            let state = self.inner().try_lock().ok()?;
+            let ProductRuntimeInstance::Resident(runtime) = state.runtime.as_ref()? else {
+                return None;
+            };
+            Arc::clone(runtime)
+        };
+        // Diagnostics must not wait behind a publication or extend its deadline.
+        runtime.runtime.try_lock().ok()?.as_ref()?.policy_snapshot()
+    }
+
     pub(super) fn is_running(&self) -> bool {
         self.inner()
             .lock()
