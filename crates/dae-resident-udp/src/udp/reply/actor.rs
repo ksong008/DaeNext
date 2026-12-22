@@ -11,7 +11,9 @@ use dae_resident_core::{
     ResidentUdpPayloadAdmission, ResidentUdpPayloadAdmissionError, ResidentUdpPayloadPermit,
 };
 
+mod immediate;
 mod socket;
+use immediate::Immediate;
 use socket::{UdpReplySocketCache, send_udp_reply, send_udp_reply_batch};
 
 #[derive(Debug)]
@@ -67,9 +69,23 @@ struct UdpReplyRequest {
     download_bytes_on_success: usize,
 }
 
+struct ReplyLane {
+    sender: mpsc::Sender<UdpReplyRequest>,
+    immediate: Arc<Immediate>,
+}
+
+impl ReplyLane {
+    fn new(sender: mpsc::Sender<UdpReplyRequest>) -> Self {
+        Self {
+            sender,
+            immediate: Arc::default(),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct UdpReplyHandle {
-    senders: Arc<Vec<mpsc::Sender<UdpReplyRequest>>>,
+    lanes: Arc<Vec<ReplyLane>>,
     closing: Arc<AtomicBool>,
     metrics: Arc<ResidentDataplaneMetrics>,
     payload_admission: ResidentUdpPayloadAdmission,
@@ -91,7 +107,10 @@ impl UdpReplyHandle {
             .map_err(UdpReplyError::PayloadLimit)?;
         let deadline = time::Instant::now() + RESIDENT_UDP_RESPONSE_TIMEOUT;
         let (response, receiver) = oneshot::channel();
-        let sender = self.sender_for(original_dst, peer);
+        let ReplyLane {
+            sender,
+            immediate: lane,
+        } = self.lane(original_dst, peer);
         let permit = match sender.try_reserve() {
             Ok(permit) => permit,
             Err(mpsc::error::TrySendError::Full(_)) => {
@@ -112,7 +131,7 @@ impl UdpReplyHandle {
         if self.closing.load(Ordering::Acquire) {
             return Err(UdpReplyError::Closing);
         }
-        permit.send(UdpReplyRequest {
+        let request = UdpReplyRequest {
             work: ResidentUdpWorkGuard::new(Arc::clone(&self.metrics), ResidentUdpWorkStage::Reply),
             original_dst,
             peer,
@@ -121,7 +140,8 @@ impl UdpReplyHandle {
             deadline,
             response: Some(UdpReplyCompletion::Result(response)),
             download_bytes_on_success: 0,
-        });
+        };
+        lane.enqueue(|| permit.send(request));
         self.metrics.udp_reply_queued();
         match time::timeout_at(deadline, receiver).await {
             Ok(Ok(result)) => result,
@@ -145,7 +165,10 @@ impl UdpReplyHandle {
             .map_err(UdpReplyError::PayloadLimit)?;
         let deadline = time::Instant::now() + RESIDENT_UDP_RESPONSE_TIMEOUT;
         let (response, receiver) = oneshot::channel();
-        let sender = self.sender_for(original_dst, peer);
+        let ReplyLane {
+            sender,
+            immediate: lane,
+        } = self.lane(original_dst, peer);
         let permit = match sender.try_reserve() {
             Ok(permit) => permit,
             Err(mpsc::error::TrySendError::Full(_)) => {
@@ -166,7 +189,7 @@ impl UdpReplyHandle {
         if self.closing.load(Ordering::Acquire) {
             return Err(UdpReplyError::Closing);
         }
-        permit.send(UdpReplyRequest {
+        let request = UdpReplyRequest {
             work: ResidentUdpWorkGuard::new(Arc::clone(&self.metrics), ResidentUdpWorkStage::Reply),
             original_dst,
             peer,
@@ -175,7 +198,8 @@ impl UdpReplyHandle {
             deadline,
             response: Some(UdpReplyCompletion::Reclaim(response)),
             download_bytes_on_success: 0,
-        });
+        };
+        lane.enqueue(|| permit.send(request));
         self.metrics.udp_reply_queued();
         match time::timeout_at(deadline, receiver).await {
             Ok(Ok(result)) => result,
@@ -203,38 +227,49 @@ impl UdpReplyHandle {
         } else {
             0
         };
-        self.sender_for(original_dst, peer)
-            .try_send(UdpReplyRequest {
-                work: ResidentUdpWorkGuard::new(
-                    Arc::clone(&self.metrics),
-                    ResidentUdpWorkStage::Reply,
-                ),
-                original_dst,
-                peer,
-                payload,
-                _payload_admission: payload_admission,
-                deadline: time::Instant::now() + RESIDENT_UDP_RESPONSE_TIMEOUT,
-                response: None,
-                download_bytes_on_success,
-            })
-            .map_err(|err| match err {
-                mpsc::error::TrySendError::Full(_) => {
-                    self.metrics.udp_reply_queue_full();
-                    self.metrics.udp_reply_failed();
-                    UdpReplyError::QueueFull
-                }
-                mpsc::error::TrySendError::Closed(_) => UdpReplyError::DispatcherClosed,
-            })?;
+        let ReplyLane {
+            sender,
+            immediate: lane,
+        } = self.lane(original_dst, peer);
+        if sender.is_closed() {
+            return Err(UdpReplyError::DispatcherClosed);
+        }
+        if lane.try_send(original_dst, peer, &payload, &self.metrics) {
+            if count_download_on_success {
+                self.metrics.add_download(payload.len());
+            }
+            return Ok(());
+        }
+        lane.enqueue(|| {
+            sender
+                .try_send(UdpReplyRequest {
+                    work: ResidentUdpWorkGuard::new(
+                        Arc::clone(&self.metrics),
+                        ResidentUdpWorkStage::Reply,
+                    ),
+                    original_dst,
+                    peer,
+                    payload,
+                    _payload_admission: payload_admission,
+                    deadline: time::Instant::now() + RESIDENT_UDP_RESPONSE_TIMEOUT,
+                    response: None,
+                    download_bytes_on_success,
+                })
+                .map_err(|err| match err {
+                    mpsc::error::TrySendError::Full(_) => {
+                        self.metrics.udp_reply_queue_full();
+                        self.metrics.udp_reply_failed();
+                        UdpReplyError::QueueFull
+                    }
+                    mpsc::error::TrySendError::Closed(_) => UdpReplyError::DispatcherClosed,
+                })
+        })?;
         self.metrics.udp_reply_queued();
         Ok(())
     }
 
-    fn sender_for(
-        &self,
-        original_dst: SocketAddr,
-        peer: SocketAddr,
-    ) -> &mpsc::Sender<UdpReplyRequest> {
-        &self.senders[stable_udp_reply_shard(original_dst, peer, self.senders.len())]
+    fn lane(&self, original_dst: SocketAddr, peer: SocketAddr) -> &ReplyLane {
+        &self.lanes[stable_udp_reply_shard(original_dst, peer, self.lanes.len())]
     }
 }
 
@@ -281,7 +316,7 @@ impl UdpReplyDispatcher {
             .min(queue_depth)
             .min(socket_cache_capacity);
         let closing = Arc::new(AtomicBool::new(false));
-        let mut senders = Vec::with_capacity(shard_count);
+        let mut lanes = Vec::with_capacity(shard_count);
         let mut stops = Vec::with_capacity(shard_count);
         let mut tasks = Vec::with_capacity(shard_count);
         for shard_index in 0..shard_count {
@@ -292,6 +327,8 @@ impl UdpReplyDispatcher {
             let (sender, receiver) = mpsc::channel(shard_queue_depth);
             let (stop, stop_receiver) = oneshot::channel();
             let task_metrics = Arc::clone(&metrics);
+            let entry = ReplyLane::new(sender);
+            let lane = entry.immediate.clone();
             tasks.push(tokio::spawn(async move {
                 run_udp_reply_actor(
                     receiver,
@@ -300,15 +337,16 @@ impl UdpReplyDispatcher {
                     socket_idle_timeout,
                     send_batch_limit,
                     task_metrics,
+                    lane,
                 )
                 .await
             }));
-            senders.push(sender);
+            lanes.push(entry);
             stops.push(stop);
         }
         Self {
             handle: UdpReplyHandle {
-                senders: Arc::new(senders),
+                lanes: Arc::new(lanes),
                 closing,
                 metrics,
                 payload_admission,
@@ -385,6 +423,7 @@ async fn run_udp_reply_actor(
     socket_idle_timeout: Duration,
     send_batch_limit: usize,
     metrics: Arc<ResidentDataplaneMetrics>,
+    lane: Arc<Immediate>,
 ) -> usize {
     let mut cache = UdpReplySocketCache::new(socket_cache_capacity);
     let socket_idle_timeout = socket_idle_timeout.max(Duration::from_millis(1));
@@ -404,7 +443,7 @@ async fn run_udp_reply_actor(
             biased;
             _ = &mut stop => break,
             _ = eviction.tick() => {
-                let evicted = cache.evict_idle(time::Instant::now(), socket_idle_timeout);
+                let evicted = lane.evict_idle(&mut cache, socket_idle_timeout);
                 if evicted != 0 {
                     metrics.udp_reply_socket_idle_evicted(evicted);
                 }
@@ -430,6 +469,9 @@ async fn run_udp_reply_actor(
                 } else {
                     vec![send_udp_reply(&mut cache, &metrics, &requests[0]).await]
                 };
+                if let Some(request) = requests.last() && results.last().is_some_and(Result::is_ok) {
+                    lane.publish(&receiver, &mut cache, request.original_dst);
+                }
                 for (request, result) in requests.drain(..).zip(results) {
                     if result.is_err() {
                         metrics.udp_reply_failed();

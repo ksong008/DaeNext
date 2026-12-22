@@ -6,7 +6,7 @@ pub(in crate::udp) fn test_reply_handle(
     let (sender, mut receiver) = mpsc::channel::<UdpReplyRequest>(16);
     let (delivered, packets) = mpsc::channel(64);
     let handle = UdpReplyHandle {
-        senders: Arc::new(vec![sender]),
+        lanes: Arc::new(vec![ReplyLane::new(sender)]),
         closing: Arc::new(AtomicBool::new(false)),
         metrics: Arc::clone(&metrics),
         payload_admission: ResidentUdpPayloadAdmission::new(1, 1024 * 1024),

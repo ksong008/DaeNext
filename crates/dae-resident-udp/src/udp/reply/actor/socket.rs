@@ -28,7 +28,7 @@ impl UdpReplySocketCache {
         self.entries.len()
     }
 
-    fn get(&mut self, original_dst: SocketAddr) -> Option<Arc<tokio::net::UdpSocket>> {
+    pub(super) fn get(&mut self, original_dst: SocketAddr) -> Option<Arc<tokio::net::UdpSocket>> {
         self.tick = self.tick.wrapping_add(1);
         let entry = self.entries.get_mut(&original_dst)?;
         entry.last_used = self.tick;

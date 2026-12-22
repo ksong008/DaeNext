@@ -118,3 +118,51 @@ async fn expired_reply_does_not_discard_a_ready_datagram_from_the_same_socket() 
     let read = receiver.recv(&mut received).await.unwrap();
     assert_eq!(&received[..read], b"ready");
 }
+
+#[tokio::test]
+async fn immediate_reply_requires_a_drained_lane_and_a_live_cache_entry() {
+    let receiver = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let peer = receiver.local_addr().unwrap();
+    let sender = Arc::new(tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap());
+    sender.writable().await.unwrap();
+    let dst = sender.local_addr().unwrap();
+    let mut cache = UdpReplySocketCache::new(1);
+    cache.insert(dst, sender);
+    let (tx, mut rx) = mpsc::channel(4);
+    let lane = Arc::<Immediate>::default();
+    let metrics = Arc::<ResidentDataplaneMetrics>::default();
+    let handle = UdpReplyHandle {
+        lanes: Arc::new(vec![ReplyLane {
+            sender: tx,
+            immediate: lane.clone(),
+        }]),
+        closing: Arc::new(AtomicBool::new(false)),
+        payload_admission: ResidentUdpPayloadAdmission::new(1, 1024),
+        metrics: metrics.clone(),
+    };
+    handle.try_send_detached(dst, peer, vec![1], true).unwrap();
+    lane.publish(&rx, &mut cache, dst);
+    handle.try_send_detached(dst, peer, vec![2], true).unwrap();
+    assert_eq!(rx.try_recv().unwrap().payload, [1]);
+    assert_eq!(rx.try_recv().unwrap().payload, [2]);
+    lane.publish(&rx, &mut cache, dst);
+    handle.try_send_detached(dst, peer, vec![3], true).unwrap();
+    assert!(rx.is_empty());
+    let mut bytes = [0u8; 2];
+    let result = time::timeout(Duration::from_secs(1), receiver.recv_from(&mut bytes))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(result, (1, dst));
+    assert_eq!(bytes[0], 3);
+    assert_eq!(metrics.snapshot()["udpReplySent"], 1);
+    assert_eq!(metrics.snapshot()["udpReplyQueued"], 2);
+    cache.remove(dst);
+    handle.try_send_detached(dst, peer, vec![4], true).unwrap();
+    assert_eq!(rx.try_recv().unwrap().payload, [4]);
+    drop(rx);
+    assert!(matches!(
+        handle.try_send_detached(dst, peer, vec![5], true),
+        Err(UdpReplyError::DispatcherClosed)
+    ));
+}
