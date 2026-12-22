@@ -237,6 +237,14 @@ impl Hysteria2CongestionControllerRuntime {
 }
 
 impl Controller for Hysteria2CongestionControllerRuntime {
+    fn pacing_rate_bytes_per_second(&self) -> Option<std::num::NonZeroU64> {
+        let target = self.runtime.state.effective_tx.load(Ordering::Acquire);
+        if target == 0 {
+            return None;
+        }
+        std::num::NonZeroU64::new(self.brutal.compensated_rate(target))
+    }
+
     fn track_packet(&mut self, sent: Instant, prior: u64, size: u16) -> u64 {
         if self.brutal_enabled() {
             return 0;
@@ -475,7 +483,10 @@ impl BrutalController {
             / 1_000_000_000_u128;
         u64::try_from(window)
             .unwrap_or(u64::MAX)
-            .max(u64::from(self.mtu))
+            // Quinn blocks a send when flight + pending bytes >= cwnd.
+            // Leave space for a pending segment and an ACK-eliciting pair
+            // even when the path BDP is smaller than a datagram.
+            .max(4 * u64::from(self.mtu))
     }
 }
 

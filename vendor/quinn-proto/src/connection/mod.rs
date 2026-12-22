@@ -604,7 +604,8 @@ impl Connection {
                     debug_assert!(untracked_bytes <= segment_size as u64);
 
                     let bytes_to_send = segment_size as u64 + untracked_bytes;
-                    if self.path.in_flight.bytes + bytes_to_send >= self.path.congestion.window() {
+                    let window = self.path.congestion.window();
+                    if self.path.in_flight.bytes + bytes_to_send >= window {
                         space_idx += 1;
                         congestion_blocked = true;
                         // We continue instead of breaking here in order to avoid
@@ -615,12 +616,13 @@ impl Connection {
 
                     // Check whether the next datagram is blocked by pacing
                     let smoothed_rtt = self.path.rtt.get();
-                    if let Some(delay) = self.path.pacing.delay(
+                    if let Some(delay) = self.path.pacing.delay_with_rate(
                         smoothed_rtt,
                         bytes_to_send,
                         self.path.current_mtu(),
-                        self.path.congestion.window(),
+                        window,
                         now,
+                        self.path.congestion.pacing_rate_bytes_per_second(),
                     ) {
                         self.timers.set(Timer::Pacing, delay);
                         congestion_blocked = true;
