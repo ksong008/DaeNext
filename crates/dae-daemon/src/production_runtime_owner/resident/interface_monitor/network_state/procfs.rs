@@ -103,7 +103,10 @@ pub(super) fn parse_ipv6_interface_addresses(
             continue;
         }
         let address = ipv6_from_proc_hex(fields[0])?;
-        if address.is_unspecified() || address.is_loopback() {
+        // A WAN link-local address finishing DAD does not change the
+        // routable source set. Gateway changes, including fe80:: next
+        // hops, are tracked separately by the default route fingerprint.
+        if address.is_unspecified() || address.is_loopback() || address.is_unicast_link_local() {
             continue;
         }
         let prefix_len = u8::from_str_radix(fields[2], 16)

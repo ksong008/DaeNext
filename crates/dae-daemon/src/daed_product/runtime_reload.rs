@@ -293,6 +293,12 @@ pub(in crate::daed_product) fn coordinate_runtime_reload_until<'a>(
         return lead.finish(Err(CoordinatedRuntimeReloadError::Prepare(error)));
     }
     drop(previous);
+    // Routing reuse depends on the compiled domain layout. Recheck before
+    // any physical preflight, then once more under the normal commit permit.
+    let transition = match runtime.transition_for_reload(&prepared.runtime_candidate) {
+        Ok(transition) => transition,
+        Err(error) => return lead.finish(Err(error.into())),
+    };
     if let Err(error) = lead.checkpoint("compiled") {
         return lead.finish(Err(error));
     }

@@ -131,3 +131,19 @@ fn configuration_without_wan_interfaces_skips_wan_observation_work() {
         WanNetworkState::empty_verified()
     );
 }
+
+#[test]
+fn link_local_dad_completion_leaves_wan_source_fingerprint_unchanged() {
+    let wanted = std::collections::BTreeSet::from(["eth0".to_owned()]);
+    let before = "fe800000000000000000000000000007 02 40 20 c0 eth0";
+    let after = "fe800000000000000000000000000007 02 40 20 80 eth0";
+    let global = "20010db8000000000000000000000007 02 40 00 80 eth0";
+    assert_eq!(
+        parse_ipv6_interface_addresses(before, &wanted).unwrap(),
+        parse_ipv6_interface_addresses(after, &wanted).unwrap()
+    );
+    assert_ne!(
+        parse_ipv6_interface_addresses(after, &wanted).unwrap(),
+        parse_ipv6_interface_addresses(global, &wanted).unwrap()
+    );
+}

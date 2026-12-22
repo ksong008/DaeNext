@@ -8,6 +8,8 @@ use dae_ebpf_support::{RuntimeMapSnapshot, ValidatedRuntimeMapHandle};
 use serde_json::{Value, json};
 
 mod lpm_batch;
+mod publication;
+pub(super) use publication::RoutingOwner;
 mod maps;
 mod plan;
 mod types;
@@ -66,6 +68,18 @@ pub(super) struct ResidentRoutingApplyCache {
 }
 
 impl ResidentRoutingApplyCache {
+    pub(super) fn prepared(
+        config: &Config,
+        geodata: &ResidentGeodataStore,
+        plan: std::sync::Arc<types::ResidentRoutingPlan>,
+    ) -> Self {
+        let checksum = resident_routing_apply_checksum(&plan);
+        Self {
+            plan: Some((config.clone(), geodata.cache_identity(), plan, checksum)),
+            ..Self::default()
+        }
+    }
+
     fn is_current(&self, key: ResidentRoutingApplyKey, checksum: u64) -> bool {
         self.applied.get(&key).copied() == Some(checksum)
     }

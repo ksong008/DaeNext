@@ -148,6 +148,19 @@ impl PreparedProductRuntime {
             ),
             _ => RuntimeTransitionClass::KernelRebind,
         };
+        // Before compilation retain the conservative rebind decision. The
+        // commit preflight checks the actual compiled DNS layout and owner.
+        if transition == RuntimeTransitionClass::KernelRebind
+            && let (Some(ProductRuntimeInstance::Resident(slot)), Some(active), Some(prepared)) = (
+                &state.runtime,
+                state.config.as_deref(),
+                self.resident.as_ref(),
+            )
+            && routing_swap_compatible(active, &self.config)
+            && slot.with_runtime(|runtime| prepared.supports_routing_swap(runtime)) == Some(true)
+        {
+            return RuntimeTransitionClass::GenerationSwap;
+        }
         if self.renew_transport_trust
             && matches!(
                 transition,

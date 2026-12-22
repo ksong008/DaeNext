@@ -111,7 +111,7 @@ fn domain_set_matches(
 }
 
 #[test]
-pub(super) fn resident_routing_domain_rule_indices_match_main_match_positions() {
+pub(super) fn resident_domain_bits_are_stable_across_non_domain_insertions() {
     let sections = parse_config(
         r#"
 global {
@@ -140,10 +140,14 @@ routing {
         .map(|set| set.rule_index)
         .collect::<Vec<_>>();
     assert_eq!(domain_rule_indices, vec![1, 2, 3]);
-    for index in domain_rule_indices {
+    for (bit, index) in domain_rule_indices.into_iter().enumerate() {
+        assert_eq!(
+            &plan.matches[index].bytes[..4],
+            &((bit + 1) as u32).to_le_bytes()
+        );
         assert_eq!(
             plan.matches[index].kind, "DomainSet",
-            "domain set bit {index} must point at the main routing match slot"
+            "domain set rule {index} must point at the main routing match slot"
         );
     }
 
@@ -152,20 +156,33 @@ routing {
         matcher
             .domain_bitmap_for_domain("exact.example.test")
             .unwrap(),
-        vec![0x2]
+        vec![0x1]
     );
     assert_eq!(
         matcher
             .domain_bitmap_for_domain("www.media.example.test")
             .unwrap(),
-        vec![0x4]
+        vec![0x2]
     );
     assert_eq!(
         matcher
             .domain_bitmap_for_domain("video.invalid.test")
             .unwrap(),
-        vec![0x8]
+        vec![0x4]
     );
+    let mut next = config.clone();
+    next.routing.rules.remove(0);
+    let shifted = build_resident_userspace_routing_matcher(&next).unwrap();
+    for domain in [
+        "exact.example.test",
+        "www.media.example.test",
+        "video.invalid.test",
+    ] {
+        assert_eq!(
+            matcher.domain_bitmap_for_domain(domain).unwrap(),
+            shifted.domain_bitmap_for_domain(domain).unwrap()
+        );
+    }
 }
 
 #[test]

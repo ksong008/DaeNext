@@ -40,6 +40,15 @@
     {
       "flags": 0,
       "key_size": 4,
+      "max_entries": 1,
+      "name": "active_policy",
+      "pinning": "PinNone",
+      "type": "ArrayOfMaps",
+      "value_size": 4
+    },
+    {
+      "flags": 0,
+      "key_size": 4,
       "max_entries": 1032,
       "name": "lpm_array_map",
       "pinning": "PinByName",

@@ -167,6 +167,7 @@ pub enum RoutingMatchKind {
 
 #[derive(Clone, Debug)]
 pub(super) struct MatchSet {
+    pub(super) domain_bit: Option<u16>,
     pub(super) match_type: MatchType,
     pub(super) outbound: OutboundIndex,
     pub(super) not: bool,

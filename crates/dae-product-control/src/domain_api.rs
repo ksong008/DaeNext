@@ -125,7 +125,7 @@ pub mod runtime {
         prepare_runtime_materialization_plan_with_modified_state, process_transition_for_config,
         recover_runtime_apply_transaction, render_dns_section, render_generated_config,
         render_global_config_text, render_routing_section, resident_runtime_traffic_stats,
-        resource_pool_policy_json, restore_runtime_database,
+        resource_pool_policy_json, restore_runtime_database, routing_swap_compatible,
         runtime_desired_state_revision_from_connection, runtime_health_seed_snapshots,
         runtime_modified, runtime_modified_with_prepared_plan, runtime_node_tag,
         runtime_traffic_observation, runtime_traffic_stats_from_history, sync_directory,

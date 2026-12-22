@@ -132,6 +132,7 @@ pub(super) fn map_fd(loaded: &AyaUserspaceLoadedObject, name: &str) -> i32 {
         | Map::SockMap(data)
         | Map::LruHashMap(data)
         | Map::HashMap(data)
+        | Map::ArrayOfMaps(data)
         | Map::Array(data) => data,
         _ => panic!("unexpected map kind for {name}"),
     };

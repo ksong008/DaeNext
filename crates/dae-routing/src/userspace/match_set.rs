@@ -32,6 +32,7 @@ impl MatchSet {
         } = set;
         let mut out = Self {
             match_type: MatchType::Fallback,
+            domain_bit: None,
             outbound,
             not,
             mark,
@@ -95,7 +96,10 @@ impl MatchSet {
         lpm_sets: &BTreeMap<u32, SharedIpPrefixSet>,
     ) -> bool {
         match self.match_type {
-            MatchType::DomainSet => bitmap_has(domain_bitmap, index),
+            MatchType::DomainSet => bitmap_has(
+                domain_bitmap,
+                self.domain_bit.map(usize::from).unwrap_or(index),
+            ),
             MatchType::IpSet => self
                 .lpm_index
                 .and_then(|index| lpm_sets.get(&index))

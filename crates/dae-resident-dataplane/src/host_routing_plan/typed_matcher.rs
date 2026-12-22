@@ -31,9 +31,10 @@ pub(crate) fn userspace_matcher_typed_sets(
     let domain_sets = plan
         .domain_sets
         .iter()
-        .map(|set| {
+        .enumerate()
+        .map(|(bit, set)| {
             Ok(RoutingSharedDomainSet {
-                bit: set.rule_index,
+                bit,
                 patterns: set.values.clone(),
             })
         })

@@ -205,6 +205,7 @@ fn real_resident_start_prepares_before_attach_and_reuses_the_kernel_map_cache() 
                 preparation["routing_map_id"]
             );
         }
+        verify_live_reload(&mut runtime, &config, steps);
         // Exercise the real cache and writer. Freeze the routing map after the
         // first write: a repeated write would now fail with EPERM in-kernel.
         let id = runtime.native_runtime.loaded_map_id("routing_map").unwrap();
@@ -350,4 +351,165 @@ fn assert_physical_attach_evidence(steps: &[Value], prepare_index: usize, backen
         .collect();
     assert_eq!(cgroup.len(), 1);
     assert!(cgroup[0].0 > prepare_index);
+}
+
+fn verify_live_reload(runtime: &mut ResidentProductionRuntime, config: &Config, steps: &[Value]) {
+    let snapshot = runtime.active_generation_snapshot().unwrap();
+    let selector = runtime
+        .native_runtime
+        .loaded_map_id("active_policy")
+        .unwrap();
+    let selected = dae_ebpf_support::ValidatedRuntimeMapHandle::open_by_id(selector).unwrap();
+    let outer = dae_ebpf_support::ValidatedRuntimeMapHandle::open_by_id(
+        runtime
+            .native_runtime
+            .loaded_map_id("lpm_array_map")
+            .unwrap(),
+    )
+    .unwrap();
+    let lookup = |map: &dae_ebpf_support::ValidatedRuntimeMapHandle, index: u32| {
+        let mut id = [0; 4];
+        match map.lookup_elem_bytes(&index.to_ne_bytes(), &mut id) {
+            Ok(()) => Some(u32::from_ne_bytes(id)),
+            Err(e) => {
+                assert_eq!(e.raw_os_error(), Some(libc::ENOENT));
+                None
+            }
+        }
+    };
+    let first = lookup(&outer, 0).unwrap();
+    let iface = || fs::read_to_string("/sys/class/net/dae0/ifindex").unwrap();
+    let index = iface();
+    let program = steps
+        .iter()
+        .find(|step| {
+            step["role"] == "resident_lan_ingress" && step["native_attach"]["iface"] == "route-lan0"
+        })
+        .unwrap()["native_attach"]["program_id"]
+        .as_u64()
+        .unwrap();
+    let assert_action = |dest: u8, expected: u32| {
+        let mut data = [0u8; 54];
+        data[12..14].copy_from_slice(&[8, 0]);
+        data[14] = 0x45;
+        data[16..18].copy_from_slice(&40u16.to_be_bytes());
+        data[22] = 64;
+        data[23] = 17;
+        data[26..30].copy_from_slice(&[192, 0, 2, 1]);
+        data[30..34].copy_from_slice(&[198, 51, dest, 2]);
+        data[34..36].copy_from_slice(&1234u16.to_be_bytes());
+        data[36..38].copy_from_slice(&443u16.to_be_bytes());
+        data[38..40].copy_from_slice(&20u16.to_be_bytes());
+        fs::write("/run/route-test.dat", data).unwrap();
+        let out = Command::new("bpftool")
+            .args([
+                "-j",
+                "prog",
+                "run",
+                "id",
+                &program.to_string(),
+                "data_in",
+                "/run/route-test.dat",
+            ])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(
+            result["retval"].as_i64().unwrap() as u32,
+            expected,
+            "{result}"
+        );
+    };
+    let prepare = |dest: u8| {
+        let mut changed = config.clone();
+        let src = format!(
+            "global {{}}\nrouting {{ dip(198.51.{dest}.0/24) -> block\nl4proto(tcp) -> proxy\nfallback: direct }}"
+        );
+        changed.routing =
+            dae_config::schema::build_config(&dae_config::parser::parse_config(&src).unwrap())
+                .unwrap()
+                .routing;
+        prepare_resident_production_generation(Arc::new(changed), Vec::<PathBuf>::new()).unwrap()
+    };
+    assert_eq!(lookup(&selected, 0), None);
+    assert_action(100, 2);
+    assert_action(101, u32::MAX);
+    let next = prepare(101);
+    assert!(next.supports_routing_swap(runtime));
+    let report = runtime
+        .publish_prepared_generation(next, &[], true)
+        .unwrap();
+    assert_eq!(report["routingSwapped"], true);
+    let old_id = lookup(&selected, 0).unwrap();
+    assert_eq!(lookup(&outer, 0), Some(first));
+    assert!(lookup(&outer, 1).is_some());
+    assert_action(100, u32::MAX);
+    assert_action(101, 2);
+    runtime.restore_active_generation(&snapshot).unwrap();
+    assert_action(100, 2);
+    assert_action(101, u32::MAX);
+    assert_eq!(lookup(&selected, 0), None);
+    assert_eq!(lookup(&outer, 1), None);
+    assert!(dae_ebpf_support::ValidatedRuntimeMapHandle::open_by_id(old_id).is_err());
+    let mut times = Vec::new();
+    for i in 0..8 {
+        let dest = 101 - i % 2;
+        let start = std::time::Instant::now();
+        let report = runtime
+            .publish_prepared_generation(prepare(dest), &[], true)
+            .unwrap();
+        assert_eq!(report["routingSwapped"], true);
+        runtime.commit_generation_publication();
+        times.push(start.elapsed().as_micros());
+        assert_eq!(iface(), index);
+        assert_action(dest, 2);
+        assert_action(201 - dest, u32::MAX);
+        assert_eq!(
+            (0..3)
+                .filter(|slot| lookup(&outer, *slot).is_some())
+                .count(),
+            1
+        );
+    }
+    // A disabled selector must fail the publication, drop every staged
+    // trie, and leave the current generation and its cache authoritative.
+    let active = runtime.active_generation_snapshot().unwrap();
+    let image_id = lookup(&selected, 0).unwrap();
+    let attr = [selected.as_raw_fd() as u32];
+    // SAFETY: BPF_MAP_FREEZE consumes a single initialized descriptor.
+    assert_eq!(
+        unsafe {
+            libc::syscall(
+                libc::SYS_bpf,
+                22,
+                attr.as_ptr(),
+                std::mem::size_of_val(&attr),
+            )
+        },
+        0
+    );
+    assert!(
+        runtime
+            .publish_prepared_generation(prepare(101), &[], true)
+            .unwrap_err()
+            .contains("select routing generation")
+    );
+    assert_eq!(lookup(&selected, 0), Some(image_id));
+    assert_eq!(
+        (0..3)
+            .filter(|slot| lookup(&outer, *slot).is_some())
+            .count(),
+        1
+    );
+    assert!(Arc::ptr_eq(
+        &active.generation,
+        &runtime.active_generation_snapshot().unwrap().generation
+    ));
+    assert_action(100, 2);
+    assert_action(101, u32::MAX);
+    eprintln!(
+        "live routing program={program} dae0={} publish_us={times:?}",
+        index.trim()
+    );
 }

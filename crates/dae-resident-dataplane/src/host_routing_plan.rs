@@ -65,7 +65,13 @@ pub fn build_resident_userspace_routing_matcher_with_geodata(
     geodata: &GeodataResolver,
 ) -> Result<dae_routing::RoutingMatcher, String> {
     let plan = build_routing_plan_with_geodata_resolver(config, geodata)?;
-    let (domain_sets, lpm_sets, matches) = userspace_matcher_typed_sets(&plan)?;
-    dae_routing::RoutingMatcher::from_shared_typed_sets(domain_sets, lpm_sets, matches)
+    matcher_for_plan(&plan)
+}
+
+pub(crate) fn matcher_for_plan(
+    plan: &ResidentRoutingPlan,
+) -> Result<dae_routing::RoutingMatcher, String> {
+    let (domain_sets, lpm_sets, matches) = userspace_matcher_typed_sets(plan)?;
+    dae_routing::RoutingMatcher::from_ordered_domain_sets(domain_sets, lpm_sets, matches)
         .map_err(|error| format!("build resident userspace routing matcher: {error}"))
 }

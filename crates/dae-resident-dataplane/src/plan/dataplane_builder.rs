@@ -4,11 +4,16 @@ use std::collections::HashSet;
 
 pub struct ResidentPreparedDataplane {
     pub(crate) plan: ResidentDataplanePlan,
+    pub(crate) routing_plan: Arc<crate::host_routing_plan::ResidentRoutingPlan>,
     pub(crate) routing_matcher: RoutingMatcher,
     pub(crate) protocol_owner_specs: ResidentProtocolOwnerSpecs,
 }
 
 impl ResidentPreparedDataplane {
+    pub fn routing_plan(&self) -> &Arc<crate::host_routing_plan::ResidentRoutingPlan> {
+        &self.routing_plan
+    }
+
     /// Reuse only the immutable node descriptions from a compatible generation.
     /// Routing, DNS, health, execution bindings and selectors are always rebuilt.
     pub fn for_reload(
@@ -200,11 +205,12 @@ fn prepare(
 ) -> Result<ResidentPreparedDataplane, String> {
     let plan = compile_plan(config, geodata, previous)?;
     let protocol_owner_specs = plan.protocol_owner_specs();
-    let routing_matcher =
-        crate::host_routing_plan::build_resident_userspace_routing_matcher_with_geodata(
-            config, geodata,
-        )?;
+    let routing_plan = Arc::new(
+        crate::host_routing_plan::build_routing_plan_with_geodata_resolver(config, geodata)?,
+    );
+    let routing_matcher = crate::host_routing_plan::matcher_for_plan(&routing_plan)?;
     Ok(ResidentPreparedDataplane {
+        routing_plan,
         plan,
         routing_matcher,
         protocol_owner_specs,

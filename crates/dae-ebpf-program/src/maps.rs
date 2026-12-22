@@ -8,7 +8,7 @@ use aya_ebpf::{
             BPF_MAP_TYPE_PERCPU_ARRAY, BPF_MAP_TYPE_SK_STORAGE, BPF_MAP_TYPE_SOCKMAP,
         },
     },
-    btf_maps::{ArrayOfMaps, LpmTrie},
+    btf_maps::{Array, ArrayOfMaps, LpmTrie},
     macros::{btf_map, map},
 };
 
@@ -176,6 +176,15 @@ static LPM_ARRAY_MAP: ArrayOfMaps<
     LpmTrie<[u32; 4], u32, { MAX_LPM_SIZE as usize }>,
     { MAX_LPM_NUM as usize },
 > = ArrayOfMaps::new();
+
+#[btf_map(name = "active_policy")]
+static ACTIVE_POLICY: ArrayOfMaps<Array<[u8; 24 * 1025], 1>, 1> = ArrayOfMaps::new();
+
+#[cfg(not(test))]
+#[inline(always)]
+pub(crate) fn active_policy_ptr() -> *mut c_void {
+    ptr::addr_of!(ACTIVE_POLICY).cast_mut().cast()
+}
 
 #[map(name = "routing_map")]
 static ROUTING_MAP: RawMap = RawMap::new(

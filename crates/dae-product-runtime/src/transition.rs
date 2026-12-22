@@ -95,8 +95,22 @@ pub fn process_owned_field_changes(active: &Config, desired: &Config) -> Vec<&'s
 }
 
 fn kernel_ownership_changed(active: &Config, desired: &Config) -> bool {
-    active.routing != desired.routing
-        || active.dns.bind != desired.dns.bind
+    active.routing != desired.routing || !routing_swap_compatible(active, desired)
+}
+
+/// Route-only changes can reuse a verified native owner. A tuple carries
+/// a numeric outbound until handoff, so names must retain their positions.
+pub fn routing_swap_compatible(active: &Config, desired: &Config) -> bool {
+    !physical_bindings_changed(active, desired)
+        && active
+            .group
+            .iter()
+            .map(|g| &g.name)
+            .eq(desired.group.iter().map(|g| &g.name))
+}
+
+fn physical_bindings_changed(active: &Config, desired: &Config) -> bool {
+    active.dns.bind != desired.dns.bind
         || active.global.resident_runtime_profile() != desired.global.resident_runtime_profile()
         || active.global.tproxy_port != desired.global.tproxy_port
         || active.global.tproxy_port_protect != desired.global.tproxy_port_protect

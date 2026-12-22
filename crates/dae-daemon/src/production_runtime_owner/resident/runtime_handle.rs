@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 #[derive(Debug)]
 pub struct ResidentProductionRuntime {
     pub(super) runtime_generation: u64,
+    pub(super) routing_owner: Option<RoutingOwner>,
     pub(super) binding_registry: ResidentDatapathBindingRegistry,
     pub(super) read_handle: Arc<ResidentProductionRuntimeReadHandle>,
     pub(super) live_handoff: Option<LiveLoadedTproxyListenSocketMap>,
@@ -27,6 +28,7 @@ pub struct ResidentProductionRuntime {
 pub(crate) struct ResidentActiveGenerationSnapshot {
     pub(super) generation: Arc<ResidentDataplaneGeneration>,
     physical_generation: u64,
+    routing_generation: Option<u32>,
 }
 
 impl ResidentProductionRuntime {
@@ -39,6 +41,7 @@ impl ResidentProductionRuntime {
             .map(|dataplane| ResidentActiveGenerationSnapshot {
                 generation: dataplane.active_generation_snapshot(),
                 physical_generation: self.runtime_generation,
+                routing_generation: self.routing_owner.as_ref().map(RoutingOwner::generation),
             })
     }
 
@@ -61,7 +64,14 @@ impl ResidentProductionRuntime {
             geodata: _,
             dataplane: prepared,
         } = prepared;
-        self.dataplane
+        let owner = &mut self.routing_owner;
+        let before = owner.as_ref().map(RoutingOwner::generation);
+        let staged = match owner.as_mut() {
+            Some(owner) => owner.prepare(Arc::clone(prepared.routing_plan()))?,
+            None => None,
+        };
+        let mut report = self
+            .dataplane
             .as_mut()
             .ok_or_else(|| "resident dataplane is not active".to_owned())?
             .publish_prepared_generation(
@@ -69,7 +79,15 @@ impl ResidentProductionRuntime {
                 prepared,
                 latency_seed,
                 dns_reload_snapshot.as_ref(),
-            )
+                || match staged {
+                    Some(staged) => staged.publish(),
+                    None => Ok(()),
+                },
+            )?;
+        let after = owner.as_ref().map(RoutingOwner::generation);
+        report["routingGeneration"] = json!(after);
+        report["routingSwapped"] = json!(after != before);
+        Ok(report)
     }
 
     pub(crate) fn restore_active_generation(
@@ -81,13 +99,23 @@ impl ResidentProductionRuntime {
                 "resident generation snapshot belongs to a different physical runtime".to_owned(),
             );
         }
+        let owner = &mut self.routing_owner;
         self.dataplane
             .as_mut()
             .ok_or_else(|| "resident dataplane is not active".to_owned())?
-            .restore_generation(Arc::clone(&snapshot.generation))
+            .restore_generation(Arc::clone(&snapshot.generation), || {
+                match (owner.as_mut(), snapshot.routing_generation) {
+                    (Some(owner), Some(generation)) => owner.restore(generation),
+                    (None, None) => Ok(()),
+                    _ => Err("routing owner changed during rollback".to_owned()),
+                }
+            })
     }
 
-    pub(crate) fn commit_generation_publication(&self) {
+    pub(crate) fn commit_generation_publication(&mut self) {
+        if let Some(owner) = self.routing_owner.as_mut() {
+            owner.commit();
+        }
         if let Some(dataplane) = self.dataplane.as_ref() {
             dataplane.commit_generation_publication();
         }
@@ -217,6 +245,7 @@ impl ResidentProductionRuntime {
         let native_peer_attached = self.native_runtime.peer_attached();
         let native_host_attached = self.native_runtime.host_attached();
         let phase_started = Instant::now();
+        self.routing_owner.take();
         let native_reset = self.native_runtime.reset();
         let native_reset_ok = native_reset.is_ok();
         self.cleanup_steps.push(json!({

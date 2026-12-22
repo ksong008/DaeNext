@@ -198,6 +198,7 @@ impl ResidentDataplaneRuntime {
         prepared: ResidentPreparedDataplane,
         latency_seed: &[Value],
         dns_reload_snapshot: Option<&ResidentDnsReloadSnapshot>,
+        publish_policy: impl FnOnce() -> Result<(), String>,
     ) -> Result<Value, String> {
         let started = Instant::now();
         let built = build_resident_dataplane_generation(ResidentGenerationBuildContext {
@@ -214,11 +215,15 @@ impl ResidentDataplaneRuntime {
         let next_token = built.generation.token();
         let next_limit = built.generation.plan.tcp_runtime_config.connection_limit();
         let automatic = built.generation.plan.tcp_admission_automatic;
+        let active = self.coordinator.load();
         let previous_id = self.generation_drain.publish_and_retire(
             &self.coordinator,
             next_token,
             built.generation,
-            |next| next.activate(),
+            |next| {
+                next.activate()?;
+                self.switch_policy(&active, publish_policy)
+            },
             || {
                 self.owner
                     .physical
@@ -244,6 +249,7 @@ impl ResidentDataplaneRuntime {
     pub fn restore_generation(
         &mut self,
         generation: Arc<ResidentDataplaneGeneration>,
+        restore_policy: impl FnOnce() -> Result<(), String>,
     ) -> Result<Value, String> {
         let active = self.coordinator.load();
         if Arc::ptr_eq(&active, &generation) {
@@ -268,7 +274,8 @@ impl ResidentDataplaneRuntime {
                     .services
                     .dns
                     .plan
-                    .activate_domain_routing_generation()
+                    .activate_domain_routing_generation()?;
+                self.switch_policy(&active, restore_policy)
             },
             || {
                 self.owner
@@ -286,6 +293,29 @@ impl ResidentDataplaneRuntime {
             "sharedRuntimeReused": true,
             "bpfOwnerReused": true,
         }))
+    }
+
+    // The next DNS owner has activated, but the coordinator has not yet
+    // published its slot. If the kernel switch fails, restore the old DNS
+    // owner and admission token before the candidate is stopped.
+    fn switch_policy(
+        &self,
+        active: &ResidentDataplaneGeneration,
+        select: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        if let Err(error) = select() {
+            active
+                .services
+                .dns
+                .plan
+                .activate_domain_routing_generation()
+                .map_err(|restore| format!("{error}, restoring DNS ownership failed: {restore}"))?;
+            self.coordinator
+                .generation_gate()
+                .switch(active.token(), || Ok::<_, String>(()))?;
+            return Err(error);
+        }
+        Ok(())
     }
 
     pub fn commit_generation_publication(&self) {
