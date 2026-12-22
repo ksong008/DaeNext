@@ -20,8 +20,11 @@ pub(super) fn record_runtime_publication(state: &mut ProductRuntimeState) {
 }
 
 pub(super) fn same_dns_cache_policy(active: &Config, next: &Config) -> bool {
+    active.routing == next.routing && same_dns_inputs(active, next)
+}
+
+fn same_dns_inputs(active: &Config, next: &Config) -> bool {
     active.dns == next.dns
-        && active.routing == next.routing
         && active.global.fallback_resolver == next.global.fallback_resolver
         && active.global.so_mark_from_dae == next.global.so_mark_from_dae
 }
@@ -42,10 +45,12 @@ pub(super) fn publish_resident_runtime_generation(
         let state = inner
             .lock()
             .map_err(|_| "product runtime manager lock poisoned".to_owned())?;
+        // Only live publications reach this point. A routing change was
+        // admitted only after comparing the compiled domain layout.
         let preserve_dns_cache = state
             .config
             .as_ref()
-            .is_some_and(|active| same_dns_cache_policy(active, &config))
+            .is_some_and(|active| same_dns_inputs(active, &config))
             && state
                 .transition_identity
                 .map(|identity| identity.geodata_input_version)

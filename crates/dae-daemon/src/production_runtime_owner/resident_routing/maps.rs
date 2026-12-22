@@ -155,7 +155,23 @@ pub(super) fn resident_outbound_connectivity_entries(
     entries
 }
 
-fn create_lpm_map(prefixes: &[IpPrefix]) -> Result<ValidatedRuntimeMapHandle, String> {
+pub(super) fn create_image(bytes: &[u8]) -> Result<ValidatedRuntimeMapHandle, String> {
+    let fd = create_bpf_map(CreateBpfMapSpec {
+        name: "routing_image",
+        map_type: 2, // BPF_MAP_TYPE_ARRAY
+        key_size: 4,
+        value_size: bytes.len() as u32,
+        max_entries: 1,
+        map_flags: 0,
+    })
+    .map_err(|e| format!("create routing image: {e}"))?;
+    let map = ValidatedRuntimeMapHandle::from_owned_fd(fd).map_err(|e| e.to_string())?;
+    map.update_elem_bytes(&0u32.to_ne_bytes(), bytes)
+        .map_err(|e| format!("fill routing image: {e}"))?;
+    Ok(map)
+}
+
+pub(super) fn create_lpm_map(prefixes: &[IpPrefix]) -> Result<ValidatedRuntimeMapHandle, String> {
     let map = ValidatedRuntimeMapHandle::from_owned_fd(
         create_bpf_map(CreateBpfMapSpec {
             name: UNUSED_LPM_TYPE_NAME,

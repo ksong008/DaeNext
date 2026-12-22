@@ -285,6 +285,9 @@ fn udp_datapath_cost_by_direction_and_rule_depth() {
                         update_map_elem_bytes(route, &index.to_ne_bytes(), bytes(&rule)).unwrap();
                     }
                     update.publish().unwrap();
+                    if std::env::var_os("DAE_TEST_DYNAMIC_POLICY").is_some() {
+                        publish_test_image(&loaded, depth, 2);
+                    }
                     let program: &SchedClassifier =
                         loaded.ebpf.program(name).unwrap().try_into().unwrap();
                     let (mut data, _, _) = flow(ipv6);
@@ -563,4 +566,95 @@ fn udp_domain_cache_checks_the_exact_word_and_falls_back_across_words() {
     check(0, 0, 7);
     check(1, 0, 2);
     check(0, 0, 7);
+}
+
+#[test]
+#[ignore = "requires BPF access and DAE_TEST_NATIVE_BPF_OBJECT"]
+fn dynamic_udp_policy_keeps_domain_bit_when_rules_move_across_words() {
+    let name = "tproxy_lan_ingress_l2";
+    let mut loaded = loaded_with_timeout(None);
+    load(&mut loaded, name);
+    let (packet, _, key) = flow(false);
+    let domains = map_fd(&loaded, "domain_routing_map");
+    let write = |index: u32, kind, outbound, ordinal: u32| {
+        let mut rule = BpfMatchSet {
+            kind,
+            outbound,
+            ..Default::default()
+        };
+        rule.value[..4].copy_from_slice(&ordinal.to_ne_bytes());
+        update_map_elem_bytes(
+            map_fd(&loaded, "routing_map"),
+            &index.to_ne_bytes(),
+            bytes(&rule),
+        )
+        .unwrap();
+    };
+    let mut bitmap = crate::BpfDomainRouting::default();
+    bitmap.bitmap[0] = 1;
+    update_map_elem_bytes(domains, bytes(&key.dip), bytes(&bitmap)).unwrap();
+    let expect = |action| {
+        // Check both initial evaluation and the cached decision on this tuple.
+        for _ in 0..2 {
+            assert_eq!(run(&loaded, name, &packet, 0), action);
+        }
+    };
+    write(0, crate::MATCH_TYPE_DOMAIN_SET, 2, 1);
+    write(1, crate::MATCH_TYPE_FALLBACK, 1, 0);
+    publish_test_image(&loaded, 2, 2);
+    expect(7);
+
+    // The same domain now blocks at row 32. Its DNS bit is still zero.
+    for i in 0..32 {
+        write(i, crate::MATCH_TYPE_PORT, 2, 0);
+    }
+    write(32, crate::MATCH_TYPE_DOMAIN_SET, 1, 1);
+    write(33, crate::MATCH_TYPE_FALLBACK, 2, 0);
+    publish_test_image(&loaded, 34, 3);
+    expect(2);
+    bitmap.bitmap[0] = 0;
+    bitmap.bitmap[1] = 1;
+    update_map_elem_bytes(domains, bytes(&key.dip), bytes(&bitmap)).unwrap();
+    expect(7);
+}
+
+fn publish_test_image(loaded: &AyaUserspaceLoadedObject, depth: u32, generation: u32) {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    let mut image = vec![0u8; 24 * (crate::MAX_MATCH_SET_LEN + 1)];
+    image[..4].copy_from_slice(&generation.to_ne_bytes());
+    image[4..8].copy_from_slice(&depth.to_ne_bytes());
+    image[8..12].copy_from_slice(&1u32.to_ne_bytes());
+    for (index, rule) in image
+        .chunks_exact_mut(24)
+        .skip(1)
+        .take(depth as usize)
+        .enumerate()
+    {
+        lookup_map_elem_bytes(
+            map_fd(loaded, "routing_map"),
+            &(index as u32).to_ne_bytes(),
+            rule,
+        )
+        .unwrap();
+    }
+    let args = [2u32, 4, image.len() as u32, 1, 0];
+    // SAFETY: BPF_MAP_CREATE consumes the array of five initialized fields.
+    let fd = unsafe {
+        libc::syscall(
+            libc::SYS_bpf,
+            0,
+            args.as_ptr(),
+            std::mem::size_of_val(&args),
+        )
+    };
+    assert!(fd >= 0, "{}", std::io::Error::last_os_error());
+    // SAFETY: a successful create returns a new descriptor.
+    let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
+    update_map_elem_bytes(fd.as_raw_fd(), &[0; 4], &image).unwrap();
+    update_map_elem_bytes(
+        map_fd(loaded, "active_policy"),
+        &[0; 4],
+        &fd.as_raw_fd().to_ne_bytes(),
+    )
+    .unwrap();
 }

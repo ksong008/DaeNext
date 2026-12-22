@@ -40,6 +40,7 @@ pub(super) fn build_resident_dataplane_generation(
         dns_reload_snapshot,
     } = context;
     let ResidentPreparedDataplane {
+        routing_plan: _,
         plan,
         routing_matcher,
         protocol_owner_specs,

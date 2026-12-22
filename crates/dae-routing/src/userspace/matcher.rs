@@ -24,6 +24,28 @@ impl RoutingMatcher {
         Self::from_shared_typed_sets(domain_sets, lpm_sets, matches)
     }
 
+    /// Resident policies address DNS bits by domain ordinal. Inserting an
+    /// unrelated IP or port rule must not change the meaning of cached bits.
+    pub fn from_ordered_domain_sets(
+        domain_sets: Vec<RoutingSharedDomainSet>,
+        lpm_sets: Vec<RoutingSharedLpmSet>,
+        matches: Vec<RoutingMatchSet>,
+    ) -> Result<Self, RoutingError> {
+        let mut result = Self::from_shared_typed_sets(domain_sets, lpm_sets, matches)?;
+        for (bit, rule) in result
+            .matches
+            .iter_mut()
+            .filter(|rule| matches!(rule.match_type, MatchType::DomainSet))
+            .enumerate()
+        {
+            rule.domain_bit = Some(
+                u16::try_from(bit)
+                    .map_err(|_| RoutingError::InvalidFixture("too many domain rules".into()))?,
+            );
+        }
+        Ok(result)
+    }
+
     pub fn from_shared_typed_sets(
         domain_sets: Vec<RoutingSharedDomainSet>,
         lpm_sets: Vec<RoutingSharedLpmSet>,

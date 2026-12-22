@@ -48,8 +48,10 @@ pub(super) fn add_function_match_sets(
                 .shared_domain_set(param_key, values.into_iter().map(str::to_owned).collect())?;
             plan.domain_sets
                 .push(ResidentDomainSet { rule_index, values });
+            let mut raw = [0; 16];
+            raw[..4].copy_from_slice(&(plan.domain_sets.len() as u32).to_le_bytes());
             plan.matches.push(match_set(
-                [0; 16],
+                raw,
                 function.not,
                 MATCH_TYPE_DOMAIN_SET,
                 outbound,

@@ -154,3 +154,24 @@ fn runtime_profile_changes_replace_kernel_maps_but_an_implicit_default_does_not(
         assert!(process_owned_field_changes(&active, &desired).is_empty());
     }
 }
+
+#[test]
+fn route_swap_requires_stable_outbound_ids_and_physical_bindings() {
+    let sections=dae_config::parser::parse_config(
+        "global {}\ngroup { left { policy: fixed(0) } right { policy: fixed(0) } }\nrouting { fallback: left }"
+    ).unwrap();
+    let active = dae_config::schema::build_config(&sections).unwrap();
+    let mut desired = active.clone();
+    assert!(routing_swap_compatible(&active, &desired));
+    desired.group.swap(0, 1);
+    assert!(!routing_swap_compatible(&active, &desired));
+    assert_eq!(
+        classify_runtime_transition(&active, None, &desired, None),
+        RuntimeTransitionClass::KernelRebind
+    );
+    desired.group.remove(0);
+    assert!(!routing_swap_compatible(&active, &desired));
+    desired = active.clone();
+    desired.global.tproxy_port += 1;
+    assert!(!routing_swap_compatible(&active, &desired));
+}

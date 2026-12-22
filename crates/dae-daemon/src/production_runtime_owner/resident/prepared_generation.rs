@@ -6,6 +6,17 @@ pub(crate) struct ResidentPreparedGeneration {
     pub(super) dataplane: ResidentPreparedDataplane,
 }
 
+impl ResidentPreparedGeneration {
+    pub(crate) fn supports_routing_swap(&self, runtime: &ResidentProductionRuntime) -> bool {
+        runtime
+            .routing_owner
+            .as_ref()
+            .is_some_and(|owner| owner.compatible(self.dataplane.routing_plan()))
+            && (!resident_routing_requires_process_name(&self.config)
+                || runtime.native_runtime.cgroup_attached())
+    }
+}
+
 pub(crate) fn prepare_resident_production_generation(
     config: Arc<Config>,
     geodata_asset_dirs: impl IntoIterator<Item = impl Into<PathBuf>>,

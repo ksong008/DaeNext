@@ -50,6 +50,7 @@ pub(super) fn start_with_options(
     validate_prepared_dataplane(&prepared_dataplane)?;
     let config_owner = config;
     let config = config_owner.as_ref();
+    let startup_plan = Arc::clone(prepared_dataplane.routing_plan());
     let mut prepared_dataplane = Some(prepared_dataplane);
     let checks = checks::check_startup(&options, &lan_ifaces, &wan_ifaces)?;
 
@@ -162,7 +163,8 @@ pub(super) fn start_with_options(
                 "reason": "peer PARAM-aware attach did not pass",
             })
         };
-        let mut resident_routing_apply_cache = ResidentRoutingApplyCache::default();
+        let mut resident_routing_apply_cache =
+            ResidentRoutingApplyCache::prepared(config, &geodata, Arc::clone(&startup_plan));
         // The token exclusively borrows this physical owner until its cgroup,
         // WAN and LAN attach phase finishes. It cannot survive a reset/rebind.
         let routing_required = ok && options.native_ebpf_requested;
@@ -721,7 +723,10 @@ pub(super) fn start_with_options(
             .as_ref()
             .map(ResidentInterfaceMonitorRuntime::read_handle),
     ));
+    let routing_owner =
+        RoutingOwner::from_native(&native_runtime, startup_plan, &discovered_routing_map_ids);
     Ok(ResidentProductionRuntime {
+        routing_owner,
         runtime_generation,
         binding_registry,
         read_handle,

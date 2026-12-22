@@ -148,7 +148,10 @@ impl ResidentProductRuntimeSlot {
     }
 
     pub(super) fn commit_generation_publication(&self) {
-        let _ = self.with_runtime(ResidentProductionRuntime::commit_generation_publication);
+        let _ = self.with_runtime_result("generation commit", |runtime| {
+            runtime.commit_generation_publication();
+            Ok(())
+        });
     }
 
     pub(super) fn owns_generation_snapshot(
