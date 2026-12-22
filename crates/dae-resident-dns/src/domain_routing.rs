@@ -1,12 +1,12 @@
+use std::collections::HashMap;
 use std::io;
 use std::sync::{Arc, Mutex};
 
 use dae_dns::{DnsCacheEntry, DnsCacheKey, DnsCacheStore, DnsPacketView, DnsResponseCachePlan};
 use dae_routing::RoutingMatcher;
-#[cfg(test)]
-use dae_runtime_control::DomainRoutingStateEntry;
+
 use dae_runtime_control::{
-    DomainRoutingDnsEvent, DomainRoutingIpKey, DomainRoutingOwner, DomainRoutingTracker,
+    DomainRoutingDnsEvent, DomainRoutingIpKey, DomainRoutingOwner, DomainRoutingStateEntry,
     apply_domain_routing_state_entries_by_id, ip_to_key,
 };
 
@@ -52,7 +52,8 @@ pub struct ResidentDnsDomainRouting {
 #[derive(Debug, Default)]
 struct ResidentDomainRoutingMapState {
     map_id: Option<u32>,
-    tracker: DomainRoutingTracker,
+    // The active generation alone owns DNS keys and per-bit reference counts.
+    published: HashMap<DomainRoutingIpKey, [u32; 32]>,
 }
 
 #[derive(Debug)]
@@ -443,43 +444,9 @@ impl ResidentDomainRoutingMapOwner {
         map_id: u32,
         owner: &mut DomainRoutingOwner,
         event: DomainRoutingDnsEvent<'_>,
-        apply: impl FnOnce(
-            u32,
-            &[dae_runtime_control::DomainRoutingStateEntry],
-            &[DomainRoutingIpKey],
-        ) -> io::Result<()>,
+        apply: impl FnOnce(u32, &[DomainRoutingStateEntry], &[DomainRoutingIpKey]) -> io::Result<()>,
     ) -> io::Result<()> {
-        let mut event = Some(event);
-        let mut apply = Some(apply);
-        let applied = self.inner.with_active(generation, |state| {
-            if state.map_id != Some(map_id) {
-                return Ok::<_, io::Error>(None);
-            }
-            let apply = apply
-                .take()
-                .ok_or_else(|| io::Error::other("domain routing map apply callback was reused"))?;
-            let event = event
-                .take()
-                .ok_or_else(|| io::Error::other("domain routing event was reused"))?;
-            let sync_event = event.clone();
-            let report = owner.apply_dns_event_with(map_id, event, apply)?;
-            if report.owner_snapshot_changed {
-                state
-                    .tracker
-                    .sync_owner(sync_event.owner_key, sync_event.into_snapshot());
-            }
-            Ok(Some(report))
-        })?;
-        if applied.flatten().is_none() {
-            owner.apply_dns_event_with(
-                map_id,
-                event
-                    .take()
-                    .ok_or_else(|| io::Error::other("domain routing event was reused"))?,
-                |_, _, _| Ok(()),
-            )?;
-        }
-        Ok(())
+        self.apply_events_with(generation, map_id, owner, [event], apply)
     }
 
     fn apply_events_with<'event>(
@@ -488,13 +455,9 @@ impl ResidentDomainRoutingMapOwner {
         map_id: u32,
         owner: &mut DomainRoutingOwner,
         events: impl IntoIterator<Item = DomainRoutingDnsEvent<'event>>,
-        apply: impl FnOnce(
-            u32,
-            &[dae_runtime_control::DomainRoutingStateEntry],
-            &[DomainRoutingIpKey],
-        ) -> io::Result<()>,
+        apply: impl FnOnce(u32, &[DomainRoutingStateEntry], &[DomainRoutingIpKey]) -> io::Result<()>,
     ) -> io::Result<()> {
-        let mut events = Some(events.into_iter().collect::<Vec<_>>());
+        let mut events = Some(events);
         let mut apply = Some(apply);
         let applied = self.inner.with_active(generation, |state| {
             if state.map_id != Some(map_id) {
@@ -506,15 +469,16 @@ impl ResidentDomainRoutingMapOwner {
             let events = events
                 .take()
                 .ok_or_else(|| io::Error::other("domain routing event was reused"))?;
-            let sync_events = events.clone();
-            let report = owner.apply_dns_events_with(map_id, events, apply)?;
-            if report.owner_snapshot_changed {
-                for event in sync_events {
-                    state
-                        .tracker
-                        .sync_owner(event.owner_key, event.into_snapshot());
+            owner.apply_dns_events_with(map_id, events, |id, updates, deletes| {
+                apply(id, updates, deletes)?;
+                for entry in updates {
+                    state.published.insert(entry.key, entry.bitmap);
                 }
-            }
+                for key in deletes {
+                    state.published.remove(key);
+                }
+                Ok(())
+            })?;
             Ok(Some(()))
         })?;
         if applied.flatten().is_none() {
@@ -534,29 +498,31 @@ impl ResidentDomainRoutingMapOwner {
         generation: GenerationToken,
         map_id: u32,
         owner: &DomainRoutingOwner,
-        apply: impl FnOnce(
-            u32,
-            &[dae_runtime_control::DomainRoutingStateEntry],
-            &[DomainRoutingIpKey],
-        ) -> io::Result<()>,
+        apply: impl FnOnce(u32, &[DomainRoutingStateEntry], &[DomainRoutingIpKey]) -> io::Result<()>,
     ) -> io::Result<()> {
         self.inner.switch(generation, |state| {
-            let desired = owner.tracker();
-            let plan = if state.map_id == Some(map_id) {
-                state.tracker.plan_transition(desired)
-            } else {
-                dae_runtime_control::DomainRoutingSyncPlan {
-                    updates: desired.entries(),
-                    deletes: Vec::new(),
-                    owner_count: desired.owner_count(),
-                    ip_count: desired.ip_count(),
-                }
-            };
-            if !plan.updates.is_empty() || !plan.deletes.is_empty() {
-                apply(map_id, &plan.updates, &plan.deletes)?;
+            let mut updates = owner.tracker().entries();
+            let published = updates
+                .iter()
+                .map(|e| (e.key, e.bitmap))
+                .collect::<HashMap<_, _>>();
+            let mut deletes = Vec::new();
+            if state.map_id == Some(map_id) {
+                updates.retain(|e| state.published.get(&e.key) != Some(&e.bitmap));
+                deletes.extend(
+                    state
+                        .published
+                        .keys()
+                        .filter(|key| !published.contains_key(*key))
+                        .copied(),
+                );
+                deletes.sort_unstable();
+            }
+            if !updates.is_empty() || !deletes.is_empty() {
+                apply(map_id, &updates, &deletes)?;
             }
             state.map_id = Some(map_id);
-            state.tracker = desired.clone();
+            state.published = published;
             Ok(())
         })
     }
