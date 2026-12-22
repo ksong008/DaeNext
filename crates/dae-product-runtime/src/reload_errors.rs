@@ -1,5 +1,25 @@
 use std::fmt;
 
+// Preparation and application cross the runtime boundary as strings.
+// Classify only exact diagnostic prefixes, never arbitrary configuration text.
+fn routing_status(message: &str) -> Option<u16> {
+    if message.starts_with("resident routing_map match set overflow:")
+        || message.starts_with("resident LPM set limit exceeded:")
+        || message.starts_with("resident LPM prefix limit exceeded:")
+    {
+        Some(422)
+    } else if message.starts_with("insufficient LPM slots for atomic routing update ") {
+        Some(409)
+    } else if message.starts_with("resident LPM cleanup pending:")
+        || message.starts_with("routing update would consume over half of remaining memory ")
+        || message.starts_with("resident policy allocation temporarily unavailable:")
+    {
+        Some(503)
+    } else {
+        None
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum RuntimeReloadPrepareError {
     Materialize(String),
@@ -13,7 +33,7 @@ impl RuntimeReloadPrepareError {
         match self {
             Self::Materialize(_) | Self::BuildConfig(_) => 400,
             Self::NetworkWait(_) => 503,
-            Self::Preflight(_) => 409,
+            Self::Preflight(message) => routing_status(message).unwrap_or(409),
         }
     }
 
@@ -54,9 +74,19 @@ impl CoordinatedRuntimeReloadError {
     pub fn http_status(&self) -> u16 {
         match self {
             Self::Prepare(error) => error.http_status(),
-            Self::Apply(error) if error.contains("superseded by") => 409,
+            Self::Apply(error)
+                if error.starts_with("runtime apply gate busy; intent rejected after ") =>
+            {
+                503
+            }
+            Self::Apply(error)
+                if error.starts_with("runtime reload preparation was superseded by ")
+                    || error == "runtime apply intent was superseded by stop" =>
+            {
+                409
+            }
             Self::Apply(error) if error == "runtime reload request cancelled before commit" => 408,
-            Self::Apply(_) => 500,
+            Self::Apply(message) => routing_status(message).unwrap_or(500),
         }
     }
 
