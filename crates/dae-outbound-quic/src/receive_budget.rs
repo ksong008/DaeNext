@@ -1,5 +1,6 @@
 /// Connection-wide stream receive credit, separate from DATAGRAM queues.
-/// Quinn's default per-stream window is retained for individual stream BDP.
+/// TUIC and Juicity retain Quinn's stream default. Hysteria2 applies its own
+/// pair of flow control limits for the same profile.
 /// Credit bounds unread stream bytes; it is not a bound on total endpoint RSS.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum QuicReceiveBudget {
