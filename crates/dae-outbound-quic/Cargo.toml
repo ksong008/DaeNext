@@ -19,6 +19,7 @@ brotli.workspace = true
 dae-outbound-core.workspace = true
 dae-netutil.workspace = true
 dae-tls.workspace = true
+enum_dispatch = "=0.3.13"
 foreign-types.workspace = true
 h3.workspace = true
 h3-quinn.workspace = true

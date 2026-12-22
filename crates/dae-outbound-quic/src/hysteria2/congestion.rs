@@ -5,9 +5,10 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-use crate::congestion::Bbr;
+use crate::congestion::Bbr2;
 use quinn::congestion::{Controller, ControllerFactory, ControllerMetrics, NewReno, NewRenoConfig};
 use quinn_proto::RttEstimator;
+use quinn_proto::congestion::PacketOutcome;
 
 use dae_outbound_core::error::OutboundError;
 pub use dae_outbound_core::hysteria2::{
@@ -115,7 +116,7 @@ impl ControllerFactory for Hysteria2CongestionRuntime {
     fn build(self: Arc<Self>, now: Instant, current_mtu: u16) -> Box<dyn Controller> {
         let configured = match self.config.controller {
             Hysteria2CongestionController::Bbr => {
-                ConfiguredController::Bbr(Box::new(Bbr::new(current_mtu)))
+                ConfiguredController::Bbr(Box::new(Bbr2::new(current_mtu)))
             }
             Hysteria2CongestionController::Reno => ConfiguredController::Reno(NewReno::new(
                 Arc::new(NewRenoConfig::default()),
@@ -133,7 +134,7 @@ impl ControllerFactory for Hysteria2CongestionRuntime {
 
 #[derive(Clone)]
 enum ConfiguredController {
-    Bbr(Box<Bbr>),
+    Bbr(Box<Bbr2>),
     Reno(NewReno),
 }
 
@@ -236,6 +237,46 @@ impl Hysteria2CongestionControllerRuntime {
 }
 
 impl Controller for Hysteria2CongestionControllerRuntime {
+    fn track_packet(&mut self, sent: Instant, prior: u64, size: u16) -> u64 {
+        if self.brutal_enabled() {
+            return 0;
+        }
+        match &mut self.configured {
+            ConfiguredController::Bbr(cc) => cc.track_packet(sent, prior, size),
+            ConfiguredController::Reno(_) => 0,
+        }
+    }
+
+    fn packet_outcome(&mut self, token: u64, size: u16, outcome: PacketOutcome) {
+        // Authentication may have switched controllers with BBR packets in flight.
+        let outcome = if self.brutal_enabled() {
+            PacketOutcome::Discarded
+        } else {
+            outcome
+        };
+        if let ConfiguredController::Bbr(cc) = &mut self.configured {
+            cc.packet_outcome(token, size, outcome);
+        }
+    }
+
+    fn finish_feedback(&mut self, now: Instant, flight: u64, limited: bool, rtt: Duration) {
+        if let ConfiguredController::Bbr(cc) = &mut self.configured {
+            cc.finish_feedback(now, flight, limited, rtt);
+        }
+    }
+
+    fn clone_for_path(&self, _now: Instant, mtu: u16) -> Box<dyn Controller> {
+        let configured = match &self.configured {
+            ConfiguredController::Bbr(_) => ConfiguredController::Bbr(Box::new(Bbr2::new(mtu))),
+            ConfiguredController::Reno(reno) => ConfiguredController::Reno(reno.clone()),
+        };
+        Box::new(Self {
+            runtime: self.runtime.clone(),
+            configured,
+            brutal: self.brutal.clone(),
+        })
+    }
+
     fn on_sent(&mut self, now: Instant, bytes: u64, last_packet_number: u64) {
         if self.brutal_enabled() {
             self.brutal.on_sent(now, bytes);
