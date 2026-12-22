@@ -171,12 +171,15 @@ pub(super) fn allocation_error(operation: &str, err: io::Error) -> String {
     }
 }
 
-pub(super) fn create_domain_map(capacity: u32) -> Result<ValidatedRuntimeMapHandle, String> {
+pub(in crate::production_runtime_owner) fn create_domain_map(
+    capacity: u32,
+    compact: bool,
+) -> Result<ValidatedRuntimeMapHandle, String> {
     let fd = create_bpf_map(CreateBpfMapSpec {
         name: "domain_routing_map",
         map_type: 9,
         key_size: 16,
-        value_size: 128,
+        value_size: if compact { 32 } else { 128 },
         max_entries: capacity,
         map_flags: 0,
     })

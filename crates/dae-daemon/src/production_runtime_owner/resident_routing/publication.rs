@@ -12,6 +12,7 @@ pub(in crate::production_runtime_owner) struct RoutingOwner {
     connectivity: Map,
     outbounds: Outbounds,
     banks: Map,
+    small: Map,
     domain_capacity: u32,
     selector: Map,
     tries: Map,
@@ -34,7 +35,8 @@ struct Image {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct DomainBank {
     id: u32,
-    slot: Option<u32>,
+    slot: u32,
+    compact: bool,
 }
 
 impl Image {
@@ -75,7 +77,7 @@ fn encode(plan: &Plan, slots: &[u32], generation: u32) -> Result<Vec<u8>, String
     let mut bytes = vec![0; size_of::<BpfMatchSet>() * (MAX_MATCH_SET_LEN + 1)];
     bytes[..4].copy_from_slice(&generation.to_ne_bytes());
     bytes[4..8].copy_from_slice(&(plan.matches.len() as u32).to_ne_bytes());
-    // The bootstrap map is layout 1. Staged banks use 2 or 3.
+    // Layout 1 is standalone. Full banks use 2/3, compact banks 4/5.
     bytes[8..12].copy_from_slice(&1u32.to_ne_bytes());
     for (dst, rule) in bytes.chunks_exact_mut(24).skip(1).zip(&plan.matches) {
         dst.copy_from_slice(&rule.bytes);
@@ -189,9 +191,12 @@ impl RoutingOwner {
         }
         let domain = open("domain_routing_map")?;
         let banks = open("domain_banks")?;
+        let small = open("domain_small")?;
         if domain.info().map_type != 9
             || banks.info().map_type != 12
             || banks.info().max_entries != 2
+            || small.info().max_entries != 2
+            || small.info().map_type != 12
         {
             return None;
         }
@@ -200,6 +205,7 @@ impl RoutingOwner {
             connectivity: open("outbound_connectivity_map")?,
             outbounds: Outbounds::default().extend(config)?,
             banks,
+            small,
             domain_capacity: domain.info().max_entries,
             selector,
             tries,
@@ -210,7 +216,8 @@ impl RoutingOwner {
                 handle: None,
                 domain: DomainBank {
                     id: domain.info().id,
-                    slot: None,
+                    slot: 1,
+                    compact: domain.info().value_size == 32,
                 },
             },
             rollback: None,
@@ -227,10 +234,18 @@ impl RoutingOwner {
         self.current.domain.id
     }
 
+    fn outer(&self, bank: DomainBank) -> &Map {
+        if bank.compact {
+            &self.small
+        } else {
+            &self.banks
+        }
+    }
+
     fn retire_domain(&self, bank: DomainBank) {
-        if let Some(slot) = bank.slot
-            && bank != self.current.domain
-            && let Err(e) = self.banks.delete_elem_bytes(&slot.to_ne_bytes())
+        let slot = bank.slot;
+        if bank != self.current.domain
+            && let Err(e) = self.outer(bank).delete_elem_bytes(&slot.to_ne_bytes())
             && e.raw_os_error() != Some(libc::ENOENT)
         {
             // The slot is unreachable and will be overwritten before reuse.
@@ -345,15 +360,18 @@ impl RoutingOwner {
         let mut domain = self.current.domain;
         let mut fresh = None;
         if !same_layout {
-            let map = maps::create_domain_map(self.domain_capacity)?;
-            let slot = if domain.slot == Some(0) { 1u32 } else { 0 };
+            let compact = plan.domain_sets.len() <= 256;
+            let map = maps::create_domain_map(self.domain_capacity, compact)?;
+            let slot = 1 - domain.slot;
             domain = DomainBank {
                 id: map.info().id,
-                slot: Some(slot),
+                slot,
+                compact,
             };
             fresh = Some((slot, map));
         }
-        bytes[8..12].copy_from_slice(&domain.slot.map_or(1, |s| 2 + s).to_ne_bytes());
+        bytes[8..12]
+            .copy_from_slice(&(domain.slot + if domain.compact { 4 } else { 2 }).to_ne_bytes());
         let next = Image {
             domain,
             plan,
@@ -375,7 +393,7 @@ impl RoutingOwner {
         if let Some((slot, map)) = fresh {
             staged
                 .owner
-                .banks
+                .outer(domain)
                 .update_elem_bytes(&slot.to_ne_bytes(), &map.as_raw_fd().to_ne_bytes())
                 .map_err(|e| maps::allocation_error("prepare domain bank", e))?;
             staged.staged_bank = Some(domain);

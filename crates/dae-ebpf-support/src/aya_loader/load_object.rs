@@ -1,4 +1,5 @@
 use super::*;
+use std::os::fd::AsFd;
 pub fn load_aya_userspace_object(
     options: AyaUserspaceLoaderOptions<'_>,
 ) -> Result<AyaUserspaceLoadedObject, String> {
@@ -152,6 +153,23 @@ fn load_aya_userspace_object_from_source(
         .map(|(name, _)| name.to_owned())
         .collect::<Vec<_>>();
     let loaded_map_specs = loaded_map_specs(&ebpf)?;
+    // Seed limits from the actual kernel maps before attaching any programs.
+    if let Some(Map::Array(pressure)) = ebpf.map("udp_pressure") {
+        for (row, name) in [(0u32, "udp_conn_state_map"), (1, "redirect_udp")] {
+            let spec = loaded_map_specs
+                .iter()
+                .find(|s| s.name == name)
+                .ok_or_else(|| format!("missing UDP pressure source {name}"))?;
+            let mut value = [0u8; size_of::<dae_ebpf_abi::BpfUdpPressure>()];
+            value[4..8].copy_from_slice(&spec.max_entries.to_ne_bytes());
+            crate::runtime_maps::update_map_elem_bytes(
+                pressure.fd().as_fd().as_raw_fd(),
+                &row.to_ne_bytes(),
+                &value,
+            )
+            .map_err(|e| format!("configure UDP pressure for {name}: {e}"))?;
+        }
+    }
     let loaded_program_names = ebpf
         .programs()
         .map(|(name, _)| name.to_owned())

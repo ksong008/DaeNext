@@ -205,6 +205,39 @@ pub struct bpf_spin_lock {
     pub val: u32,
 }
 
+/// Two private rows per loaded object, direction and reply. Admission charges
+/// a slot before NOEXIST so even an immediate retirement can release it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct BpfUdpPressure {
+    pub lock: bpf_spin_lock,
+    pub capacity: u32,
+    pub charged: u32,
+    pub pending: u32,
+    pub peak: u64,
+    pub expired: u64,
+    pub abandoned: u64,
+    pub reserved_rejects: u64,
+    pub full: u64,
+    pub no_memory: u64,
+    pub other_errors: u64,
+}
+const _: () = assert!(size_of::<BpfUdpPressure>() == 72);
+
+impl BpfUdpPressure {
+    /// Confirmed occupancy. A timer may remove a published key before the
+    /// creator records success, or its debit may follow a replacement.
+    #[inline(always)]
+    pub fn occupied(&self) -> u32 {
+        let live = self.charged.saturating_sub(self.pending);
+        if self.capacity == 0 {
+            live
+        } else {
+            live.min(self.capacity)
+        }
+    }
+}
+
 /// The LRU can be reclaimed under pressure. Once the proxy socket exists,
 /// keep its return path and WAN decision for the lifetime of that socket.
 #[repr(C)]

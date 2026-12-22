@@ -1,5 +1,6 @@
 //! Protocol isolation at both redirect lookup boundaries, with real kernel maps.
 use super::listener_lifecycle_tests::{bytes, load, loaded_with_profile, map_fd};
+use super::udp_timer_capacity_tests::pressure_row;
 use super::*;
 use crate::BpfMatchSet;
 use crate::runtime_maps::update_map_elem_bytes;
@@ -74,6 +75,11 @@ fn low_memory_protocol_churn_cannot_evict_the_other_protocol_at_either_boundary(
             // including the first mapping. Both must preserve the other pool.
             let churn_count: u16 = if churn_protocol == 6 { 24_576 } else { 16_383 };
             for sequence in 0..churn_count {
+                if churn_protocol == 17 && sequence >= 16_383 - 64 {
+                    // Fill the final 1/256 using DNS. The first UDP flow already owns a slot.
+                    let port = if ipv6 { 56 } else { 36 };
+                    churn[port..port + 2].copy_from_slice(&53u16.to_be_bytes());
+                }
                 let offset = if ipv6 { 36 } else { 28 };
                 churn[offset..offset + 2].copy_from_slice(&(sequence + 256).to_be_bytes());
                 assert_eq!(run(&loaded, "tproxy_lan_ingress_l2", &churn), 7);
@@ -167,7 +173,11 @@ fn redirect_pools_preserve_single_protocol_capacity_for_every_profile() {
                 let offset = if ipv6 { 54 } else { 34 };
                 let set_ports = |data: &mut [u8], sequence: u32, reply: bool| {
                     let src = (10240 + sequence % 16384) as u16;
-                    let dst = (19411 + sequence / 16384) as u16;
+                    let dst = if protocol == 17 && sequence >= capacity - (capacity >> 8) {
+                        53
+                    } else {
+                        (19411 + sequence / 16384) as u16
+                    };
                     let (a, b) = if reply { (dst, src) } else { (src, dst) };
                     data[offset..offset + 2].copy_from_slice(&a.to_be_bytes());
                     data[offset + 2..offset + 4].copy_from_slice(&b.to_be_bytes());
@@ -175,6 +185,13 @@ fn redirect_pools_preserve_single_protocol_capacity_for_every_profile() {
                 for sequence in 0..count {
                     set_ports(&mut forward, sequence, false);
                     assert_eq!(run(&loaded, "tproxy_lan_ingress_l2", &forward), 7);
+                }
+                if protocol == 17 {
+                    let row = pressure_row(&loaded, 1);
+                    assert_eq!(row.capacity, capacity);
+                    assert_eq!(row.pending, 0);
+                    assert_eq!(row.occupied(), capacity);
+                    assert_eq!(row.peak, u64::from(capacity));
                 }
                 for sequence in 0..count {
                     set_ports(&mut forward, sequence, false);
@@ -225,9 +242,18 @@ fn udp_reply_outlives_direction_state_and_releases_idle_capacity() {
         .max_entries;
     let start = Instant::now();
     for i in 0..capacity {
+        if i == capacity - (capacity >> 8) {
+            // Ordinary new flows stop at the DNS reserve. Only a real miss
+            // counts as a failed redirect, even after the direction expires.
+            a[34..36].copy_from_slice(&30001u16.to_be_bytes());
+            assert_eq!(run(&loaded, forward, &a), 2);
+            assert_eq!(pressure_row(&loaded, 1).reserved_rejects, 1);
+            a[36..38].copy_from_slice(&53u16.to_be_bytes());
+        }
         a[34..36].copy_from_slice(&(1234 + i as u16).to_be_bytes());
         assert_eq!(run(&loaded, forward, &a), 7);
     }
+    a[36..38].copy_from_slice(&443u16.to_be_bytes());
     let wait_for = |name: &str, count, deadline| {
         while entries(name) != count {
             assert!(
@@ -240,10 +266,11 @@ fn udp_reply_outlives_direction_state_and_releases_idle_capacity() {
     wait_for("udp_conn_state_map", 0, 10);
     assert_eq!(entries("redirect_udp"), u64::from(capacity));
     // A new direction may reuse an older, still-live reply mapping.
-    // Even at capacity the NOEXIST collision must refresh that mapping.
+    // At capacity the lookup after denied admission must refresh that mapping.
     a[34..36].copy_from_slice(&1234_u16.to_be_bytes());
     assert_eq!(run(&loaded, forward, &a), 7);
     assert_eq!(entries("redirect_udp"), u64::from(capacity));
+    assert_eq!(pressure_row(&loaded, 1).reserved_rejects, 1);
     // A full redirect table must not silently evict the first flow.
     a[34..36].copy_from_slice(&30000_u16.to_be_bytes());
     assert_eq!(run(&loaded, forward, &a), 2);
@@ -251,7 +278,7 @@ fn udp_reply_outlives_direction_state_and_releases_idle_capacity() {
         read_aya_tproxy_metrics(&loaded)
             .unwrap()
             .redirect_track_update_failure_total,
-        1
+        2
     );
 
     std::thread::sleep(Duration::from_secs(15).saturating_sub(start.elapsed()));
@@ -267,7 +294,14 @@ fn udp_reply_outlives_direction_state_and_releases_idle_capacity() {
     std::thread::sleep(Duration::from_secs(120).saturating_sub(start.elapsed()));
     wait_for("redirect_udp", 1, 132);
     wait_for("redirect_udp", 0, 148);
+    let row = pressure_row(&loaded, 1);
+    assert_eq!(row.charged, 0);
+    assert_eq!(row.pending, 0);
+    assert_eq!(row.expired, u64::from(capacity));
+    assert_eq!(row.reserved_rejects, 2);
+    assert_eq!(row.peak, u64::from(capacity));
     assert_eq!(run(&loaded, forward, &a), 7);
+    assert_eq!(pressure_row(&loaded, 1).occupied(), 1);
 }
 
 #[test]
@@ -454,6 +488,13 @@ fn concurrent_udp_redirect_creation_preserves_every_forward_and_reply() {
         assert_eq!(metrics.redirect_track_update_failure_total, 0);
         assert_eq!(metrics.redirect_return_lookup_miss_total, 0);
         assert_eq!(state.state_created_total, u64::from(FLOWS));
+        for index in [0, 1] {
+            let row = pressure_row(&loaded, index);
+            assert_eq!(row.pending, 0);
+            assert_eq!(row.occupied(), u32::from(FLOWS));
+            assert_eq!(row.peak, u64::from(FLOWS));
+            assert_eq!(row.other_errors, 0);
+        }
         assert_eq!(
             state.timer_init_failure_total
                 + state.timer_callback_failure_total

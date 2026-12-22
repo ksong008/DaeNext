@@ -171,6 +171,8 @@ pub(super) fn start_with_topology(
             |native_runtime: &mut NativeEbpfRuntimeState,
              context: &mut (&mut Vec<Value>, &mut ResidentRoutingApplyCache)| {
                 let (executed_steps, resident_routing_apply_cache) = context;
+                #[cfg(feature = "native-ebpf")]
+                native_runtime.install_domain_bank(startup_plan.domain_sets.len() <= 256)?;
                 let routing_map_id = native_runtime
                     .loaded_map_id("routing_map")
                     .ok_or_else(|| "native peer load did not expose routing_map".to_owned())?;

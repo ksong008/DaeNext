@@ -35,6 +35,8 @@ pub mod tproxy;
 #[cfg(feature = "trace-program")]
 pub mod trace;
 #[cfg(feature = "tproxy-program")]
+mod udp_pressure;
+#[cfg(feature = "tproxy-program")]
 pub mod udp_state;
 #[cfg(feature = "tproxy-program")]
 mod udp_timer;

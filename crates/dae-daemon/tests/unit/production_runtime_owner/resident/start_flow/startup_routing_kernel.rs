@@ -477,7 +477,7 @@ fn verify_live_reload(runtime: &mut ResidentProductionRuntime, config: &Config, 
     let banks = dae_ebpf_support::ValidatedRuntimeMapHandle::open_by_id(
         runtime
             .native_runtime
-            .loaded_map_id("domain_banks")
+            .loaded_map_id("domain_small")
             .unwrap(),
     )
     .unwrap();
@@ -501,7 +501,21 @@ fn verify_live_reload(runtime: &mut ResidentProductionRuntime, config: &Config, 
     let bank = dae_ebpf_support::ValidatedRuntimeMapHandle::open_by_id(bank_id).unwrap();
     let mut key = [0u8; 16];
     key[10..].copy_from_slice(&[255, 255, 198, 51, 100, 2]);
-    let mut bitmap = [0u8; 128];
+    assert_eq!(bank.info().value_size, 32);
+    let address =
+        std::array::from_fn(|i| u32::from_ne_bytes(key[4 * i..4 * i + 4].try_into().unwrap()));
+    let mut high = dae_ebpf_support::DomainRoutingMapEntry {
+        key: address,
+        value: Default::default(),
+    };
+    high.value.bitmap[8] = 1;
+    assert_eq!(
+        dae_ebpf_support::apply_domain_routing_map_by_id(bank_id, std::slice::from_ref(&high), &[])
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::InvalidInput
+    );
+    let mut bitmap = [0u8; 32];
     bitmap[..4].copy_from_slice(&1u32.to_ne_bytes());
     bank.update_elem_bytes(&key, &bitmap).unwrap();
     assert_action(100, 2);
@@ -510,6 +524,54 @@ fn verify_live_reload(runtime: &mut ResidentProductionRuntime, config: &Config, 
     assert_eq!(lookup(&banks, 0), None);
     assert!(dae_ebpf_support::ValidatedRuntimeMapHandle::open_by_id(bank_id).is_err());
     assert_action(100, 2);
+    let full = dae_ebpf_support::ValidatedRuntimeMapHandle::open_by_id(
+        runtime
+            .native_runtime
+            .loaded_map_id("domain_banks")
+            .unwrap(),
+    )
+    .unwrap();
+    let bootstrap = lookup(&banks, 1).unwrap();
+    let mut wide = config.clone();
+    let mut src = String::from("global {}\nrouting {\n");
+    for i in 0..257 {
+        src.push_str(&format!(
+            "domain(full: d{i}.example) -> {}\n",
+            if i % 2 == 0 { "block" } else { "direct" }
+        ));
+    }
+    src.push_str("l4proto(tcp) -> proxy\nfallback: direct }");
+    wide.routing =
+        dae_config::schema::build_config(&dae_config::parser::parse_config(&src).unwrap())
+            .unwrap()
+            .routing;
+    let wide =
+        prepare_resident_production_generation(Arc::new(wide), Vec::<PathBuf>::new()).unwrap();
+    runtime
+        .publish_prepared_generation(wide, &[], true)
+        .unwrap();
+    let large = lookup(&full, 0).unwrap();
+    let large_map = dae_ebpf_support::ValidatedRuntimeMapHandle::open_by_id(large).unwrap();
+    assert_eq!(large_map.info().value_size, 128);
+    assert_action(100, u32::MAX);
+    dae_ebpf_support::apply_domain_routing_map_by_id(large, &[high], &[]).unwrap();
+    assert_action(100, 2);
+    drop(large_map);
+    runtime.commit_generation_publication();
+    assert_eq!(lookup(&banks, 1), None);
+    assert!(dae_ebpf_support::ValidatedRuntimeMapHandle::open_by_id(bootstrap).is_err());
+    runtime
+        .publish_prepared_generation(prepare(100), &[], true)
+        .unwrap();
+    runtime.commit_generation_publication();
+    assert_eq!(lookup(&full, 0), None);
+    assert!(dae_ebpf_support::ValidatedRuntimeMapHandle::open_by_id(large).is_err());
+    let compact = lookup(&banks, 1).unwrap();
+    assert_ne!(compact, bootstrap);
+    assert_eq!(iface(), index);
+    eprintln!(
+        "domain 32B id={bootstrap} -> 128B id={large} bit 256 matched -> 32B id={compact}, retired IDs released"
+    );
     // A disabled selector must fail the publication, drop every staged
     // trie, and leave the current generation and its cache authoritative.
     let active = runtime.active_generation_snapshot().unwrap();
