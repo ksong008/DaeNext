@@ -671,11 +671,8 @@ fn classify_wan_egress(skb: *mut __sk_buff, link_h_len: u32, info: &ParsedPacket
         mark = (route_result >> 8) as u32;
         let must = ((route_result >> 40) & 1) != 0;
         let handoff = outbound != routing::ROUTE_OUTBOUND_DIRECT || mark != 0 || must;
-        if !handoff && track_direct && !pid_pname.is_null() {
-            unsafe { ptr::addr_of_mut!((*pid_pname).direct_cookie).write_volatile(cookie) };
-        }
-        if handoff
-            && !routing::save_routing_result(
+        if handoff {
+            if !routing::save_routing_result(
                 ptr::addr_of!(key),
                 ptr::from_ref(info),
                 outbound,
@@ -683,9 +680,19 @@ fn classify_wan_egress(skb: *mut __sk_buff, link_h_len: u32, info: &ParsedPacket
                 must,
                 pid_pname,
                 info.l4proto == IPPROTO_UDP && !udp.created,
-            )
-        {
-            return TC_ACT_SHOT;
+            ) {
+                return TC_ACT_SHOT;
+            }
+        } else if key.l4proto == IPPROTO_TCP {
+            // Only new SYNs reach this TCP branch. Retire the previous route
+            // even without a cookie, since later packets check the tuple first.
+            // Reading the key here avoids spilling new_tcp across rule evaluation.
+            if !routing::clear_routing_result(&key) {
+                return TC_ACT_SHOT;
+            }
+            if track_direct && !pid_pname.is_null() {
+                unsafe { ptr::addr_of_mut!((*pid_pname).direct_cookie).write_volatile(cookie) };
+            }
         }
     }
 

@@ -6,6 +6,9 @@ use crate::BpfMatchSet;
 use crate::runtime_maps::update_map_elem_bytes;
 use aya::programs::{TestRun, TestRunOptions};
 
+#[path = "redirect_pressure/direct_tcp.rs"]
+mod direct_tcp;
+
 fn run(loaded: &AyaUserspaceLoadedObject, name: &str, data: &[u8]) -> u32 {
     let mut context = [0u32; 12];
     context[10] = 1;
@@ -346,7 +349,14 @@ fn udp_proxy_and_upstream_have_separate_direction_records() {
         b[29] = 3;
         for i in 0..budget {
             let src = (20000 + (i % 16384) as u16).to_be_bytes();
-            let dst = (19411 + (i / 16384) as u16).to_be_bytes();
+            // Both the client and reversed upstream tuple use this destination.
+            // Fill the DNS reserve in both maps with port 53, as in the capacity test.
+            let dst = if i >= budget - (budget >> 8) {
+                53u16
+            } else {
+                19411 + (i / 16384) as u16
+            }
+            .to_be_bytes();
             a[34..36].copy_from_slice(&src);
             a[36..38].copy_from_slice(&dst);
             b[34..36].copy_from_slice(&dst);

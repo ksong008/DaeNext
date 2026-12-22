@@ -63,6 +63,7 @@ const EFAULT: i64 = 14;
 const EINVAL: i64 = 22;
 const ENOEXEC: i64 = 8;
 const EPERM: i64 = 1;
+const ENOENT: i64 = 2;
 
 pub const ROUTE_OUTBOUND_DIRECT: u8 = OUTBOUND_DIRECT;
 pub const ROUTE_OUTBOUND_BLOCK: u8 = OUTBOUND_BLOCK;
@@ -225,6 +226,14 @@ fn lookup_domain_word(
 pub fn lookup_routing_result(key: *const BpfTuplesKey) -> *mut BpfRoutingResult {
     unsafe { helpers::bpf_map_lookup_elem(maps::routing_tuples_map_ptr(), key.cast::<c_void>()) }
         .cast::<BpfRoutingResult>()
+}
+
+#[inline(always)]
+pub(super) fn clear_routing_result(key: &BpfTuplesKey) -> bool {
+    let result = unsafe {
+        helpers::bpf_map_delete_elem(maps::routing_tuples_map_ptr(), ptr::from_ref(key).cast())
+    };
+    result == 0 || result == -ENOENT
 }
 
 #[inline(always)]
