@@ -169,7 +169,10 @@ impl LocalSessions {
         }
     }
 
-    pub(in super::super::super) async fn shutdown(mut self, deadline: time::Instant) -> bool {
+    pub(in super::super::super) async fn shutdown(
+        mut self,
+        deadline: impl Future<Output = ()>,
+    ) -> bool {
         self.context.actor_stop.store(true, Ordering::Release);
         self.proxy_sessions.clear();
         self.direct_sessions.clear();
@@ -185,7 +188,7 @@ impl LocalSessions {
 }
 
 impl Drivers {
-    pub(super) async fn drain(&mut self, deadline: time::Instant) -> (usize, usize) {
+    pub(super) async fn drain(&mut self, deadline: impl Future<Output = ()>) -> (usize, usize) {
         let mut failed = 0;
         let drain = async {
             while !self.tasks.is_empty() || !self.local.is_empty() {
@@ -199,8 +202,10 @@ impl Drivers {
                 }
             }
         };
-        if time::timeout_at(deadline, drain).await.is_ok() {
-            return (failed, 0);
+        tokio::select! {
+            biased;
+            _ = drain => return (failed, 0),
+            _ = deadline => {}
         }
         let timed_out = self.tasks.len() + self.local.len();
         self.local.clear();
@@ -214,3 +219,7 @@ impl Drop for LocalSessions {
         self.context.actor_stop.store(true, Ordering::Release);
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/unit/udp/manager/session_shards/drain.rs"]
+mod drain_tests;

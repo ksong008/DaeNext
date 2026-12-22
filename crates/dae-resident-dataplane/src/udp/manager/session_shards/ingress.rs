@@ -1,4 +1,5 @@
 use super::*;
+use futures_util::FutureExt;
 use std::task::Poll;
 
 const BATCH_PACKETS: usize = 8;
@@ -6,18 +7,20 @@ const BATCH_BYTES: usize = 128 * 1024;
 
 pub(super) async fn run_resident_udp_session_shard(
     mut receiver: mpsc::Receiver<ResidentUdpShardPacket>,
-    mut stop: oneshot::Receiver<time::Instant>,
+    stop: oneshot::Receiver<time::Instant>,
     registry: Arc<GenerationRegistry>,
     mut maintenance: tokio::sync::watch::Receiver<()>,
     mut pins: UdpGenerationPins,
+    mut generations: HashMap<u64, ResidentUdpGenerationRuntime>,
 ) -> Value {
     let active_generation = registry.coordinator.active_generation_slot();
-    let mut generations = HashMap::<u64, ResidentUdpGenerationRuntime>::new();
+    // A pool stop also bounds partitions already draining after a reload.
+    let mut stop = stop.map(Result::ok).shared();
     let mut shutdowns = JoinSet::new();
     let expiry = time::sleep(Duration::from_secs(1));
     tokio::pin!(expiry);
     let mut failed = false;
-    loop {
+    let actor_deadline = loop {
         let deadline = pins
             .next_expiry()
             .into_iter()
@@ -34,9 +37,9 @@ pub(super) async fn run_resident_udp_session_shard(
             }
         }
         tokio::select! {
-            _ = &mut stop => break,
+            deadline = &mut stop => break deadline,
             change = maintenance.changed() => {
-                if change.is_err() {break;}
+                if change.is_err() { break None; }
             }
             _ = &mut expiry, if deadline.is_some() => {}
             _ = std::future::poll_fn(|cx| {
@@ -51,7 +54,7 @@ pub(super) async fn run_resident_udp_session_shard(
                 continue;
             }
             item = receiver.recv() => {
-                let Some(first) = item else {break};
+                let Some(first) = item else { break None };
                 dispatch_batch(first,&mut receiver,&registry,&active_generation,&mut generations,&mut pins);
                 continue;
             }
@@ -60,15 +63,17 @@ pub(super) async fn run_resident_udp_session_shard(
             &active_generation,
             &mut pins,
             &mut generations,
-            &mut shutdowns,
+            |runtime| {
+                shutdowns.spawn(runtime.shutdown_on(stop.clone()));
+            },
             &registry.event_file,
             &registry.event_lock,
         );
-    }
+    };
     drop(receiver);
     drop(pins);
     for (_, generation) in generations {
-        shutdowns.spawn(generation.shutdown());
+        shutdowns.spawn(generation.shutdown_on(std::future::ready(actor_deadline)));
     }
     while let Some(done) = shutdowns.join_next().await {
         failed |= done.is_err();

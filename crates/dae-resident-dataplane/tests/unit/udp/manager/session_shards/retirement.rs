@@ -24,9 +24,7 @@ async fn uncollected_completions_are_bounded_by_admission() {
     assert_eq!(admission.current(), 1);
     assert!(admission.try_acquire().is_err());
     assert_eq!(
-        drivers
-            .drain(time::Instant::now() + Duration::from_secs(1))
-            .await,
+        drivers.drain(time::sleep(Duration::from_secs(1))).await,
         (0, 0)
     );
 
@@ -49,9 +47,7 @@ async fn task_and_local_drivers_share_one_deadline_and_release_all_permits() {
     drivers.tasks.spawn(pending(2));
     assert!(admission.try_acquire().is_err());
     assert_eq!(
-        drivers
-            .drain(time::Instant::now() + Duration::from_millis(10))
-            .await,
+        drivers.drain(time::sleep(Duration::from_millis(10))).await,
         (0, 2)
     );
     assert!(drivers.local.is_empty() && drivers.tasks.is_empty());
@@ -70,9 +66,7 @@ async fn protocol_panics_are_isolated_and_both_kinds_are_counted() {
     drivers.local.push(Box::pin(fails(1)));
     drivers.tasks.spawn(fails(2));
     assert_eq!(
-        drivers
-            .drain(time::Instant::now() + Duration::from_secs(1))
-            .await,
+        drivers.drain(time::sleep(Duration::from_secs(1))).await,
         (2, 0)
     );
     assert_eq!(admission.current(), 0);
