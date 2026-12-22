@@ -45,6 +45,7 @@ members = [
     "crates/dae-trace",
 ]
 exclude = [
+    "vendor/quinn-proto",
     "vendor/boring-v4-compat",
     "vendor/boring-sys-v4-compat",
     "vendor/quinn-boring",
@@ -73,6 +74,7 @@ panic = "unwind"
 strip = true
 
 [patch.crates-io]
+quinn-proto = { path = "vendor/quinn-proto" }
 boring-sys = { path = "vendor/boring-sys" }
 boring-sys-v4-compat = { package = "boring-sys", path = "vendor/boring-sys-v4-compat" }
 boring-v4-compat = { package = "boring", path = "vendor/boring-v4-compat" }
