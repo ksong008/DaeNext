@@ -40,7 +40,7 @@ const PRODUCT_BINARY_NAME: &str = "daed";
 /// resolver lives. Capping each map and evicting the least-recently-used
 /// entry bounds that memory; evicted shared sets stay reachable through the
 /// routing plan/matcher Arcs, and their now-dead interner entries are
-/// reclaimed on the next interner insert.
+/// reclaimed during interner sweeps.
 const GEODATA_ASSET_CACHE_MAX_ENTRIES: usize = 32; // each entry is a full .dat mapping
 const GEODATA_DECODED_ENTRY_CACHE_MAX_ENTRIES: usize = 4096; // one per (file, code) decode
 const GEODATA_SHARED_SET_CACHE_MAX_ENTRIES: usize = 4096; // one per distinct domain/prefix set
@@ -282,10 +282,41 @@ fn shared_domain_set_interner() -> &'static Mutex<BTreeMap<SharedSetCacheKey, We
     INTERNER.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
-fn shared_prefix_set_interner() -> &'static Mutex<BTreeMap<SharedSetCacheKey, Weak<[IpPrefix]>>> {
-    static INTERNER: OnceLock<Mutex<BTreeMap<SharedSetCacheKey, Weak<[IpPrefix]>>>> =
-        OnceLock::new();
-    INTERNER.get_or_init(|| Mutex::new(BTreeMap::new()))
+#[derive(Default)]
+struct PrefixInterner {
+    entries: BTreeMap<SharedSetCacheKey, Weak<[IpPrefix]>>,
+    until_sweep: usize,
+}
+
+impl PrefixInterner {
+    fn sweep(&mut self) {
+        self.entries.retain(|_, shared| shared.strong_count() > 0);
+        self.until_sweep = self.entries.len();
+    }
+
+    fn intern(
+        &mut self,
+        key: SharedSetCacheKey,
+        set: SharedResidentIpPrefixSet,
+    ) -> SharedResidentIpPrefixSet {
+        if let Some(shared) = self.entries.get(&key).and_then(Weak::upgrade) {
+            return shared;
+        }
+        // Amortize dead weak-key collection across a batch of distinct rules.
+        // A sweep is due after at most one more insertion per live entry.
+        if self.until_sweep == 0 {
+            self.sweep();
+        } else {
+            self.until_sweep -= 1;
+        }
+        self.entries.insert(key, Arc::downgrade(&set));
+        set
+    }
+}
+
+fn shared_prefix_set_interner() -> &'static Mutex<PrefixInterner> {
+    static INTERNER: OnceLock<Mutex<PrefixInterner>> = OnceLock::new();
+    INTERNER.get_or_init(Default::default)
 }
 
 impl dae_resident_dns::ResidentDnsGeodata for GeodataResolver {

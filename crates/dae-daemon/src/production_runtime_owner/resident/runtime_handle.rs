@@ -79,11 +79,14 @@ impl ResidentProductionRuntime {
         } = prepared;
         let owner = &mut self.routing_owner;
         let before = owner.as_ref().map(RoutingOwner::generation);
-        let candidate = Arc::clone(prepared.routing_plan());
+        let mut demand = None;
         let publish = || -> Result<Value, String> {
             let current_domain = owner.as_ref().map(RoutingOwner::domain_id);
             let staged = match owner.as_mut() {
-                Some(owner) => owner.prepare(&config, &mut prepared)?,
+                Some(owner) => {
+                    let slots = demand.insert(owner.demand(prepared.routing_plan()));
+                    owner.prepare(&config, slots, &mut prepared)?
+                }
                 None => None,
             };
             let next_domain = staged.as_ref().map(|s| s.domain_id()).or(current_domain);
@@ -108,10 +111,10 @@ impl ResidentProductionRuntime {
                 )
         };
         let mut report = publish().map_err(|error| {
-            let Some(active) = owner.as_ref() else {
+            let Some(demand) = demand else {
                 return error;
             };
-            let (reused, required) = active.demand(&candidate);
+            let (reused, required) = demand.counts();
             // Keep the two request-local counters with this failure across
             // legacy String boundaries, including coalesced reloads.
             format!("{error} [LPM demand {reused}/{required}]")

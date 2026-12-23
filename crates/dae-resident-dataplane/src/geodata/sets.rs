@@ -133,37 +133,37 @@ impl GeodataResolver {
         prefixes: Vec<IpPrefix>,
     ) -> Result<SharedResidentIpPrefixSet, String> {
         let cache_key = shared_prefix_set_key(&prefixes);
-        if let Some((cached, last_used)) = self
-            .shared_prefix_sets
-            .lock()
-            .map_err(|_| "geodata shared prefix set cache lock poisoned".to_owned())?
-            .get_mut(&cache_key)
-        {
-            *last_used = self.next_cache_tick();
-            return Ok(Arc::clone(cached));
-        }
-        if let Some(shared) = shared_prefix_set_interner()
-            .lock()
-            .map_err(|_| "process shared prefix set interner lock poisoned".to_owned())?
-            .get(&cache_key)
-            .and_then(Weak::upgrade)
-        {
-            self.cache_shared_prefix_set(cache_key, Arc::clone(&shared))?;
-            return Ok(shared);
-        }
-        let built: SharedResidentIpPrefixSet = Arc::from(prefixes);
-        let shared = {
+        let first_set = {
+            let mut cache = self
+                .shared_prefix_sets
+                .lock()
+                .map_err(|_| "geodata shared prefix set cache lock poisoned".to_owned())?;
+            if let Some((cached, last_used)) = cache.get_mut(&cache_key) {
+                *last_used = self.next_cache_tick();
+                return Ok(Arc::clone(cached));
+            }
+            cache.is_empty()
+        };
+        let existing = {
             let mut interner = shared_prefix_set_interner()
                 .lock()
                 .map_err(|_| "process shared prefix set interner lock poisoned".to_owned())?;
-            interner.retain(|_, shared| shared.strong_count() > 0);
-            if let Some(shared) = interner.get(&cache_key).and_then(Weak::upgrade) {
-                shared
-            } else {
-                interner.insert(cache_key.clone(), Arc::downgrade(&built));
-                built
+            // Weak slice references keep their backing allocation. Collect
+            // retired generations even if this policy adds very few sets.
+            if first_set {
+                interner.sweep();
             }
+            interner.entries.get(&cache_key).and_then(Weak::upgrade)
         };
+        if let Some(shared) = existing {
+            self.cache_shared_prefix_set(cache_key, Arc::clone(&shared))?;
+            return Ok(shared);
+        }
+        let built = Arc::from(prefixes);
+        let shared = shared_prefix_set_interner()
+            .lock()
+            .map_err(|_| "process shared prefix set interner lock poisoned".to_owned())?
+            .intern(cache_key.clone(), built);
         self.cache_shared_prefix_set(cache_key, Arc::clone(&shared))?;
         Ok(shared)
     }

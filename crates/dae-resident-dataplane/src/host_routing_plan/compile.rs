@@ -1,6 +1,7 @@
 use super::*;
 pub(super) fn compile_rule(
     plan: &mut ResidentRoutingPlan,
+    lpm_index: &mut LpmIndex,
     groups: &BTreeMap<String, u8>,
     resolver: &GeodataResolver,
     rule: &RoutingRule,
@@ -22,14 +23,15 @@ pub(super) fn compile_rule(
             } else {
                 logical_outbound(OutboundIndex::LOGICAL_OR)
             };
-            add_function_match_sets(plan, resolver, function, key, values, outbound)?;
+            add_function_match_sets(plan, lpm_index, resolver, function, key, values, outbound)?;
         }
     }
     Ok(())
 }
 
-pub(super) fn add_function_match_sets(
+fn add_function_match_sets(
     plan: &mut ResidentRoutingPlan,
+    lpm_index: &mut LpmIndex,
     resolver: &GeodataResolver,
     function: &Function,
     param_key: &str,
@@ -78,18 +80,7 @@ pub(super) fn add_function_match_sets(
             }
             let prefixes = resolver.shared_prefix_set(prefixes)?;
             // Both address directions can reference the same immutable trie.
-            let lpm_index = match plan
-                .lpm_sets
-                .iter()
-                .position(|set| std::sync::Arc::ptr_eq(set, &prefixes) || set == &prefixes)
-            {
-                Some(index) => index as u32,
-                None => {
-                    let index = plan.lpm_sets.len() as u32;
-                    plan.lpm_sets.push(prefixes);
-                    index
-                }
-            };
+            let lpm_index = lpm_index.intern(&mut plan.lpm_sets, prefixes);
             let mut raw = [0_u8; 16];
             raw[..4].copy_from_slice(&lpm_index.to_le_bytes());
             let kind = match function.name.as_str() {
