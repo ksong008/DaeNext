@@ -94,7 +94,7 @@ fn handle_proxy_shard_packet(
             let Some(session) =
                 create_proxy_session(key, upstream, context, drivers, next_actor_id)
             else {
-                append_proxy_route_event(
+                append_route_event(
                     context,
                     route_event.take().or_else(build_event),
                     false,
@@ -117,17 +117,12 @@ fn handle_proxy_shard_packet(
                 if existed {
                     context.metrics.udp_session_reused();
                 }
-                append_proxy_route_event(
-                    context,
-                    route_event.take(),
-                    true,
-                    UDP_ROUTE_REASON_QUEUED,
-                );
+                append_route_event(context, route_event.take(), true, UDP_ROUTE_REASON_QUEUED);
                 return;
             }
             UdpSessionSend::Full(_returned) => {
                 context.metrics.udp_session_queue_full();
-                append_proxy_route_event(
+                append_route_event(
                     context,
                     route_event.take().or_else(build_event),
                     false,
@@ -144,7 +139,7 @@ fn handle_proxy_shard_packet(
             }
         }
     }
-    append_proxy_route_event(
+    append_route_event(
         context,
         route_event.or_else(build_event),
         false,
@@ -182,7 +177,7 @@ fn handle_direct_shard_packet(
             std::collections::hash_map::Entry::Vacant(entry) => {
                 let Some(session) = create_direct_session(&key, context, drivers, next_actor_id)
                 else {
-                    append_direct_route_event(
+                    append_route_event(
                         context,
                         route_event.take().or_else(build_event),
                         false,
@@ -202,17 +197,12 @@ fn handle_direct_shard_packet(
                 if existed {
                     context.metrics.udp_session_reused();
                 }
-                append_direct_route_event(
-                    context,
-                    route_event.take(),
-                    true,
-                    UDP_ROUTE_REASON_QUEUED,
-                );
+                append_route_event(context, route_event.take(), true, UDP_ROUTE_REASON_QUEUED);
                 return;
             }
             UdpSessionSend::Full(_returned) => {
                 context.metrics.udp_session_queue_full();
-                append_direct_route_event(
+                append_route_event(
                     context,
                     route_event.take().or_else(build_event),
                     false,
@@ -229,7 +219,7 @@ fn handle_direct_shard_packet(
             }
         }
     }
-    append_direct_route_event(
+    append_route_event(
         context,
         route_event.or_else(build_event),
         false,
@@ -267,7 +257,7 @@ fn build_proxy_route_event(
     })
 }
 
-fn append_proxy_route_event(
+fn append_route_event(
     context: &ResidentUdpSessionShardContext,
     route_event: Option<(ResidentEventAdmission, Value)>,
     task_queued: bool,
@@ -307,20 +297,6 @@ fn build_direct_route_event(
             ),
         )
     })
-}
-
-fn append_direct_route_event(
-    context: &ResidentUdpSessionShardContext,
-    route_event: Option<(ResidentEventAdmission, Value)>,
-    task_queued: bool,
-    reason: &str,
-) {
-    let Some((admission, mut event)) = route_event else {
-        return;
-    };
-    event["task_queued"] = json!(task_queued);
-    event["reason"] = json!(reason);
-    append_admitted_event(&context.event_file, &context.event_lock, admission, event);
 }
 
 fn create_proxy_session(

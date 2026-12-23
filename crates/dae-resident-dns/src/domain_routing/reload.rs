@@ -132,19 +132,7 @@ pub(super) fn build_resident_dns_domain_routing_update_plan_from_entry(
     if bitmap.iter().all(|word| *word == 0) {
         return Ok(None);
     }
-    let ips = entry.ips.iter().copied().map(ip_to_key).collect::<Vec<_>>();
-    let mut entry = entry.clone();
-    if entry.route_owner_key.is_empty() {
-        entry.route_owner_key = key.to_string();
-    }
-    entry.domain_bitmap.clear();
-    entry.domain_bitmap.extend_from_slice(bitmap);
-    Ok(Some(ResidentDnsDomainRoutingUpdatePlan {
-        key: key.clone(),
-        entry,
-        ips,
-        restore_only: true,
-    }))
+    Ok(Some(routing_update(key, entry, bitmap, true)))
 }
 
 #[cfg(test)]

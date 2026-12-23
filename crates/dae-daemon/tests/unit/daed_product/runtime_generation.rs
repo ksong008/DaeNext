@@ -155,7 +155,7 @@ fn runtime_generation_activation_rejects_a_snapshot_after_stop() {
         fixture.runtime.stop_and_wait_for_cleanup("test").unwrap();
         let result = fixture.runtime.reload_prepared_with_config_content(
             prepared.runtime_candidate,
-            Some(prepared.plan.content),
+            Some(&prepared.plan.content),
             "stale-activation-snapshot",
             &[],
             Some(&snapshot),

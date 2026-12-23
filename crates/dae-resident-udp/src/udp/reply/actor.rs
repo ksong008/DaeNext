@@ -98,56 +98,8 @@ impl UdpReplyHandle {
         peer: SocketAddr,
         payload: Vec<u8>,
     ) -> Result<(), UdpReplyError> {
-        if self.closing.load(Ordering::Acquire) {
-            return Err(UdpReplyError::Closing);
-        }
-        let payload_admission = self
-            .payload_admission
-            .try_acquire(payload.len())
-            .map_err(UdpReplyError::PayloadLimit)?;
-        let deadline = time::Instant::now() + RESIDENT_UDP_RESPONSE_TIMEOUT;
-        let (response, receiver) = oneshot::channel();
-        let ReplyLane {
-            sender,
-            immediate: lane,
-        } = self.lane(original_dst, peer);
-        let permit = match sender.try_reserve() {
-            Ok(permit) => permit,
-            Err(mpsc::error::TrySendError::Full(_)) => {
-                match time::timeout_at(deadline, sender.reserve()).await {
-                    Ok(Ok(permit)) => permit,
-                    Ok(Err(_)) => return Err(UdpReplyError::DispatcherClosed),
-                    Err(_) => {
-                        self.metrics.udp_reply_queue_full();
-                        self.metrics.udp_reply_failed();
-                        return Err(UdpReplyError::QueueFull);
-                    }
-                }
-            }
-            Err(mpsc::error::TrySendError::Closed(_)) => {
-                return Err(UdpReplyError::DispatcherClosed);
-            }
-        };
-        if self.closing.load(Ordering::Acquire) {
-            return Err(UdpReplyError::Closing);
-        }
-        let request = UdpReplyRequest {
-            work: ResidentUdpWorkGuard::new(Arc::clone(&self.metrics), ResidentUdpWorkStage::Reply),
-            original_dst,
-            peer,
-            payload,
-            _payload_admission: payload_admission,
-            deadline,
-            response: Some(UdpReplyCompletion::Result(response)),
-            download_bytes_on_success: 0,
-        };
-        lane.enqueue(|| permit.send(request));
-        self.metrics.udp_reply_queued();
-        match time::timeout_at(deadline, receiver).await {
-            Ok(Ok(result)) => result,
-            Ok(Err(_)) => Err(UdpReplyError::DispatcherClosed),
-            Err(_) => Err(UdpReplyError::ResponseTimedOut),
-        }
+        self.send_with_completion(original_dst, peer, payload, UdpReplyCompletion::Result)
+            .await
     }
 
     pub async fn send_reclaimable(
@@ -156,6 +108,17 @@ impl UdpReplyHandle {
         peer: SocketAddr,
         payload: Vec<u8>,
     ) -> Result<Vec<u8>, UdpReplyError> {
+        self.send_with_completion(original_dst, peer, payload, UdpReplyCompletion::Reclaim)
+            .await
+    }
+
+    async fn send_with_completion<T>(
+        &self,
+        original_dst: SocketAddr,
+        peer: SocketAddr,
+        payload: Vec<u8>,
+        completion: impl FnOnce(oneshot::Sender<Result<T, UdpReplyError>>) -> UdpReplyCompletion,
+    ) -> Result<T, UdpReplyError> {
         if self.closing.load(Ordering::Acquire) {
             return Err(UdpReplyError::Closing);
         }
@@ -196,7 +159,7 @@ impl UdpReplyHandle {
             payload,
             _payload_admission: payload_admission,
             deadline,
-            response: Some(UdpReplyCompletion::Reclaim(response)),
+            response: Some(completion(response)),
             download_bytes_on_success: 0,
         };
         lane.enqueue(|| permit.send(request));

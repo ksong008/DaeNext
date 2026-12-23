@@ -33,3 +33,16 @@ impl ResidentDomainRoutingMapOwner {
         }
     }
 }
+
+impl ResidentDomainRoutingMapOwner {
+    pub(super) fn apply_event_with(
+        &self,
+        generation: GenerationToken,
+        map_id: u32,
+        owner: &mut DomainRoutingOwner,
+        event: DomainRoutingDnsEvent<'_>,
+        apply: impl FnOnce(u32, &[DomainRoutingStateEntry], &[DomainRoutingIpKey]) -> io::Result<()>,
+    ) -> io::Result<()> {
+        self.apply_events_with(generation, map_id, owner, [event], apply)
+    }
+}

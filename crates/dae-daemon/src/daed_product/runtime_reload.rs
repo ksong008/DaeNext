@@ -73,18 +73,6 @@ impl PreparedRuntimeReload {
         self.compile_elapsed_ns = elapsed_nanos(started);
         Ok(())
     }
-
-    fn with_activation_metadata(
-        mut self,
-        preflight_evidence: Value,
-        preflight_elapsed_ns: u64,
-        process_transition: Option<Value>,
-    ) -> Self {
-        self.preflight_evidence = preflight_evidence;
-        self.preflight_elapsed_ns = preflight_elapsed_ns;
-        self.process_transition = process_transition;
-        self
-    }
 }
 
 pub(in crate::daed_product) fn apply_prepared_runtime_reload(
@@ -279,15 +267,12 @@ pub(in crate::daed_product) fn coordinate_runtime_reload_until<'a>(
     }
     let trust_changed = system_ca_changed();
     let mut prepared = runtime_reload_candidate(plan, config, trust_changed);
-    let transition = match runtime.transition_for_reload(&prepared.runtime_candidate) {
-        Ok(transition) => transition,
-        Err(error) => return lead.finish(Err(error.into())),
-    };
+    let (transition, previous) =
+        match runtime.initial_reload_transition(&prepared.runtime_candidate) {
+            Ok(result) => result,
+            Err(error) => return lead.finish(Err(error.into())),
+        };
     let generation_prepared = transition_publishes_dataplane(transition);
-    let reusable = transition == RuntimeTransitionClass::GenerationSwap && !trust_changed;
-    let previous = reusable
-        .then(|| runtime.reload_source(&prepared.runtime_candidate))
-        .flatten();
     let reused = previous.is_some();
     if generation_prepared && let Err(error) = prepared.prepare_generation(previous.as_ref()) {
         return lead.finish(Err(CoordinatedRuntimeReloadError::Prepare(error)));
@@ -322,13 +307,8 @@ pub(in crate::daed_product) fn coordinate_runtime_reload_until<'a>(
     if let Err(error) = lead.checkpoint("preflight-complete") {
         return lead.finish(Err(error));
     }
-    let preflight_elapsed_ns = elapsed_nanos(preflight_started);
-    let process_transition = runtime.process_transition_for_config(&prepared.config);
-    let mut prepared = prepared.with_activation_metadata(
-        preflight_evidence,
-        preflight_elapsed_ns,
-        process_transition,
-    );
+    prepared.preflight_elapsed_ns = elapsed_nanos(preflight_started);
+    prepared.preflight_evidence = preflight_evidence;
     let commit = lead.begin_commit_until(&cancelled);
     if commit.is_err() {
         let error = commit.err().expect("runtime commit error was checked");

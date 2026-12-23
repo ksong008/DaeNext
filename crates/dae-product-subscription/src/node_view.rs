@@ -1,13 +1,14 @@
 use std::io;
 use std::path::Path;
 
-use dae_product_core::RuntimeNodeTag;
+pub use dae_product_persistence::group_rows::{
+    compile_subscription_name_filter, subscription_node_matches_name_filter,
+    subscription_node_row_value,
+};
 use dae_product_persistence::open_state_connection;
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
-
-use crate::decode_node_label;
 
 #[derive(Clone, Copy)]
 pub enum NodeListScope {
@@ -95,50 +96,6 @@ pub fn get_node_value_with_connection(conn: &Connection, id: i64) -> io::Result<
     .query_row(params![id], subscription_node_row_value)
     .optional()
     .map_err(sqlite_io_error)
-}
-
-pub fn subscription_node_row_value(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
-    let id = row.get::<_, i64>(0)?;
-    let subscription_id: Option<i64> = row.get(6)?;
-    let name = row.get::<_, String>(2)?;
-    let tag = row.get::<_, Option<String>>(5)?;
-    let runtime_tag = RuntimeNodeTag::from_node_id(id).into_string();
-    Ok(json!({
-        "id": id,
-        "link": row.get::<_, String>(1)?,
-        "name": decode_node_label(&name),
-        "address": row.get::<_, String>(3)?,
-        "protocol": row.get::<_, String>(4)?,
-        "transport": Value::Null,
-        "tag": tag.as_deref().map(decode_node_label),
-        "runtimeTag": runtime_tag,
-        "subscriptionId": subscription_id,
-        "subscriptionID": subscription_id.map(|value| value.to_string()),
-    }))
-}
-
-pub fn compile_subscription_name_filter(
-    name_filter_regex: Option<&str>,
-) -> io::Result<Option<Regex>> {
-    let Some(raw) = name_filter_regex
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    else {
-        return Ok(None);
-    };
-    Regex::new(raw)
-        .map(Some)
-        .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err.to_string()))
-}
-
-pub fn subscription_node_matches_name_filter(node: &Value, filter: Option<&Regex>) -> bool {
-    let Some(filter) = filter else {
-        return true;
-    };
-    node.get("name")
-        .and_then(Value::as_str)
-        .map(|name| filter.is_match(name))
-        .unwrap_or(false)
 }
 
 pub fn subscription_nodes_matching_filter(

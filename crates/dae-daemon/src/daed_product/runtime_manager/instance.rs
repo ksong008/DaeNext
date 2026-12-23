@@ -22,54 +22,36 @@ pub(in crate::daed_product) fn start_product_runtime_instance_with_dns_reload_sn
     dns_reload_snapshot: Option<ResidentDnsReloadSnapshot>,
 ) -> Result<(ProductRuntimeInstance, Value), String> {
     if product_runtime_fake_start_enabled() {
-        let started_at = now_text();
-        let report = json!({
-            "status": "pass",
-            "runtimeControl": "fake-resident-runtime-test-only",
-            "source": source,
-            "fakeRuntime": true,
-            "startedAt": started_at,
-            "tproxyPort": config.global.tproxy_port,
-        });
-        return Ok((
-            ProductRuntimeInstance::Fake(FakeProductRuntime {
-                started_at,
-                tproxy_port: config.global.tproxy_port,
-            }),
-            report,
-        ));
+        return Ok(fake_runtime(config, source));
     }
 
     crate::service_contract::validate_resident_runtime_reload_config(config)?;
 
-    let mut runtime = start_resident_production_runtime_with_latency_seed_and_dns_reload_snapshot(
+    let runtime = start_resident_production_runtime_with_latency_seed_and_dns_reload_snapshot(
         config,
         latency_seed,
         dns_reload_snapshot,
     )?;
-    let state = runtime.product_state_summary();
-    let dataplane_enabled = state["residentDataplane"]["enabled"]
-        .as_bool()
-        .unwrap_or(false);
-    let dataplane_status = state["residentDataplane"]["status"].as_str().unwrap_or("");
-    if !dataplane_enabled || dataplane_status != "pass" {
-        let dataplane_detail = resident_dataplane_admission_detail(&state);
-        let _ = runtime.cleanup();
-        return Err(format!(
-            "resident production runtime started without admitted userspace dataplane: {dataplane_detail}; set {}=1 and require resident_dataplane.status=pass before Rust daed can be the production product path",
-            crate::service_contract::RESIDENT_DATAPLANE_ENV
-        ));
-    }
+    admitted_resident_runtime_report(config, source, runtime)
+}
+
+fn fake_runtime(config: &Config, source: &str) -> (ProductRuntimeInstance, Value) {
+    let started_at = now_text();
     let report = json!({
         "status": "pass",
-        "runtimeControl": "resident-production-runtime-manager",
+        "runtimeControl": "fake-resident-runtime-test-only",
         "source": source,
-        "fakeRuntime": false,
+        "fakeRuntime": true,
+        "startedAt": started_at,
         "tproxyPort": config.global.tproxy_port,
-        "residentDataplane": state["residentDataplane"].clone(),
-        "residentStartupEvidence": state["startupEvidence"].clone(),
     });
-    Ok((ProductRuntimeInstance::resident(runtime), report))
+    (
+        ProductRuntimeInstance::Fake(FakeProductRuntime {
+            started_at,
+            tproxy_port: config.global.tproxy_port,
+        }),
+        report,
+    )
 }
 
 pub(in crate::daed_product) struct PreparedProductRuntime {
@@ -147,6 +129,10 @@ impl PreparedProductRuntime {
         self
     }
 
+    pub(super) fn can_reuse_transport(&self) -> bool {
+        !self.renew_transport_trust
+    }
+
     pub(super) fn transition_from(&self, state: &ProductRuntimeState) -> RuntimeTransitionClass {
         let transition = match (state.runtime.as_ref(), state.config.as_deref()) {
             (Some(_), Some(active)) => classify_runtime_transition(
@@ -211,22 +197,7 @@ pub(in crate::daed_product) fn start_prepared_product_runtime_instance(
         renew_transport_trust: _,
     } = prepared;
     if product_runtime_fake_start_enabled() {
-        let started_at = now_text();
-        let report = json!({
-            "status": "pass",
-            "runtimeControl": "fake-resident-runtime-test-only",
-            "source": source,
-            "fakeRuntime": true,
-            "startedAt": started_at,
-            "tproxyPort": config.global.tproxy_port,
-        });
-        return Ok((
-            ProductRuntimeInstance::Fake(FakeProductRuntime {
-                started_at,
-                tproxy_port: config.global.tproxy_port,
-            }),
-            report,
-        ));
+        return Ok(fake_runtime(&config, source));
     }
     let resident = resident.ok_or_else(|| {
         "prepared product runtime is missing its resident generation plan".to_owned()

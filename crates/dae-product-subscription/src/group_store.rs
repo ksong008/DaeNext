@@ -30,23 +30,14 @@ pub fn list_groups_value(state: &Path) -> io::Result<Value> {
 }
 
 pub fn list_groups_value_with_connection(conn: &Connection) -> io::Result<Value> {
-    let mut stmt = conn
-        .prepare("SELECT id FROM groups ORDER BY id")
-        .map_err(sqlite_io_error)?;
-    let rows = stmt
-        .query_map([], |row| row.get::<_, i64>(0))
-        .map_err(sqlite_io_error)?;
-    let mut ids = Vec::new();
-    for row in rows {
-        ids.push(row.map_err(sqlite_io_error)?);
-    }
-    let mut items = Vec::new();
-    for id in ids {
-        if let Some(group) = get_group_value_with_conn(conn, id)? {
-            items.push(group);
-        }
-    }
-    Ok(json!({"items": items}))
+    let rows = dae_product_persistence::group_rows::load_group_rows(
+        conn,
+        None,
+        subscription_node_row_value,
+    )?;
+    let mut result = json!({});
+    result["items"] = Value::Array(rows.into_group_values(|_| {})?);
+    Ok(result)
 }
 
 pub fn get_group_value(state: &Path, id: i64) -> io::Result<Option<Value>> {
@@ -384,3 +375,7 @@ fn collect_values(rows: impl Iterator<Item = rusqlite::Result<Value>>) -> io::Re
     }
     Ok(values)
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/group_store.rs"]
+mod tests;

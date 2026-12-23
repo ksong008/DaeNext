@@ -2,7 +2,7 @@ use std::io::{Read, Write};
 
 use crate::grpc_http2::{
     HTTP2_CLIENT_PREFACE, HTTP2_FLAG_ACK, HTTP2_FLAG_END_HEADERS, HTTP2_FRAME_DATA,
-    HTTP2_FRAME_HEADERS, HTTP2_FRAME_SETTINGS, Http2Frame, http2_frame, read_http2_frame,
+    HTTP2_FRAME_HEADERS, HTTP2_FRAME_SETTINGS, http2_frame, read_http2_frame, validate_http2_frame,
 };
 use crate::ir;
 use dae_outbound_core::error::OutboundError;
@@ -278,32 +278,4 @@ fn response_report(
         response_headers_validated: true,
         response_data_validated: true,
     }
-}
-
-fn validate_http2_frame(
-    frame: &Http2Frame,
-    expected_type: u8,
-    expected_flags: u8,
-    expected_stream_id: u32,
-    label: &str,
-) -> Result<(), OutboundError> {
-    if frame.frame_type != expected_type {
-        return Err(OutboundError::BadSharedTransport(format!(
-            "{label} frame type mismatch: got {}, want {expected_type}",
-            frame.frame_type
-        )));
-    }
-    if frame.flags != expected_flags {
-        return Err(OutboundError::BadSharedTransport(format!(
-            "{label} flags mismatch: got {}, want {expected_flags}",
-            frame.flags
-        )));
-    }
-    if frame.stream_id != expected_stream_id {
-        return Err(OutboundError::BadSharedTransport(format!(
-            "{label} stream id mismatch: got {}, want {expected_stream_id}",
-            frame.stream_id
-        )));
-    }
-    Ok(())
 }

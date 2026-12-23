@@ -157,3 +157,30 @@ fn retired_outbound_numbers_cannot_alias_new_groups() {
     assert!(!original.contains(&ids[1]));
     assert_eq!(next.ids(&ab), original);
 }
+
+#[test]
+fn outbound_preflight_counts_only_unique_new_names_at_capacity() {
+    let mut config = build_config(
+        &parse_config("global {}\ngroup { a { policy: fixed } }\nrouting { fallback: direct }")
+            .unwrap(),
+    )
+    .unwrap();
+    let template = config.group[0].clone();
+    config.group = (0..249)
+        .map(|index| {
+            let mut group = template.clone();
+            group.name = format!("g{index}");
+            group
+        })
+        .collect();
+    let previous = Outbounds::default().extend(&config).unwrap();
+    config.group.reverse();
+    config.group.extend([template.clone(), template.clone()]);
+    assert!(previous.accepts(&config));
+    let full = previous.extend(&config).unwrap();
+    assert!(full.accepts(&config));
+    config.group = vec![template];
+    config.group[0].name = "renamed".into();
+    assert!(!full.accepts(&config));
+    assert!(full.extend(&config).is_none());
+}
