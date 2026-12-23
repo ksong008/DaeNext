@@ -124,3 +124,30 @@ fn shared_domain_set_strong_cache_reuses_and_evicts_lru() {
     );
     assert!(first.ptr_eq(&first_again));
 }
+
+#[test]
+fn prefix_interner_preserves_live_entries_and_sweeps_expired_batches() {
+    let mut interner = PrefixInterner::default();
+    let key = |i: u32| {
+        let mut digest = [0; 32];
+        digest[..4].copy_from_slice(&i.to_le_bytes());
+        SharedSetCacheKey {
+            kind: "prefix",
+            key: String::new(),
+            len: 1,
+            digest,
+        }
+    };
+    let set = |i: u32| -> SharedResidentIpPrefixSet {
+        Arc::from([IpPrefix::new(std::net::Ipv4Addr::from(i).into(), 32).unwrap()])
+    };
+    let live = interner.intern(key(0), set(0u32));
+    let retired: Vec<_> = (1..1024).map(|i| interner.intern(key(i), set(i))).collect();
+    assert_eq!(interner.entries.len(), 1024);
+    drop(retired);
+    for i in 1024..2050 {
+        interner.intern(key(i), set(i));
+    }
+    assert!(interner.entries.len() <= 4);
+    assert!(Arc::ptr_eq(&interner.intern(key(0), set(0)), &live));
+}

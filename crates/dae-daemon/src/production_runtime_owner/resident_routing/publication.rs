@@ -62,7 +62,7 @@ fn layout_matches(previous: &Plan, next: &Plan) -> bool {
 
 mod allocation;
 mod outbounds;
-use allocation::{Slots, allocate};
+use allocation::{LpmDemand, Slots, allocate};
 use outbounds::Outbounds;
 
 fn encode(plan: &Plan, slots: &[u32], generation: u32) -> Result<Vec<u8>, String> {
@@ -262,13 +262,8 @@ impl RoutingOwner {
         (self.current.slots.len(), self.pending_cleanup.len())
     }
 
-    pub(in crate::production_runtime_owner) fn demand(&self, plan: &Plan) -> (usize, usize) {
-        let reused = plan
-            .lpm_sets
-            .iter()
-            .filter(|s| self.current.plan.lpm_sets.contains(s))
-            .count();
-        (reused, plan.lpm_sets.len() - reused)
+    pub(in crate::production_runtime_owner) fn demand(&self, plan: &Plan) -> LpmDemand {
+        LpmDemand::compare(&self.current.plan, plan)
     }
 
     fn collect(&mut self) {
@@ -322,6 +317,7 @@ impl RoutingOwner {
     pub(in crate::production_runtime_owner) fn prepare(
         &mut self,
         config: &dae_config::Config,
+        demand: &LpmDemand,
         prepared: &mut dae_resident_dataplane::facade::ResidentPreparedDataplane,
     ) -> Result<Option<PreparedRouting<'_>>, String> {
         let outbounds = self
@@ -334,7 +330,7 @@ impl RoutingOwner {
         if same_layout
             && outbounds == self.outbounds
             && self.current.plan.matches == plan.matches
-            && self.current.plan.lpm_sets == plan.lpm_sets
+            && matches!(demand, LpmDemand::Unchanged(_))
         {
             return Ok(None);
         }
@@ -347,11 +343,11 @@ impl RoutingOwner {
             .filter(|v| *v <= ROUTING_POLICY_MAX_GENERATION)
             .ok_or_else(|| "routing cache generation exhausted".to_owned())?;
         let capacity = self.tries.info().max_entries;
-        let slots = match allocate(&self.current, &plan, capacity, &self.pending_cleanup) {
+        let slots = match allocate(&self.current, demand, capacity, &self.pending_cleanup) {
             Err(e) if e.starts_with("resident LPM cleanup pending:") => {
                 // A failed deletion can clear on retry. Don't sleep in the commit section.
                 self.collect();
-                allocate(&self.current, &plan, capacity, &self.pending_cleanup)?
+                allocate(&self.current, demand, capacity, &self.pending_cleanup)?
             }
             result => result?,
         };

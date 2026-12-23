@@ -25,8 +25,10 @@ fn reuse_reordered_tries_without_recycling_live_or_quarantined_slots() {
     };
     let desired = plan("sip(198.51.100.2) -> direct\ndip(203.0.113.9) -> block");
     let pending = BTreeSet::from([0]);
-    assert!(allocate(&current, &desired, 2, &pending).is_err());
-    let slots = allocate(&current, &desired, 4, &pending).unwrap();
+    let demand = LpmDemand::compare(&current.plan, &desired);
+    assert_eq!(demand.counts(), (1, 1));
+    assert!(allocate(&current, &demand, 2, &pending).is_err());
+    let slots = allocate(&current, &demand, 4, &pending).unwrap();
     assert_eq!(slots.indices, vec![3, 2]);
     assert_eq!(slots.create, vec![(1, 2)]);
     let bytes = encode(&desired, &slots.indices, 91).unwrap();
@@ -89,7 +91,13 @@ fn consecutive_disjoint_policies_fit_while_retired_slots_are_excluded() {
     assert_eq!(plans[0].lpm_sets.len(), 1023);
     for i in 1..=4 {
         let next = plans[i % 2].clone();
-        let slots = allocate(&current, &next, MAX_LPM_NUM, &pending).unwrap();
+        let slots = allocate(
+            &current,
+            &LpmDemand::compare(&current.plan, &next),
+            MAX_LPM_NUM,
+            &pending,
+        )
+        .unwrap();
         assert!(
             slots
                 .indices
@@ -100,7 +108,15 @@ fn consecutive_disjoint_policies_fit_while_retired_slots_are_excluded() {
         current.plan = next;
         current.slots = slots.indices;
     }
-    assert!(allocate(&current, &plans[1], 1032, &BTreeSet::new()).is_err());
+    assert!(
+        allocate(
+            &current,
+            &LpmDemand::compare(&current.plan, &plans[1]),
+            1032,
+            &BTreeSet::new()
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -117,18 +133,20 @@ fn static_and_union_limits_take_precedence_over_cleanup() {
 sip(192.0.2.4) -> direct",
     );
     let reserved = BTreeSet::from([1]);
+    let demand = LpmDemand::compare(&current.plan, &two);
+    assert_eq!(demand.counts(), (0, 2));
     for (cap, prefix) in [
         (1, "resident LPM set limit exceeded:"),
         (2, "insufficient LPM slots"),
         (3, "resident LPM cleanup pending:"),
     ] {
         assert!(
-            allocate(&current, &two, cap, &reserved)
+            allocate(&current, &demand, cap, &reserved)
                 .unwrap_err()
                 .starts_with(prefix)
         );
     }
-    assert!(allocate(&current, &two, 3, &BTreeSet::new()).is_ok());
+    assert!(allocate(&current, &demand, 3, &BTreeSet::new()).is_ok());
 }
 
 #[test]
@@ -183,4 +201,55 @@ fn outbound_preflight_counts_only_unique_new_names_at_capacity() {
     config.group[0].name = "renamed".into();
     assert!(!full.accepts(&config));
     assert!(full.extend(&config).is_none());
+}
+
+#[test]
+fn large_reordered_sets_match_by_complete_contents_and_preserve_slot_ownership() {
+    let rules = (0..160)
+        .map(|i| {
+            format!(
+                "dip(10.0.0.1,10.0.1.{i},10.0.2.1) -> {}",
+                if i % 2 == 0 { "direct" } else { "block" }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let original = plan(&format!(
+        "{rules}\nsip(10.0.2.1,10.0.0.1,10.0.1.42) -> block"
+    ));
+    assert_eq!(original.lpm_sets.len(), 160);
+    assert_eq!(&original.matches[160].bytes[..4], &42u32.to_le_bytes());
+    let current = Image {
+        plan: original.clone(),
+        slots: (2..162).collect(),
+        generation: 1,
+        handle: None,
+        domain: DomainBank::default(),
+    };
+    let mut next = (*original).clone();
+    next.lpm_sets.reverse();
+    // Equal contents must match even when the interner is not shared.
+    next.lpm_sets[0] = Arc::from(next.lpm_sets[0].as_ref());
+    assert!(!Arc::ptr_eq(&next.lpm_sets[0], &original.lpm_sets[159]));
+    next.lpm_sets[1] = plan("dip(10.0.0.1,10.0.1.200,10.0.2.1) -> block").lpm_sets[0].clone();
+    let demand = LpmDemand::compare(&original, &next);
+    assert_eq!(demand.counts(), (159, 1));
+    let reserved = BTreeSet::from([0, 1]);
+    assert!(
+        allocate(&current, &demand, 162, &reserved)
+            .unwrap_err()
+            .starts_with("resident LPM cleanup pending:")
+    );
+    let result = allocate(&current, &demand, 162, &BTreeSet::from([0])).unwrap();
+    assert_eq!(result.create, [(1, 1)]);
+    let mut expected = current.slots.clone();
+    expected.reverse();
+    expected[1] = 1;
+    assert_eq!(result.indices, expected);
+    let same = LpmDemand::compare(&original, &original);
+    assert_eq!(same.counts(), (160, 0));
+    assert_eq!(
+        allocate(&current, &same, 162, &reserved).unwrap().indices,
+        current.slots
+    );
 }

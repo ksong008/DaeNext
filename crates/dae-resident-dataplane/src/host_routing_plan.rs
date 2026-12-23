@@ -40,6 +40,8 @@ mod optimize;
 use self::optimize::*;
 mod typed_matcher;
 pub use self::typed_matcher::*;
+mod lpm;
+use self::lpm::LpmIndex;
 mod compile;
 use self::compile::*;
 mod outbound;

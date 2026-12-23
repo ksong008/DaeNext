@@ -6,18 +6,52 @@ pub(super) struct Slots {
     pub(super) create: Vec<(usize, u32)>,
 }
 
+// Keep the comparison local to this publication. Remapping outbound IDs
+// changes match records only, so the comparison survives that remapping.
+pub(in crate::production_runtime_owner) enum LpmDemand {
+    Unchanged(usize),
+    Changed {
+        previous: Vec<Option<usize>>,
+        required: usize,
+    },
+}
+
+impl LpmDemand {
+    pub(super) fn compare(current: &Plan, next: &Plan) -> Self {
+        if current.lpm_sets == next.lpm_sets {
+            return Self::Unchanged(next.lpm_sets.len());
+        }
+        let mut required = 0;
+        let previous = next
+            .reused_lpm_indices(current)
+            .inspect(|old| {
+                required += usize::from(old.is_none());
+            })
+            .collect();
+        Self::Changed { previous, required }
+    }
+
+    pub(in crate::production_runtime_owner) fn counts(&self) -> (usize, usize) {
+        match self {
+            Self::Unchanged(n) => (*n, 0),
+            Self::Changed { previous, required } => (previous.len() - required, *required),
+        }
+    }
+}
+
 // The compiler canonicalizes prefix sets before assigning logical indices.
 // Plan the union without consulting transient availability first.
 pub(super) fn allocate(
     current: &Image,
-    plan: &Plan,
+    demand: &LpmDemand,
     capacity: u32,
     unavailable: &BTreeSet<u32>,
 ) -> Result<Slots, String> {
-    if plan.lpm_sets.len() > capacity as usize {
+    let (reused, required) = demand.counts();
+    let count = reused + required;
+    if count > capacity as usize {
         return Err(format!(
-            "resident LPM set limit exceeded: {} > {capacity}",
-            plan.lpm_sets.len()
+            "resident LPM set limit exceeded: {count} > {capacity}"
         ));
     }
     let used: BTreeSet<_> = current.slots.iter().copied().collect();
@@ -28,22 +62,7 @@ pub(super) fn allocate(
     {
         return Err("inconsistent resident LPM slot ownership".into());
     }
-    let mut indices = Vec::with_capacity(plan.lpm_sets.len());
-    let mut missing = Vec::new();
-    for (index, set) in plan.lpm_sets.iter().enumerate() {
-        if let Some(old) = current
-            .plan
-            .lpm_sets
-            .iter()
-            .position(|s| Arc::ptr_eq(s, set) || s == set)
-        {
-            indices.push(current.slots[old]);
-        } else {
-            missing.push(index);
-            indices.push(0);
-        }
-    }
-    let union = used.len() + missing.len();
+    let union = used.len() + required;
     if union > capacity as usize {
         return Err(format!(
             "insufficient LPM slots for atomic routing update (capacity {capacity}, union {union})"
@@ -55,14 +74,29 @@ pub(super) fn allocate(
             unavailable.len()
         ));
     }
+    let LpmDemand::Changed { previous, .. } = demand else {
+        return Ok(Slots {
+            indices: current.slots.clone(),
+            create: Vec::new(),
+        });
+    };
     let mut free = (0..capacity).filter(|s| !used.contains(s) && !unavailable.contains(s));
-    let mut create = Vec::with_capacity(missing.len());
-    for index in missing {
-        let slot = free
-            .next()
-            .ok_or("resident LPM allocation invariant failed")?;
-        indices[index] = slot;
-        create.push((index, slot));
+    let mut indices = Vec::with_capacity(count);
+    let mut create = Vec::with_capacity(required);
+    for (index, old) in previous.iter().enumerate() {
+        let slot = if let Some(old) = old {
+            *current
+                .slots
+                .get(*old)
+                .ok_or("inconsistent resident LPM slot ownership")?
+        } else {
+            let slot = free
+                .next()
+                .ok_or("resident LPM allocation invariant failed")?;
+            create.push((index, slot));
+            slot
+        };
+        indices.push(slot);
     }
     Ok(Slots { indices, create })
 }

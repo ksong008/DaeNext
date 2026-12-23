@@ -27,8 +27,9 @@ pub fn build_routing_plan_with_geodata_resolver(
         geodata_report,
         skipped_rules: Vec::new(),
     };
+    let mut lpm_index = LpmIndex::default();
     for (index, rule) in rules.iter().enumerate() {
-        if let Err(err) = compile_rule(&mut plan, &groups, resolver, rule) {
+        if let Err(err) = compile_rule(&mut plan, &mut lpm_index, &groups, resolver, rule) {
             if err.starts_with("resident LPM prefix limit exceeded:") {
                 return Err(err);
             }

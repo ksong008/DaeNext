@@ -7,7 +7,7 @@ use crate::RoutingError;
 mod index;
 use self::index::IpPrefixLookup;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct IpPrefix {
     addr: IpAddr,
     bits: u8,
