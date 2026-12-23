@@ -19,6 +19,17 @@ pub fn push_hpack_string(out: &mut Vec<u8>, value: &[u8]) {
     out.extend_from_slice(value);
 }
 
+pub(crate) fn push_hpack_literal_indexed_name(out: &mut Vec<u8>, name_index: u8, value: &[u8]) {
+    push_hpack_integer(out, usize::from(name_index), 4, 0);
+    push_hpack_string(out, value);
+}
+
+pub(crate) fn push_hpack_literal_new_name(out: &mut Vec<u8>, name: &[u8], value: &[u8]) {
+    out.push(0);
+    push_hpack_string(out, name);
+    push_hpack_string(out, value);
+}
+
 #[cfg(test)]
 #[path = "../tests/unit/hpack.rs"]
 mod tests;
