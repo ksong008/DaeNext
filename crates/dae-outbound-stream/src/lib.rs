@@ -4,6 +4,7 @@ pub mod grpc_cache;
 pub mod grpc_http2;
 pub mod hpack;
 pub mod hpack_decode;
+mod http2;
 pub mod http_head;
 pub mod http_proxy;
 pub mod ir;

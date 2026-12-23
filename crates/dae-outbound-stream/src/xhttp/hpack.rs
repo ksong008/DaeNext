@@ -1,6 +1,6 @@
 use super::http1::xhttp_request_path;
 use super::options::XHttpLifecycleOptions;
-use crate::hpack::push_hpack_string;
+use crate::hpack::{push_hpack_literal_indexed_name, push_hpack_literal_new_name};
 
 pub(super) fn xhttp_request_headers_payload(options: &XHttpLifecycleOptions) -> Vec<u8> {
     let mut payload = vec![0x83, 0x87];
@@ -15,15 +15,4 @@ pub(super) fn xhttp_response_headers_payload() -> Vec<u8> {
     let mut payload = vec![0x88];
     push_hpack_literal_new_name(&mut payload, b"content-type", b"application/octet-stream");
     payload
-}
-
-fn push_hpack_literal_indexed_name(out: &mut Vec<u8>, name_index: u8, value: &[u8]) {
-    out.push(name_index & 0x0f);
-    push_hpack_string(out, value);
-}
-
-fn push_hpack_literal_new_name(out: &mut Vec<u8>, name: &[u8], value: &[u8]) {
-    out.push(0);
-    push_hpack_string(out, name);
-    push_hpack_string(out, value);
 }

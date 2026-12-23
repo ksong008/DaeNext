@@ -1,9 +1,6 @@
 use std::io::{Read, Write};
 
-use crate::grpc_http2::{
-    HTTP2_CLIENT_PREFACE, HTTP2_FLAG_ACK, HTTP2_FLAG_END_HEADERS, HTTP2_FRAME_DATA,
-    HTTP2_FRAME_HEADERS, HTTP2_FRAME_SETTINGS, http2_frame, read_http2_frame, validate_http2_frame,
-};
+use crate::http2::{self, FrameLengths, HTTP2_CLIENT_PREFACE, HTTP2_FLAG_ACK, Message};
 use crate::ir;
 use dae_outbound_core::error::OutboundError;
 
@@ -48,68 +45,19 @@ pub fn write_xhttp_http2_request(
     options: &XHttpLifecycleOptions,
     payload: &[u8],
 ) -> Result<XHttpHttp2FrameReport, OutboundError> {
-    let request_settings = http2_frame(HTTP2_FRAME_SETTINGS, 0, 0, &[])?;
-    let headers_payload = xhttp_request_headers_payload(options);
-    let request_headers = http2_frame(
-        HTTP2_FRAME_HEADERS,
-        HTTP2_FLAG_END_HEADERS,
-        1,
-        &headers_payload,
-    )?;
-    let request_data = http2_frame(HTTP2_FRAME_DATA, 0, 1, payload)?;
-
-    stream
-        .write_all(HTTP2_CLIENT_PREFACE)
-        .map_err(|err| OutboundError::BadSharedTransport(err.to_string()))?;
-    stream
-        .write_all(&request_settings)
-        .map_err(|err| OutboundError::BadSharedTransport(err.to_string()))?;
-    stream
-        .write_all(&request_headers)
-        .map_err(|err| OutboundError::BadSharedTransport(err.to_string()))?;
-    stream
-        .write_all(&request_data)
-        .map_err(|err| OutboundError::BadSharedTransport(err.to_string()))?;
-    stream
-        .flush()
-        .map_err(|err| OutboundError::BadSharedTransport(err.to_string()))?;
-
-    Ok(request_report(
-        options,
-        request_settings.len(),
-        request_headers.len(),
-        request_data.len(),
-    ))
+    let headers = xhttp_request_headers_payload(options);
+    let lengths = http2::write_message(stream, Message::Request, &headers, payload)?;
+    Ok(request_report(options, lengths))
 }
 
 pub fn read_xhttp_http2_request(
     stream: &mut impl Read,
     options: &XHttpLifecycleOptions,
 ) -> Result<XHttpHttp2Request, OutboundError> {
-    let mut preface = [0_u8; HTTP2_CLIENT_PREFACE.len()];
-    stream
-        .read_exact(&mut preface)
-        .map_err(|err| OutboundError::BadSharedTransport(err.to_string()))?;
-    if preface != HTTP2_CLIENT_PREFACE {
-        return Err(OutboundError::BadSharedTransport(
-            "xhttp http2 client preface mismatch".to_owned(),
-        ));
-    }
-
-    let settings = read_http2_frame(stream)?;
-    validate_http2_frame(
-        &settings,
-        HTTP2_FRAME_SETTINGS,
-        0,
-        0,
+    let (settings, headers) = http2::read_request_head(
+        stream,
+        "xhttp",
         "xhttp request settings",
-    )?;
-    let headers = read_http2_frame(stream)?;
-    validate_http2_frame(
-        &headers,
-        HTTP2_FRAME_HEADERS,
-        HTTP2_FLAG_END_HEADERS,
-        1,
         "xhttp request headers",
     )?;
     let decoded = crate::hpack_decode::decode_header_block(&headers.payload)?;
@@ -127,17 +75,10 @@ pub fn read_xhttp_http2_request(
             "xhttp http2 request headers mismatch".to_owned(),
         ));
     }
-    let data = read_http2_frame(stream)?;
-    validate_http2_frame(&data, HTTP2_FRAME_DATA, 0, 1, "xhttp request data")?;
-
+    let (data, lengths) = http2::read_data(stream, "xhttp request data", &settings, &headers)?;
     Ok(XHttpHttp2Request {
-        payload: data.payload.clone(),
-        report: request_report(
-            options,
-            settings.payload.len() + 9,
-            headers.payload.len() + 9,
-            data.payload.len() + 9,
-        ),
+        payload: data,
+        report: request_report(options, lengths),
     })
 }
 
@@ -145,53 +86,18 @@ pub fn write_xhttp_http2_response(
     stream: &mut impl Write,
     payload: &[u8],
 ) -> Result<XHttpHttp2FrameReport, OutboundError> {
-    let settings_ack = http2_frame(HTTP2_FRAME_SETTINGS, HTTP2_FLAG_ACK, 0, &[])?;
-    let headers_payload = xhttp_response_headers_payload();
-    let headers = http2_frame(
-        HTTP2_FRAME_HEADERS,
-        HTTP2_FLAG_END_HEADERS,
-        1,
-        &headers_payload,
-    )?;
-    let data = http2_frame(HTTP2_FRAME_DATA, 0, 1, payload)?;
-
-    stream
-        .write_all(&settings_ack)
-        .map_err(|err| OutboundError::BadSharedTransport(err.to_string()))?;
-    stream
-        .write_all(&headers)
-        .map_err(|err| OutboundError::BadSharedTransport(err.to_string()))?;
-    stream
-        .write_all(&data)
-        .map_err(|err| OutboundError::BadSharedTransport(err.to_string()))?;
-    stream
-        .flush()
-        .map_err(|err| OutboundError::BadSharedTransport(err.to_string()))?;
-
-    Ok(response_report(
-        settings_ack.len(),
-        headers.len(),
-        data.len(),
-    ))
+    let headers = xhttp_response_headers_payload();
+    let lengths = http2::write_message(stream, Message::Response, &headers, payload)?;
+    Ok(response_report(lengths))
 }
 
 pub fn read_xhttp_http2_response(
     stream: &mut impl Read,
 ) -> Result<(Vec<u8>, XHttpHttp2FrameReport), OutboundError> {
-    let settings_ack = read_http2_frame(stream)?;
-    validate_http2_frame(
-        &settings_ack,
-        HTTP2_FRAME_SETTINGS,
+    let (settings, headers) = http2::read_head(
+        stream,
         HTTP2_FLAG_ACK,
-        0,
         "xhttp response settings ack",
-    )?;
-    let headers = read_http2_frame(stream)?;
-    validate_http2_frame(
-        &headers,
-        HTTP2_FRAME_HEADERS,
-        HTTP2_FLAG_END_HEADERS,
-        1,
         "xhttp response headers",
     )?;
     let decoded = crate::hpack_decode::decode_header_block(&headers.payload)?;
@@ -204,30 +110,17 @@ pub fn read_xhttp_http2_response(
             "xhttp http2 response headers mismatch".to_owned(),
         ));
     }
-    let data = read_http2_frame(stream)?;
-    validate_http2_frame(&data, HTTP2_FRAME_DATA, 0, 1, "xhttp response data")?;
-    Ok((
-        data.payload.clone(),
-        response_report(
-            settings_ack.payload.len() + 9,
-            headers.payload.len() + 9,
-            data.payload.len() + 9,
-        ),
-    ))
+    let (data, lengths) = http2::read_data(stream, "xhttp response data", &settings, &headers)?;
+    Ok((data, response_report(lengths)))
 }
 
-fn request_report(
-    options: &XHttpLifecycleOptions,
-    request_settings_frame_len: usize,
-    request_headers_frame_len: usize,
-    request_data_frame_len: usize,
-) -> XHttpHttp2FrameReport {
+fn request_report(options: &XHttpLifecycleOptions, lengths: FrameLengths) -> XHttpHttp2FrameReport {
     let alpn = ir::validate_xhttp_alpn(&options.security, &options.alpn);
     XHttpHttp2FrameReport {
         client_preface_len: HTTP2_CLIENT_PREFACE.len(),
-        request_settings_frame_len,
-        request_headers_frame_len,
-        request_data_frame_len,
+        request_settings_frame_len: lengths.settings,
+        request_headers_frame_len: lengths.headers,
+        request_data_frame_len: lengths.data,
         response_settings_ack_len: 0,
         response_headers_frame_len: 0,
         response_data_frame_len: 0,
@@ -249,19 +142,15 @@ fn request_report(
     }
 }
 
-fn response_report(
-    response_settings_ack_len: usize,
-    response_headers_frame_len: usize,
-    response_data_frame_len: usize,
-) -> XHttpHttp2FrameReport {
+fn response_report(lengths: FrameLengths) -> XHttpHttp2FrameReport {
     XHttpHttp2FrameReport {
         client_preface_len: 0,
         request_settings_frame_len: 0,
         request_headers_frame_len: 0,
         request_data_frame_len: 0,
-        response_settings_ack_len,
-        response_headers_frame_len,
-        response_data_frame_len,
+        response_settings_ack_len: lengths.settings,
+        response_headers_frame_len: lengths.headers,
+        response_data_frame_len: lengths.data,
         request_stream_id: 0,
         response_stream_id: 1,
         host: String::new(),

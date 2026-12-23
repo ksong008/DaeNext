@@ -1,4 +1,5 @@
 use super::*;
+use crate::hpack::push_hpack_string;
 
 #[test]
 fn hpack_string_supports_long_configured_values() {
