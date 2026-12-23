@@ -98,6 +98,7 @@ struct JuicityOwnerMetrics {
     max_connect_auth_us: AtomicU64,
     max_open_stream_us: AtomicU64,
     stream_open_timeouts: AtomicU64,
+    idle_relays: std::sync::Mutex<VecDeque<serde_json::Value>>,
     active_pools: AtomicUsize,
     high_water_pools: AtomicUsize,
     active_physical_owners: AtomicUsize,
@@ -294,6 +295,36 @@ pub struct JuicityTransportLease {
 }
 
 impl JuicityTransportLease {
+    /// A bounded diagnostic sample, not a timeout. Do not retain payloads,
+    /// destination names, credentials, or a reference to the connection.
+    pub fn record_idle_relay(&self, stream: u64, observation: serde_json::Value) {
+        let stats = self.shared.connection.stats();
+        let sample = serde_json::json!({
+            "physicalOwner": self.physical_owner_id(),
+            "stream": stream,
+            "connectAuthUs": self.connect_elapsed().as_micros() as u64,
+            "relay": observation,
+            "connection": {
+                "rttUs": stats.path.rtt.as_micros() as u64,
+                "lostPackets": stats.path.lost_packets,
+                "sentPackets": stats.path.sent_packets,
+                "streamDataBlocked": stats.frame_tx.stream_data_blocked,
+                "dataBlocked": stats.frame_tx.data_blocked,
+                "remoteClosed": self.shared.connection.close_reason().is_some(),
+            },
+        });
+        let mut samples = self
+            .shared
+            .metrics
+            .idle_relays
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if samples.len() == 16 {
+            samples.pop_front();
+        }
+        samples.push_back(sample);
+    }
+
     pub fn connect_elapsed(&self) -> std::time::Duration {
         self.shared.connect_elapsed
     }
@@ -450,6 +481,7 @@ impl JuicityOwnerRegistryHandle {
             "reloadGeneration": self.generation.get(),
             "maxAcquireUs":self.metrics.max_acquire_us.load(Ordering::Relaxed),
             "maxConnectAuthUs":self.metrics.max_connect_auth_us.load(Ordering::Relaxed),
+            "recentIdleRelays": self.metrics.idle_relays.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone(),
             "maxOpenStreamUs":self.metrics.max_open_stream_us.load(Ordering::Relaxed),
             "streamOpenTimeouts":self.metrics.stream_open_timeouts.load(Ordering::Relaxed),
             "activePools": self.metrics.active_pools.load(Ordering::Relaxed),

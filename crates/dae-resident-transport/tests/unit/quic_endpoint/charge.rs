@@ -72,7 +72,8 @@ fn socket_reserve_includes_the_selected_receive_and_send_request() {
     let model = charge_model_json();
     let expected = 2
         * (model["udpSocketReceiveRequestBytes"].as_u64().unwrap()
-            + model["udpSocketSendRequestBytes"].as_u64().unwrap());
+            + model["udpSocketSendRequestBytes"].as_u64().unwrap())
+        + model["groScratchBytesEach"].as_u64().unwrap();
     assert_eq!(model["safetyReserve"]["underlaySocketBytesEach"], expected);
     let charge = QuicEndpointCharge::before_socket(
         &quinn::EndpointConfig::default(),

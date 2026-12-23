@@ -31,8 +31,13 @@ pub(super) fn wait_for_loaded_map_cleanup(discovered_map_ids: &[Option<u32>]) ->
     if ids.iter().all(|id| !current.contains(id)) {
         return (current, true);
     }
-    for _ in 0..20 {
-        thread::sleep(Duration::from_millis(50));
+    // Deferred BPF frees often finish during the first 50 ms. Subdivide only
+    // that interval so a slow kernel still gets the full one-second budget.
+    for delay in [2, 4, 8, 16, 20]
+        .into_iter()
+        .chain(std::iter::repeat_n(50, 19))
+    {
+        thread::sleep(Duration::from_millis(delay));
         let Ok(next) = map_ids() else {
             return (current, false);
         };
