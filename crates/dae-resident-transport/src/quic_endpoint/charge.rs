@@ -6,7 +6,7 @@ pub(super) const QUIC_ENDPOINT_CHARGE_SCHEMA: &str = "quinn-endpoint-charge";
 pub(super) const QUIC_ENDPOINT_CHARGE_SCHEMA_VERSION: u64 = 3;
 pub(super) const QUIC_ENDPOINT_CHARGE_MODEL: &str =
     "quinn-0.11-endpoint-and-underlay-safety-reserve";
-pub(super) const QUIC_ENDPOINT_CHARGE_MODEL_VERSION: u64 = 7;
+pub(super) const QUIC_ENDPOINT_CHARGE_MODEL_VERSION: u64 = 8;
 
 const QUINN_RECEIVE_DATAGRAM_LIMIT_BYTES: u64 = 64 * 1024;
 const QUINN_GRO_RECEIVE_SEGMENTS: usize = 64;
@@ -37,7 +37,8 @@ impl QuicEndpointSafetyChargeProfile {
             // Linux doubles each requested RCVBUF/SNDBUF for skb accounting.
             underlay_socket_bytes: NonZeroU64::new(
                 2 * (super::receive_tier::socket_receive_bytes()
-                    + super::QUIC_UDP_SOCKET_BUFFER_BYTES) as u64,
+                    + super::QUIC_UDP_SOCKET_BUFFER_BYTES) as u64
+                    + super::receive_tier::scratch_reserve(),
             )
             .unwrap(),
         }
@@ -172,6 +173,7 @@ pub(super) fn charge_model_json() -> serde_json::Value {
         "quinnUdpBatchSize": quinn::udp::BATCH_SIZE,
         "udpSocketBufferRequestBytes": super::QUIC_UDP_SOCKET_BUFFER_BYTES,
         "udpSocketReceiveRequestBytes": super::receive_tier::socket_receive_bytes(),
+        "groScratchBytesEach":super::receive_tier::scratch_reserve(),
         "udpSocketSendRequestBytes": super::QUIC_UDP_SOCKET_BUFFER_BYTES,
         "udpSocketBufferPolicy": "profile receive, fixed send; independent of RESIDENT_UDP_SOCKET_BUFFER_BYTES",
         "preSocketOrdinaryReceiveSegments": conservative_platform_receive_segments(),

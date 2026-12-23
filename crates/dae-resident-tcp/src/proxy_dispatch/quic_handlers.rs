@@ -345,7 +345,32 @@ pub async fn handle_juicity_quic_tcp_connection_async(
     }
     drop(initial_payload);
 
-    match relay_tcp_over_quic_stream_async(inbound, &mut send, &mut recv, stop, metrics).await {
+    let stream = send.id().index();
+    let idle = |stats: &DirectTcpRelayStats, upload: &str, download: &str| {
+        transport.record_idle_relay(
+            stream,
+            json!({
+                "localSourcePort":peer.port(),
+                "acquireUs":acquire_us,
+                "openUs":open_us,
+                "elapsedMs":started.elapsed().as_millis() as u64,
+                "uploadBytes": stats.client_to_direct.saturating_add(initial_payload_len),
+                "downloadBytes": stats.direct_to_client,
+                "uploadPhase":upload,
+                "downloadPhase":download,
+            }),
+        );
+    };
+    match super::stream_relay::relay_with_idle_observer(
+        inbound,
+        &mut send,
+        &mut recv,
+        stop,
+        metrics,
+        Some(&idle),
+    )
+    .await
+    {
         Ok(mut stats) => {
             stats.client_to_direct += initial_stats.client_to_direct;
             let mut event = generic_proxy_tcp_finished_event(

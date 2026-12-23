@@ -557,3 +557,29 @@ fn retained_udp_resources_for_generation(
     }
     retained
 }
+
+#[tokio::test]
+async fn detached_udp_owner_drops_control_before_cleanup_is_polled() {
+    let mut fixture = crate::generation_tests::Fixture::new();
+    let generation = fixture.next();
+    let registry = GenerationRegistry::new(
+        fixture.coordinator.clone(),
+        fixture.owner.event_file(),
+        fixture.owner.event_lock(),
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(ResidentUdpSessionAdmission::new(None)),
+        Arc::default(),
+    );
+    let control = &generation.drain_control;
+    let count = Arc::strong_count(control);
+    registry.prepare(&generation);
+    let mut owners = registry.take_all();
+    let owner = owners.remove(&generation.id.get()).unwrap();
+    assert_eq!(Arc::strong_count(control), count + 1);
+    let drain = owner.shutdown();
+    assert_eq!(Arc::strong_count(control), count);
+    assert!(!control.udp_router_is_retained());
+    assert!(!control.udp_dns_runtime_is_retained());
+    assert_eq!(drain.await["status"], "pass");
+    assert_eq!(fixture.owner.shutdown()["status"], "pass");
+}
