@@ -7,6 +7,7 @@ use self::publication::{
 };
 mod replacement;
 use self::replacement::replace_prepared_product_runtime_with_config_content;
+use dae_resident_dataplane::facade::PolicyError;
 
 static NEXT_ALLOCATOR_PUBLICATION_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -106,11 +107,11 @@ impl ResidentProductRuntimeSlot {
         runtime.as_ref().map(read)
     }
 
-    fn with_runtime_result<T>(
+    fn with_runtime_result<T, E: From<String>>(
         &self,
         operation: &str,
-        mutate: impl FnOnce(&mut ResidentProductionRuntime) -> Result<T, String>,
-    ) -> Result<T, String> {
+        mutate: impl FnOnce(&mut ResidentProductionRuntime) -> Result<T, E>,
+    ) -> Result<T, E> {
         let mut runtime = self
             .runtime
             .lock()
@@ -132,7 +133,7 @@ impl ResidentProductRuntimeSlot {
         prepared: ResidentPreparedGeneration,
         latency_seed: &[Value],
         preserve_dns_cache: bool,
-    ) -> Result<Value, String> {
+    ) -> Result<Value, PolicyError> {
         self.with_runtime_result("generation publication", |runtime| {
             runtime.publish_prepared_generation(prepared, latency_seed, preserve_dns_cache)
         })
@@ -150,7 +151,7 @@ impl ResidentProductRuntimeSlot {
     pub(super) fn commit_generation_publication(&self) {
         let _ = self.with_runtime_result("generation commit", |runtime| {
             runtime.commit_generation_publication();
-            Ok(())
+            Ok::<_, String>(())
         });
     }
 
@@ -409,7 +410,10 @@ impl ProductRuntimeManager {
 
     fn new_with_state(state: Option<PathBuf>) -> Self {
         let coordinator = RuntimeApplyCoordinator::new();
-        let domain = ProductRuntimeDomain::new(coordinator.clone());
+        let domain = ProductRuntimeDomain::with_gate_error(
+            coordinator.clone(),
+            CoordinatedRuntimeReloadError::Gate,
+        );
         let interface_recovery = ProductRuntimeInterfaceRecoverySupervisor::start(
             coordinator.clone(),
             domain.lifecycle().clone(),
@@ -436,7 +440,7 @@ impl ProductRuntimeManager {
         source: &str,
         latency_seed: &[Value],
         snapshot: Option<&ProductRuntimeApplySnapshot>,
-    ) -> Result<RuntimeStartOutcome, String> {
+    ) -> Result<RuntimeStartOutcome, PolicyError> {
         reload_prepared_product_runtime_with_config_content(
             self.domain.lifecycle(),
             self.domain.state(),
@@ -448,9 +452,24 @@ impl ProductRuntimeManager {
         )
     }
 
+    pub(super) fn reload_diagnostics(&self, candidate: &PreparedProductRuntime) -> Value {
+        self.inner()
+            .lock()
+            .map_or(Value::Null, |state| candidate.reload_diagnostics(&state).1)
+    }
+
+    pub(super) fn reconciliation_required(&self) -> bool {
+        self.inner()
+            .lock()
+            .map_or(true, |state| state.apply.reconciliation_required())
+    }
+
     pub(super) fn policy_snapshot(&self) -> Option<((u64, u32), (usize, usize))> {
         let runtime = {
             let state = self.inner().try_lock().ok()?;
+            if state.apply.reconciliation_required() {
+                return None;
+            }
             let ProductRuntimeInstance::Resident(runtime) = state.runtime.as_ref()? else {
                 return None;
             };
@@ -506,7 +525,7 @@ fn reload_prepared_product_runtime_with_config_content(
     source: &str,
     latency_seed: &[Value],
     snapshot: Option<&ProductRuntimeApplySnapshot>,
-) -> Result<RuntimeStartOutcome, String> {
+) -> Result<RuntimeStartOutcome, PolicyError> {
     let _lifecycle = lifecycle
         .lock()
         .map_err(|_| "product runtime lifecycle lock poisoned".to_owned())?;
@@ -532,6 +551,7 @@ fn reload_prepared_product_runtime_with_config_content(
                 transition,
                 source,
             )
+            .map_err(Into::into)
         }
         RuntimeTransitionClass::GenerationSwap if !product_runtime_fake_start_enabled() => {
             publish_resident_runtime_generation(
@@ -552,6 +572,7 @@ fn reload_prepared_product_runtime_with_config_content(
                 latency_seed,
                 transition,
             )
+            .map_err(Into::into)
         }
     }
 }

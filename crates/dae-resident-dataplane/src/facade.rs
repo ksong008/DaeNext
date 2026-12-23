@@ -47,7 +47,9 @@ pub use super::runtime_owner::{
 };
 pub use super::subscription_fetch::fetch_http_url_via_default_proxy_async;
 pub use super::workers::{ResidentDataplaneStartContext, start_resident_dataplane_workers};
-pub use dae_resident_core::{ResidentTrafficCounters, set_resident_memory_pressure};
+pub use dae_resident_core::{
+    ResidentMemoryHeadroom, ResidentTrafficCounters, set_resident_memory_pressure,
+};
 pub use dae_resident_core::{
     daed_configured_runtime_profile, effective_process_memory_capacity,
     resident_datapath_postflight_interval_seconds_default, selected_resident_runtime_profile_name,
@@ -70,3 +72,5 @@ pub use super::host_routing_plan::{
     ResidentDomainSet, build_resident_userspace_routing_matcher, build_routing_plan,
     build_routing_plan_with_asset_dirs,
 };
+
+pub use dae_resident_core::{PolicyError, PolicyErrorKind};

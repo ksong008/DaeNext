@@ -52,8 +52,7 @@ use super::{
 use dae_resident_dataplane::facade::{
     ResidentDataplaneGeneration, ResidentDataplaneReadHandle, ResidentDataplaneRuntime,
     ResidentDataplaneStartContext, ResidentDnsReloadSnapshot, ResidentManualProbeHandle,
-    ResidentPreparedDataplane, ResidentTrafficCounters,
-    build_resident_prepared_dataplane_with_geodata, next_resident_runtime_generation,
+    ResidentPreparedDataplane, ResidentTrafficCounters, next_resident_runtime_generation,
     resident_datapath_postflight_interval_seconds_default,
     resident_dataplane_generation_lifetime_counts, start_resident_dataplane_workers,
 };

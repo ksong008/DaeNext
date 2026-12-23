@@ -504,3 +504,7 @@ async fn forward_dns_h3_with_client_async(
         )
     })
 }
+
+#[cfg(all(test, feature = "dns-runtime-tests"))]
+#[path = "../../../tests/unit/runtime/transport/h3/boring.rs"]
+mod boring_tests;

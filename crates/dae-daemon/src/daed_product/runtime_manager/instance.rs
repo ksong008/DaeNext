@@ -74,7 +74,7 @@ impl PreparedProductRuntime {
     pub(in crate::daed_product) fn prepare_generation(
         &mut self,
         previous: Option<&ResidentActiveGenerationSnapshot>,
-    ) -> Result<(), String> {
+    ) -> Result<(), PolicyError> {
         if self.resident.is_none() && !product_runtime_fake_start_enabled() {
             crate::service_contract::validate_resident_runtime_reload_config(&self.config)?;
             self.resident = Some(
@@ -97,7 +97,7 @@ impl PreparedProductRuntime {
         if let Some(next) = self.resident.as_mut() {
             let _ = old.with_runtime_result("prepare topology transfer", |runtime| {
                 next.request_topology(runtime);
-                Ok(())
+                Ok::<_, String>(())
             });
         }
     }
@@ -134,37 +134,66 @@ impl PreparedProductRuntime {
     }
 
     pub(super) fn transition_from(&self, state: &ProductRuntimeState) -> RuntimeTransitionClass {
-        let transition = match (state.runtime.as_ref(), state.config.as_deref()) {
-            (Some(_), Some(active)) => classify_runtime_transition(
-                active,
-                state.transition_identity,
-                &self.config,
-                self.transition_identity,
-            ),
-            _ => RuntimeTransitionClass::KernelRebind,
+        self.transition_decision(state, false).0
+    }
+
+    fn transition_decision(
+        &self,
+        state: &ProductRuntimeState,
+        preview: bool,
+    ) -> (RuntimeTransitionClass, Option<&'static str>) {
+        use RuntimeTransitionClass::*;
+        if state.apply.reconciliation_required() {
+            return (KernelRebind, Some("reconciliation"));
+        }
+        let (Some(runtime), Some(active)) = (&state.runtime, state.config.as_deref()) else {
+            return (KernelRebind, Some("startup"));
         };
-        // Before compilation retain the conservative rebind decision. The
-        // commit preflight checks the native owner and stable outbound IDs.
-        if transition == RuntimeTransitionClass::KernelRebind
-            && let (Some(ProductRuntimeInstance::Resident(slot)), Some(active), Some(prepared)) = (
-                &state.runtime,
-                state.config.as_deref(),
-                self.resident.as_ref(),
-            )
-            && !physical_bindings_changed(active, &self.config)
-            && slot.with_runtime(|runtime| prepared.supports_routing_swap(runtime)) == Some(true)
-        {
-            return RuntimeTransitionClass::GenerationSwap;
+        let transition = classify_runtime_transition(
+            active,
+            state.transition_identity,
+            &self.config,
+            self.transition_identity,
+        );
+        if transition == KernelRebind {
+            if let Some(reason) = physical_rebind_reason(active, &self.config) {
+                return (KernelRebind, Some(reason));
+            }
+            // Before compilation keep the conservative decision. Preview may
+            // inspect the owner without creating any generation or bindings.
+            if (preview || self.resident.is_some())
+                && let ProductRuntimeInstance::Resident(slot) = runtime
+            {
+                return match slot.with_runtime(|r| r.routing_swap_blocker(&self.config)) {
+                    Some(None) => (GenerationSwap, None),
+                    Some(reason) => (KernelRebind, reason),
+                    None => (KernelRebind, Some("routingOwner")),
+                };
+            }
+            return (KernelRebind, Some("routingOwner"));
         }
-        if self.renew_transport_trust
-            && matches!(
-                transition,
-                RuntimeTransitionClass::NoChange | RuntimeTransitionClass::ProcessRestart
-            )
-        {
-            return RuntimeTransitionClass::GenerationSwap;
+        if self.renew_transport_trust && matches!(transition, NoChange | ProcessRestart) {
+            return (GenerationSwap, None);
         }
-        transition
+        (transition, None)
+    }
+
+    pub(super) fn reload_diagnostics(
+        &self,
+        state: &ProductRuntimeState,
+    ) -> (RuntimeTransitionClass, Value) {
+        let (transition, reason) = self.transition_decision(state, true);
+        let capacity = match (&state.runtime, state.config.as_deref()) {
+            (Some(ProductRuntimeInstance::Resident(slot)), Some(active)) => slot
+                .with_runtime(|r| r.outbound_capacity(active, &self.config))
+                .flatten(),
+            _ => None,
+        };
+        (
+            transition,
+            json!({"transition":transition.name(),"rebindReason":reason,"outboundIds":capacity,
+               "interruptionPossible":transition==RuntimeTransitionClass::KernelRebind && state.runtime.is_some()}),
+        )
     }
 
     pub(in crate::daed_product) fn into_resident_generation(

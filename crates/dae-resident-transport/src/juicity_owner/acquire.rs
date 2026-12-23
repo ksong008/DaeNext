@@ -7,6 +7,20 @@ impl JuicityOwnerRegistryHandle {
         caller: QuicEndpointCallerClass,
         deadline: AbsoluteDeadline,
     ) -> Result<JuicityTransportLease, String> {
+        let started = Instant::now();
+        let result = self.acquire_transport(binding, caller, deadline).await;
+        self.metrics
+            .max_acquire_us
+            .fetch_max(started.elapsed().as_micros() as u64, Ordering::Relaxed);
+        result
+    }
+
+    async fn acquire_transport(
+        &self,
+        binding: ResidentProxyBinding,
+        caller: QuicEndpointCallerClass,
+        deadline: AbsoluteDeadline,
+    ) -> Result<JuicityTransportLease, String> {
         if caller != QuicEndpointCallerClass::TcpData
             || self.resources
                 == JuicityOwnerResourceProfile::from_runtime_profile(

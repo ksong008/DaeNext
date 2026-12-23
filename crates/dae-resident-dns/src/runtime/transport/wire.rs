@@ -412,3 +412,7 @@ mod doh_limit_tests;
 mod test_helpers;
 #[cfg(all(test, feature = "dns-runtime-tests"))]
 pub use self::test_helpers::read_to_end_capped_async;
+
+#[cfg(all(test, feature = "dns-runtime-tests"))]
+#[path = "../../../tests/unit/runtime/transport/wire/quic_tls.rs"]
+mod quic_tls_tests;

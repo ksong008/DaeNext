@@ -342,8 +342,29 @@ impl DnsQuicTestServer {
         responses: Vec<Vec<u8>>,
         response_delay: std::time::Duration,
     ) -> Self {
+        Self::start_with_trust_root(protocol, responses, response_delay, None).await
+    }
+    pub async fn start_with_trust_root(
+        protocol: DnsQuicTestProtocol,
+        responses: Vec<Vec<u8>>,
+        response_delay: std::time::Duration,
+        trust_root: Option<&std::path::Path>,
+    ) -> Self {
         assert!(!responses.is_empty());
-        let identity = self_signed_tls_identity(&[DNS_TRANSPORT_TEST_SERVER_NAME]).unwrap();
+        let identity = if let Some(path) = trust_root {
+            use dae_outbound::shared_transport::test_support::{
+                TestCertificateValidity, signed_tls_certificate_chain,
+            };
+            let chain = signed_tls_certificate_chain(
+                DNS_TRANSPORT_TEST_SERVER_NAME,
+                TestCertificateValidity::Current,
+            )
+            .unwrap();
+            std::fs::write(path, chain.root_pem().unwrap()).unwrap();
+            chain.leaf_identity
+        } else {
+            self_signed_tls_identity(&[DNS_TRANSPORT_TEST_SERVER_NAME]).unwrap()
+        };
         let certificate = identity.certificate_der().unwrap();
         let server_config = boring_quic_server_config(
             &identity,

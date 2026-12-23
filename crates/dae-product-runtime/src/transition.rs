@@ -113,16 +113,29 @@ pub fn routing_swap_compatible(active: &Config, desired: &Config) -> bool {
 }
 
 pub fn physical_bindings_changed(active: &Config, desired: &Config) -> bool {
-    active.dns.bind != desired.dns.bind
-        || active.global.resident_runtime_profile() != desired.global.resident_runtime_profile()
-        || active.global.tproxy_port != desired.global.tproxy_port
-        || active.global.tproxy_port_protect != desired.global.tproxy_port_protect
-        || active.global.lan_interface != desired.global.lan_interface
-        || active.global.wan_interface != desired.global.wan_interface
-        || active.global.enable_local_tcp_fast_redirect
-            != desired.global.enable_local_tcp_fast_redirect
-        || active.global.auto_config_kernel_parameter != desired.global.auto_config_kernel_parameter
-        || active.global.auto_config_firewall_rule != desired.global.auto_config_firewall_rule
+    physical_rebind_reason(active, desired).is_some()
+}
+
+pub fn physical_rebind_reason(active: &Config, desired: &Config) -> Option<&'static str> {
+    let (old, new) = (&active.global, &desired.global);
+    if active.dns.bind != desired.dns.bind {
+        Some("dnsBind")
+    } else if old.resident_runtime_profile() != new.resident_runtime_profile() {
+        Some("runtimeProfile")
+    } else if old.tproxy_port != new.tproxy_port
+        || old.tproxy_port_protect != new.tproxy_port_protect
+    {
+        Some("tproxyPort")
+    } else if old.lan_interface != new.lan_interface || old.wan_interface != new.wan_interface {
+        Some("interfaces")
+    } else if old.enable_local_tcp_fast_redirect != new.enable_local_tcp_fast_redirect
+        || old.auto_config_kernel_parameter != new.auto_config_kernel_parameter
+        || old.auto_config_firewall_rule != new.auto_config_firewall_rule
+    {
+        Some("kernelSettings")
+    } else {
+        None
+    }
 }
 
 fn classify_generation_change(active: &Config, desired: &Config) -> RuntimeTransitionClass {

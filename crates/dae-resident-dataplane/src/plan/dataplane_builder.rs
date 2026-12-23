@@ -55,6 +55,17 @@ impl ResidentPreparedDataplane {
         geodata: &ResidentGeodataStore,
         previous: &crate::ResidentDataplaneGeneration,
     ) -> Result<Self, String> {
+        Self::prepare_policy(config, geodata, Some(previous)).map_err(Into::into)
+    }
+
+    pub fn prepare_policy(
+        config: &Config,
+        geodata: &ResidentGeodataStore,
+        previous: Option<&crate::ResidentDataplaneGeneration>,
+    ) -> Result<Self, dae_resident_core::PolicyError> {
+        let Some(previous) = previous else {
+            return prepare(config, geodata, &[]);
+        };
         let old = &previous.plan.source;
         let groups = if old.global == config.global && old.dns == config.dns {
             previous.services.groups.as_ref()
@@ -229,19 +240,19 @@ pub fn build_resident_prepared_dataplane_with_geodata(
     config: &Config,
     geodata: &ResidentGeodataStore,
 ) -> Result<ResidentPreparedDataplane, String> {
-    prepare(config, geodata, &[])
+    prepare(config, geodata, &[]).map_err(Into::into)
 }
 
 fn prepare(
     config: &Config,
     geodata: &ResidentGeodataStore,
     previous: &[Arc<ResidentProxyGroupPlan>],
-) -> Result<ResidentPreparedDataplane, String> {
+) -> Result<ResidentPreparedDataplane, dae_resident_core::PolicyError> {
     let plan = compile_plan(config, geodata, previous)?;
     let protocol_owner_specs = plan.protocol_owner_specs();
-    let routing_plan = Arc::new(
-        crate::host_routing_plan::build_routing_plan_with_geodata_resolver(config, geodata)?,
-    );
+    let routing_plan = Arc::new(crate::host_routing_plan::compile_routing_plan(
+        config, geodata,
+    )?);
     let routing_matcher = crate::host_routing_plan::matcher_for_plan(&routing_plan)?;
     Ok(ResidentPreparedDataplane {
         routing_plan,

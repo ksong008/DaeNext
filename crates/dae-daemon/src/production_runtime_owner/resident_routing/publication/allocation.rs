@@ -46,12 +46,13 @@ pub(super) fn allocate(
     demand: &LpmDemand,
     capacity: u32,
     unavailable: &BTreeSet<u32>,
-) -> Result<Slots, String> {
+) -> Result<Slots, PolicyError> {
     let (reused, required) = demand.counts();
     let count = reused + required;
     if count > capacity as usize {
-        return Err(format!(
-            "resident LPM set limit exceeded: {count} > {capacity}"
+        return Err(PolicyError::new(
+            PolicyErrorKind::Limit,
+            format!("resident LPM set limit exceeded: {count} > {capacity}"),
         ));
     }
     let used: BTreeSet<_> = current.slots.iter().copied().collect();
@@ -64,14 +65,20 @@ pub(super) fn allocate(
     }
     let union = used.len() + required;
     if union > capacity as usize {
-        return Err(format!(
-            "insufficient LPM slots for atomic routing update (capacity {capacity}, union {union})"
+        return Err(PolicyError::new(
+            PolicyErrorKind::SwapConflict,
+            format!(
+                "insufficient LPM slots for atomic routing update (capacity {capacity}, union {union})"
+            ),
         ));
     }
     if union + unavailable.len() > capacity as usize {
-        return Err(format!(
-            "resident LPM cleanup pending: {} unavailable slots",
-            unavailable.len()
+        return Err(PolicyError::new(
+            PolicyErrorKind::SlotsBusy,
+            format!(
+                "resident LPM cleanup pending: {} unavailable slots",
+                unavailable.len()
+            ),
         ));
     }
     let LpmDemand::Changed { previous, .. } = demand else {

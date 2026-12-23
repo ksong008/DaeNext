@@ -50,6 +50,7 @@ impl ResidentAdmissionCapacity {
         let tcp_share = tcp_headroom_share(tcp_used, udp_used, tcp_waiting, udp_rejected);
         let fds = fd_headroom();
         let headroom = ResidentMemoryHeadroom::sample();
+        dae_resident_core::publish_quic_pressure(&headroom);
         let memory = headroom
             .udp_available_bytes
             .map(|bytes| usize::try_from(bytes).unwrap_or(usize::MAX));

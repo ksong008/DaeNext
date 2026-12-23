@@ -170,7 +170,7 @@ const MAP_CATALOG: [MapSpec; 20] = [
         map_type: "Hash",
         key_size: 3,
         value_size: 4,
-        max_entries: 1024,
+        max_entries: dae_ebpf_abi::MAX_CONNECTIVITY_ENTRIES,
         flags: 0,
         pinning: "PinNone",
     },

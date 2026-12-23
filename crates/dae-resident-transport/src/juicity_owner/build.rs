@@ -190,6 +190,7 @@ async fn build_juicity_transport(
     else {
         return Err("Juicity owner received a non-Juicity proxy shape".to_owned());
     };
+    let started = Instant::now();
     let ResidentConnectedQuicEndpoint {
         endpoint,
         connection,
@@ -233,9 +234,14 @@ async fn build_juicity_transport(
     };
     cancellation_guard.disarm();
     endpoint.mark_ready();
+    let connect_elapsed = started.elapsed();
+    metrics
+        .max_connect_auth_us
+        .fetch_max(connect_elapsed.as_micros() as u64, Ordering::Relaxed);
     Ok(JuicityOwnedTransport {
         extra: None,
         shared: Arc::new(JuicitySharedTransport {
+            connect_elapsed,
             demand: Arc::default(),
             connection,
             instance_id,

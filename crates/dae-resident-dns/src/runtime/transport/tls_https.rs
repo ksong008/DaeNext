@@ -536,3 +536,7 @@ pub(super) mod tests;
 #[cfg(all(test, feature = "dns-runtime-tests"))]
 #[path = "../../../tests/unit/runtime/transport/tls_https/h2_lifecycle.rs"]
 mod h2_lifecycle_tests;
+
+#[cfg(all(test, feature = "dns-runtime-tests"))]
+#[path = "../../../tests/unit/runtime/transport/tls_https/boring.rs"]
+mod boring_tests;

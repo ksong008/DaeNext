@@ -76,7 +76,7 @@
     {
       "flags": 0,
       "key_size": 3,
-      "max_entries": 1024,
+      "max_entries": 1536,
       "name": "outbound_connectivity_map",
       "pinning": "PinNone",
       "type": "Hash",

@@ -13,6 +13,7 @@ pub struct RuntimeApplyState {
     rollback_result: Option<String>,
     reconciliation_required: bool,
     updated_at: Option<String>,
+    identities: Option<serde_json::Value>,
 }
 
 impl RuntimeApplyState {
@@ -26,9 +27,15 @@ impl RuntimeApplyState {
         self.generation = Some(generation.clone());
         self.phase = Some("prepare".to_owned());
         self.rollback_result = None;
-        self.reconciliation_required = false;
+        self.identities = None;
         self.updated_at = Some(product_now_text());
         generation
+    }
+
+    pub fn record_identity(&mut self, generation: &str, phase: &str, identity: Value) {
+        if self.generation.as_deref() == Some(generation) {
+            self.identities.get_or_insert_with(|| json!({}))[phase] = identity;
+        }
     }
 
     pub fn set_phase(&mut self, generation: &str, phase: &str) -> bool {
@@ -52,14 +59,20 @@ impl RuntimeApplyState {
         }
         self.phase = Some(phase.to_owned());
         self.rollback_result = rollback_result.map(str::to_owned);
-        self.reconciliation_required = reconciliation_required;
+        self.reconciliation_required =
+            reconciliation_required || (phase != "committed" && self.reconciliation_required);
         self.updated_at = Some(product_now_text());
         true
+    }
+
+    pub fn reconciliation_required(&self) -> bool {
+        self.reconciliation_required
     }
 
     pub fn summary(&self) -> Value {
         json!({
             "generationId": self.generation,
+            "identities":self.identities,
             "phase": self.phase,
             "rollbackResult": self.rollback_result,
             "reconciliationRequired": self.reconciliation_required,

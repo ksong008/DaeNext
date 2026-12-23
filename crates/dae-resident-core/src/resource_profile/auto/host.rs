@@ -28,10 +28,12 @@ pub(super) fn parse_host_memory_headroom(content: &str) -> io::Result<ResidentMe
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "MemAvailable is unavailable"))?;
     let reserve = (total / 8).min(GIBIBYTE);
     Ok(ResidentMemoryHeadroom {
+        host_available_bytes: Some(available),
         udp_available_bytes: Some(available.saturating_sub(reserve)),
         udp_cgroup_pressure: None,
         tcp_pressure: TcpAdmissionMemoryPressure::from_available(available, total),
         tcp_complete: true,
+        ..Default::default()
     })
 }
 

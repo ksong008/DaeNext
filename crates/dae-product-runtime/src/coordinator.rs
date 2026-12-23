@@ -93,20 +93,23 @@ impl RuntimeApplyCoordinator {
         intent: RuntimeApplyIntent,
     ) -> Result<RuntimeApplyPermit<'_>, String> {
         self.begin_apply_until(intent, || None)
+            .map_err(|e| e.to_string())
     }
 
     pub(crate) fn begin_apply_until(
         &self,
         intent: RuntimeApplyIntent,
-        interrupted: impl Fn() -> Option<&'static str>,
-    ) -> Result<RuntimeApplyPermit<'_>, String> {
+        interrupted: impl Fn() -> Option<ReloadGateError>,
+    ) -> Result<RuntimeApplyPermit<'_>, ReloadGateError> {
         if let Some(reason) = interrupted() {
-            return Err(reason.to_owned());
+            return Err(reason);
         }
         let intent_id = self.next_intent.fetch_add(1, Ordering::Relaxed);
         if self.stop_pending.load(Ordering::Acquire) != 0 {
             self.record_superseded();
-            return Err("runtime apply intent was superseded by stop".to_owned());
+            return Err(ReloadGateError::Superseded(
+                "runtime apply intent was superseded by stop",
+            ));
         }
         let accepted_stop_epoch = self.stop_epoch.load(Ordering::Acquire);
         let gate = match self.gate.try_lock() {
@@ -115,7 +118,7 @@ impl RuntimeApplyCoordinator {
                 lock_gate_with_timeout(&self.gate, self.gate_wait_timeout, interrupted)?
             }
             Err(TryLockError::Poisoned(_)) => {
-                return Err("runtime apply coordinator lock poisoned".to_owned());
+                return Err("runtime apply coordinator lock poisoned".to_owned().into());
             }
         };
         if self.stop_epoch.load(Ordering::Acquire) != accepted_stop_epoch
@@ -123,7 +126,9 @@ impl RuntimeApplyCoordinator {
         {
             self.record_superseded();
             drop(gate);
-            return Err("runtime apply intent was superseded by stop".to_owned());
+            return Err(ReloadGateError::Superseded(
+                "runtime apply intent was superseded by stop",
+            ));
         }
         if let Ok(mut state) = self.state.lock() {
             state.active_intent = Some(intent_id);
@@ -205,28 +210,28 @@ impl RuntimeApplyCoordinator {
 fn lock_gate_with_timeout(
     gate: &Mutex<()>,
     timeout: Duration,
-    interrupted: impl Fn() -> Option<&'static str>,
-) -> Result<MutexGuard<'_, ()>, String> {
+    interrupted: impl Fn() -> Option<ReloadGateError>,
+) -> Result<MutexGuard<'_, ()>, ReloadGateError> {
     let deadline = Instant::now()
         .checked_add(timeout)
         .unwrap_or_else(Instant::now);
     loop {
         if let Some(reason) = interrupted() {
-            return Err(reason.to_owned());
+            return Err(reason);
         }
         match gate.try_lock() {
             Ok(guard) => return Ok(guard),
             Err(TryLockError::WouldBlock) => {
                 if Instant::now() >= deadline {
-                    return Err(format!(
+                    return Err(ReloadGateError::Busy(format!(
                         "runtime apply gate busy; intent rejected after {}s",
                         timeout.as_secs()
-                    ));
+                    )));
                 }
                 thread::sleep(APPLY_GATE_POLL_INTERVAL);
             }
             Err(TryLockError::Poisoned(_)) => {
-                return Err("runtime apply coordinator lock poisoned".to_owned());
+                return Err("runtime apply coordinator lock poisoned".to_owned().into());
             }
         }
     }
@@ -319,3 +324,5 @@ impl Drop for RuntimeStopPermit<'_> {
 #[cfg(test)]
 #[path = "../tests/unit/coordinator.rs"]
 mod tests;
+
+use crate::ReloadGateError;

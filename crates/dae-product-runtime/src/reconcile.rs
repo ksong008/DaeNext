@@ -5,6 +5,7 @@ use std::sync::{Arc, Condvar, Mutex, Weak};
 
 use dae_product_core::product_now_text;
 
+use crate::ReloadGateError;
 use crate::{RuntimeApplyCoordinator, RuntimeApplyIntent, RuntimeApplyPermit, RuntimeStopPermit};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -19,6 +20,7 @@ pub struct ProductRuntimeReconciler<T, E> {
 }
 
 struct ProductRuntimeReconcilerInner<T, E> {
+    gate_error: fn(ReloadGateError) -> E,
     coordinator: RuntimeApplyCoordinator,
     next_request: AtomicU64,
     desired: tokio::sync::watch::Sender<RuntimeDesiredSignal>,
@@ -93,6 +95,7 @@ pub struct ProductRuntimeReconcileLead<T, E> {
 }
 
 pub struct ProductRuntimeReconcileFollower<T, E> {
+    gate_error: fn(ReloadGateError) -> E,
     flight: Arc<ProductRuntimeReconcileFlight<T, E>>,
 }
 
@@ -110,9 +113,16 @@ where
     E: Clone + Send + Sync + Display + From<String> + 'static,
 {
     pub fn new(coordinator: RuntimeApplyCoordinator) -> Self {
+        Self::with_gate_error(coordinator, |err| E::from(err.to_string()))
+    }
+    pub(crate) fn with_gate_error(
+        coordinator: RuntimeApplyCoordinator,
+        gate_error: fn(ReloadGateError) -> E,
+    ) -> Self {
         let (desired, _) = tokio::sync::watch::channel(RuntimeDesiredSignal::default());
         Self {
             inner: Arc::new(ProductRuntimeReconcilerInner {
+                gate_error,
                 coordinator,
                 next_request: AtomicU64::new(1),
                 desired,
@@ -260,9 +270,17 @@ where
     }
 
     pub fn admit(
-        mut self,
+        self,
         fingerprint: &str,
     ) -> Result<ProductRuntimeReconcileAdmission<T, E>, String> {
+        self.admit_checked(fingerprint)
+            .map_err(|err| err.to_string())
+    }
+
+    pub fn admit_checked(
+        mut self,
+        fingerprint: &str,
+    ) -> Result<ProductRuntimeReconcileAdmission<T, E>, ReloadGateError> {
         let mut active_flight = self
             .reconciler
             .inner
@@ -289,7 +307,7 @@ where
                 state.last_result = Some("superseded".to_owned());
                 state.updated_at = Some(product_now_text());
             }
-            return Err(error.to_owned());
+            return Err(ReloadGateError::Superseded(error));
         }
         if let Some(flight) = active_flight
             .as_ref()
@@ -313,7 +331,10 @@ where
                 state.updated_at = Some(product_now_text());
             }
             return Ok(ProductRuntimeReconcileAdmission::Follow(
-                ProductRuntimeReconcileFollower { flight },
+                ProductRuntimeReconcileFollower {
+                    flight,
+                    gate_error: self.reconciler.inner.gate_error,
+                },
             ));
         }
 
@@ -383,13 +404,15 @@ where
     pub fn checkpoint(&mut self, phase: &'static str) -> Result<(), E> {
         let signal = *self.desired.borrow_and_update();
         if signal.stop_epoch != self.accepted_stop_epoch {
-            return Err(E::from(
-                "runtime reload preparation was superseded by stop".to_owned(),
+            return Err((self.reconciler.inner.gate_error)(
+                ReloadGateError::Superseded("runtime reload preparation was superseded by stop"),
             ));
         }
         if signal.epoch != self.desired_epoch {
-            return Err(E::from(
-                "runtime reload preparation was superseded by newer desired state".to_owned(),
+            return Err((self.reconciler.inner.gate_error)(
+                ReloadGateError::Superseded(
+                    "runtime reload preparation was superseded by newer desired state",
+                ),
             ));
         }
         if let Ok(mut state) = self.reconciler.inner.state.lock()
@@ -421,26 +444,33 @@ where
             .begin_apply_until(self.intent, || {
                 let signal = *self.desired.borrow();
                 if signal.stop_epoch != self.accepted_stop_epoch {
-                    Some("runtime reload preparation was superseded by stop")
+                    Some(ReloadGateError::Superseded(
+                        "runtime reload preparation was superseded by stop",
+                    ))
                 } else if signal.epoch != self.desired_epoch {
-                    Some("runtime reload preparation was superseded by newer desired state")
+                    Some(ReloadGateError::Superseded(
+                        "runtime reload preparation was superseded by newer desired state",
+                    ))
                 } else if cancelled() {
-                    Some("runtime reload request cancelled before commit")
+                    Some(ReloadGateError::Cancelled)
                 } else {
                     None
                 }
-            })?;
+            })
+            .map_err(self.reconciler.inner.gate_error)?;
         let signal = *self.desired.borrow_and_update();
         if signal.stop_epoch != self.accepted_stop_epoch {
             drop(permit);
-            return Err(E::from(
-                "runtime reload preparation was superseded by stop".to_owned(),
+            return Err((self.reconciler.inner.gate_error)(
+                ReloadGateError::Superseded("runtime reload preparation was superseded by stop"),
             ));
         }
         if signal.epoch != self.desired_epoch {
             drop(permit);
-            return Err(E::from(
-                "runtime reload preparation was superseded by newer desired state".to_owned(),
+            return Err((self.reconciler.inner.gate_error)(
+                ReloadGateError::Superseded(
+                    "runtime reload preparation was superseded by newer desired state",
+                ),
             ));
         }
         if let Ok(mut state) = self.reconciler.inner.state.lock() {
@@ -492,7 +522,7 @@ where
             state.last_result = Some(match &result {
                 Ok(_) if coalesced => "coalesced".to_owned(),
                 Ok(_) => "succeeded".to_owned(),
-                Err(error) if error.to_string().contains("superseded") => {
+                Err(_) if self.is_superseded() => {
                     state.superseded_count = state.superseded_count.saturating_add(1);
                     "superseded".to_owned()
                 }
@@ -543,9 +573,7 @@ where
             .map_err(|_| E::from("runtime reconcile result lock poisoned".to_owned()))?;
         while result.is_none() && !self.flight.abandoned.load(Ordering::Acquire) {
             if cancelled() {
-                return Err(E::from(
-                    "runtime reload request cancelled before commit".to_owned(),
-                ));
+                return Err((self.gate_error)(ReloadGateError::Cancelled));
             }
             (result, _) = self
                 .flight
