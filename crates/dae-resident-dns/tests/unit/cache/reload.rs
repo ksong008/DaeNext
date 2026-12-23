@@ -30,7 +30,8 @@ fn reload_restores_the_absolute_stale_window_without_evicting_fresh_entries() {
     );
     let mut snapshot = ResidentDnsRuntimeCacheSnapshot {
         entries: vec![SnapshotEntry {
-            key: key.clone(),
+            key: Arc::new(key.clone()),
+            metadata: Default::default(),
             entry: Arc::new(DnsCacheEntry::new(now - 5, now - 5)),
             stale_until: Some(now + 20),
         }],
@@ -130,4 +131,53 @@ fn cache_capacity_is_profileled_and_large_packed_responses_are_not_retained() {
     large_entry.packed_response = vec![0; DNS_RUNTIME_CACHE_MAX_PACKED_RESPONSE_BYTES + 1];
     cache.insert_response(now, large, large_entry).unwrap();
     assert_eq!(cache.entry_len(), 1);
+}
+
+#[test]
+fn second_chance_preserves_a_referenced_answer_and_its_shared_key_on_reload() {
+    let cache = ResidentDnsRuntimeCache::with_cache_entry_limit(2);
+    let now = unix_now();
+    let make_key = |i| {
+        ResidentDnsResponseCacheKey::new(
+            DnsCacheKey::new(format!("{i}.example"), 1, 1),
+            ResidentDnsResponseCacheScope::upstream(0, "udp", "local", ""),
+        )
+    };
+    let insert = |i| {
+        cache
+            .insert_response(
+                now,
+                make_key(i),
+                DnsCacheEntry::new(now + 60 + i, now + 60 + i),
+            )
+            .unwrap()
+    };
+    insert(1);
+    insert(2);
+    let touch = || {
+        let mut state = cache.shards[0].lock().unwrap();
+        assert!(lookup_scoped_response_snapshot(&mut state, now, &make_key(1), false).is_some());
+    };
+    touch();
+    insert(3);
+    let state = cache.shards[0].lock().unwrap();
+    assert!(state.entries.contains_key(&make_key(1)));
+    assert!(!state.entries.contains_key(&make_key(2)));
+    assert!(!state.entries[&make_key(1)].metadata.referenced);
+    assert_eq!(state.entries.len(), 2);
+    drop(state);
+    touch();
+    let snapshot = cache.snapshot_for_reload().unwrap();
+    let dest = ResidentDnsRuntimeCache::with_cache_entry_limit(1);
+    dest.restore_reload_snapshot(&snapshot).unwrap();
+    let state = dest.shards[0].lock().unwrap();
+    assert_eq!(state.entries.len(), 1);
+    let hot = &state.entries[&make_key(1)];
+    assert!(hot.metadata.referenced);
+    assert!(Arc::ptr_eq(
+        &hot.deadline.key,
+        &cache.shards[0].lock().unwrap().entries[&make_key(1)]
+            .deadline
+            .key
+    ));
 }

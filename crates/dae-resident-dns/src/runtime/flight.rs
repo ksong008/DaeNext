@@ -23,20 +23,28 @@ pub(super) async fn acquire<'a>(
         context
             .ensure(ProxyDnsRequestStage::Queued)
             .map_err(|error| error.to_string())?;
-        if recovered {
-            let mut response = Vec::new();
-            if plan
-                .cache
-                .lookup_for_current_request(key, request, false, false, &mut response)?
-            {
-                return Ok(Acquired::Response {
-                    response,
-                    recovered,
-                });
-            }
-        }
-        let permit = plan.cache.acquire_flight(std::borrow::Cow::Borrowed(key))?;
+        let mut permit = plan.cache.acquire_flight(std::borrow::Cow::Borrowed(key))?;
         if permit.is_leader() {
+            // Another leader may have published and left the registry between
+            // the initial miss and our admission. Wake any new followers too.
+            match request::lookup(plan, key, request, context).await {
+                Ok(Some((response, _))) => {
+                    plan.cache
+                        .activity
+                        .recheck_hits
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    permit.publish(Ok(&response))?;
+                    return Ok(Acquired::Response {
+                        response,
+                        recovered,
+                    });
+                }
+                Err(error) => {
+                    let _ = permit.publish(Err(&error));
+                    return Err(error);
+                }
+                Ok(None) => {}
+            }
             return Ok(Acquired::Leader { permit, recovered });
         }
         match permit.wait_recoverable(context, request.id()).await {

@@ -9,7 +9,8 @@ pub struct ResidentDnsRuntimeCacheSnapshot {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct SnapshotEntry {
-    key: ResidentDnsResponseCacheKey,
+    key: Arc<ResidentDnsResponseCacheKey>,
+    metadata: EntryMetadata,
     entry: Arc<DnsCacheEntry>,
     stale_until: Option<i64>,
 }
@@ -58,14 +59,14 @@ impl ResidentDnsRuntimeCache {
                                 .stale_until
                                 .is_some_and(|deadline| deadline > now_unix)
                     })
-                    .map(|(key, stored)| SnapshotEntry {
-                        key: key.clone(),
+                    .map(|(_, stored)| SnapshotEntry {
+                        key: Arc::clone(&stored.deadline.key),
+                        metadata: stored.metadata.clone(),
                         entry: Arc::clone(&stored.entry),
                         stale_until: stored.stale_until,
                     }),
             );
         }
-        entries.sort_by(|left, right| left.key.cmp(&right.key));
         Ok(ResidentDnsRuntimeCacheSnapshot {
             entries,
             epoch: Some(crate::clock::cache_epoch()),
@@ -83,7 +84,11 @@ impl ResidentDnsRuntimeCache {
         }
         let now_unix = unix_now();
         let mut restored = 0_usize;
-        for stored in &snapshot.entries {
+        // Visit hot answers last when shrinking. The second linear pass
+        // avoids sorting or allocating a second vector of all snapshots.
+        let cold = snapshot.entries.iter().filter(|s| !s.metadata.referenced);
+        let hot = snapshot.entries.iter().filter(|s| s.metadata.referenced);
+        for stored in cold.chain(hot) {
             let entry = &stored.entry;
             // Carry the source's absolute cutoff across the reload. Allow a
             // stricter destination policy to shorten or disable that window.
@@ -99,9 +104,10 @@ impl ResidentDnsRuntimeCache {
             }
             restored += usize::from(self.store_response(
                 now_unix,
-                stored.key.clone(),
+                Arc::clone(&stored.key),
                 Arc::clone(entry),
                 stale_until,
+                stored.metadata.clone(),
                 true,
             ));
         }

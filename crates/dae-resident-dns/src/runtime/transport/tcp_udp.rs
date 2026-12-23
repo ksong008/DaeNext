@@ -44,7 +44,14 @@ pub async fn forward_dns_tcp_udp_async(
     );
     tokio::pin!(udp);
 
-    let udp_lead_error = if hedge_delay.is_zero() {
+    // Each member of an explicit upstream group gets a single transport
+    // attempt at a time. Truncation still falls through to TCP.
+    let udp_lead_error = if response_routing::in_group() {
+        match (&mut udp).await {
+            Ok(response) => return Ok(response),
+            Err(error) => Some(error),
+        }
+    } else if hedge_delay.is_zero() {
         None
     } else {
         let hedge = time::sleep(hedge_delay);
@@ -115,7 +122,7 @@ pub async fn forward_dns_tcp_udp_async(
         },
         tcp_result = &mut tcp => match tcp_result {
             Ok(response) => Ok(response),
-            Err(tcp_error) => match udp.await {
+            Err(tcp_error) => match (&mut udp).await {
                 Ok(response) => {
                     forwarders.tcp_udp_hedges.record_udp_success(
                         upstream.index,

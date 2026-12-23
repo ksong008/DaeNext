@@ -184,6 +184,7 @@ pub struct Dns {
     pub ipversion_prefer: i32,
     pub cache_ttl: u32,
     pub stale_retention: u32,
+    pub prefetch: bool,
     pub fixed_domain_ttl: Vec<KeyableString>,
     pub upstream: Vec<KeyableString>,
     pub routing: DnsRouting,

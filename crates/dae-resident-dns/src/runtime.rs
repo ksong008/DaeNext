@@ -36,6 +36,8 @@ use dae_resident_transport::{
     scope_quic_endpoint_observation,
 };
 
+mod prefetch;
+use crate::cache::RefreshGuard;
 mod request;
 use self::request::handle_resident_dns_request_without_preference;
 pub use self::request::{
@@ -46,11 +48,12 @@ mod response_cache;
 #[cfg(any(test, feature = "test-support"))]
 pub use self::response_cache::{dns_cache_key_for_request, record_accepted_dns_response};
 use self::response_cache::{
-    dns_response_cache_key_for_request_action, dns_response_has_any_ip,
-    record_accepted_dns_response_async, remove_dns_response_cache_for_request,
+    dns_response_has_any_ip, record_accepted_dns_response_async,
+    remove_dns_response_cache_for_request,
 };
 mod response_routing;
-use self::response_routing::{resolve_dns_response_routing, resolve_dns_response_routing_trace};
+#[cfg(test)]
+use response_cache::dns_response_cache_key_for_request_action;
 
 pub type ResidentDnsTlsStream = Box<tokio_rustls::client::TlsStream<TokioTcpStream>>;
 
@@ -73,8 +76,7 @@ use self::reload::ResidentDnsReloadRestoreReport;
 pub use self::reload::ResidentDnsReloadSnapshot;
 use self::routing::{
     build_request_matcher, build_response_matcher, parse_dns_upstreams,
-    parse_request_default_action, parse_response_default_action, select_request_action,
-    select_response_action, select_response_action_for_upstream,
+    parse_request_default_action, parse_response_default_action,
 };
 pub use self::trace_summary::{ResidentDnsTraceSummary, ResidentDnsTransportTrace};
 use self::trace_summary::{
@@ -194,6 +196,7 @@ pub struct ResidentDnsPolicy {
 #[derive(Clone, Debug)]
 pub struct ResidentDnsPlan {
     policy: Arc<ResidentDnsPolicy>,
+    prefetch: Option<Arc<prefetch::Prefetch>>,
     pub request_actions: Vec<ResidentDnsRequestAction>,
     pub request_default_action: ResidentDnsRequestAction,
     pub response_actions: Vec<ResidentDnsResponseAction>,
@@ -313,6 +316,7 @@ impl ResidentDnsPlan {
     pub fn asis(mark: u32) -> Self {
         let mark = effective_so_mark_from_dae(mark);
         Self {
+            prefetch: None,
             policy: Arc::new(ResidentDnsPolicy {
                 request_matcher: None,
                 response_matcher: None,
@@ -460,14 +464,9 @@ impl ResidentDnsPlan {
             return false;
         };
         let synthetic_dst = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), DNS_DEFAULT_PORT);
-        let Ok(response) = handle_resident_dns_request_without_preference(
-            self,
-            synthetic_dst,
-            &query,
-            &request,
-            None,
-        )
-        .await
+        let Ok(response) =
+            handle_resident_dns_request_without_preference(self, synthetic_dst, &request, None)
+                .await
         else {
             return false;
         };
@@ -494,6 +493,10 @@ pub fn build_resident_dns_plan_with_refresh_interval(
         parse_response_default_action(&config.dns.routing.response.fallback, &upstreams.by_tag)?;
     let response_matcher = build_response_matcher(config, &upstreams, geodata)?;
     Ok(ResidentDnsPlan {
+        prefetch: config
+            .dns
+            .prefetch
+            .then(|| Arc::new(prefetch::Prefetch::new())),
         policy: Arc::new(ResidentDnsPolicy {
             request_matcher,
             response_matcher,
@@ -578,6 +581,13 @@ pub fn dns_request_action_name(action: &ResidentDnsRequestAction) -> &'static st
     match action {
         ResidentDnsRequestAction::AsIs => DNS_TRACE_ROUTING_ASIS,
         ResidentDnsRequestAction::Reject => DNS_TRACE_ROUTING_REJECT,
+        ResidentDnsRequestAction::Group(group) => {
+            if group.staggered {
+                "staggered"
+            } else {
+                "parallel"
+            }
+        }
         ResidentDnsRequestAction::Upstream(_) => DNS_TRACE_ROUTING_UPSTREAM,
     }
 }
@@ -647,3 +657,7 @@ pub use self::shared_helpers::build_resident_dns_plan;
 #[cfg(test)]
 #[path = "../tests/unit/runtime.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/runtime/upstream_group.rs"]
+mod upstream_group_tests;
