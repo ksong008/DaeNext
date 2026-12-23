@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use dae_config::Config;
 use dae_config::parser::parse_config;
-use dae_config::schema::build_config;
+use dae_config::schema::build_config_owned;
 use dae_product_core::{SectionKind, hex_encode, path_string, product_now_text as now_text};
 use dae_product_persistence::{
     RuntimeDesiredStateRevision, current_runtime_external_input_version,
@@ -16,14 +16,16 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::active_resources::{RuntimeResources, runtime_resources};
+use crate::active_resources::{GroupFingerprints, RuntimeResources, runtime_resources};
 use crate::{display_global_config_text, render_runtime_config};
+
+mod snapshot_config;
 
 pub const RUNTIME_ACTIVE_FINGERPRINT_METADATA_KEY: &str = "runtime_active_fingerprint";
 
 pub fn build_runtime_config_from_content(content: &str) -> Result<Config, String> {
     let sections = parse_config(content).map_err(|err| err.to_string())?;
-    build_config(&sections).map_err(|err| err.to_string())
+    build_config_owned(sections).map_err(|err| err.to_string())
 }
 
 #[derive(Clone, Debug)]
@@ -208,16 +210,33 @@ impl RuntimeInputs {
     }
 
     pub fn materialize(self) -> io::Result<RuntimeMaterializationPlan> {
+        self.render().map(|(plan, _, _)| plan)
+    }
+
+    /// Only the leader of a changed reload (or a preview) needs a Config.
+    pub fn prepare_reload(
+        self,
+    ) -> Result<(RuntimeMaterializationPlan, Config), crate::RuntimeReloadPrepareError> {
+        use crate::RuntimeReloadPrepareError;
+        let (plan, resources, header_len) = self
+            .render()
+            .map_err(|e| RuntimeReloadPrepareError::Materialize(e.to_string()))?;
+        let config = snapshot_config::build(&plan.content, header_len, resources)
+            .map_err(RuntimeReloadPrepareError::BuildConfig)?;
+        Ok((plan, config))
+    }
+
+    fn render(self) -> io::Result<(RuntimeMaterializationPlan, RuntimeResources, usize)> {
         let started = Instant::now();
         let generated_at = now_text();
-        let content = crate::rendering::render_snapshot(
+        let (content, header_len) = crate::rendering::render_snapshot(
             &generated_at,
             display_global_config_text(&self.config.2),
             &self.dns.2,
             &self.routing.2,
             &self.resources,
         )?;
-        Ok(RuntimeMaterializationPlan {
+        let plan = RuntimeMaterializationPlan {
             content,
             generated_at,
             config_id: self.config.0,
@@ -237,7 +256,8 @@ impl RuntimeInputs {
                 render_ns: elapsed_nanos(started),
                 ..self.timings
             },
-        })
+        };
+        Ok((plan, self.resources, header_len))
     }
 }
 
@@ -253,7 +273,7 @@ fn active_runtime_fingerprint(
         update_fingerprint_part(&mut hasher, value.as_bytes());
     }
     let mut buffer = Vec::new();
-    serde_json::to_writer(&mut buffer, &resources.groups).map_err(io::Error::other)?;
+    serde_json::to_writer(&mut buffer, &GroupFingerprints(resources)).map_err(io::Error::other)?;
     update_fingerprint_part(&mut hasher, &buffer);
     buffer.clear();
     serde_json::to_writer(&mut buffer, &resources.nodes).map_err(io::Error::other)?;

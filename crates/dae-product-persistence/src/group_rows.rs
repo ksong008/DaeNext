@@ -36,18 +36,18 @@ pub struct SubscriptionBinding {
     pub name_filter_regex: Option<String>,
 }
 
-type ReadNode<N> = fn(&rusqlite::Row<'_>) -> rusqlite::Result<N>;
-
 /// None selects every group. Some(empty) selects none.
 pub fn load_group_rows<N>(
     conn: &Connection,
     names: Option<&BTreeSet<String>>,
-    read_node: ReadNode<N>,
+    mut read_node: impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<N>,
 ) -> io::Result<GroupRows<N>> {
     let groups = load_groups(conn, names)?;
     let group_ids = groups.iter().map(|group| group.id).collect::<Vec<_>>();
     let policy_params = read_batches(&group_ids, |ids| load_policy_params(conn, ids))?;
-    let direct_nodes = read_batches(&group_ids, |ids| load_direct_nodes(conn, ids, read_node))?;
+    let direct_nodes = read_batches(&group_ids, |ids| {
+        load_direct_nodes(conn, ids, &mut read_node)
+    })?;
     let bindings = read_batches(&group_ids, |ids| load_subscription_bindings(conn, ids))?;
     let mut subscription_ids = bindings
         .values()
@@ -57,7 +57,7 @@ pub fn load_group_rows<N>(
     subscription_ids.sort_unstable();
     subscription_ids.dedup();
     let subscription_nodes = read_batches(&subscription_ids, |ids| {
-        load_subscription_nodes(conn, ids, read_node)
+        load_subscription_nodes(conn, ids, &mut read_node)
     })?;
     Ok(GroupRows {
         groups,
@@ -189,7 +189,7 @@ fn load_policy_params(
 fn load_direct_nodes<N>(
     conn: &Connection,
     group_ids: &[i64],
-    read_node: ReadNode<N>,
+    mut read_node: impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<N>,
 ) -> io::Result<HashMap<i64, Vec<N>>> {
     let sql = format!(
         "SELECT n.id, n.link, n.name, n.address, n.protocol, n.tag, n.subscription_id, gn.group_id
@@ -244,7 +244,7 @@ fn load_subscription_bindings(
 fn load_subscription_nodes<N>(
     conn: &Connection,
     subscription_ids: &[i64],
-    read_node: ReadNode<N>,
+    mut read_node: impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<N>,
 ) -> io::Result<HashMap<i64, Vec<N>>> {
     let sql = format!(
         "SELECT id, link, name, address, protocol, tag, subscription_id

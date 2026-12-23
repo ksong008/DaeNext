@@ -49,13 +49,7 @@ pub fn classify_runtime_transition(
     if geodata_changed {
         return RuntimeTransitionClass::GenerationSwap;
     }
-    if equivalent_without_generation_publication(active, desired) {
-        if process_owned_fields_changed(active, desired) {
-            return RuntimeTransitionClass::ProcessRestart;
-        }
-        return RuntimeTransitionClass::NoChange;
-    }
-    RuntimeTransitionClass::GenerationSwap
+    classify_generation_change(active, desired)
 }
 
 fn kernel_routing_uses_geodata(config: &Config) -> bool {
@@ -68,30 +62,39 @@ fn kernel_routing_uses_geodata(config: &Config) -> bool {
         .any(|param| matches!(param.key.as_str(), "geoip" | "geosite" | "ext"))
 }
 
-pub fn process_owned_field_changes(active: &Config, desired: &Config) -> Vec<&'static str> {
-    let active = &active.global;
-    let desired = &desired.global;
-    let mut changed = Vec::new();
-    macro_rules! record {
-        ($field:ident) => {
-            if active.$field != desired.$field {
+// A process-owned setting must be ignored for generation equality and
+// reported for process changes in the same stable order.
+macro_rules! process_fields {
+    ($($field:ident),+ $(,)?) => {
+        pub fn process_owned_field_changes(active: &Config, desired: &Config) -> Vec<&'static str> {
+            let mut changed = Vec::new();
+            $(if active.global.$field != desired.global.$field {
                 changed.push(stringify!($field));
-            }
-        };
-    }
-    record!(resident_tcp_flow_stack_bytes);
-    record!(resident_tcp_runtime_workers);
-    record!(resident_event_queue_depth);
-    record!(http_queue);
-    record!(http_workers);
-    record!(http_worker_stack_bytes);
-    record!(allocator_idle_reclaim_enabled);
-    record!(allocator_idle_reclaim_sample_interval);
-    record!(allocator_idle_reclaim_min_interval);
-    record!(allocator_idle_reclaim_low_traffic_duration);
-    record!(allocator_idle_reclaim_pressure_threshold_bytes);
-    record!(allocator_idle_reclaim_max_traffic_rate_bytes_per_second);
-    changed
+            })+
+            changed
+        }
+
+        fn normalize_process_fields(active: &dae_config::Global, normalized: &mut dae_config::Global) -> bool {
+            let changed = $(active.$field != normalized.$field)||+;
+            $(normalized.$field = active.$field;)+
+            changed
+        }
+    };
+}
+
+process_fields! {
+    resident_tcp_flow_stack_bytes,
+    resident_tcp_runtime_workers,
+    resident_event_queue_depth,
+    http_queue,
+    http_workers,
+    http_worker_stack_bytes,
+    allocator_idle_reclaim_enabled,
+    allocator_idle_reclaim_sample_interval,
+    allocator_idle_reclaim_min_interval,
+    allocator_idle_reclaim_low_traffic_duration,
+    allocator_idle_reclaim_pressure_threshold_bytes,
+    allocator_idle_reclaim_max_traffic_rate_bytes_per_second,
 }
 
 fn kernel_ownership_changed(active: &Config, desired: &Config) -> bool {
@@ -122,11 +125,7 @@ pub fn physical_bindings_changed(active: &Config, desired: &Config) -> bool {
         || active.global.auto_config_firewall_rule != desired.global.auto_config_firewall_rule
 }
 
-fn process_owned_fields_changed(active: &Config, desired: &Config) -> bool {
-    !process_owned_field_changes(active, desired).is_empty()
-}
-
-fn equivalent_without_generation_publication(active: &Config, desired: &Config) -> bool {
+fn classify_generation_change(active: &Config, desired: &Config) -> RuntimeTransitionClass {
     let Config {
         global,
         subscription,
@@ -148,31 +147,22 @@ fn equivalent_without_generation_publication(active: &Config, desired: &Config) 
     normalized.udp_endpoint_pool_size = active.global.udp_endpoint_pool_size;
     // An omitted profile and the explicit default are equivalent.
     normalized.resident_runtime_profile = active.global.resident_runtime_profile;
-    normalized.resident_tcp_flow_stack_bytes = active.global.resident_tcp_flow_stack_bytes;
-    normalized.resident_tcp_runtime_workers = active.global.resident_tcp_runtime_workers;
-    normalized.resident_event_queue_depth = active.global.resident_event_queue_depth;
-    normalized.http_queue = active.global.http_queue;
-    normalized.http_workers = active.global.http_workers;
-    normalized.http_worker_stack_bytes = active.global.http_worker_stack_bytes;
-    normalized.allocator_idle_reclaim_enabled = active.global.allocator_idle_reclaim_enabled;
-    normalized.allocator_idle_reclaim_sample_interval =
-        active.global.allocator_idle_reclaim_sample_interval;
-    normalized.allocator_idle_reclaim_min_interval =
-        active.global.allocator_idle_reclaim_min_interval;
-    normalized.allocator_idle_reclaim_low_traffic_duration =
-        active.global.allocator_idle_reclaim_low_traffic_duration;
-    normalized.allocator_idle_reclaim_pressure_threshold_bytes = active
-        .global
-        .allocator_idle_reclaim_pressure_threshold_bytes;
-    normalized.allocator_idle_reclaim_max_traffic_rate_bytes_per_second = active
-        .global
-        .allocator_idle_reclaim_max_traffic_rate_bytes_per_second;
-    active.global == normalized
+    let process_changed = normalize_process_fields(&active.global, &mut normalized);
+    if active.global == normalized
         && &active.subscription == subscription
         && &active.node == node
         && &active.group == group
         && &active.routing == routing
         && &active.dns == dns
+    {
+        if process_changed {
+            RuntimeTransitionClass::ProcessRestart
+        } else {
+            RuntimeTransitionClass::NoChange
+        }
+    } else {
+        RuntimeTransitionClass::GenerationSwap
+    }
 }
 
 #[cfg(test)]
