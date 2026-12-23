@@ -131,6 +131,7 @@ impl ProductUserRecord {
 }
 
 mod desired_state;
+pub mod group_rows;
 pub use desired_state::*;
 
 mod json_storage;

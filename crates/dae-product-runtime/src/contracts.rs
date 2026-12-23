@@ -63,17 +63,12 @@ pub fn process_transition_for_config(
     let changed_fields = active_process_config
         .map(|active| process_owned_field_changes(active, desired))
         .unwrap_or_default();
-    let non_http_fields = changed_fields
-        .iter()
-        .copied()
-        .filter(|field| {
-            !matches!(
-                *field,
-                "http_queue" | "http_workers" | "http_worker_stack_bytes"
-            )
-        })
-        .collect::<Vec<_>>();
-    if non_http_fields.is_empty() {
+    if !changed_fields.iter().any(|field| {
+        !matches!(
+            *field,
+            "http_queue" | "http_workers" | "http_worker_stack_bytes"
+        )
+    }) {
         return http_transition;
     }
     Some(json!({

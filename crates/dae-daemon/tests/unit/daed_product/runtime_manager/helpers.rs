@@ -15,7 +15,7 @@ impl ProductRuntimeManager {
         let prepared = prepare_product_runtime_candidate(config.into())?;
         self.reload_prepared_with_config_content(
             prepared,
-            config_content,
+            config_content.as_deref(),
             source,
             latency_seed,
             None,

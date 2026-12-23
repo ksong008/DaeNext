@@ -6,10 +6,7 @@ use std::time::Instant;
 use dae_config::Config;
 use dae_config::parser::parse_config;
 use dae_config::schema::build_config;
-use dae_product_core::{
-    RuntimeNodeTag, SectionKind, hex_encode, path_string, product_now_text as now_text,
-    runtime_node_tag,
-};
+use dae_product_core::{SectionKind, hex_encode, path_string, product_now_text as now_text};
 use dae_product_persistence::{
     RuntimeDesiredStateRevision, current_runtime_external_input_version,
     current_runtime_geodata_input_version, ensure_state_schema, open_state_connection,
@@ -19,10 +16,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::{
-    ActiveRuntimeResources, display_global_config_text, load_active_runtime_resources,
-    render_group_policy, render_runtime_config, runtime_group_node_tags,
-};
+use crate::active_resources::{RuntimeResources, runtime_resources};
+use crate::{display_global_config_text, render_runtime_config};
 
 pub const RUNTIME_ACTIVE_FINGERPRINT_METADATA_KEY: &str = "runtime_active_fingerprint";
 
@@ -149,7 +144,7 @@ pub struct RuntimeInputs {
     config: (i64, String, String, i64),
     dns: (i64, String, String, i64),
     routing: (i64, String, String, i64),
-    resources: ActiveRuntimeResources,
+    resources: RuntimeResources,
     group_ids: String,
     external_input_version: i64,
     pub geodata_input_version: i64,
@@ -164,7 +159,7 @@ impl RuntimeInputs {
         let dns = required_selected_section_raw(conn, SectionKind::Dns)?;
         let routing = required_selected_section_raw(conn, SectionKind::Routing)?;
         let dependency_started = Instant::now();
-        let resources = load_active_runtime_resources(conn, &routing.2)?;
+        let resources = runtime_resources(conn, &routing.2)?;
         let dependency_resolution_ns = elapsed_nanos(dependency_started);
         let group_ids = resources
             .group_ids
@@ -174,14 +169,8 @@ impl RuntimeInputs {
             .join(",");
         let external_input_version = current_runtime_external_input_version(conn)?;
         let geodata_input_version = current_runtime_geodata_input_version(conn)?;
-        let active_fingerprint = active_runtime_fingerprint(
-            &config,
-            &dns,
-            &routing,
-            &resources.groups,
-            &resources.nodes,
-            geodata_input_version,
-        )?;
+        let active_fingerprint =
+            active_runtime_fingerprint(&config, &dns, &routing, &resources, geodata_input_version)?;
         Ok(Self {
             config,
             dns,
@@ -221,13 +210,12 @@ impl RuntimeInputs {
     pub fn materialize(self) -> io::Result<RuntimeMaterializationPlan> {
         let started = Instant::now();
         let generated_at = now_text();
-        let content = render_generated_config(
+        let content = crate::rendering::render_snapshot(
             &generated_at,
-            Some(&self.config),
-            Some(&self.dns),
-            Some(&self.routing),
-            &self.resources.groups,
-            &self.resources.nodes,
+            display_global_config_text(&self.config.2),
+            &self.dns.2,
+            &self.routing.2,
+            &self.resources,
         )?;
         Ok(RuntimeMaterializationPlan {
             content,
@@ -243,14 +231,8 @@ impl RuntimeInputs {
             external_input_version: self.external_input_version,
             geodata_input_version: self.geodata_input_version,
             active_fingerprint: self.active_fingerprint,
-            group_count: self.resources.groups["items"]
-                .as_array()
-                .map(Vec::len)
-                .unwrap_or(0),
-            node_count: self.resources.nodes["items"]
-                .as_array()
-                .map(Vec::len)
-                .unwrap_or(0),
+            group_count: self.resources.groups.len(),
+            node_count: self.resources.nodes.len(),
             timings: RuntimeMaterializationTimings {
                 render_ns: elapsed_nanos(started),
                 ..self.timings
@@ -263,60 +245,24 @@ fn active_runtime_fingerprint(
     config: &(i64, String, String, i64),
     dns: &(i64, String, String, i64),
     routing: &(i64, String, String, i64),
-    groups: &Value,
-    nodes: &Value,
+    resources: &RuntimeResources,
     geodata_input_version: i64,
 ) -> io::Result<ActiveRuntimeFingerprint> {
     let mut hasher = Sha256::new();
     for value in [&config.2, &dns.2, &routing.2] {
         update_fingerprint_part(&mut hasher, value.as_bytes());
     }
-    let groups = normalized_fingerprint_groups(groups);
-    let nodes = normalized_fingerprint_nodes(nodes);
-    let groups = serde_json::to_vec(&groups).map_err(io::Error::other)?;
-    let nodes = serde_json::to_vec(&nodes).map_err(io::Error::other)?;
-    update_fingerprint_part(&mut hasher, &groups);
-    update_fingerprint_part(&mut hasher, &nodes);
+    let mut buffer = Vec::new();
+    serde_json::to_writer(&mut buffer, &resources.groups).map_err(io::Error::other)?;
+    update_fingerprint_part(&mut hasher, &buffer);
+    buffer.clear();
+    serde_json::to_writer(&mut buffer, &resources.nodes).map_err(io::Error::other)?;
+    update_fingerprint_part(&mut hasher, &buffer);
     update_fingerprint_part(&mut hasher, &geodata_input_version.to_le_bytes());
     Ok(ActiveRuntimeFingerprint(format!(
         "sha256:{}",
         hex_encode(&hasher.finalize())
     )))
-}
-
-fn normalized_fingerprint_groups(groups: &Value) -> Value {
-    let items = groups["items"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|group| {
-            let node_tags = runtime_group_node_tags(group)
-                .into_iter()
-                .map(RuntimeNodeTag::into_string)
-                .collect::<Vec<_>>();
-            json!({
-                "name": group.get("name").and_then(Value::as_str).unwrap_or(""),
-                "policy": render_group_policy(group),
-                "nodeTags": node_tags,
-            })
-        })
-        .collect::<Vec<_>>();
-    json!(items)
-}
-
-fn normalized_fingerprint_nodes(nodes: &Value) -> Value {
-    let items = nodes["items"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|node| {
-            json!({
-                "runtimeTag": runtime_node_tag(node).into_string(),
-                "link": node.get("link").and_then(Value::as_str).unwrap_or(""),
-            })
-        })
-        .collect::<Vec<_>>();
-    json!(items)
 }
 
 fn update_fingerprint_part(hasher: &mut Sha256, value: &[u8]) {

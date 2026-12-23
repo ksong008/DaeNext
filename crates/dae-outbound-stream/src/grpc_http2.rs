@@ -138,9 +138,9 @@ pub fn read_grpc_http2_request(
     }
 
     let settings = read_http2_frame(stream)?;
-    validate_frame(&settings, HTTP2_FRAME_SETTINGS, 0, 0, "request settings")?;
+    validate_http2_frame(&settings, HTTP2_FRAME_SETTINGS, 0, 0, "request settings")?;
     let headers = read_http2_frame(stream)?;
-    validate_frame(
+    validate_http2_frame(
         &headers,
         HTTP2_FRAME_HEADERS,
         HTTP2_FLAG_END_HEADERS,
@@ -148,7 +148,7 @@ pub fn read_grpc_http2_request(
         "request headers",
     )?;
     let data = read_http2_frame(stream)?;
-    validate_frame(&data, HTTP2_FRAME_DATA, 0, 1, "request data")?;
+    validate_http2_frame(&data, HTTP2_FRAME_DATA, 0, 1, "request data")?;
 
     let service_name = options.service_name_or_default();
     let decoded = crate::hpack_decode::decode_header_block(&headers.payload)?;
@@ -245,7 +245,7 @@ pub fn read_grpc_http2_response(
     stream: &mut impl Read,
 ) -> Result<(Vec<u8>, GrpcHttp2FrameReport), OutboundError> {
     let settings_ack = read_http2_frame(stream)?;
-    validate_frame(
+    validate_http2_frame(
         &settings_ack,
         HTTP2_FRAME_SETTINGS,
         HTTP2_FLAG_ACK,
@@ -253,7 +253,7 @@ pub fn read_grpc_http2_response(
         "response settings ack",
     )?;
     let headers = read_http2_frame(stream)?;
-    validate_frame(
+    validate_http2_frame(
         &headers,
         HTTP2_FRAME_HEADERS,
         HTTP2_FLAG_END_HEADERS,
@@ -271,7 +271,7 @@ pub fn read_grpc_http2_response(
         ));
     }
     let data = read_http2_frame(stream)?;
-    validate_frame(&data, HTTP2_FRAME_DATA, 0, 1, "response data")?;
+    validate_http2_frame(&data, HTTP2_FRAME_DATA, 0, 1, "response data")?;
     Ok((
         data.payload.clone(),
         GrpcHttp2FrameReport {
@@ -350,7 +350,7 @@ pub fn read_http2_frame(stream: &mut impl Read) -> Result<Http2Frame, OutboundEr
     })
 }
 
-fn validate_frame(
+pub(crate) fn validate_http2_frame(
     frame: &Http2Frame,
     expected_type: u8,
     expected_flags: u8,

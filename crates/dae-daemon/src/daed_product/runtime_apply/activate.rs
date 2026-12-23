@@ -4,7 +4,7 @@ pub(super) fn activate_runtime_generation(
     runtime: &ProductRuntimeManager,
     prepared: PreparedProductRuntime,
     snapshot: &ProductRuntimeApplySnapshot,
-    config_content: String,
+    config_content: &str,
     source: &str,
     latency_seed: &[Value],
     checkpoints: &mut dyn FaultCheckpoints<RuntimeApplyCheckpoint>,

@@ -381,23 +381,7 @@ impl ResidentDnsDomainRouting {
         owner: &mut DomainRoutingOwner,
         event: DomainRoutingDnsEvent<'_>,
     ) -> io::Result<()> {
-        #[cfg(test)]
-        if let Some(apply_map) = self.test_apply_map {
-            return self.fence.apply_event_with(
-                self.generation,
-                self.map_id,
-                owner,
-                event,
-                apply_map,
-            );
-        }
-        self.fence.apply_event_with(
-            self.generation,
-            self.map_id,
-            owner,
-            event,
-            apply_domain_routing_state_entries_by_id,
-        )
+        self.apply_events(owner, [event])
     }
 
     fn apply_events<'event>(
@@ -441,17 +425,6 @@ impl ResidentDnsDomainRouting {
 }
 
 impl ResidentDomainRoutingMapOwner {
-    fn apply_event_with(
-        &self,
-        generation: GenerationToken,
-        map_id: u32,
-        owner: &mut DomainRoutingOwner,
-        event: DomainRoutingDnsEvent<'_>,
-        apply: impl FnOnce(u32, &[DomainRoutingStateEntry], &[DomainRoutingIpKey]) -> io::Result<()>,
-    ) -> io::Result<()> {
-        self.apply_events_with(generation, map_id, owner, [event], apply)
-    }
-
     fn apply_events_with<'event>(
         &self,
         generation: GenerationToken,
@@ -551,27 +524,37 @@ pub(super) fn build_resident_dns_domain_routing_update_plan(
     if bitmap.iter().all(|word| *word == 0) {
         return Ok(None);
     }
-    let ips = cache_plan
-        .entry
-        .ips
-        .iter()
-        .copied()
-        .map(ip_to_key)
-        .collect::<Vec<_>>();
-    let mut entry = DnsCacheEntry::new(
-        cache_plan.entry.deadline_unix,
-        cache_plan.entry.original_deadline_unix,
-    );
-    entry.route_owner_key = cache_plan.entry.route_owner_key.clone();
-    entry.ips = cache_plan.entry.ips.clone();
-    entry.has_any_ip = cache_plan.entry.has_any_ip;
+    Ok(Some(routing_update(
+        &cache_plan.key,
+        &cache_plan.entry,
+        bitmap,
+        false,
+    )))
+}
+
+// The response cache owns the wire payload. Both normal updates and restored
+// owners only need the IPs, lifetime and bitmap for the current routing layout.
+fn routing_update(
+    key: &DnsCacheKey,
+    source: &DnsCacheEntry,
+    bitmap: &[u32],
+    restore_only: bool,
+) -> ResidentDnsDomainRoutingUpdatePlan {
+    let mut entry = DnsCacheEntry::new(source.deadline_unix, source.original_deadline_unix);
+    entry.route_owner_key = if restore_only && source.route_owner_key.is_empty() {
+        key.to_string()
+    } else {
+        source.route_owner_key.clone()
+    };
+    entry.ips = source.ips.clone();
+    entry.has_any_ip = source.has_any_ip;
     entry.domain_bitmap.extend_from_slice(bitmap);
-    Ok(Some(ResidentDnsDomainRoutingUpdatePlan {
-        key: cache_plan.key.clone(),
+    ResidentDnsDomainRoutingUpdatePlan {
+        key: key.clone(),
+        ips: entry.ips.iter().copied().map(ip_to_key).collect(),
         entry,
-        ips,
-        restore_only: false,
-    }))
+        restore_only,
+    }
 }
 
 #[cfg(test)]

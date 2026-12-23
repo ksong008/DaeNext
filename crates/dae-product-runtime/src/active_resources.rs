@@ -1,9 +1,12 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
 use dae_product_core::{RuntimeNodeTag, decode_product_label};
-use regex::Regex;
+use dae_product_persistence::group_rows::{
+    compile_subscription_name_filter, load_group_rows, subscription_node_row_value,
+};
 use rusqlite::Connection;
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::{referenced_group_names_from_routing, render_routing_section};
@@ -16,29 +19,7 @@ pub struct ActiveRuntimeResources {
     pub group_version_sum: i64,
 }
 
-#[derive(Debug)]
-struct ActiveGroupRow {
-    id: i64,
-    name: String,
-    policy: String,
-    version: i64,
-}
-
-#[derive(Debug)]
-struct ActiveSubscriptionBinding {
-    subscription_id: i64,
-    updated_at: String,
-    link: String,
-    status: String,
-    info: String,
-    tag: Option<String>,
-    name_filter_regex: Option<String>,
-}
-
-pub fn load_active_runtime_resources(
-    conn: &Connection,
-    routing_raw: &str,
-) -> io::Result<ActiveRuntimeResources> {
+fn referenced_groups(routing_raw: &str) -> io::Result<BTreeSet<String>> {
     let routing_text =
         render_routing_section((!routing_raw.trim().is_empty()).then_some(routing_raw));
     let referenced_groups =
@@ -48,276 +29,136 @@ pub fn load_active_runtime_resources(
                 "selected routing could not be parsed while resolving runtime groups",
             )
         })?;
-    if referenced_groups.is_empty() {
-        return Ok(ActiveRuntimeResources {
-            groups: json!({"items": []}),
-            nodes: json!({"items": [], "totalCount": 0, "nextAfterId": Value::Null}),
-            group_ids: Vec::new(),
-            group_version_sum: 0,
-        });
-    }
+    Ok(referenced_groups)
+}
 
-    let groups = load_groups(conn, &referenced_groups)?;
-    let group_ids = groups.iter().map(|group| group.id).collect::<Vec<_>>();
-    let group_version_sum = groups
+pub fn load_active_runtime_resources(
+    conn: &Connection,
+    routing_raw: &str,
+) -> io::Result<ActiveRuntimeResources> {
+    let names = referenced_groups(routing_raw)?;
+    let rows = load_group_rows(conn, Some(&names), subscription_node_row_value)?;
+    let group_ids = rows.groups.iter().map(|group| group.id).collect();
+    let group_version_sum = rows
+        .groups
         .iter()
         .map(|group| group.version)
         .fold(0_i64, i64::saturating_add);
-    let policy_params = load_policy_params(conn, &group_ids)?;
-    let direct_nodes = load_direct_nodes(conn, &group_ids)?;
-    let bindings = load_subscription_bindings(conn, &group_ids)?;
-    let subscription_ids = bindings
-        .values()
-        .flatten()
-        .map(|binding| binding.subscription_id)
-        .collect::<BTreeSet<_>>();
-    let subscription_nodes = load_subscription_nodes(conn, &subscription_ids)?;
-
-    let mut active_nodes = BTreeMap::<i64, Value>::new();
-    let mut group_values = Vec::with_capacity(groups.len());
-    for group in &groups {
-        let direct = direct_nodes.get(&group.id).cloned().unwrap_or_default();
-        for node in &direct {
-            insert_active_node(&mut active_nodes, node);
+    let mut active_nodes = BTreeMap::new();
+    let mut groups = json!({});
+    groups["items"] = Value::Array(rows.into_group_values(|node| {
+        if let Some(id) = node["id"].as_i64() {
+            active_nodes.entry(id).or_insert_with(|| node.clone());
         }
-        let mut subscription_values = Vec::new();
-        for binding in bindings.get(&group.id).into_iter().flatten() {
-            let filter = compile_name_filter(binding.name_filter_regex.as_deref())?;
-            let matched_nodes = subscription_nodes
-                .get(&binding.subscription_id)
-                .into_iter()
-                .flatten()
-                .filter(|node| node_matches_name_filter(node, filter.as_ref()))
-                .cloned()
-                .collect::<Vec<_>>();
-            for node in &matched_nodes {
-                insert_active_node(&mut active_nodes, node);
-            }
-            subscription_values.push(json!({
-                "subscriptionId": binding.subscription_id,
-                "nameFilterRegex": binding.name_filter_regex,
-                "matchedCount": matched_nodes.len(),
-                "matchedNodes": matched_nodes,
-                "updatedAt": binding.updated_at,
-                "status": binding.status,
-                "info": binding.info,
-                "link": binding.link,
-                "tag": binding.tag,
-            }));
-        }
-        group_values.push(json!({
-            "id": group.id,
-            "name": group.name,
-            "policy": group.policy,
-            "policyParams": policy_params.get(&group.id).cloned().unwrap_or_default(),
-            "nodes": direct,
-            "subscriptions": subscription_values,
-            "version": group.version,
-        }));
-    }
-    let node_values = active_nodes.into_values().collect::<Vec<_>>();
+    })?);
+    let mut nodes = json!({"totalCount":active_nodes.len(), "nextAfterId":null});
+    nodes["items"] = Value::Array(active_nodes.into_values().collect());
     Ok(ActiveRuntimeResources {
-        groups: json!({"items": group_values}),
-        nodes: json!({
-            "totalCount": node_values.len(),
-            "items": node_values,
-            "nextAfterId": Value::Null,
-        }),
+        groups,
+        nodes,
         group_ids,
         group_version_sum,
     })
 }
 
-fn load_groups(conn: &Connection, names: &BTreeSet<String>) -> io::Result<Vec<ActiveGroupRow>> {
-    let sql = format!(
-        "SELECT id, name, policy, version FROM groups WHERE name IN ({}) ORDER BY id",
-        sql_placeholders(names.len())
-    );
-    let mut statement = conn.prepare(&sql).map_err(sqlite_io_error)?;
-    let rows = statement
-        .query_map(rusqlite::params_from_iter(names.iter()), |row| {
-            Ok(ActiveGroupRow {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                policy: row.get(2)?,
-                version: row.get(3)?,
-            })
-        })
-        .map_err(sqlite_io_error)?;
-    collect_rows(rows)
+// The field order matches the sorted keys of the original JSON fingerprint.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RuntimeGroup {
+    pub name: String,
+    pub node_tags: Vec<String>,
+    pub policy: String,
+    #[serde(skip)]
+    pub fixed: bool,
 }
 
-fn load_policy_params(
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RuntimeNode {
+    pub link: String,
+    pub runtime_tag: String,
+}
+
+pub(crate) struct RuntimeResources {
+    pub groups: Vec<RuntimeGroup>,
+    pub nodes: Vec<RuntimeNode>,
+    pub group_ids: Vec<i64>,
+    pub group_version_sum: i64,
+}
+
+struct NodeRow {
+    id: i64,
+    link: String,
+    name: String,
+}
+
+pub(crate) fn runtime_resources(
     conn: &Connection,
-    group_ids: &[i64],
-) -> io::Result<HashMap<i64, Vec<Value>>> {
-    if group_ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let sql = format!(
-        "SELECT group_id, key, value FROM group_policy_params WHERE group_id IN ({}) ORDER BY group_id, id",
-        sql_placeholders(group_ids.len())
-    );
-    let mut statement = conn.prepare(&sql).map_err(sqlite_io_error)?;
-    let rows = statement
-        .query_map(rusqlite::params_from_iter(group_ids), |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                json!({
-                    "key": row.get::<_, String>(1)?,
-                    "val": row.get::<_, String>(2)?,
-                }),
-            ))
+    routing_raw: &str,
+) -> io::Result<RuntimeResources> {
+    let names = referenced_groups(routing_raw)?;
+    let mut rows = load_group_rows(conn, Some(&names), |row| {
+        Ok(NodeRow {
+            id: row.get(0)?,
+            link: row.get(1)?,
+            name: decode_product_label(&row.get::<_, String>(2)?),
         })
-        .map_err(sqlite_io_error)?;
-    collect_grouped_rows(rows)
-}
-
-fn load_direct_nodes(conn: &Connection, group_ids: &[i64]) -> io::Result<HashMap<i64, Vec<Value>>> {
-    if group_ids.is_empty() {
-        return Ok(HashMap::new());
+    })?;
+    let mut active = BTreeMap::new();
+    let mut groups = Vec::with_capacity(rows.groups.len());
+    let mut group_ids = Vec::with_capacity(rows.groups.len());
+    let mut group_version_sum = 0_i64;
+    for group in rows.groups {
+        group_ids.push(group.id);
+        group_version_sum = group_version_sum.saturating_add(group.version);
+        let mut ids = Vec::new();
+        let mut add = |node: &mut NodeRow| {
+            active.entry(node.id).or_insert_with(|| RuntimeNode {
+                link: std::mem::take(&mut node.link),
+                runtime_tag: RuntimeNodeTag::from_node_id(node.id).into_string(),
+            });
+            ids.push(node.id);
+        };
+        for node in rows.direct_nodes.get_mut(&group.id).into_iter().flatten() {
+            add(node);
+        }
+        for binding in rows.bindings.get(&group.id).into_iter().flatten() {
+            let filter = compile_subscription_name_filter(binding.name_filter_regex.as_deref())?;
+            for node in rows
+                .subscription_nodes
+                .get_mut(&binding.subscription_id)
+                .into_iter()
+                .flatten()
+            {
+                if filter
+                    .as_ref()
+                    .is_none_or(|filter| filter.is_match(&node.name))
+                {
+                    add(node);
+                }
+            }
+        }
+        // Database tags are derived solely from the node id.
+        let node_tags = crate::rendering::ordered_unique(ids)
+            .into_iter()
+            .map(|id| active[&id].runtime_tag.clone())
+            .collect();
+        let params = rows.policy_params.remove(&group.id).unwrap_or_default();
+        groups.push(RuntimeGroup {
+            name: group.name,
+            node_tags,
+            fixed: group.policy.trim() == "fixed",
+            policy: crate::rendering::policy_text(&group.policy, &params),
+        });
     }
-    let sql = format!(
-        "SELECT gn.group_id, n.id, n.link, n.name, n.address, n.protocol, n.tag, n.subscription_id
-         FROM group_nodes gn
-         JOIN nodes n ON n.id = gn.node_id
-         WHERE gn.group_id IN ({})
-         ORDER BY gn.group_id, n.id",
-        sql_placeholders(group_ids.len())
-    );
-    let mut statement = conn.prepare(&sql).map_err(sqlite_io_error)?;
-    let rows = statement
-        .query_map(rusqlite::params_from_iter(group_ids), |row| {
-            Ok((row.get::<_, i64>(0)?, active_node_value(row, 1)?))
-        })
-        .map_err(sqlite_io_error)?;
-    collect_grouped_rows(rows)
-}
-
-fn load_subscription_bindings(
-    conn: &Connection,
-    group_ids: &[i64],
-) -> io::Result<HashMap<i64, Vec<ActiveSubscriptionBinding>>> {
-    if group_ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let sql = format!(
-        "SELECT gs.group_id, s.id, s.updated_at, s.link, s.status, s.info, s.tag,
-                gs.name_filter_regex
-         FROM group_subscriptions gs
-         JOIN subscriptions s ON s.id = gs.subscription_id
-         WHERE gs.group_id IN ({})
-         ORDER BY gs.group_id, s.id",
-        sql_placeholders(group_ids.len())
-    );
-    let mut statement = conn.prepare(&sql).map_err(sqlite_io_error)?;
-    let rows = statement
-        .query_map(rusqlite::params_from_iter(group_ids), |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                ActiveSubscriptionBinding {
-                    subscription_id: row.get(1)?,
-                    updated_at: row.get(2)?,
-                    link: row.get(3)?,
-                    status: row.get(4)?,
-                    info: row.get(5)?,
-                    tag: row.get(6)?,
-                    name_filter_regex: row.get(7)?,
-                },
-            ))
-        })
-        .map_err(sqlite_io_error)?;
-    collect_grouped_rows(rows)
-}
-
-fn load_subscription_nodes(
-    conn: &Connection,
-    subscription_ids: &BTreeSet<i64>,
-) -> io::Result<HashMap<i64, Vec<Value>>> {
-    if subscription_ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let sql = format!(
-        "SELECT subscription_id, id, link, name, address, protocol, tag, subscription_id
-         FROM nodes
-         WHERE subscription_id IN ({})
-         ORDER BY subscription_id, id",
-        sql_placeholders(subscription_ids.len())
-    );
-    let mut statement = conn.prepare(&sql).map_err(sqlite_io_error)?;
-    let rows = statement
-        .query_map(rusqlite::params_from_iter(subscription_ids.iter()), |row| {
-            Ok((row.get::<_, i64>(0)?, active_node_value(row, 1)?))
-        })
-        .map_err(sqlite_io_error)?;
-    collect_grouped_rows(rows)
-}
-
-fn active_node_value(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<Value> {
-    let id = row.get::<_, i64>(offset)?;
-    let subscription_id = row.get::<_, Option<i64>>(offset + 6)?;
-    let name = row.get::<_, String>(offset + 2)?;
-    let tag = row.get::<_, Option<String>>(offset + 5)?;
-    Ok(json!({
-        "id": id,
-        "link": row.get::<_, String>(offset + 1)?,
-        "name": decode_product_label(&name),
-        "address": row.get::<_, String>(offset + 3)?,
-        "protocol": row.get::<_, String>(offset + 4)?,
-        "transport": Value::Null,
-        "tag": tag.as_deref().map(decode_product_label),
-        "runtimeTag": RuntimeNodeTag::from_node_id(id).into_string(),
-        "subscriptionId": subscription_id,
-        "subscriptionID": subscription_id.map(|value| value.to_string()),
-    }))
-}
-
-fn insert_active_node(nodes: &mut BTreeMap<i64, Value>, node: &Value) {
-    if let Some(id) = node.get("id").and_then(Value::as_i64) {
-        nodes.entry(id).or_insert_with(|| node.clone());
-    }
-}
-
-fn sql_placeholders(len: usize) -> String {
-    std::iter::repeat_n("?", len).collect::<Vec<_>>().join(",")
-}
-
-fn collect_rows<T>(rows: impl Iterator<Item = rusqlite::Result<T>>) -> io::Result<Vec<T>> {
-    let mut values = Vec::new();
-    for row in rows {
-        values.push(row.map_err(sqlite_io_error)?);
-    }
-    Ok(values)
-}
-
-fn collect_grouped_rows<T>(
-    rows: impl Iterator<Item = rusqlite::Result<(i64, T)>>,
-) -> io::Result<HashMap<i64, Vec<T>>> {
-    let mut values = HashMap::<i64, Vec<T>>::new();
-    for row in rows {
-        let (key, value) = row.map_err(sqlite_io_error)?;
-        values.entry(key).or_default().push(value);
-    }
-    Ok(values)
-}
-
-fn compile_name_filter(value: Option<&str>) -> io::Result<Option<Regex>> {
-    let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
-        return Ok(None);
-    };
-    Regex::new(value)
-        .map(Some)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.to_string()))
-}
-
-fn node_matches_name_filter(node: &Value, filter: Option<&Regex>) -> bool {
-    filter.is_none_or(|filter| {
-        node.get("name")
-            .and_then(Value::as_str)
-            .is_some_and(|name| filter.is_match(name))
+    Ok(RuntimeResources {
+        groups,
+        nodes: active.into_values().collect(),
+        group_ids,
+        group_version_sum,
     })
 }
 
-fn sqlite_io_error(error: rusqlite::Error) -> io::Error {
-    io::Error::other(error)
-}
+#[cfg(test)]
+#[path = "../tests/unit/active_resources.rs"]
+mod tests;

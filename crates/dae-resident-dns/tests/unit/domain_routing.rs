@@ -771,3 +771,39 @@ fn rollback_deletes_ips_removed_while_the_previous_bank_was_inactive() {
         })
         .unwrap();
 }
+
+#[test]
+fn newly_matched_response_restores_only_routing_fields() {
+    let matcher = matching_domain_routing().routing_matcher.clone();
+    let mut plan = response_plan("example.test.", "203.0.113.42", unix_now() + 60);
+    plan.entry.route_owner_key.clear();
+    plan.entry.packed_response = vec![0xab; 4096];
+    plan.entry.original_deadline_unix += 300;
+    let original = plan.entry.clone();
+    let restored = build_resident_dns_domain_routing_update_plan_from_entry(
+        &matcher,
+        &mut Vec::new(),
+        &plan.key,
+        &plan.entry,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(restored.restore_only);
+    assert_eq!(restored.entry.route_owner_key, plan.key.to_string());
+    assert!(restored.entry.packed_response.is_empty());
+    assert_eq!(restored.entry.domain_bitmap, vec![1]);
+    assert_eq!(restored.entry.ips, original.ips);
+    assert_eq!(restored.entry.has_any_ip, original.has_any_ip);
+    assert_eq!(restored.entry.deadline_unix, original.deadline_unix);
+    assert_eq!(
+        restored.entry.original_deadline_unix,
+        original.original_deadline_unix
+    );
+    let live = build_resident_dns_domain_routing_update_plan(&matcher, &mut Vec::new(), &plan)
+        .unwrap()
+        .unwrap();
+    assert!(!live.restore_only);
+    assert!(live.entry.route_owner_key.is_empty());
+    assert!(live.entry.packed_response.is_empty());
+    assert_eq!(plan.entry, original);
+}

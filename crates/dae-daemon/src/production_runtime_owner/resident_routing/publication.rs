@@ -79,7 +79,8 @@ fn encode(plan: &Plan, slots: &[u32], generation: u32) -> Result<Vec<u8>, String
     bytes[4..8].copy_from_slice(&(plan.matches.len() as u32).to_ne_bytes());
     // Layout 1 is standalone. Full banks use 2/3, compact banks 4/5.
     bytes[8..12].copy_from_slice(&1u32.to_ne_bytes());
-    for (dst, rule) in bytes.chunks_exact_mut(24).skip(1).zip(&plan.matches) {
+    let (records, _) = bytes.as_chunks_mut::<{ size_of::<BpfMatchSet>() }>();
+    for (dst, rule) in records.iter_mut().skip(1).zip(&plan.matches) {
         dst.copy_from_slice(&rule.bytes);
         if matches!(
             rule.bytes[17],
@@ -227,7 +228,7 @@ impl RoutingOwner {
     }
 
     pub(in crate::production_runtime_owner) fn accepts(&self, config: &dae_config::Config) -> bool {
-        self.outbounds.extend(config).is_some()
+        self.outbounds.accepts(config)
     }
 
     pub(in crate::production_runtime_owner) fn domain_id(&self) -> u32 {

@@ -25,8 +25,8 @@ pub(in crate::daed_product) fn apply_runtime_generation(
     checkpoints: &mut dyn FaultCheckpoints<RuntimeApplyCheckpoint>,
 ) -> Result<(Value, Value), String> {
     let runtime_log_level = runtime_log_level_for_config(&prepared.config);
-    let process_transition = prepared.process_transition.clone();
-    let preflight_evidence = prepared.preflight_evidence.clone();
+    let process_transition = prepared.process_transition;
+    let preflight_evidence = prepared.preflight_evidence;
     let reload_timings = json!({
         "snapshotNs": prepared.plan.timings.snapshot_ns,
         "dependencyResolutionNs": prepared.plan.timings.dependency_resolution_ns,
@@ -66,7 +66,7 @@ pub(in crate::daed_product) fn apply_runtime_generation(
         runtime,
         prepared.runtime_candidate,
         &snapshot,
-        prepared.plan.content.clone(),
+        &prepared.plan.content,
         source,
         latency_seed,
         checkpoints,

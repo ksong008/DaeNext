@@ -348,21 +348,38 @@ impl ProductRuntimeManager {
             .is_ok_and(|state| state.transition_identity == Some(identity))
     }
 
-    pub(super) fn reload_source(
+    pub(super) fn initial_reload_transition(
         &self,
         prepared: &PreparedProductRuntime,
-    ) -> Option<ResidentActiveGenerationSnapshot> {
-        let runtime = {
-            let state = self.inner().lock().ok()?;
-            if prepared.transition_from(&state) != RuntimeTransitionClass::GenerationSwap {
-                return None;
-            }
-            let ProductRuntimeInstance::Resident(runtime) = state.runtime.as_ref()? else {
-                return None;
+    ) -> Result<
+        (
+            RuntimeTransitionClass,
+            Option<ResidentActiveGenerationSnapshot>,
+        ),
+        String,
+    > {
+        let (transition, source) = {
+            let state = self
+                .inner()
+                .lock()
+                .map_err(|_| "product runtime manager lock poisoned".to_owned())?;
+            let transition = prepared.transition_from(&state);
+            let source = match &state.runtime {
+                Some(ProductRuntimeInstance::Resident(runtime))
+                    if transition == RuntimeTransitionClass::GenerationSwap
+                        && prepared.can_reuse_transport() =>
+                {
+                    Some(Arc::clone(runtime))
+                }
+                _ => None,
             };
-            Arc::clone(runtime)
+            (transition, source)
         };
-        runtime.active_generation_snapshot()
+        // Snapshot the selected slot after releasing the manager lock.
+        Ok((
+            transition,
+            source.and_then(|runtime| runtime.active_generation_snapshot()),
+        ))
     }
 
     pub(super) fn transition_for_reload(
@@ -415,7 +432,7 @@ impl ProductRuntimeManager {
     pub(super) fn reload_prepared_with_config_content(
         &self,
         prepared: PreparedProductRuntime,
-        config_content: Option<String>,
+        config_content: Option<&str>,
         source: &str,
         latency_seed: &[Value],
         snapshot: Option<&ProductRuntimeApplySnapshot>,

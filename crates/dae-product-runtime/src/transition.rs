@@ -127,48 +127,52 @@ fn process_owned_fields_changed(active: &Config, desired: &Config) -> bool {
 }
 
 fn equivalent_without_generation_publication(active: &Config, desired: &Config) -> bool {
-    let mut normalized = desired.clone();
-    normalized
-        .global
-        .log_level
-        .clone_from(&active.global.log_level);
+    let Config {
+        global,
+        subscription,
+        node,
+        group,
+        routing,
+        dns,
+    } = desired;
+    let mut normalized = global.clone();
+    normalized.log_level.clone_from(&active.global.log_level);
     // `pprof_port` is applied by the process-owned listener before the
     // generation decision.  `disable_waiting_network` is consumed by the
     // current startup/reload subscription gate.  Neither changes the
     // resident dataplane or requires a pending process restart transition.
-    normalized.global.pprof_port = active.global.pprof_port;
-    normalized.global.disable_waiting_network = active.global.disable_waiting_network;
+    normalized.pprof_port = active.global.pprof_port;
+    normalized.disable_waiting_network = active.global.disable_waiting_network;
     // Kept for parser/API compatibility only.  Resident UDP uses the bounded
     // runtime-profile resources, not the historical endpoint cache knob.
-    normalized.global.udp_endpoint_pool_size = active.global.udp_endpoint_pool_size;
+    normalized.udp_endpoint_pool_size = active.global.udp_endpoint_pool_size;
     // An omitted profile and the explicit default are equivalent.
-    normalized.global.resident_runtime_profile = active.global.resident_runtime_profile;
-    normalized.global.resident_tcp_flow_stack_bytes = active.global.resident_tcp_flow_stack_bytes;
-    normalized.global.resident_tcp_runtime_workers = active.global.resident_tcp_runtime_workers;
-    normalized.global.resident_event_queue_depth = active.global.resident_event_queue_depth;
-    normalized.global.http_queue = active.global.http_queue;
-    normalized.global.http_workers = active.global.http_workers;
-    normalized.global.http_worker_stack_bytes = active.global.http_worker_stack_bytes;
-    normalized.global.allocator_idle_reclaim_enabled = active.global.allocator_idle_reclaim_enabled;
-    normalized.global.allocator_idle_reclaim_sample_interval =
+    normalized.resident_runtime_profile = active.global.resident_runtime_profile;
+    normalized.resident_tcp_flow_stack_bytes = active.global.resident_tcp_flow_stack_bytes;
+    normalized.resident_tcp_runtime_workers = active.global.resident_tcp_runtime_workers;
+    normalized.resident_event_queue_depth = active.global.resident_event_queue_depth;
+    normalized.http_queue = active.global.http_queue;
+    normalized.http_workers = active.global.http_workers;
+    normalized.http_worker_stack_bytes = active.global.http_worker_stack_bytes;
+    normalized.allocator_idle_reclaim_enabled = active.global.allocator_idle_reclaim_enabled;
+    normalized.allocator_idle_reclaim_sample_interval =
         active.global.allocator_idle_reclaim_sample_interval;
-    normalized.global.allocator_idle_reclaim_min_interval =
+    normalized.allocator_idle_reclaim_min_interval =
         active.global.allocator_idle_reclaim_min_interval;
-    normalized
-        .global
-        .allocator_idle_reclaim_low_traffic_duration =
+    normalized.allocator_idle_reclaim_low_traffic_duration =
         active.global.allocator_idle_reclaim_low_traffic_duration;
-    normalized
-        .global
-        .allocator_idle_reclaim_pressure_threshold_bytes = active
+    normalized.allocator_idle_reclaim_pressure_threshold_bytes = active
         .global
         .allocator_idle_reclaim_pressure_threshold_bytes;
-    normalized
-        .global
-        .allocator_idle_reclaim_max_traffic_rate_bytes_per_second = active
+    normalized.allocator_idle_reclaim_max_traffic_rate_bytes_per_second = active
         .global
         .allocator_idle_reclaim_max_traffic_rate_bytes_per_second;
-    active == &normalized
+    active.global == normalized
+        && &active.subscription == subscription
+        && &active.node == node
+        && &active.group == group
+        && &active.routing == routing
+        && &active.dns == dns
 }
 
 #[cfg(test)]

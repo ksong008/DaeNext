@@ -9,6 +9,27 @@ use std::collections::BTreeMap;
 pub(super) struct Outbounds(BTreeMap<String, u8>);
 
 impl Outbounds {
+    pub(super) fn accepts(&self, config: &Config) -> bool {
+        // The common case has room even if every group is new.
+        if OutboundIndex::try_from_user_offset(
+            (self.0.len() + config.group.len()).saturating_sub(1),
+        )
+        .is_ok()
+        {
+            return true;
+        }
+        let mut added = std::collections::BTreeSet::new();
+        for group in &config.group {
+            if !self.0.contains_key(&group.name)
+                && added.insert(&group.name)
+                && OutboundIndex::try_from_user_offset(self.0.len() + added.len() - 1).is_err()
+            {
+                return false;
+            }
+        }
+        true
+    }
+
     pub(super) fn extend(&self, config: &Config) -> Option<Self> {
         let mut next = self.clone();
         for group in &config.group {

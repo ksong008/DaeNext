@@ -15,7 +15,7 @@ use dae_product_persistence::{
 };
 use dae_product_runtime::{build_runtime_config_from_content, render_generated_config};
 use dae_product_subscription::{
-    ParsedNodeLink, StableNodeKey, get_group_value_with_conn, parse_node_link,
+    ParsedNodeLink, StableNodeKey, list_groups_value_with_connection, parse_node_link,
     subscription_node_row_value as node_row_value,
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};

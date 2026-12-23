@@ -16,7 +16,6 @@ dae-resident-core.workspace = true
 dae-product-core.workspace = true
 dae-product-persistence.workspace = true
 rusqlite = { version = "0.32", features = ["bundled"] }
-regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
