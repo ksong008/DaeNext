@@ -51,7 +51,9 @@ pub use reconcile::{
     ProductRuntimeReconcileAdmission, ProductRuntimeReconcileFollower, ProductRuntimeReconcileLead,
     ProductRuntimeReconcileRequest, ProductRuntimeReconciler,
 };
-pub use reload_errors::{CoordinatedRuntimeReloadError, RuntimeReloadPrepareError};
+pub use reload_errors::{
+    CoordinatedRuntimeReloadError, ReloadGateError, RuntimeReloadPrepareError,
+};
 pub use rendering::*;
 pub use resource_pools::*;
 pub use state::*;

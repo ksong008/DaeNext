@@ -2,8 +2,6 @@ use super::*;
 use dae_product_control::geodata::{lock_geodata_snapshot, read_runtime_input_versions};
 use std::borrow::Cow;
 
-const RELOAD_CANCELLED: &str = "runtime reload request cancelled before commit";
-
 pub(in crate::daed_product) struct PreparedRuntimeReload {
     pub(in crate::daed_product) plan: RuntimeMaterializationPlan,
     pub(in crate::daed_product) config: Arc<Config>,
@@ -30,7 +28,8 @@ pub(in crate::daed_product) use dae_product_control::runtime::{
 
 pub(in crate::daed_product) fn prepare_runtime_reload_preview(
     state: &Path,
-) -> Result<RuntimeMaterializationPlan, RuntimeReloadPrepareError> {
+    runtime: &ProductRuntimeManager,
+) -> Result<(RuntimeMaterializationPlan, Value), RuntimeReloadPrepareError> {
     let _geodata = lock_geodata_snapshot()
         .map_err(|err| RuntimeReloadPrepareError::BuildConfig(err.to_string()))?;
     let (inputs, _) = prepare_runtime_inputs_with_modified_state(state, false)
@@ -38,7 +37,9 @@ pub(in crate::daed_product) fn prepare_runtime_reload_preview(
     let (plan, config) = inputs.prepare_reload()?;
     crate::config_validate::validate_dns_config(&config, Vec::new())
         .map_err(RuntimeReloadPrepareError::BuildConfig)?;
-    Ok(plan)
+    let candidate = PreparedProductRuntime::from_config(Arc::new(config))
+        .with_transition_identity(reload_transition_identity(&plan));
+    Ok((plan, runtime.reload_diagnostics(&candidate)))
 }
 
 fn runtime_reload_candidate(
@@ -68,7 +69,7 @@ impl PreparedRuntimeReload {
         let started = Instant::now();
         self.runtime_candidate
             .prepare_generation(previous)
-            .map_err(RuntimeReloadPrepareError::Preflight)?;
+            .map_err(RuntimeReloadPrepareError::Policy)?;
         self.compile_elapsed_ns = elapsed_nanos(started);
         Ok(())
     }
@@ -81,7 +82,7 @@ pub(in crate::daed_product) fn apply_prepared_runtime_reload(
     source: &str,
     prepared: PreparedRuntimeReload,
     latency_seed: &[Value],
-) -> Result<AppliedRuntimeReload, String> {
+) -> Result<AppliedRuntimeReload, dae_resident_dataplane::facade::PolicyError> {
     let mut checkpoints = NoopFaultCheckpoints;
     let (runtime_report, materialized_report) = apply_runtime_generation(
         runtime,
@@ -114,7 +115,9 @@ pub(in crate::daed_product) fn coordinate_runtime_reload_until<'a>(
     cancelled: impl Fn() -> bool,
 ) -> Result<AppliedRuntimeReload, CoordinatedRuntimeReloadError> {
     if cancelled() {
-        return Err(RELOAD_CANCELLED.to_owned().into());
+        return Err(CoordinatedRuntimeReloadError::Gate(
+            dae_product_control::runtime::ReloadGateError::Cancelled,
+        ));
     }
     let _reclaim_busy = allocator_reclaim_busy(AllocatorReclaimBusyKind::Publication);
     let request = runtime.begin_reconcile(intent);
@@ -130,8 +133,8 @@ pub(in crate::daed_product) fn coordinate_runtime_reload_until<'a>(
         }
     };
     let admission = request
-        .admit(inputs.active_fingerprint.as_str())
-        .map_err(CoordinatedRuntimeReloadError::Apply)?;
+        .admit_checked(inputs.active_fingerprint.as_str())
+        .map_err(CoordinatedRuntimeReloadError::Gate)?;
     let RuntimeReconcileAdmission::Lead(mut lead) = admission else {
         let RuntimeReconcileAdmission::Follow(follower) = admission else {
             unreachable!("runtime reconcile admission has exactly two variants")
@@ -153,9 +156,15 @@ pub(in crate::daed_product) fn coordinate_runtime_reload_until<'a>(
                 != system_ca
     };
     if cancelled() {
-        return lead.finish(Err(RELOAD_CANCELLED.to_owned().into()));
+        return lead.finish(Err(CoordinatedRuntimeReloadError::Gate(
+            dae_product_control::runtime::ReloadGateError::Cancelled,
+        )));
     }
-    if runtime.is_running() && !modified && !system_ca_changed() {
+    if runtime.is_running()
+        && !runtime.reconciliation_required()
+        && !modified
+        && !system_ca_changed()
+    {
         let geodata = match lock_geodata_snapshot().and_then(|snapshot| {
             ensure_reload_geodata_current(state, inputs.geodata_input_version)?;
             Ok(snapshot)
@@ -171,6 +180,7 @@ pub(in crate::daed_product) fn coordinate_runtime_reload_until<'a>(
         let permit = commit.expect("runtime commit admission success was checked");
         let still_active = open_state_connection(state).and_then(|conn| {
             Ok(runtime.is_running()
+                && !runtime.reconciliation_required()
                 && !inputs.differs_from_active(&conn)?
                 && runtime_activation_identity_consistent_with_connection(&conn, runtime)?
                 && runtime.has_transition_identity(RuntimeTransitionIdentity {
@@ -232,7 +242,9 @@ pub(in crate::daed_product) fn coordinate_runtime_reload_until<'a>(
             return lead.finish(Err(error));
         }
         if cancelled() {
-            return lead.finish(Err(RELOAD_CANCELLED.to_owned().into()));
+            return lead.finish(Err(CoordinatedRuntimeReloadError::Gate(
+                dae_product_control::runtime::ReloadGateError::Cancelled,
+            )));
         }
         return lead.finish(Err(CoordinatedRuntimeReloadError::Prepare(
             RuntimeReloadPrepareError::NetworkWait(error),
@@ -246,7 +258,9 @@ pub(in crate::daed_product) fn coordinate_runtime_reload_until<'a>(
         Err(error) => return lead.finish(Err(error.to_string().into())),
     };
     if cancelled() {
-        return lead.finish(Err(RELOAD_CANCELLED.to_owned().into()));
+        return lead.finish(Err(CoordinatedRuntimeReloadError::Gate(
+            dae_product_control::runtime::ReloadGateError::Cancelled,
+        )));
     }
     let trust_changed = system_ca_changed();
     let mut prepared = runtime_reload_candidate(plan, config, trust_changed);
@@ -300,7 +314,9 @@ pub(in crate::daed_product) fn coordinate_runtime_reload_until<'a>(
     let permit = commit.expect("runtime commit admission success was checked");
     if cancelled() {
         permit.finish("cancelled");
-        return lead.finish(Err(RELOAD_CANCELLED.to_owned().into()));
+        return lead.finish(Err(CoordinatedRuntimeReloadError::Gate(
+            dae_product_control::runtime::ReloadGateError::Cancelled,
+        )));
     }
     let trust_changed = system_ca_changed();
     prepared.runtime_candidate = prepared.runtime_candidate.with_trust_renewal(trust_changed);
@@ -345,7 +361,9 @@ pub(in crate::daed_product) fn coordinate_runtime_reload_until<'a>(
     let latency_seed = load_latency_seed();
     if cancelled() {
         permit.finish("cancelled");
-        return lead.finish(Err(RELOAD_CANCELLED.to_owned().into()));
+        return lead.finish(Err(CoordinatedRuntimeReloadError::Gate(
+            dae_product_control::runtime::ReloadGateError::Cancelled,
+        )));
     }
     if let Err(error) = runtime.configure_pprof_port(prepared.config.global.pprof_port) {
         permit.finish("failed");
@@ -362,7 +380,7 @@ pub(in crate::daed_product) fn coordinate_runtime_reload_until<'a>(
         prepared,
         &latency_seed,
     )
-    .map_err(CoordinatedRuntimeReloadError::Apply);
+    .map_err(CoordinatedRuntimeReloadError::Policy);
     match result {
         Ok(mut applied) => {
             *runtime

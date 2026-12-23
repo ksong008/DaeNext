@@ -134,7 +134,7 @@ fn runtime_generation_prepare_faults_leave_running_generation_untouched() {
             )
             .unwrap_err();
 
-            assert!(error.contains(point.as_str()), "{error}");
+            assert!(error.message.contains(point.as_str()), "{error}");
             fixture.assert_previous_generation_is_intact();
             let summary = fixture.runtime.summary();
             assert_eq!(summary["apply"]["phase"], json!("prepare"));
@@ -161,7 +161,7 @@ fn runtime_generation_activation_rejects_a_snapshot_after_stop() {
             Some(&snapshot),
         );
         assert_eq!(
-            result.err().as_deref(),
+            result.err().map(|err| err.message).as_deref(),
             Some("runtime changed between reload snapshot and activation")
         );
         assert!(!fixture.runtime.is_running());
@@ -187,7 +187,11 @@ fn runtime_generation_activation_fault_does_not_replace_running_generation() {
         )
         .unwrap_err();
 
-        assert!(error.contains(RuntimeFaultPoint::StartCandidate.as_str()));
+        assert!(
+            error
+                .message
+                .contains(RuntimeFaultPoint::StartCandidate.as_str())
+        );
         fixture.assert_previous_generation_is_intact();
         let summary = fixture.runtime.summary();
         assert_eq!(summary["apply"]["phase"], json!("activate"));
@@ -220,8 +224,12 @@ fn runtime_generation_commit_faults_restore_runtime_file_and_database() {
             )
             .unwrap_err();
 
-            assert!(error.contains(point.as_str()), "{error}");
-            assert!(error.contains("rollback restored previous runtime generation"));
+            assert!(error.message.contains(point.as_str()), "{error}");
+            assert!(
+                error
+                    .message
+                    .contains("rollback restored previous runtime generation")
+            );
             fixture.assert_previous_generation_is_intact();
             let summary = fixture.runtime.summary();
             assert_eq!(summary["apply"]["phase"], json!("rolled-back"));
@@ -263,7 +271,9 @@ fn runtime_generation_rollback_persists_the_restored_probe_identity() {
         .unwrap_err();
 
         assert!(
-            error.contains("rollback restored previous runtime generation"),
+            error
+                .message
+                .contains("rollback restored previous runtime generation"),
             "{error}"
         );
         assert_eq!(
@@ -310,7 +320,7 @@ fn runtime_generation_rollback_failure_is_reported_as_reconciliation_required() 
         .unwrap_err();
 
         assert!(
-            error.contains("runtime reconciliation is required"),
+            error.message.contains("runtime reconciliation is required"),
             "{error}"
         );
         assert!(fixture.runtime.is_running());
@@ -352,6 +362,33 @@ fn runtime_generation_rollback_failure_is_reported_as_reconciliation_required() 
         assert_eq!(
             fs::read(fixture.config_dir.join("runtime/generated.dae")).unwrap(),
             fixture.generated_content
+        );
+        assert_no_staged_runtime_files(&fixture.config_dir);
+        assert_eq!(
+            error.kind,
+            dae_resident_dataplane::facade::PolicyErrorKind::Reconciliation
+        );
+        assert_eq!(
+            summary["apply"]["identities"]["before"]["committedGeneration"],
+            fixture.generation
+        );
+        let retry = prepare_runtime_reload_config(fixture.product.state()).unwrap();
+        let (report, _) = apply_runtime_generation(
+            &fixture.runtime,
+            fixture.product.state(),
+            Some(&fixture.config_dir),
+            "retry",
+            retry,
+            &[],
+            &mut NoopFaultCheckpoints,
+        )
+        .unwrap();
+        assert_eq!(report["reloadDecision"]["rebindReason"], "reconciliation");
+        assert!(!fixture.runtime.reconciliation_required());
+        let after = fixture.runtime.summary();
+        assert_eq!(
+            after["apply"]["identities"]["after"]["committedGeneration"],
+            after["apply"]["generationId"]
         );
         assert_no_staged_runtime_files(&fixture.config_dir);
     });
@@ -479,7 +516,9 @@ fn metadata_commit_failure_restores_config_without_replacing_runtime() {
         )
         .unwrap_err();
         assert!(
-            error.contains("rollback restored previous runtime generation"),
+            error
+                .message
+                .contains("rollback restored previous runtime generation"),
             "{error}"
         );
         assert!(Arc::ptr_eq(

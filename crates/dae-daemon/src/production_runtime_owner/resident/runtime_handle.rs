@@ -1,4 +1,5 @@
 use super::*;
+use dae_resident_dataplane::facade::PolicyError;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 #[derive(Debug)]
@@ -34,9 +35,17 @@ pub(crate) struct ResidentActiveGenerationSnapshot {
 }
 
 impl ResidentProductionRuntime {
+    pub(crate) fn generation_consistent(&self) -> bool {
+        !self.cleaned
+            && self
+                .dataplane
+                .as_ref()
+                .is_some_and(ResidentDataplaneRuntime::active_generation_consistent)
+    }
+
     pub(crate) fn policy_snapshot(&self) -> Option<((u64, u32), (usize, usize))> {
         let owner = self.routing_owner.as_ref()?;
-        (!self.cleaned && self.dataplane.is_some()).then(|| {
+        self.generation_consistent().then(|| {
             (
                 (self.runtime_generation, owner.generation()),
                 owner.slot_counts(),
@@ -62,9 +71,9 @@ impl ResidentProductionRuntime {
         prepared: ResidentPreparedGeneration,
         latency_seed: &[Value],
         preserve_dns_cache: bool,
-    ) -> Result<Value, String> {
+    ) -> Result<Value, PolicyError> {
         if self.cleaned {
-            return Err("cannot publish a generation on a cleaned resident runtime".to_owned());
+            return Err("cannot publish a generation on a cleaned resident runtime".into());
         }
         let mut dns_reload_snapshot = preserve_dns_cache
             .then(|| self.dns_reload_snapshot())
@@ -80,7 +89,7 @@ impl ResidentProductionRuntime {
         let owner = &mut self.routing_owner;
         let before = owner.as_ref().map(RoutingOwner::generation);
         let mut demand = None;
-        let publish = || -> Result<Value, String> {
+        let publish = || -> Result<Value, PolicyError> {
             let current_domain = owner.as_ref().map(RoutingOwner::domain_id);
             let staged = match owner.as_mut() {
                 Some(owner) => {
@@ -95,6 +104,7 @@ impl ResidentProductionRuntime {
             {
                 snapshot.prepare_domain_layout_change();
             }
+            let mut selection_error = None;
             self.dataplane
                 .as_mut()
                 .ok_or_else(|| "resident dataplane is not active".to_owned())?
@@ -105,19 +115,22 @@ impl ResidentProductionRuntime {
                     dns_reload_snapshot.as_ref(),
                     next_domain,
                     || match staged {
-                        Some(staged) => staged.publish(),
+                        Some(staged) => staged
+                            .publish()
+                            .map_err(|err| selection_error.insert(err).to_string()),
                         None => Ok(()),
                     },
                 )
+                .map_err(|message| {
+                    let mut error =
+                        selection_error.unwrap_or_else(|| PolicyError::from(message.clone()));
+                    error.message = message;
+                    error
+                })
         };
-        let mut report = publish().map_err(|error| {
-            let Some(demand) = demand else {
-                return error;
-            };
-            let (reused, required) = demand.counts();
-            // Keep the two request-local counters with this failure across
-            // legacy String boundaries, including coalesced reloads.
-            format!("{error} [LPM demand {reused}/{required}]")
+        let mut report = publish().map_err(|mut error| {
+            error.demand = demand.map(|slots| slots.counts());
+            error
         })?;
         let after = owner.as_ref().map(RoutingOwner::generation);
         report["routingGeneration"] = json!(after);

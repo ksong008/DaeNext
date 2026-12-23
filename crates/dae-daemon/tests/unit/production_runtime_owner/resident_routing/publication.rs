@@ -143,6 +143,7 @@ sip(192.0.2.4) -> direct",
         assert!(
             allocate(&current, &demand, cap, &reserved)
                 .unwrap_err()
+                .message
                 .starts_with(prefix)
         );
     }
@@ -191,15 +192,34 @@ fn outbound_preflight_counts_only_unique_new_names_at_capacity() {
             group
         })
         .collect();
+    let entries = maps::resident_outbound_connectivity_entries(&config);
+    assert_eq!(entries.len(), 249 * CONNECTIVITY_KEYS_PER_OUTBOUND as usize);
+    assert!(!Outbounds::default().accepts(&config, 1024));
+    assert_eq!(
+        Outbounds::default().capacity(&config, &config, 1024)["capacity"],
+        170
+    );
     let previous = Outbounds::default().extend(&config).unwrap();
     config.group.reverse();
     config.group.extend([template.clone(), template.clone()]);
-    assert!(previous.accepts(&config));
+    assert!(previous.accepts(&config, MAX_CONNECTIVITY_ENTRIES));
     let full = previous.extend(&config).unwrap();
-    assert!(full.accepts(&config));
+    assert!(full.accepts(&config, MAX_CONNECTIVITY_ENTRIES));
     config.group = vec![template];
     config.group[0].name = "renamed".into();
-    assert!(!full.accepts(&config));
+    let mut active = config.clone();
+    active.group[0].name = "g42".into();
+    let counts = full.capacity(&active, &config, MAX_CONNECTIVITY_ENTRIES);
+    assert_eq!(counts["capacity"], 250);
+    assert_eq!(counts["remaining"], 0);
+    assert_eq!(counts["retired"], 249);
+    assert_eq!(counts["required"], 1);
+    assert_eq!(
+        full.capacity(&active, &active, MAX_CONNECTIVITY_ENTRIES)["required"],
+        0
+    );
+    assert!(full.accepts(&active, MAX_CONNECTIVITY_ENTRIES));
+    assert!(!full.accepts(&config, MAX_CONNECTIVITY_ENTRIES));
     assert!(full.extend(&config).is_none());
 }
 
@@ -238,6 +258,7 @@ fn large_reordered_sets_match_by_complete_contents_and_preserve_slot_ownership()
     assert!(
         allocate(&current, &demand, 162, &reserved)
             .unwrap_err()
+            .message
             .starts_with("resident LPM cleanup pending:")
     );
     let result = allocate(&current, &demand, 162, &BTreeSet::from([0])).unwrap();

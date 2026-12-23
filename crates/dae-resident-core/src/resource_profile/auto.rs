@@ -33,6 +33,10 @@ impl TcpAdmissionMemoryPressure {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ResidentMemoryHeadroom {
+    pub sampled_at: Option<std::time::Instant>,
+    pub host_available_bytes: Option<u64>,
+    pub hard_available_bytes: Option<u64>,
+    pub soft_available_bytes: Option<u64>,
     pub udp_available_bytes: Option<u64>,
     pub udp_cgroup_pressure: Option<bool>,
     pub tcp_pressure: TcpAdmissionMemoryPressure,
@@ -41,9 +45,27 @@ pub struct ResidentMemoryHeadroom {
 
 impl ResidentMemoryHeadroom {
     pub fn sample() -> Self {
-        read_host_memory_headroom()
+        let sampled_at = std::time::Instant::now();
+        let mut sample = read_host_memory_headroom()
             .unwrap_or_default()
-            .with_cgroup(process_cgroup_memory_path())
+            .with_cgroup(process_cgroup_memory_path());
+        sample.sampled_at = Some(sampled_at);
+        sample
+    }
+
+    /// Hard limits constrain publication. memory.high signals pressure
+    /// for optional growth without imposing a second hard ceiling.
+    pub fn hard_headroom(&self) -> Option<u64> {
+        self.host_available_bytes
+            .into_iter()
+            .chain(self.hard_available_bytes)
+            .min()
+    }
+
+    pub fn suppress_quic_growth(&self) -> bool {
+        !self.tcp_complete
+            || self.udp_cgroup_pressure == Some(true)
+            || self.tcp_pressure == TcpAdmissionMemoryPressure::Pause
     }
 
     fn with_cgroup(mut self, result: io::Result<MemoryCgroupAvailability>) -> Self {

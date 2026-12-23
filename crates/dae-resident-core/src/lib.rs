@@ -43,7 +43,11 @@ pub use generation_identity::{
 };
 pub use generation_lifecycle::{ResidentGenerationLifecycle, ResidentGenerationState};
 mod memory_pressure;
-pub use memory_pressure::{resident_memory_pressure, set_resident_memory_pressure};
+mod policy_error;
+pub use memory_pressure::{
+    publish_quic_pressure, quic_growth_paused, resident_memory_pressure,
+    set_resident_memory_pressure,
+};
 pub use metrics::{
     ProxiedDoh3CleanupMetricObservation, ResidentDataplaneMetrics, ResidentTcpConnectionGuard,
     ResidentTrafficCounters, ResidentUdpActivityGuard, ResidentUdpWorkGuard, ResidentUdpWorkStage,
@@ -66,6 +70,7 @@ pub use network_defaults::{
 pub use payload_admission::{
     ResidentUdpPayloadAdmission, ResidentUdpPayloadAdmissionError, ResidentUdpPayloadPermit,
 };
+pub use policy_error::{PolicyError, PolicyErrorKind};
 pub use relay_deadline::{reset_resident_relay_idle_deadline, resident_relay_idle_deadline};
 pub use resource_profile::*;
 pub use session_admission::{

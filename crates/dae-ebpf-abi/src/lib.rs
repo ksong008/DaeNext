@@ -420,6 +420,9 @@ impl BpfLpmKey {
 pub const TASK_COMM_LEN: usize = 16;
 pub const MAX_MATCH_SET_LEN: u32 = 32 * 32;
 /// Disjoint active and staged policies plus eight spare (allocatable) entries.
+// TCP, UDP and the compatibility UDP code each have IPv4 and IPv6 keys.
+pub const CONNECTIVITY_KEYS_PER_OUTBOUND: u32 = 3 * 2;
+pub const MAX_CONNECTIVITY_ENTRIES: u32 = (u8::MAX as u32 + 1) * CONNECTIVITY_KEYS_PER_OUTBOUND;
 pub const MAX_LPM_NUM: u32 = 2 * MAX_MATCH_SET_LEN + 8;
 pub const MAX_LPM_SIZE: u32 = 2_048_000;
 /// The last array slot is outside the rule loop. A zero generation or an

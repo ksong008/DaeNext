@@ -184,6 +184,7 @@ fn memory_headroom_uses_ancestor_limit_and_usage() {
             udp_cgroup_pressure: Some(false),
             tcp_pressure: Clear,
             tcp_complete: true,
+            ..Default::default()
         };
         group.sample_headroom(&mut sample);
         assert_eq!(sample.tcp_complete, sample.udp_available_bytes.is_some());
@@ -196,6 +197,27 @@ fn memory_headroom_uses_ancestor_limit_and_usage() {
     assert_eq!(sample(&group), (Some(75), Some(false), Pause));
     std::fs::write(root.join("memory.high"), "820").unwrap();
     assert_eq!(sample(&group), (Some(0), Some(true), Pause));
+    let mut snapshot =
+        parse_host_memory_headroom("MemTotal: 2000 kB\nMemAvailable: 1500 kB\n").unwrap();
+    group.sample_headroom(&mut snapshot);
+    assert_eq!(snapshot.hard_headroom(), Some(200));
+    assert_eq!(snapshot.soft_available_bytes, Some(20));
+    assert!(snapshot.suppress_quic_growth());
+    assert!(ResidentMemoryHeadroom::default().suppress_quic_growth());
+    std::fs::write(child.join("memory.max"), "500").unwrap();
+    let mut tightened = ResidentMemoryHeadroom::default();
+    group.sample_headroom(&mut tightened);
+    assert_eq!(tightened.hard_headroom(), Some(100));
+    assert_eq!(tightened.soft_available_bytes, Some(20));
+    std::fs::write(child.join("memory.high"), "invalid").unwrap();
+    let mut incomplete =
+        parse_host_memory_headroom("MemTotal: 2000 kB\nMemAvailable: 1500 kB\n").unwrap();
+    group.sample_headroom(&mut incomplete);
+    assert!(!incomplete.tcp_complete);
+    assert_eq!(incomplete.hard_headroom(), Some(100));
+    assert!(incomplete.suppress_quic_growth());
+    std::fs::write(child.join("memory.high"), "max").unwrap();
+    std::fs::write(child.join("memory.max"), "max").unwrap();
     std::fs::write(root.join("memory.current"), "640").unwrap();
     assert_eq!(sample(&group), (Some(155), Some(false), Hold));
     std::fs::write(root.join("memory.current"), "600").unwrap();

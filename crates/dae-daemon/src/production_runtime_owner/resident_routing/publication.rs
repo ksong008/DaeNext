@@ -3,6 +3,7 @@
 use super::{maps, types::ResidentRoutingPlan as Plan};
 use crate::production_runtime_owner::native_ebpf::NativeEbpfRuntimeState;
 use dae_ebpf_support::{ValidatedRuntimeMapHandle as Map, abi::*};
+use dae_resident_dataplane::facade::{PolicyError, PolicyErrorKind};
 use std::{collections::BTreeSet, sync::Arc};
 
 const ZERO: [u8; 4] = [0; 4];
@@ -40,7 +41,7 @@ struct DomainBank {
 }
 
 impl Image {
-    fn select(&self, selector: &Map) -> Result<(), String> {
+    fn select(&self, selector: &Map) -> Result<(), PolicyError> {
         // BPF_MAP_UPDATE_ELEM / DELETE_ELEM on an ARRAY_OF_MAPS waits
         // for non-sleepable BPF readers (kernel/bpf/syscall.c,
         // maybe_wait_bpf_programs). This is the slot reuse barrier.
@@ -48,7 +49,9 @@ impl Image {
             Some(map) => selector.update_elem_bytes(&ZERO, &map.as_raw_fd().to_ne_bytes()),
             None => selector.delete_elem_bytes(&ZERO),
         }
-        .map_err(|e| format!("select routing generation {}: {e}", self.generation))
+        .map_err(|e| {
+            maps::allocation_error(&format!("select routing generation {}", self.generation), e)
+        })
     }
 }
 
@@ -96,7 +99,7 @@ fn encode(plan: &Plan, slots: &[u32], generation: u32) -> Result<Vec<u8>, String
     Ok(bytes)
 }
 
-fn check_budget(plan: &Plan, slots: &Slots, domain_capacity: u32) -> Result<(), String> {
+fn check_budget(plan: &Plan, slots: &Slots, domain_capacity: u32) -> Result<(), PolicyError> {
     // Allow for a leaf and an intermediate node per new prefix. This is
     // a pressure check, not a reservation or exact kernel accounting.
     let prefixes: usize = slots
@@ -108,46 +111,15 @@ fn check_budget(plan: &Plan, slots: &Slots, domain_capacity: u32) -> Result<(), 
         .saturating_mul(160)
         .saturating_add((domain_capacity as usize).saturating_mul(256))
         .saturating_add(slots.create.len() * 8192 + 65536);
-    let available = std::fs::read_to_string("/proc/meminfo")
-        .ok()
-        .and_then(|text| {
-            text.lines().find_map(|line| {
-                line.strip_prefix("MemAvailable:")?
-                    .split_whitespace()
-                    .next()?
-                    .parse::<usize>()
-                    .ok()
-            })
-        })
-        .map(|kb| kb.saturating_mul(1024));
-    let cgroup = std::fs::read_to_string("/proc/self/cgroup")
-        .ok()
-        .and_then(|text| {
-            let path = text.lines().find_map(|line| line.strip_prefix("0::/"))?;
-            if path.contains("..") {
-                return None;
-            }
-            let root = std::path::Path::new("/sys/fs/cgroup");
-            let dir = root.join(path);
-            dir.ancestors()
-                .take_while(|p| p.starts_with(root))
-                .filter_map(|p| {
-                    let read = |name: &str| {
-                        std::fs::read_to_string(p.join(name))
-                            .ok()?
-                            .trim()
-                            .parse::<usize>()
-                            .ok()
-                    };
-                    Some(read("memory.max")?.saturating_sub(read("memory.current")?))
-                })
-                .min()
-        });
-    if let Some(free) = available.into_iter().chain(cgroup).min()
-        && estimate > free / 2
+    let headroom = dae_resident_dataplane::facade::ResidentMemoryHeadroom::sample();
+    if let Some(free) = headroom.hard_headroom()
+        && estimate as u64 > free / 2
     {
-        return Err(format!(
-            "routing update would consume over half of remaining memory (estimated {estimate}, available {free})"
+        return Err(PolicyError::new(
+            PolicyErrorKind::MemoryBusy,
+            format!(
+                "routing update would consume over half of remaining memory (estimated {estimate}, available {free})"
+            ),
         ));
     }
     Ok(())
@@ -227,12 +199,26 @@ impl RoutingOwner {
         })
     }
 
+    pub(in crate::production_runtime_owner) fn outbound_capacity(
+        &self,
+        active: &dae_config::Config,
+        desired: &dae_config::Config,
+    ) -> serde_json::Value {
+        self.outbounds
+            .capacity(active, desired, self.connectivity.info().max_entries)
+    }
+
     pub(in crate::production_runtime_owner) fn accepts(&self, config: &dae_config::Config) -> bool {
-        self.outbounds.accepts(config)
+        self.outbounds
+            .accepts(config, self.connectivity.info().max_entries)
     }
 
     pub(in crate::production_runtime_owner) fn domain_id(&self) -> u32 {
         self.current.domain.id
+    }
+
+    pub(in crate::production_runtime_owner) fn domain_value_size(&self) -> usize {
+        if self.current.domain.compact { 32 } else { 128 }
     }
 
     fn outer(&self, bank: DomainBank) -> &Map {
@@ -319,7 +305,7 @@ impl RoutingOwner {
         config: &dae_config::Config,
         demand: &LpmDemand,
         prepared: &mut dae_resident_dataplane::facade::ResidentPreparedDataplane,
-    ) -> Result<Option<PreparedRouting<'_>>, String> {
+    ) -> Result<Option<PreparedRouting<'_>>, PolicyError> {
         let outbounds = self
             .outbounds
             .extend(config)
@@ -344,7 +330,7 @@ impl RoutingOwner {
             .ok_or_else(|| "routing cache generation exhausted".to_owned())?;
         let capacity = self.tries.info().max_entries;
         let slots = match allocate(&self.current, demand, capacity, &self.pending_cleanup) {
-            Err(e) if e.starts_with("resident LPM cleanup pending:") => {
+            Err(e) if e.kind == PolicyErrorKind::SlotsBusy => {
                 // A failed deletion can clear on retry. Don't sleep in the commit section.
                 self.collect();
                 allocate(&self.current, demand, capacity, &self.pending_cleanup)?
@@ -352,7 +338,7 @@ impl RoutingOwner {
             result => result?,
         };
         let reserve = if same_layout { 0 } else { self.domain_capacity };
-        check_budget(&plan, &slots, reserve).or_else(|_| check_budget(&plan, &slots, reserve))?;
+        check_budget(&plan, &slots, reserve)?;
         let mut bytes = encode(&plan, &slots.indices, generation)?;
         let mut domain = self.current.domain;
         let mut fresh = None;
@@ -423,7 +409,7 @@ impl PreparedRouting<'_> {
     pub(in crate::production_runtime_owner) fn domain_id(&self) -> u32 {
         self.staged_bank.unwrap_or(self.owner.current.domain).id
     }
-    pub(in crate::production_runtime_owner) fn publish(mut self) -> Result<(), String> {
+    pub(in crate::production_runtime_owner) fn publish(mut self) -> Result<(), PolicyError> {
         let next = self
             .next
             .take()

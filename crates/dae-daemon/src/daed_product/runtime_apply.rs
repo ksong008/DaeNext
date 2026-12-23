@@ -23,7 +23,7 @@ pub(in crate::daed_product) fn apply_runtime_generation(
     prepared: PreparedRuntimeReload,
     latency_seed: &[Value],
     checkpoints: &mut dyn FaultCheckpoints<RuntimeApplyCheckpoint>,
-) -> Result<(Value, Value), String> {
+) -> Result<(Value, Value), dae_resident_dataplane::facade::PolicyError> {
     let runtime_log_level = runtime_log_level_for_config(&prepared.config);
     let process_transition = prepared.process_transition;
     let preflight_evidence = prepared.preflight_evidence;
@@ -35,6 +35,7 @@ pub(in crate::daed_product) fn apply_runtime_generation(
         "preflightNs": prepared.preflight_elapsed_ns,
     });
     let generation = runtime.begin_apply_generation();
+    runtime.record_apply_identity(&generation, "before");
     let mut candidate = match prepare_runtime_generation(
         state,
         config_dir,
@@ -45,7 +46,7 @@ pub(in crate::daed_product) fn apply_runtime_generation(
         Ok(candidate) => candidate,
         Err(err) => {
             record_apply_failure(runtime, &generation, "prepare", &err, "not-required", false);
-            return Err(err);
+            return Err(err.into());
         }
     };
     let snapshot = match runtime.snapshot_for_apply(&prepared.runtime_candidate) {
@@ -59,7 +60,7 @@ pub(in crate::daed_product) fn apply_runtime_generation(
                 "not-required",
                 false,
             );
-            return Err(err);
+            return Err(err.into());
         }
     };
     let mut runtime_report = match activate_runtime_generation(
@@ -76,15 +77,13 @@ pub(in crate::daed_product) fn apply_runtime_generation(
             let recovery = runtime.reconcile_failed_activation(state, &snapshot);
             let error = match &recovery {
                 Ok(()) => err,
-                Err(recovery_error) => {
-                    format!("{err}; runtime reconciliation is required: {recovery_error}")
-                }
+                Err(recovery_error) => err.reconciliation(recovery_error),
             };
             record_apply_failure(
                 runtime,
                 &generation,
                 "activate",
-                &error,
+                &error.message,
                 if recovery.is_ok() {
                     "runtime-manager-restored-or-unchanged"
                 } else {
@@ -95,7 +94,9 @@ pub(in crate::daed_product) fn apply_runtime_generation(
             return Err(error);
         }
     };
+    runtime.record_apply_identity(&generation, "activated");
     if let Value::Object(report) = &mut runtime_report {
+        report.insert("reloadDecision".into(), snapshot.decision.clone());
         report.insert("candidatePreflight".to_owned(), preflight_evidence);
         report.insert("reloadTimings".to_owned(), reload_timings);
     }
@@ -154,9 +155,10 @@ pub(in crate::daed_product) fn apply_runtime_generation(
                         "restored",
                         false,
                     );
-                    Err(format!(
-                        "{commit_err}; rollback restored previous runtime generation"
-                    ))
+                    Err(
+                        format!("{commit_err}; rollback restored previous runtime generation")
+                            .into(),
+                    )
                 }
                 Err(rollback_err) => {
                     let message = format!(
@@ -170,7 +172,10 @@ pub(in crate::daed_product) fn apply_runtime_generation(
                         "failed",
                         true,
                     );
-                    Err(message)
+                    Err(dae_resident_dataplane::facade::PolicyError::new(
+                        dae_resident_dataplane::facade::PolicyErrorKind::Reconciliation,
+                        message,
+                    ))
                 }
             }
         }

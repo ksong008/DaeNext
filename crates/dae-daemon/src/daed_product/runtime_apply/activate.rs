@@ -8,7 +8,7 @@ pub(super) fn activate_runtime_generation(
     source: &str,
     latency_seed: &[Value],
     checkpoints: &mut dyn FaultCheckpoints<RuntimeApplyCheckpoint>,
-) -> Result<Value, String> {
+) -> Result<Value, dae_resident_dataplane::facade::PolicyError> {
     checkpoints
         .checkpoint(RuntimeApplyCheckpoint::StartCandidate)
         .map_err(|err| format!("start candidate runtime checkpoint: {err}"))?;

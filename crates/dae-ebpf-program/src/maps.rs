@@ -96,7 +96,7 @@ static OUTBOUND_CONNECTIVITY_MAP: RawMap = RawMap::new(
     BPF_MAP_TYPE_HASH,
     size_of::<BpfOutboundConnectivityQuery>(),
     size_of::<u32>(),
-    1024,
+    crate::abi::MAX_CONNECTIVITY_ENTRIES,
     0,
     PIN_NONE,
 );

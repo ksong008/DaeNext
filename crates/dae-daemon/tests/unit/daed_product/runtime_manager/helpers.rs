@@ -20,6 +20,7 @@ impl ProductRuntimeManager {
             latency_seed,
             None,
         )
+        .map_err(Into::into)
     }
 
     pub(in crate::daed_product) fn begin_apply(

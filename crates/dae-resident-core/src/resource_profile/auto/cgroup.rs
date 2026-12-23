@@ -43,7 +43,7 @@ impl ProcessMemoryCgroup {
 
     pub(super) fn sample_headroom(&self, sample: &mut ResidentMemoryHeadroom) {
         for path in self.visible_paths() {
-            match cgroup_memory_headroom(path, self.limit_file) {
+            match cgroup_memory_headroom(path, self.limit_file, sample) {
                 Ok(Some((available, pressure))) => {
                     sample.udp_available_bytes =
                         sample.udp_available_bytes.map(|bytes| bytes.min(available));
@@ -105,16 +105,22 @@ pub(super) fn resolve_process_memory_cgroup(
 fn cgroup_memory_headroom(
     path: &Path,
     file_name: &str,
+    sample: &mut ResidentMemoryHeadroom,
 ) -> io::Result<Option<(u64, TcpAdmissionMemoryPressure)>> {
     let (maximum, high, usage_file) = if file_name == "memory.max" {
         // The root and groups with the v2 memory controller disabled omit these files.
-        let optional_limit = |name| match read_memory_limit(path, name) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            result => result,
+        let mut optional_limit = |name| match read_memory_limit(path, name) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(_) => {
+                // Preserve usable siblings, especially a hard limit when memory.high is malformed.
+                sample.mark_incomplete();
+                None
+            }
+            Ok(limit) => limit,
         };
         (
-            optional_limit(file_name)?,
-            optional_limit("memory.high")?,
+            optional_limit(file_name),
+            optional_limit("memory.high"),
             "memory.current",
         )
     } else {
@@ -132,6 +138,15 @@ fn cgroup_memory_headroom(
     let used = read_bounded_text(&path.join(usage_file), CGROUP_VALUE_READ_LIMIT)?;
     let used = parse_memory_limit(used.trim(), usage_file)?
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "cgroup usage missing"))?;
+    for (limit, remaining) in [
+        (maximum, &mut sample.hard_available_bytes),
+        (high, &mut sample.soft_available_bytes),
+    ] {
+        if let Some(limit) = limit {
+            let free = limit.saturating_sub(used);
+            *remaining = Some(remaining.map_or(free, |previous| previous.min(free)));
+        }
+    }
     // Leave room for queued packets and other allocations below a soft limit.
     // A proportional reserve also works for small appliance cgroups.
     let soft_target = high.map_or(u64::MAX, |high| high - (high / 32).min(16 * MEBIBYTE));

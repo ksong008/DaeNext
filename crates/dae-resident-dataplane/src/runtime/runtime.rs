@@ -254,6 +254,9 @@ impl ResidentDataplaneRuntime {
     ) -> Result<Value, String> {
         let active = self.coordinator.load();
         if Arc::ptr_eq(&active, &generation) {
+            if !self.coordinator.is_active(active.token()) {
+                return Err("resident generation has no matching DNS and admission owner".into());
+            }
             return Ok(json!({
                 "status": "pass",
                 "strategy": "generation-slot-already-restored",
@@ -304,22 +307,58 @@ impl ResidentDataplaneRuntime {
         active: &ResidentDataplaneGeneration,
         select: impl FnOnce() -> Result<(), String>,
     ) -> Result<(), String> {
-        if let Err(error) = select() {
-            active
-                .services
-                .dns
-                .plan
-                .activate_domain_routing_generation()
-                .map_err(|restore| format!("{error}, restoring DNS ownership failed: {restore}"))?;
-            self.coordinator
-                .generation_gate()
-                .switch(active.token(), || Ok::<_, String>(()))?;
-            return Err(error);
-        }
-        Ok(())
+        select_or_restore(
+            &self.coordinator.generation_gate(),
+            active.token(),
+            select,
+            || {
+                active
+                    .services
+                    .dns
+                    .plan
+                    .activate_domain_routing_generation()
+            },
+        )
+    }
+
+    pub fn previous_domain_bank(&self) -> Option<Value> {
+        self.domain_routing_fence
+            .previous_bank_stats(self.coordinator.load().token())
+            .map(|(id, keys, ms)| json!({"id":id,"keys":keys,"ageMs":ms}))
+    }
+
+    pub fn active_logical_id(&self) -> u64 {
+        self.coordinator.load().token().logical().get()
+    }
+
+    pub fn active_generation_consistent(&self) -> bool {
+        self.coordinator.is_active(self.coordinator.load().token())
     }
 
     pub fn commit_generation_publication(&self) {
         self.generation_drain.commit_retirements();
     }
 }
+
+fn select_or_restore(
+    gate: &dae_resident_core::GenerationGate,
+    previous: dae_resident_core::GenerationToken,
+    select: impl FnOnce() -> Result<(), String>,
+    restore_dns: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let Err(error) = select() else { return Ok(()) };
+    if let Err(restore) = restore_dns() {
+        // Neither owner is safe to admit. Only a physical rebuild can establish
+        // a consistent selector, DNS bank and admission token again.
+        gate.clear();
+        return Err(format!(
+            "{error}, restoring DNS ownership failed: {restore}"
+        ));
+    }
+    gate.switch(previous, || Ok::<_, String>(()))?;
+    Err(error)
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/runtime/selection_recovery.rs"]
+mod selection_recovery;

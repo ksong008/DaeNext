@@ -15,8 +15,15 @@ where
     E: Clone + Send + Sync + std::fmt::Display + From<String> + 'static,
 {
     pub fn new(coordinator: RuntimeApplyCoordinator) -> Self {
+        Self::with_gate_error(coordinator, |err| E::from(err.to_string()))
+    }
+
+    pub fn with_gate_error(
+        coordinator: RuntimeApplyCoordinator,
+        gate_error: fn(crate::ReloadGateError) -> E,
+    ) -> Self {
         Self {
-            reconciler: ProductRuntimeReconciler::new(coordinator),
+            reconciler: ProductRuntimeReconciler::with_gate_error(coordinator, gate_error),
             lifecycle: Arc::new(Mutex::new(())),
             state: Arc::new(Mutex::new(ProductRuntimeState::default())),
         }

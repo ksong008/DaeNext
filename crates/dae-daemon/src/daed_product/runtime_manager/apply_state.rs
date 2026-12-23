@@ -9,6 +9,7 @@ pub(in crate::daed_product) struct ProductRuntimeApplySnapshot {
     resident_generation: Option<ResidentActiveGenerationSnapshot>,
     transition_identity: Option<RuntimeTransitionIdentity>,
     transition: RuntimeTransitionClass,
+    pub(in crate::daed_product) decision: Value,
     probe_generation: Option<u64>,
     reload_count: u64,
     allocator_publication_id: u64,
@@ -44,6 +45,21 @@ impl ProductRuntimeManager {
         RuntimeApplyState::default().begin()
     }
 
+    pub(in crate::daed_product) fn record_apply_identity(&self, generation: &str, phase: &str) {
+        if let Ok(mut state) = self.inner().lock() {
+            let owner = match state.runtime.as_ref() {
+                Some(ProductRuntimeInstance::Resident(slot)) => {
+                    slot.with_runtime(ResidentProductionRuntime::generation_identity)
+                }
+                _ => None,
+            };
+            let identity = json!({"owner":owner,"committedGeneration":state.active_generation,
+                "routingVersion":state.transition_identity.map(|v|v.routing_version),
+                "geodataVersion":state.transition_identity.map(|v|v.geodata_input_version)});
+            state.apply.record_identity(generation, phase, identity);
+        }
+    }
+
     pub(in crate::daed_product) fn set_apply_generation_phase(
         &self,
         generation: &str,
@@ -75,6 +91,7 @@ impl ProductRuntimeManager {
             inner.last_error = failure.map(|(error, _)| error.to_owned());
             inner.last_transition_at = Some(now_text());
         }
+        self.record_apply_identity(generation, "after");
     }
 
     pub(in crate::daed_product) fn commit_runtime_generation_publication(&self) {
@@ -95,7 +112,7 @@ impl ProductRuntimeManager {
             .inner()
             .lock()
             .map_err(|_| "product runtime manager lock poisoned".to_owned())?;
-        let transition = prepared.transition_from(&inner);
+        let (transition, decision) = prepared.reload_diagnostics(&inner);
         // Only an in-place generation publication can reactivate the captured Arc. A physical
         // KernelRebind destroys the old runtime and rollback already rebuilds the prior config;
         // pinning its complete router/DNS/protocol graph serves no rollback purpose and retained
@@ -118,6 +135,7 @@ impl ProductRuntimeManager {
                 .flatten(),
             transition_identity: inner.transition_identity,
             transition,
+            decision,
             probe_generation,
             reload_count: inner.reload_count,
             allocator_publication_id: inner.allocator_publication_id,
@@ -135,6 +153,11 @@ impl ProductRuntimeManager {
                 .inner()
                 .lock()
                 .map_err(|_| "product runtime manager lock poisoned".to_owned())?;
+            if let Some(ProductRuntimeInstance::Resident(slot)) = inner.runtime.as_ref()
+                && slot.with_runtime(ResidentProductionRuntime::generation_consistent) != Some(true)
+            {
+                return Err("DNS ownership and active generation do not match".into());
+            }
             (inner.runtime.is_some(), inner.transition_identity)
         };
         if running != snapshot.was_running {

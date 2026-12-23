@@ -12,6 +12,7 @@ use dae_ebpf_support::{
     RuntimeMapInfo, RuntimeMapSnapshot, ValidatedRuntimeMapHandle,
     runtime_map_name_matches as support_runtime_map_name_matches,
 };
+use dae_resident_dataplane::facade::{PolicyError, PolicyErrorKind};
 use dae_routing::IpPrefix;
 use serde_json::{Value, json};
 
@@ -160,21 +161,24 @@ pub(super) fn resident_outbound_connectivity_entries(
     entries
 }
 
-pub(super) fn allocation_error(operation: &str, err: io::Error) -> String {
+pub(super) fn allocation_error(operation: &str, err: io::Error) -> PolicyError {
     if matches!(
         err.raw_os_error(),
         Some(libc::ENOMEM | libc::EAGAIN | libc::ENOSPC)
     ) {
-        format!("resident policy allocation temporarily unavailable: {operation}: {err}")
+        PolicyError::new(
+            PolicyErrorKind::MemoryBusy,
+            format!("resident policy allocation temporarily unavailable: {operation}: {err}"),
+        )
     } else {
-        format!("{operation}: {err}")
+        format!("{operation}: {err}").into()
     }
 }
 
 pub(in crate::production_runtime_owner) fn create_domain_map(
     capacity: u32,
     compact: bool,
-) -> Result<ValidatedRuntimeMapHandle, String> {
+) -> Result<ValidatedRuntimeMapHandle, PolicyError> {
     let fd = create_bpf_map(CreateBpfMapSpec {
         name: "domain_routing_map",
         map_type: 9,
@@ -184,10 +188,10 @@ pub(in crate::production_runtime_owner) fn create_domain_map(
         map_flags: 0,
     })
     .map_err(|e| allocation_error("create domain routing map", e))?;
-    ValidatedRuntimeMapHandle::from_owned_fd(fd).map_err(|e| e.to_string())
+    ValidatedRuntimeMapHandle::from_owned_fd(fd).map_err(|e| e.to_string().into())
 }
 
-pub(super) fn create_image(bytes: &[u8]) -> Result<ValidatedRuntimeMapHandle, String> {
+pub(super) fn create_image(bytes: &[u8]) -> Result<ValidatedRuntimeMapHandle, PolicyError> {
     let fd = create_bpf_map(CreateBpfMapSpec {
         name: "routing_image",
         map_type: 2, // BPF_MAP_TYPE_ARRAY
@@ -199,11 +203,13 @@ pub(super) fn create_image(bytes: &[u8]) -> Result<ValidatedRuntimeMapHandle, St
     .map_err(|e| allocation_error("create routing image", e))?;
     let map = ValidatedRuntimeMapHandle::from_owned_fd(fd).map_err(|e| e.to_string())?;
     map.update_elem_bytes(&0u32.to_ne_bytes(), bytes)
-        .map_err(|e| format!("fill routing image: {e}"))?;
+        .map_err(|e| allocation_error("fill routing image", e))?;
     Ok(map)
 }
 
-pub(super) fn create_lpm_map(prefixes: &[IpPrefix]) -> Result<ValidatedRuntimeMapHandle, String> {
+pub(super) fn create_lpm_map(
+    prefixes: &[IpPrefix],
+) -> Result<ValidatedRuntimeMapHandle, PolicyError> {
     let map = ValidatedRuntimeMapHandle::from_owned_fd(
         create_bpf_map(CreateBpfMapSpec {
             name: UNUSED_LPM_TYPE_NAME,

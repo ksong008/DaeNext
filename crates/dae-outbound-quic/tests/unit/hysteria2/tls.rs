@@ -308,3 +308,66 @@ async fn hysteria2_receive_queue_preserves_a_multiplexed_udp_burst() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn reused_session_cache_respects_trust_rotation_and_alpn() {
+    use crate::runtime_tls::{
+        QuicClientPolicy, build_client_config_with_snapshot, new_session_cache,
+    };
+    let chain = CertificateChain::signed(TRUSTED_SERVER_NAME, TestCertificateValidity::Current);
+    let other = CertificateChain::signed(TRUSTED_SERVER_NAME, TestCertificateValidity::Current);
+    let trusted = chain.system_ca_snapshot();
+    let cache = new_session_cache();
+    let server = crate::test_support::quic_server_endpoint(
+        chain.server_config(),
+        "127.0.0.1:0".parse().unwrap(),
+    )
+    .unwrap();
+    for (alpn, roots, expected) in [
+        (DEFAULT_HYSTERIA2_ALPN, trusted.clone(), true),
+        ("doq", trusted.clone(), false),
+        (DEFAULT_HYSTERIA2_ALPN, other.system_ca_snapshot(), false),
+        (DEFAULT_HYSTERIA2_ALPN, trusted, true),
+    ] {
+        let policy = QuicClientPolicy::new([alpn.as_bytes()]).unwrap();
+        let config = build_client_config_with_snapshot(
+            &policy,
+            Arc::new(quinn::TransportConfig::default()),
+            Some(cache.clone()),
+            Some(roots),
+        )
+        .unwrap();
+        let mut client =
+            crate::test_support::quic_client_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
+        client.set_default_client_config(config);
+        let (result, peer) = tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
+            tokio::join!(
+                client
+                    .connect(server.local_addr().unwrap(), TRUSTED_SERVER_NAME)
+                    .unwrap(),
+                async { server.accept().await.unwrap().await }
+            )
+        })
+        .await
+        .unwrap();
+        assert_eq!(result.is_ok(), expected, "{alpn} {result:?}");
+        if let Ok(connection) = result {
+            assert_eq!(
+                crate::runtime_tls::selected_alpn(&connection).as_deref(),
+                Some(alpn.as_bytes())
+            );
+            connection.close(0u32.into(), b"done");
+        }
+        drop(peer);
+        client.wait_idle().await;
+    }
+    cache.clear();
+    server.close(0u32.into(), b"done");
+}
+
+#[test]
+fn invalid_alpn_is_rejected_before_endpoint_creation() {
+    for value in [Vec::new(), vec![1u8; 256]] {
+        assert!(crate::runtime_tls::QuicClientPolicy::new([value]).is_err());
+    }
+}

@@ -152,10 +152,10 @@ impl Demand {
     where
         T: Future<Output = Result<L, String>>,
     {
-        if dae_resident_core::resident_memory_pressure() {
-            return (self.primary(), None);
-        }
         let stream = self.choose(|| {
+            if dae_resident_core::quic_growth_paused() {
+                return 0;
+            }
             limit(
                 ResidentRuntimeProfileSelection::selected().profile,
                 std::thread::available_parallelism().map_or(1, usize::from),

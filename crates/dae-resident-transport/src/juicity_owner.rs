@@ -94,6 +94,10 @@ impl JuicityOwnerKey {
 
 #[derive(Default)]
 struct JuicityOwnerMetrics {
+    max_acquire_us: AtomicU64,
+    max_connect_auth_us: AtomicU64,
+    max_open_stream_us: AtomicU64,
+    stream_open_timeouts: AtomicU64,
     active_pools: AtomicUsize,
     high_water_pools: AtomicUsize,
     active_physical_owners: AtomicUsize,
@@ -245,6 +249,7 @@ impl Drop for JuicityEndpointDrainGuard {
 }
 
 struct JuicitySharedTransport {
+    connect_elapsed: std::time::Duration,
     demand: Arc<Demand>,
     connection: quinn::Connection,
     instance_id: u64,
@@ -289,6 +294,10 @@ pub struct JuicityTransportLease {
 }
 
 impl JuicityTransportLease {
+    pub fn connect_elapsed(&self) -> std::time::Duration {
+        self.shared.connect_elapsed
+    }
+
     pub fn physical_owner_id(&self) -> u64 {
         self.shared.instance_id
     }
@@ -304,7 +313,13 @@ impl JuicityTransportLease {
         let remaining = deadline
             .remaining_at(Instant::now())
             .ok_or_else(|| "Juicity stream open deadline elapsed".to_owned())?;
-        match time::timeout(remaining, self.shared.connection.open_bi()).await {
+        let started = Instant::now();
+        let result = time::timeout(remaining, self.shared.connection.open_bi()).await;
+        self.shared
+            .metrics
+            .max_open_stream_us
+            .fetch_max(started.elapsed().as_micros() as u64, Ordering::Relaxed);
+        match result {
             Ok(Ok(stream)) => Ok(stream),
             Ok(Err(err)) => {
                 self.shared
@@ -312,7 +327,13 @@ impl JuicityTransportLease {
                     .close(0x101_u32.into(), b"juicity stream open failed");
                 Err(format!("open Juicity QUIC stream: {err}"))
             }
-            Err(_) => Err("Juicity stream open deadline elapsed".to_owned()),
+            Err(_) => {
+                self.shared
+                    .metrics
+                    .stream_open_timeouts
+                    .fetch_add(1, Ordering::Relaxed);
+                Err("Juicity stream open deadline elapsed".to_owned())
+            }
         }
     }
 }
@@ -427,6 +448,10 @@ impl JuicityOwnerRegistryHandle {
             "schemaVersion": 1,
             "owner": "resident-juicity-owner-registry",
             "reloadGeneration": self.generation.get(),
+            "maxAcquireUs":self.metrics.max_acquire_us.load(Ordering::Relaxed),
+            "maxConnectAuthUs":self.metrics.max_connect_auth_us.load(Ordering::Relaxed),
+            "maxOpenStreamUs":self.metrics.max_open_stream_us.load(Ordering::Relaxed),
+            "streamOpenTimeouts":self.metrics.stream_open_timeouts.load(Ordering::Relaxed),
             "activePools": self.metrics.active_pools.load(Ordering::Relaxed),
             "highWaterPools": self.metrics.high_water_pools.load(Ordering::Relaxed),
             "activePhysicalOwners": self.metrics.active_physical_owners.load(Ordering::Relaxed),

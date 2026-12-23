@@ -30,7 +30,7 @@ fn stop_epoch_supersedes_an_apply_that_was_already_waiting() {
     // The waiter must reject the changed epoch even after stop_pending clears.
     resume_tx.send(()).unwrap();
     assert_eq!(
-        waiting.join().unwrap().unwrap_err(),
+        waiting.join().unwrap().unwrap_err().to_string(),
         "runtime apply intent was superseded by stop"
     );
     assert_eq!(coordinator.summary()["lastResult"], json!("stopped"));

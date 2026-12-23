@@ -105,10 +105,10 @@ pub struct ResidentManualProbeHandle {
     manual_probe_index: Arc<ResidentManualProbeIndex>,
     reload_generation: u64,
     resource_config: ResidentRuntimeResourceConfig,
-    hysteria2_owner_registry: Option<Hysteria2OwnerRegistryHandle>,
-    tuic_owner_registry: Option<TuicOwnerRegistryHandle>,
-    juicity_owner_registry: Option<JuicityOwnerRegistryHandle>,
-    anytls_owner_registry: Option<AnyTlsOwnerRegistryHandle>,
+    pub(super) hysteria2_owner_registry: Option<Hysteria2OwnerRegistryHandle>,
+    pub(super) tuic_owner_registry: Option<TuicOwnerRegistryHandle>,
+    pub(super) juicity_owner_registry: Option<JuicityOwnerRegistryHandle>,
+    pub(super) anytls_owner_registry: Option<AnyTlsOwnerRegistryHandle>,
 }
 
 impl std::fmt::Debug for ResidentRuntimeOwner {
@@ -419,10 +419,6 @@ impl ResidentRuntimeOwner {
             resources: Arc::new(resources),
 
             event_writer: self.event_writer.read_handle(),
-            hysteria2_owner_registry: self.transport_owners.hysteria2_owner_registry.clone(),
-            tuic_owner_registry: self.transport_owners.tuic_owner_registry.clone(),
-            juicity_owner_registry: self.transport_owners.juicity_owner_registry.clone(),
-            anytls_owner_registry: self.transport_owners.anytls_owner_registry.clone(),
             h2_carrier_generation_owner: self.transport_owners.h2_carrier_generation_owner.clone(),
             meek_transport_generation_owner: self
                 .transport_owners

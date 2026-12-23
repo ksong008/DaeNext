@@ -35,8 +35,19 @@ pub(in crate::daed_product) fn api_runtime_reload_with_context(
 ) -> HttpResponse {
     let reload_started_at = Instant::now();
     let before = context.runtime.policy_snapshot().map(|s| s.0);
-    let invalid =
-        |message: &str| reload_error(400, message, before, context.runtime.policy_snapshot());
+    let failed = |error: &CoordinatedRuntimeReloadError| {
+        reload_error(
+            error,
+            before,
+            context.runtime.policy_snapshot(),
+            context.runtime.reconciliation_required(),
+        )
+    };
+    let invalid = |message: &str| {
+        failed(&CoordinatedRuntimeReloadError::Prepare(
+            RuntimeReloadPrepareError::BuildConfig(message.into()),
+        ))
+    };
     let body = match json_body(request) {
         Ok(body) if body.is_object() => body,
         Ok(_) => return invalid("reload body must be an object"),
@@ -48,29 +59,29 @@ pub(in crate::daed_product) fn api_runtime_reload_with_context(
         _ => return invalid("dry must be a boolean"),
     };
     if dry {
-        let plan = match prepare_runtime_reload_preview(&context.state) {
-            Ok(plan) => plan,
-            Err(err) => {
-                let mut fields = BTreeMap::new();
-                fields.insert("source".to_owned(), "api".to_owned());
-                fields.insert("dry".to_owned(), dry.to_string());
-                fields.insert("error".to_owned(), err.to_string());
-                let _ = append_lifecycle_log_fields_for_config(
-                    &context.config_dir,
-                    &context.state,
-                    "error",
-                    err.api_log_message(),
-                    fields,
-                );
-                return reload_error(
-                    err.http_status(),
-                    &err.to_string(),
-                    before,
-                    context.runtime.policy_snapshot(),
-                );
-            }
+        let (plan, diagnostics) =
+            match prepare_runtime_reload_preview(&context.state, &context.runtime) {
+                Ok(plan) => plan,
+                Err(err) => {
+                    let mut fields = BTreeMap::new();
+                    fields.insert("source".to_owned(), "api".to_owned());
+                    fields.insert("dry".to_owned(), dry.to_string());
+                    fields.insert("error".to_owned(), err.to_string());
+                    let _ = append_lifecycle_log_fields_for_config(
+                        &context.config_dir,
+                        &context.state,
+                        "error",
+                        err.api_log_message(),
+                        fields,
+                    );
+                    return failed(&CoordinatedRuntimeReloadError::Prepare(err));
+                }
+            };
+        let preview = if body.get("diagnosticsOnly").and_then(Value::as_bool) == Some(true) {
+            Value::Null
+        } else {
+            plan.report(Some(&context.config_dir), true)
         };
-        let preview = plan.report(Some(&context.config_dir), true);
         let mut fields = BTreeMap::new();
         fields.insert("source".to_owned(), "api".to_owned());
         fields.insert("dry".to_owned(), "true".to_owned());
@@ -92,6 +103,7 @@ pub(in crate::daed_product) fn api_runtime_reload_with_context(
         };
         response.insert("applied".to_owned(), json!(0));
         response.insert("dry".to_owned(), json!(true));
+        response.insert("reloadPreview".to_owned(), diagnostics);
         response.insert("runtimeStarted".to_owned(), json!(false));
         return HttpResponse::json(200, Value::Object(response));
     }
@@ -121,12 +133,7 @@ pub(in crate::daed_product) fn api_runtime_reload_with_context(
                 err.api_log_message(),
                 fields,
             );
-            return reload_error(
-                err.http_status(),
-                &err.to_string(),
-                before,
-                context.runtime.policy_snapshot(),
-            );
+            return failed(&err);
         }
     };
     let mut fields = BTreeMap::new();
@@ -154,6 +161,10 @@ pub(in crate::daed_product) fn api_runtime_reload_with_context(
         json!(if applied.applied { 1 } else { 0 }),
     );
     response.insert("dry".to_owned(), json!(false));
+    response.insert(
+        "reloadDecision".to_owned(),
+        applied.runtime_report["reloadDecision"].clone(),
+    );
     response.insert("coalesced".to_owned(), json!(applied.coalesced));
     response.insert(
         "runtimeStarted".to_owned(),

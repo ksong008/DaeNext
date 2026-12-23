@@ -311,6 +311,7 @@ pub async fn handle_juicity_quic_tcp_connection_async(
     let deadline = owner_deadline.unwrap_or_else(|| {
         dae_runtime_control::AbsoluteDeadline::from_now(Instant::now(), RESIDENT_CONNECT_TIMEOUT)
     });
+    let started = Instant::now();
     let transport = owner_registry
         .acquire(
             selection.proxy.clone(),
@@ -318,6 +319,7 @@ pub async fn handle_juicity_quic_tcp_connection_async(
             deadline,
         )
         .await?;
+    let acquire_us = started.elapsed().as_micros() as u64;
     let physical_owner_id = transport.physical_owner_id();
     let auth_token_nonzero = transport.auth_token_nonzero();
     let (allow_insecure, certchain_pinned) = match &selection.proxy.handler {
@@ -328,7 +330,9 @@ pub async fn handle_juicity_quic_tcp_connection_async(
         } => (*allow_insecure, !pinned_certchain_sha256.is_empty()),
         _ => return Err("Juicity owner received a non-Juicity TCP selection".to_owned()),
     };
+    let opening = Instant::now();
     let (mut send, mut recv) = transport.open_stream(deadline).await?;
+    let open_us = opening.elapsed().as_micros() as u64;
     let initial_payload = sniff.take_payload();
     let initial_payload_len = initial_payload.len();
     write_juicity_tcp_request(&mut send, &selection.route.dial_target, &initial_payload)
@@ -365,6 +369,10 @@ pub async fn handle_juicity_quic_tcp_connection_async(
             event["juicity_certchain_pinned"] = json!(certchain_pinned);
             event["juicity_allow_insecure"] = json!(allow_insecure);
             event["juicity_physical_owner_id"] = json!(physical_owner_id);
+            event["juicity_acquire_us"] = json!(acquire_us);
+            event["juicity_owner_connect_auth_us"] =
+                json!(transport.connect_elapsed().as_micros() as u64);
+            event["juicity_open_stream_us"] = json!(open_us);
             Ok(event)
         }
         Err(err) => {
@@ -389,6 +397,10 @@ pub async fn handle_juicity_quic_tcp_connection_async(
             event["juicity_certchain_pinned"] = json!(certchain_pinned);
             event["juicity_allow_insecure"] = json!(allow_insecure);
             event["juicity_physical_owner_id"] = json!(physical_owner_id);
+            event["juicity_acquire_us"] = json!(acquire_us);
+            event["juicity_owner_connect_auth_us"] =
+                json!(transport.connect_elapsed().as_micros() as u64);
+            event["juicity_open_stream_us"] = json!(open_us);
             Ok(event)
         }
     }

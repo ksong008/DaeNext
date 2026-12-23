@@ -37,7 +37,7 @@ pub(super) fn publish_resident_runtime_generation(
     desired_identity: Option<RuntimeTransitionIdentity>,
     source: &str,
     latency_seed: &[Value],
-) -> Result<RuntimeStartOutcome, String> {
+) -> Result<RuntimeStartOutcome, PolicyError> {
     let config = Arc::clone(prepared.config());
     let resident = prepared.into_resident_generation()?;
     ensure_cleanup_allows_start_for_inner(inner)?;
@@ -64,10 +64,10 @@ pub(super) fn publish_resident_runtime_generation(
         let runtime = match state.runtime.as_ref() {
             Some(ProductRuntimeInstance::Resident(runtime)) => Arc::clone(runtime),
             Some(ProductRuntimeInstance::Fake(_)) => {
-                return Err("cannot publish a resident generation on a fake runtime".to_owned());
+                return Err("cannot publish a resident generation on a fake runtime".into());
             }
             None => {
-                return Err("cannot publish a generation without an active runtime".to_owned());
+                return Err("cannot publish a generation without an active runtime".into());
             }
         };
         (runtime, preserve_dns_cache, latency_seed)
@@ -84,7 +84,7 @@ pub(super) fn publish_resident_runtime_generation(
     match state.runtime.as_ref() {
         Some(ProductRuntimeInstance::Resident(active)) if Arc::ptr_eq(active, &runtime) => {}
         _ => {
-            return Err("resident runtime changed during generation publication".to_owned());
+            return Err("resident runtime changed during generation publication".into());
         }
     }
     state.lifecycle_epoch = state.lifecycle_epoch.wrapping_add(1);

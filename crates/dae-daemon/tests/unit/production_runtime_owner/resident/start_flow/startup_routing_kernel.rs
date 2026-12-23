@@ -436,7 +436,7 @@ fn verify_live_reload(runtime: &mut ResidentProductionRuntime, config: &Config, 
     assert_action(100, 2);
     assert_action(101, u32::MAX);
     let next = prepare(101);
-    assert!(next.supports_routing_swap(runtime));
+    assert!(runtime.routing_swap_blocker(&next.config).is_none());
     let report = runtime
         .publish_prepared_generation(next, &[], true)
         .unwrap();
@@ -593,12 +593,14 @@ fn verify_live_reload(runtime: &mut ResidentProductionRuntime, config: &Config, 
         runtime
             .publish_prepared_generation(prepare(101), &[], true)
             .unwrap_err()
+            .message
             .contains("select routing generation")
     );
     assert!(
         runtime
             .publish_prepared_generation(domain_candidate(), &[], true)
             .unwrap_err()
+            .message
             .contains("select routing generation")
     );
     assert_eq!(lookup(&banks, 0), None);

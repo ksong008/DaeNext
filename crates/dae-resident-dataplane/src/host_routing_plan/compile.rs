@@ -1,16 +1,17 @@
 use super::*;
+use dae_resident_core::{PolicyError, PolicyErrorKind};
 pub(super) fn compile_rule(
     plan: &mut ResidentRoutingPlan,
     lpm_index: &mut LpmIndex,
     groups: &BTreeMap<String, u8>,
     resolver: &GeodataResolver,
     rule: &RoutingRule,
-) -> Result<(), String> {
+) -> Result<(), PolicyError> {
     let outbound = parse_outbound(&rule.outbound, groups)?;
     for (function_index, function) in rule.and_functions.iter().enumerate() {
         let grouped = grouped_params(&function.params);
         if grouped.is_empty() {
-            return Err(format!("function {} has no params", function.name));
+            return Err(format!("function {} has no params", function.name).into());
         }
         let group_count = grouped.len();
         for (group_index, (key, values)) in grouped.into_iter().enumerate() {
@@ -37,13 +38,13 @@ fn add_function_match_sets(
     param_key: &str,
     values: Vec<&str>,
     outbound: OutboundSpec,
-) -> Result<(), String> {
+) -> Result<(), PolicyError> {
     match function.name.as_str() {
         "domain" => {
             if !matches!(param_key, "full" | "keyword" | "suffix" | "regex") {
-                return Err(format!(
-                    "unsupported resident domain parameter key: {param_key}"
-                ));
+                return Err(
+                    format!("unsupported resident domain parameter key: {param_key}").into(),
+                );
             }
             let rule_index = plan.matches.len();
             let values = resolver
@@ -73,9 +74,9 @@ fn add_function_match_sets(
             prefixes.sort_unstable_by_key(|prefix| (prefix.addr(), prefix.bits()));
             prefixes.dedup();
             if prefixes.len() > dae_ebpf_support::abi::MAX_LPM_SIZE as usize {
-                return Err(format!(
-                    "resident LPM prefix limit exceeded: {}",
-                    prefixes.len()
+                return Err(PolicyError::new(
+                    PolicyErrorKind::Limit,
+                    format!("resident LPM prefix limit exceeded: {}", prefixes.len()),
                 ));
             }
             let prefixes = resolver.shared_prefix_set(prefixes)?;
@@ -180,6 +181,6 @@ fn add_function_match_sets(
             }
             Ok(())
         }
-        other => Err(format!("unsupported resident routing function: {other}")),
+        other => Err(format!("unsupported resident routing function: {other}").into()),
     }
 }

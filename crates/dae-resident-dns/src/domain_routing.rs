@@ -56,6 +56,7 @@ struct ResidentDomainRoutingMapState {
     published: HashMap<DomainRoutingIpKey, [u32; 32]>,
     // Only the immediately preceding bank can be restored. Its bitmaps are
     // republished from the tracker, so only the keys are needed for deletes.
+    previous_since: Option<std::time::Instant>,
     previous_bank: Option<(u32, Vec<DomainRoutingIpKey>)>,
 }
 
@@ -75,6 +76,19 @@ impl ResidentDomainRoutingMapOwner {
         Self {
             inner: gate.resource(ResidentDomainRoutingMapState::default()),
         }
+    }
+
+    pub fn previous_bank_stats(&self, token: GenerationToken) -> Option<(u32, usize, u64)> {
+        self.inner
+            .with_active(token, |state| {
+                let stats = state.previous_bank.as_ref().zip(state.previous_since).map(
+                    |((id, keys), since)| (*id, keys.len(), since.elapsed().as_millis() as u64),
+                );
+                Ok::<_, std::convert::Infallible>(stats)
+            })
+            .ok()
+            .flatten()
+            .flatten()
     }
 
     pub fn gate(&self) -> &Arc<GenerationGate> {
@@ -499,6 +513,7 @@ impl ResidentDomainRoutingMapOwner {
             }
             // Keep the rollback baseline intact until the map transaction succeeds.
             if !same_bank {
+                state.previous_since = state.map_id.map(|_| std::time::Instant::now());
                 state.previous_bank = state
                     .map_id
                     .map(|id| (id, state.published.keys().copied().collect()));
