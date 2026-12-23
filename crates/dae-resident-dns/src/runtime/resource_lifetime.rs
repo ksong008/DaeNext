@@ -56,7 +56,7 @@ impl ResidentDnsPlan {
                 )
                 .await
             };
-            let (report, (), ()) = tokio::join!(
+            let (report, (), (), ()) = tokio::join!(
                 cleanup,
                 async {
                     if let Some(refresh) = refresh {
@@ -64,6 +64,11 @@ impl ResidentDnsPlan {
                     }
                 },
                 plan.cache.maintain(Arc::clone(&child_stop)),
+                async {
+                    if let Some(queue) = &plan.prefetch {
+                        queue.run(&plan, Arc::clone(&child_stop)).await;
+                    }
+                },
             );
             report
         }))

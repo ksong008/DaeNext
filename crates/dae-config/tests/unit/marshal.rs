@@ -122,3 +122,35 @@ impl Drop for TempTree {
         let _ = std::fs::remove_dir_all(&self.root);
     }
 }
+
+#[test]
+fn dns_prefetch_and_ordered_upstream_actions_round_trip() {
+    let original = build_config(
+        &parse_config(
+            r#"
+        global {}
+        routing {}
+        dns {
+          prefetch: true
+          upstream {
+            one: 'udp://127.0.0.1:53'
+            two: 'udp://127.0.0.1:54'
+            three: 'udp://127.0.0.1:55'
+          }
+          routing {
+            request {
+              qtype(a) -> staggered(three,two,one)
+              fallback: parallel(one,two,three)
+            }
+          }
+        }
+    "#,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(original.dns.prefetch);
+    let marshaled = marshal_config(&original, 2).unwrap();
+    let rebuilt = build_config(&parse_config(&marshaled).unwrap()).unwrap();
+    assert_eq!(rebuilt.dns, original.dns);
+}

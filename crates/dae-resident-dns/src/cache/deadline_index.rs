@@ -18,14 +18,14 @@ pub(super) struct ResidentDnsCacheDeadlineIndex {
 impl ResidentDnsCacheDeadlineIndex {
     pub(super) fn insert(
         &mut self,
-        key: ResidentDnsResponseCacheKey,
+        key: impl Into<Arc<ResidentDnsResponseCacheKey>>,
         expires_at: i64,
     ) -> ResidentDnsCacheDeadline {
         self.next_generation = self.next_generation.wrapping_add(1).max(1);
         let deadline = ResidentDnsCacheDeadline {
             expires_at,
             generation: self.next_generation,
-            key: Arc::new(key),
+            key: key.into(),
         };
         self.entries.insert(deadline.clone());
         deadline
@@ -48,6 +48,10 @@ impl ResidentDnsCacheDeadlineIndex {
             return None;
         }
         self.entries.pop_first()
+    }
+
+    pub(super) fn candidates(&self) -> impl Iterator<Item = &ResidentDnsCacheDeadline> {
+        self.entries.iter()
     }
 
     pub(super) fn first(&self) -> Option<&ResidentDnsCacheDeadline> {

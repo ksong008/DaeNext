@@ -249,6 +249,9 @@ impl Marshaller {
         if dns.cache_ttl != 0 {
             self.leaf("cache_ttl", dns.cache_ttl, 1);
         }
+        if dns.prefetch {
+            self.leaf("prefetch", true, 1);
+        }
         if dns.stale_retention != 0 {
             self.leaf("stale_retention", dns.stale_retention, 1);
         }

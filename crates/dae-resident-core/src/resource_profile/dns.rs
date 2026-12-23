@@ -59,6 +59,7 @@ pub struct ResidentDnsResourceProfile {
     flight_followers_per_entry: usize,
     flight_retained_bytes: usize,
     upstream_candidate_race_width: usize,
+    upstream_group_width: usize,
     tcp_udp_hedge: ResidentDnsTcpUdpHedgeProfile,
     target_refresh_concurrency: usize,
     target_refresh_queue_depth: usize,
@@ -144,6 +145,7 @@ impl ResidentDnsResourceProfile {
                 flight_entry_limit: LOW_MEMORY_DNS_FLIGHT_ENTRY_LIMIT,
                 flight_followers_per_entry: LOW_MEMORY_DNS_FLIGHT_FOLLOWERS_PER_ENTRY,
                 flight_retained_bytes: LOW_MEMORY_DNS_FLIGHT_RETAINED_BYTES,
+                upstream_group_width: 2,
                 upstream_candidate_race_width: DNS_UPSTREAM_CANDIDATE_RACE_WIDTH,
                 tcp_udp_hedge: ResidentDnsTcpUdpHedgeProfile::from_runtime_profile(profile),
                 target_refresh_concurrency: LOW_MEMORY_DNS_TARGET_REFRESH_CONCURRENCY,
@@ -161,6 +163,7 @@ impl ResidentDnsResourceProfile {
                 flight_entry_limit: BALANCED_DNS_FLIGHT_ENTRY_LIMIT,
                 flight_followers_per_entry: BALANCED_DNS_FLIGHT_FOLLOWERS_PER_ENTRY,
                 flight_retained_bytes: BALANCED_DNS_FLIGHT_RETAINED_BYTES,
+                upstream_group_width: 4,
                 upstream_candidate_race_width: DNS_UPSTREAM_CANDIDATE_RACE_WIDTH,
                 tcp_udp_hedge: ResidentDnsTcpUdpHedgeProfile::from_runtime_profile(profile),
                 target_refresh_concurrency: BALANCED_DNS_TARGET_REFRESH_CONCURRENCY,
@@ -178,6 +181,7 @@ impl ResidentDnsResourceProfile {
                 flight_entry_limit: HIGH_PERFORMANCE_DNS_FLIGHT_ENTRY_LIMIT,
                 flight_followers_per_entry: HIGH_PERFORMANCE_DNS_FLIGHT_FOLLOWERS_PER_ENTRY,
                 flight_retained_bytes: HIGH_PERFORMANCE_DNS_FLIGHT_RETAINED_BYTES,
+                upstream_group_width: 8,
                 upstream_candidate_race_width: DNS_UPSTREAM_CANDIDATE_RACE_WIDTH,
                 tcp_udp_hedge: ResidentDnsTcpUdpHedgeProfile::from_runtime_profile(profile),
                 target_refresh_concurrency: HIGH_PERFORMANCE_DNS_TARGET_REFRESH_CONCURRENCY,
@@ -211,6 +215,10 @@ impl ResidentDnsResourceProfile {
 
     pub const fn flight_retained_bytes(self) -> usize {
         self.flight_retained_bytes
+    }
+
+    pub const fn upstream_group_width(self) -> usize {
+        self.upstream_group_width
     }
 
     pub const fn upstream_candidate_race_width(self) -> usize {

@@ -413,3 +413,54 @@ fn resident_dns_upstream_parser_applies_default_ports_and_paths() {
         assert_eq!(upstream.path.as_ref(), path, "{tag}");
     }
 }
+
+#[test]
+fn resident_dns_upstream_groups_validate_members_and_keep_request_and_response_indexes_separate() {
+    let input = r#"
+        global {}
+        routing {}
+        dns {
+          upstream {
+            one: 'udp://127.0.0.1:5301'
+            two: 'udp://127.0.0.1:5302'
+            three: 'udp://127.0.0.1:5303'
+          }
+          routing {
+            request {
+              qtype(a) -> staggered(three,two,one)
+              fallback: parallel(one,two,three)
+            }
+            response {
+              upstream(three) -> two
+              fallback: accept
+            }
+          }
+        }
+    "#;
+    let geodata = test_geodata();
+    let plan = build_resident_dns_plan(&parse_config(input), &geodata).unwrap();
+    let request = DnsPacketView::parse(QUERY).unwrap();
+    assert!(matches!(
+        select_request_action(&plan, &request).unwrap(),
+        ResidentDnsRequestAction::Group(_)
+    ));
+    assert_eq!(plan.request_actions.len(), 5);
+    assert_eq!(plan.response_actions.len(), 3);
+    for invalid in [
+        "parallel(one)",
+        "parallel(one,one)",
+        "parallel(one,missing)",
+        "parallel(one,reject)",
+        "parallel(one,k:two)",
+        "staggered(one,asis)",
+    ] {
+        assert!(
+            build_resident_dns_plan(
+                &parse_config(&input.replace("parallel(one,two,three)", invalid)),
+                &geodata
+            )
+            .is_err(),
+            "{invalid}"
+        );
+    }
+}

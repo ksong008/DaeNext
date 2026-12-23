@@ -150,7 +150,6 @@ async fn asis_validation_failure_is_published_to_followers_in_both_execution_pat
                 handle_resident_dns_request_without_preference_trace(
                     &plan,
                     target,
-                    &payload,
                     &request,
                     Some(ResidentDnsAsisTransport::Tcp),
                     summary,
@@ -185,4 +184,35 @@ async fn asis_validation_failure_is_published_to_followers_in_both_execution_pat
         assert_eq!(plan.cache.flight_retained_bytes(), 0);
         upstream.await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn leader_rechecks_after_a_previous_flight_publishes_in_the_miss_window() {
+    let plan = ResidentDnsPlan::asis(0);
+    let packet = query(456);
+    let request = DnsPacketView::parse(&packet).unwrap();
+    let key = key(&request);
+    let context = ProxyDnsRequestContext::from_timeout(Duration::from_secs(1));
+    assert!(
+        request::lookup(&plan, &key, &request, context)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let mut previous = plan.cache.begin_flight(key.clone()).unwrap();
+    let response = super::super::tests::a_response_for_query(&packet, [192, 0, 2, 7]);
+    record_accepted_dns_response(&plan, &key, &response).unwrap();
+    previous.publish(Ok(&response)).unwrap();
+    let Acquired::Response {
+        response,
+        recovered,
+    } = acquire(&plan, &key, &request, context).await.unwrap()
+    else {
+        panic!("cache publication in miss window was lost")
+    };
+    assert!(!recovered);
+    assert!(response.ends_with(&[192, 0, 2, 7]));
+    assert_eq!(plan.cache.inflight_len(), 0);
+    assert_eq!(plan.cache.cache_metrics()["recheckHits"], 1);
+    assert_eq!(plan.cache.cache_metrics()["upstreamExchanges"], 0);
 }

@@ -142,7 +142,8 @@ async fn slow_maintenance_keeps_runtime_and_metrics_responsive_and_yields_to_com
                 .record_accepted_response_async(
                     response_plan("live.example.test", "203.0.113.1", unix_now() + 300),
                     context(),
-                    move || {
+                    None,
+                    move |_| {
                         observed.store(
                             cache.state.lock().unwrap().cache.len() - 1,
                             Ordering::Release,
@@ -203,7 +204,8 @@ async fn admission_timeout_and_cancellation_do_not_commit_or_leak_a_slot() {
             .record_accepted_response_async(
                 response_plan("expired-wait.example.test", "203.0.113.1", unix_now() + 300),
                 ProxyDnsRequestContext::from_timeout(Duration::from_millis(20)),
-                move || {
+                None,
+                move |_| {
                     flag.store(true, Ordering::Release);
                     Ok(())
                 },
@@ -218,7 +220,8 @@ async fn admission_timeout_and_cancellation_do_not_commit_or_leak_a_slot() {
                 .record_accepted_response_async(
                     response_plan("cancelled.example.test", "203.0.113.2", unix_now() + 300),
                     context(),
-                    || panic!("cancelled transaction published"),
+                    None,
+                    |_| panic!("cancelled transaction published"),
                 )
                 .await
         })
@@ -232,7 +235,8 @@ async fn admission_timeout_and_cancellation_do_not_commit_or_leak_a_slot() {
         .record_accepted_response_async(
             response_plan("live.example.test", "203.0.113.3", unix_now() + 300),
             context(),
-            || Ok(()),
+            None,
+            |_| Ok(()),
         )
         .await
         .unwrap();
@@ -249,10 +253,12 @@ async fn reject_invalidates_an_accepted_response_waiting_for_admission() {
     let admission = Arc::clone(&routing.dispatch).lock_owned().await;
     let plan = response_plan("rejected.example.test", "203.0.113.1", unix_now() + 300);
     let key = plan.key.clone();
-    let mut queued =
-        Box::pin(routing.record_accepted_response_async(plan, context(), || {
-            panic!("rejected response published")
-        }));
+    let mut queued = Box::pin(routing.record_accepted_response_async(
+        plan,
+        context(),
+        None,
+        |_| panic!("rejected response published"),
+    ));
     tokio::select! {
         biased;
         result = &mut queued => panic!("transaction bypassed admission: {result:?}"),
@@ -298,7 +304,8 @@ fn timed_out_blocking_job_keeps_admission_until_it_exits_without_publishing() {
                     .record_accepted_response_async(
                         response_plan("timeout.example.test", "203.0.113.1", unix_now() + 300),
                         ProxyDnsRequestContext::from_timeout(Duration::from_millis(20)),
-                        || panic!("timed out blocking transaction published"),
+                        None,
+                        |_| panic!("timed out blocking transaction published"),
                     )
                     .await
                     .is_err()
@@ -314,7 +321,8 @@ fn timed_out_blocking_job_keeps_admission_until_it_exits_without_publishing() {
             .record_accepted_response_async(
                 response_plan("live.example.test", "203.0.113.2", unix_now() + 300),
                 context(),
-                || Ok(()),
+                None,
+                |_| Ok(()),
             )
             .await
             .unwrap();
@@ -323,4 +331,126 @@ fn timed_out_blocking_job_keeps_admission_until_it_exits_without_publishing() {
             1
         );
     });
+}
+
+#[tokio::test]
+async fn cache_hit_repairs_only_a_missing_owner_and_never_extends_its_lifetime() {
+    use crate::{
+        ResidentDnsResponseCacheKey, ResidentDnsResponseCacheScope, ResidentDnsRuntimeCache,
+    };
+    let now = unix_now();
+    let route = Arc::new(matching_domain_routing());
+    let cache = Arc::new(ResidentDnsRuntimeCache::default());
+    let first = response_plan("first.example.test", "192.0.2.1", now + 60);
+    let key = ResidentDnsResponseCacheKey::new(
+        first.key.clone(),
+        ResidentDnsResponseCacheScope::upstream(1, "udp", "example", ""),
+    );
+    let payload = crate::runtime::build_dns_query_packet(7, "first.example.test", 1).unwrap();
+    let mut response = payload.clone();
+    response[2] = 0x81;
+    let mut entry = first.entry.clone();
+    entry.packed_response = response;
+    cache.insert_response(now, key.clone(), entry).unwrap();
+    let request = DnsPacketView::parse(&payload).unwrap();
+    let hit = cache
+        .lookup_for_current_request(&key, &request, false, false, &mut Vec::new())
+        .unwrap()
+        .unwrap();
+    route.record_accepted_response(&first).unwrap();
+    assert!(
+        route
+            .ensure_cached_route(&cache, &key, &hit.entry, context())
+            .await
+            .unwrap()
+    );
+    let warmed = cache
+        .lookup_for_current_request(&key, &request, false, false, &mut Vec::new())
+        .unwrap()
+        .unwrap();
+    assert_eq!(warmed.owner_epoch, route.owner_epoch());
+    let other = response_plan("second.example.test", "192.0.2.2", now + 300);
+    route.record_accepted_response(&other).unwrap();
+    assert_ne!(warmed.owner_epoch, route.owner_epoch());
+    assert!(!route.lock_state().unwrap().cache.contains_key(&first.key));
+    for _ in 0..2 {
+        assert!(
+            route
+                .ensure_cached_route(&cache, &key, &hit.entry, context())
+                .await
+                .unwrap()
+        );
+    }
+    assert_eq!(cache.cache_metrics()["routeRepairs"], 1);
+    let restored = route
+        .lock_state()
+        .unwrap()
+        .cache
+        .shared_entry(&first.key)
+        .unwrap();
+    assert_eq!(restored.deadline_unix, now + 60);
+    assert_eq!(restored.ips, first.entry.ips);
+    assert_eq!(restored.domain_bitmap[0], 1);
+    let newer = response_plan("first.example.test", "192.0.2.3", now + 20);
+    route.record_accepted_response(&newer).unwrap();
+    assert!(
+        !route
+            .ensure_cached_route(&cache, &key, &hit.entry, context())
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        route
+            .lock_state()
+            .unwrap()
+            .cache
+            .shared_entry(&first.key)
+            .unwrap()
+            .ips,
+        newer.entry.ips
+    );
+
+    // A Reject can finish after the cache read but before dispatch admission.
+    route.record_accepted_response(&other).unwrap();
+    let admission = route.dispatch.lock().await;
+    let repair = route.ensure_cached_route(&cache, &key, &hit.entry, context());
+    tokio::pin!(repair);
+    assert!(futures_util::poll!(repair.as_mut()).is_pending());
+    route
+        .remove_request_with(&request, || cache.discard_base_key(&first.key).map(|_| ()))
+        .unwrap();
+    drop(admission);
+    assert!(!repair.await.unwrap());
+    assert!(!route.lock_state().unwrap().cache.contains_key(&first.key));
+}
+
+#[tokio::test]
+async fn failed_cache_hit_repair_keeps_the_eviction_victim_and_propagates_failure() {
+    let mut route = matching_domain_routing();
+    let now = unix_now();
+    let victim = response_plan("victim.example.test", "192.0.2.5", now + 200);
+    route.record_accepted_response(&victim).unwrap();
+    route.test_apply_map = Some(|_, _, _| Err(io::Error::other("repair rejected")));
+    let plan = crate::ResidentDnsPlan::asis(0).with_domain_routing(Some(Arc::new(route)));
+    let query = crate::runtime::build_dns_query_packet(7, "first.example.test", 1).unwrap();
+    let target = "127.0.0.1:53".parse().unwrap();
+    let first = response_plan("first.example.test", "192.0.2.1", now + 60);
+    let mut entry = first.entry;
+    entry.packed_response = query.clone();
+    entry.packed_response[2] = 0x81;
+    let key = crate::ResidentDnsResponseCacheKey::new(
+        first.key,
+        crate::ResidentDnsResponseCacheScope::AsIs {
+            original_dst: target,
+        },
+    );
+    plan.cache.insert_response(now, key, entry).unwrap();
+    let error = crate::runtime::handle_resident_dns_udp_async(&plan, target, &query)
+        .await
+        .unwrap_err();
+    assert!(error.contains("repair rejected"), "{error}");
+    let state = plan.domain_routing.as_ref().unwrap().lock_state().unwrap();
+    assert!(state.cache.contains_key(&victim.key));
+    assert_eq!(state.owner.tracker().ip_count(), 1);
+    assert_eq!(plan.cache.cache_metrics()["routeRepairs"], 0);
 }

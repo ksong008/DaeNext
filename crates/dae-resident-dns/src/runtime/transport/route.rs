@@ -295,6 +295,11 @@ where
             >,
         >,
 {
+    let width = if response_routing::in_group() {
+        1
+    } else {
+        width
+    };
     let mut current_targets = targets;
     let mut current_failures = failures;
     for pass in 0..=1 {

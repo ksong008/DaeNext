@@ -45,7 +45,17 @@ pub fn request_index_for_function(
     context: &str,
 ) -> Result<DnsRequestOutboundIndex, String> {
     if !function.params.is_empty() {
-        return Err(format!("{context} does not admit action parameters"));
+        let group = parse_group(function, &upstreams.by_tag, context)?;
+        let index = upstreams
+            .request_actions
+            .iter()
+            .position(|action| {
+                matches!(action,
+            ResidentDnsRequestAction::Group(existing) if existing.scope == group.scope)
+            })
+            .ok_or_else(|| format!("{context} missing upstream group"))?;
+        return DnsRequestOutboundIndex::try_from(index)
+            .map_err(|_| format!("{context} too many actions"));
     }
     match function.name.as_str() {
         "asis" => Ok(DnsRequestOutboundIndex::ASIS),
@@ -90,13 +100,68 @@ pub fn response_index_for_function(
     }
 }
 
+pub(super) fn parse_group(
+    function: &Function,
+    upstreams: &BTreeMap<String, ResidentDnsUpstream>,
+    context: &str,
+) -> Result<upstream_model::ResidentDnsUpstreamGroup, String> {
+    let staggered = match function.name.as_str() {
+        "parallel" => false,
+        "staggered" => true,
+        _ => return Err(format!("{context} does not admit action parameters")),
+    };
+    if function.params.len() < 2 {
+        return Err(format!("{context} requires at least two DNS upstream tags"));
+    }
+    let resolve = |p: &Param| {
+        if function.not
+            || !p.key.is_empty()
+            || !p.annotation.is_empty()
+            || !p.and_functions.is_empty()
+            || matches!(p.val.as_str(), "asis" | "reject" | "")
+        {
+            return Err(format!("{context} requires plain upstream tags"));
+        }
+        upstreams
+            .get(&p.val)
+            .cloned()
+            .ok_or_else(|| format!("{context} references unknown upstream {:?}", p.val))
+    };
+    let members = function
+        .params
+        .iter()
+        .map(resolve)
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut unique = BTreeSet::new();
+    for member in &members {
+        if !unique.insert((
+            member.scheme.as_str(),
+            &member.target.authority,
+            &member.path,
+        )) {
+            return Err(format!("{context} requires distinct DNS upstreams"));
+        }
+    }
+    let scope = ResidentDnsResponseCacheScope::Group {
+        staggered,
+        upstreams: members.iter().map(response_cache::upstream_scope).collect(),
+    };
+    Ok(upstream_model::ResidentDnsUpstreamGroup {
+        staggered,
+        members,
+        scope,
+    })
+}
+
 pub fn parse_request_action_function(
     function: &Function,
     upstreams: &BTreeMap<String, ResidentDnsUpstream>,
     context: &str,
 ) -> Result<ResidentDnsRequestAction, String> {
     if !function.params.is_empty() {
-        return Err(format!("{context} does not admit action parameters"));
+        return Ok(ResidentDnsRequestAction::Group(Arc::new(parse_group(
+            function, upstreams, context,
+        )?)));
     }
     match function.name.as_str() {
         "asis" => Ok(ResidentDnsRequestAction::AsIs),

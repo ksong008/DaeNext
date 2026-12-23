@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::io;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex};
 
 use dae_dns::{DnsCacheEntry, DnsCacheKey, DnsCacheStore, DnsPacketView, DnsResponseCachePlan};
@@ -35,6 +36,7 @@ pub use self::reload::{
 #[derive(Debug)]
 pub struct ResidentDnsDomainRouting {
     map_id: u32,
+    owner_epoch: AtomicU64,
     generation: GenerationToken,
     fence: Arc<ResidentDomainRoutingMapOwner>,
     routing_matcher: RoutingMatcher,
@@ -132,7 +134,23 @@ pub(super) struct ResidentDnsDomainRoutingUpdatePlan {
     pub(super) restore_only: bool,
 }
 
+// Cache hits may skip the routing lock only while the owner set is unchanged.
+// Use distinct stamps across generations, including a return to a previous map.
+fn next_owner_epoch() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, AtomicOrdering::Relaxed)
+}
+
 impl ResidentDnsDomainRouting {
+    pub(crate) fn owner_epoch(&self) -> u64 {
+        self.owner_epoch.load(AtomicOrdering::Acquire)
+    }
+
+    fn owners_changed(&self) {
+        self.owner_epoch
+            .store(next_owner_epoch(), AtomicOrdering::Release);
+    }
+
     pub fn new_for_generation(
         map_id: u32,
         generation: GenerationToken,
@@ -141,6 +159,7 @@ impl ResidentDnsDomainRouting {
     ) -> Self {
         Self {
             map_id,
+            owner_epoch: AtomicU64::new(next_owner_epoch()),
             generation,
             fence,
             routing_matcher,
@@ -243,6 +262,7 @@ impl ResidentDnsDomainRouting {
                 state.restore_owner(owner, _mutation);
                 result.map_err(|e| format!("remove superseded DNS owner: {e}"))?;
                 state.cache.discard(&revision.key);
+                self.owners_changed();
             }
             drop(state);
             revision.committed()?;
@@ -257,6 +277,7 @@ impl ResidentDnsDomainRouting {
         {
             return Ok(false);
         }
+        let replaces = state.cache.contains_key(&plan.key);
         let evicted = state
             .cache
             .capacity_eviction_key_for_insert(&plan.key)
@@ -279,8 +300,15 @@ impl ResidentDnsDomainRouting {
         state
             .cache
             .insert_with_eviction(plan.key, plan.entry, |_, _| Ok::<_, String>(()))?;
+        if replaces || evicted.is_some() {
+            self.owners_changed();
+        }
         drop(state);
-        revision.committed()?;
+        // Reconstructing a missing owner from an older answer must not cancel
+        // a live upstream response already waiting for admission.
+        if !plan.restore_only {
+            revision.committed()?;
+        }
         publish_response()?;
         Ok(true)
     }
@@ -346,6 +374,7 @@ impl ResidentDnsDomainRouting {
         self.response_revisions.invalidate(key)?;
         drop(entry);
         state.cache.discard(key);
+        self.owners_changed();
         drop(state);
         remove_response()?;
         self.maintenance.notify_deadline_changed();
@@ -386,6 +415,7 @@ impl ResidentDnsDomainRouting {
         state.restore_owner(owner, &_mutation);
         result.map_err(|err| format!("remove expired resident DNS domain routing owner: {err}"))?;
         drop(expired);
+        self.owners_changed();
         state.cache.discard_expired_entries_limited(now_unix, 128);
         Ok(())
     }

@@ -328,6 +328,7 @@ pub(crate) fn parse_dns<'a, M: InputMode>(section: M::Value<'a, Section>) -> Res
                         dns.ipversion_prefer = decode_value(key.get(), val.get(), "int")?
                     }
                     "cache_ttl" => dns.cache_ttl = decode_value(key.get(), val.get(), "uint32")?,
+                    "prefetch" => dns.prefetch = decode_value(key.get(), val.get(), "bool")?,
                     "stale_retention" => {
                         dns.stale_retention = decode_value(key.get(), val.get(), "uint32")?
                     }

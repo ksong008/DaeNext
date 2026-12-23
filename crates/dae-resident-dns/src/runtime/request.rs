@@ -34,12 +34,7 @@ pub async fn handle_resident_dns_local_udp_trace_async(
     handle_resident_dns_bind_trace_async(plan, original_dst, payload, true).await
 }
 
-async fn handle_resident_dns_bind_trace_async(
-    plan: &ResidentDnsPlan,
-    original_dst: SocketAddr,
-    payload: &[u8],
-    udp: bool,
-) -> Result<ResidentDnsQueryResult, String> {
+fn parse_request(payload: &[u8]) -> Result<DnsPacketView<'_>, String> {
     let request =
         DnsPacketView::parse(payload).map_err(|err| format!("parse DNS request: {err}"))?;
     if request.response() {
@@ -48,18 +43,26 @@ async fn handle_resident_dns_bind_trace_async(
     if request.question_count() == 0 {
         return Err("DNS request has no question".to_owned());
     }
+    Ok(request)
+}
+
+async fn handle_resident_dns_bind_trace_async(
+    plan: &ResidentDnsPlan,
+    original_dst: SocketAddr,
+    payload: &[u8],
+    udp: bool,
+) -> Result<ResidentDnsQueryResult, String> {
+    let request = parse_request(payload)?;
     let trace = ResidentDnsTraceSummary::from_request(plan, &request)?;
-    let (result, transport_attempts) = capture_dns_transport_trace_async(Box::pin(
-        handle_resident_dns_request_without_preference_trace(
+    let (result, transport_attempts) =
+        capture_dns_transport_trace_async(handle_resident_dns_request_without_preference_trace(
             plan,
             original_dst,
-            payload,
             &request,
             None,
             trace,
-        ),
-    ))
-    .await;
+        ))
+        .await;
     let mut result = result?;
     if udp {
         result.response = crate::udp_response::fit_udp_response(&request, result.response)?;
@@ -74,18 +77,10 @@ async fn handle_resident_dns_request_async(
     payload: &[u8],
     asis_transport: ResidentDnsAsisTransport,
 ) -> Result<Vec<u8>, String> {
-    let request =
-        DnsPacketView::parse(payload).map_err(|err| format!("parse DNS request: {err}"))?;
-    if request.response() {
-        return Err("DNS request expected but DNS response received".to_owned());
-    }
-    if request.question_count() == 0 {
-        return Err("DNS request has no question".to_owned());
-    }
+    let request = parse_request(payload)?;
     let response = handle_resident_dns_request_without_preference(
         plan,
         original_dst,
-        payload,
         &request,
         Some(asis_transport),
     )
@@ -99,170 +94,110 @@ async fn handle_resident_dns_request_async(
 pub(super) async fn handle_resident_dns_request_without_preference(
     plan: &ResidentDnsPlan,
     original_dst: SocketAddr,
-    payload: &[u8],
     request: &DnsPacketView<'_>,
     asis_transport: Option<ResidentDnsAsisTransport>,
 ) -> Result<Vec<u8>, String> {
-    let action = select_request_action(plan, request)?;
-    let context = ProxyDnsRequestContext::from_timeout(RESIDENT_UDP_RESPONSE_TIMEOUT);
-    if matches!(action, ResidentDnsRequestAction::Reject) {
-        remove_dns_response_cache_for_request(plan, request, context).await?;
-        return build_reject_response(payload, request);
-    }
-    if let ResidentDnsRequestAction::AsIs = action
-        && asis_transport.is_none()
-    {
-        return Err(
-                "dns request routing cannot use \"asis\" for locally bound dns listener; configure an explicit upstream instead"
-                    .to_owned(),
-            );
-    }
-    let cache_key = dns_response_cache_key_for_request_action(request, &action, original_dst)?;
-    let mut cached_response = Vec::new();
-    let cache_hit = plan.cache.lookup_for_current_request(
-        &cache_key,
-        request,
-        false,
-        false,
-        &mut cached_response,
-    )?;
-    if cache_hit {
-        return Ok(cached_response);
-    }
-    let (mut flight, _) = match flight::acquire(plan, &cache_key, request, context).await? {
-        flight::Acquired::Response { response, .. } => return Ok(response),
-        flight::Acquired::Leader { permit, recovered } => (permit, recovered),
-    };
-    let result = async {
-        match action {
-            ResidentDnsRequestAction::AsIs => {
-                let asis_transport = asis_transport.ok_or_else(|| {
-                    "asis DNS transport is unavailable for this request".to_owned()
-                })?;
-                plan.cache.record_upstream_exchange();
-                let response = match forward_dns_asis_async(
-                    original_dst,
-                    payload,
-                    plan.mark,
-                    asis_transport,
-                    &plan.forwarders,
-                    context,
-                )
-                .await
-                {
-                    Ok(response) => response,
-                    Err(error) => {
-                        if error.allows_stale_response()
-                            && let Some(stale) = plan.cache.stale_response(&cache_key, request)
-                        {
-                            return Ok(stale);
-                        }
-                        return Err(error.to_string());
-                    }
-                };
-                validate_dns_response_for_request(request, &response, true)?;
-                let response_action = select_response_action_for_upstream(
-                    plan,
-                    request,
-                    &response,
-                    DnsRequestOutboundIndex::ASIS,
-                )?;
-                match response_action {
-                    ResidentDnsResponseAction::Accept => {
-                        if response[3] & 0x0f == 2
-                            && let Some(stale) = plan.cache.stale_response(&cache_key, request)
-                        {
-                            return Ok(stale);
-                        }
-                        record_accepted_dns_response_async(plan, &cache_key, &response, context)
-                            .await?;
-                        Ok(response)
-                    }
-                    ResidentDnsResponseAction::Reject => build_reject_response(payload, request),
-                    ResidentDnsResponseAction::Upstream(upstream) => {
-                        resolve_dns_response_routing(
-                            plan, payload, request, upstream, &cache_key, context,
-                        )
-                        .await
-                    }
-                }
-            }
-            ResidentDnsRequestAction::Reject => unreachable!("reject handled before cache lookup"),
-            ResidentDnsRequestAction::Upstream(ref upstream) => {
-                resolve_dns_response_routing(
-                    plan,
-                    payload,
-                    request,
-                    upstream.clone(),
-                    &cache_key,
-                    context,
-                )
-                .await
-            }
-        }
-    }
-    .await;
-    let _ = flight.publish(result.as_ref().map(Vec::as_slice).map_err(String::as_str));
-    result
+    let base = response_cache::dns_cache_key_for_request(request)?;
+    resolve(plan, original_dst, request, asis_transport, base, None)
+        .await
+        .map(|(wire, _)| wire)
 }
 
 pub(super) async fn handle_resident_dns_request_without_preference_trace(
     plan: &ResidentDnsPlan,
     original_dst: SocketAddr,
-    payload: &[u8],
     request: &DnsPacketView<'_>,
     asis_transport: Option<ResidentDnsAsisTransport>,
     mut trace: ResidentDnsTraceSummary,
 ) -> Result<ResidentDnsQueryResult, String> {
-    let routing_started = Instant::now();
-    let action = select_request_action(plan, request)?;
-    trace.set_request_action(&action);
-    trace.add_routing_elapsed(routing_started);
+    let base = DnsCacheKey {
+        qname: trace.qname.clone(),
+        qtype: trace.qtype,
+        qclass: trace.qclass,
+    };
+    let (wire, reason) = resolve(
+        plan,
+        original_dst,
+        request,
+        asis_transport,
+        base,
+        Some(&mut trace),
+    )
+    .await?;
+    Ok(trace.finish(wire, reason))
+}
+
+async fn resolve(
+    plan: &ResidentDnsPlan,
+    original_dst: SocketAddr,
+    request: &DnsPacketView<'_>,
+    asis_transport: Option<ResidentDnsAsisTransport>,
+    base: DnsCacheKey,
+    mut trace: Option<&mut ResidentDnsTraceSummary>,
+) -> Result<(Vec<u8>, &'static str), String> {
+    let started = Instant::now();
+    let action = routing::request_action(plan, &base)?;
+    if let Some(t) = trace.as_deref_mut() {
+        t.set_request_action(&action);
+        t.add_routing_elapsed(started);
+    }
     let context = ProxyDnsRequestContext::from_timeout(RESIDENT_UDP_RESPONSE_TIMEOUT);
     if matches!(action, ResidentDnsRequestAction::Reject) {
-        remove_dns_response_cache_for_request(plan, request, context).await?;
-        trace.cache = DNS_TRACE_CACHE_BYPASS.to_owned();
-        trace.response_routing = DNS_TRACE_ROUTING_REJECT.to_owned();
-        let response = build_reject_response(payload, request)?;
-        return Ok(trace.finish(response, DNS_TRACE_REASON_REQUEST_REJECTED));
+        remove_dns_response_cache_for_request(plan, base, context).await?;
+        if let Some(t) = trace {
+            t.cache = DNS_TRACE_CACHE_BYPASS.into();
+            t.response_routing = DNS_TRACE_ROUTING_REJECT.into();
+        }
+        return Ok((
+            build_reject_response(request.packet(), request)?,
+            DNS_TRACE_REASON_REQUEST_REJECTED,
+        ));
     }
-    if let ResidentDnsRequestAction::AsIs = action
-        && asis_transport.is_none()
-    {
-        return Err(
-                "dns request routing cannot use \"asis\" for locally bound dns listener; configure an explicit upstream instead"
-                    .to_owned(),
+    if matches!(action, ResidentDnsRequestAction::AsIs) && asis_transport.is_none() {
+        return Err(r#"dns request routing cannot use "asis" for locally bound dns listener; configure an explicit upstream instead"#.into());
+    }
+    let key = response_cache::scoped_key(base, request, &action, original_dst);
+    let started = Instant::now();
+    if let Some((wire, hit)) = lookup(plan, &key, request, context).await? {
+        if hit.refresh
+            && let Some(queue) = &plan.prefetch
+        {
+            queue.enqueue(
+                plan,
+                &key,
+                &hit.entry,
+                request.packet(),
+                original_dst,
+                asis_transport,
             );
+        }
+        if let Some(t) = trace {
+            t.add_cache_elapsed(started);
+            DNS_TRACE_CACHE_HIT.clone_into(&mut t.cache);
+            DNS_TRACE_ROUTING_CACHE.clone_into(&mut t.response_routing);
+        }
+        return Ok((wire, DNS_TRACE_REASON_CACHE_HIT));
     }
-    let cache_key = dns_response_cache_key_for_request_action(request, &action, original_dst)?;
-    let mut cached_response = Vec::new();
-    let cache_started = Instant::now();
-    if plan.cache.lookup_for_current_request(
-        &cache_key,
-        request,
-        false,
-        false,
-        &mut cached_response,
-    )? {
-        trace.add_cache_elapsed(cache_started);
-        trace.cache = DNS_TRACE_CACHE_HIT.to_owned();
-        trace.response_routing = DNS_TRACE_ROUTING_CACHE.to_owned();
-        return Ok(trace.finish(cached_response, DNS_TRACE_REASON_CACHE_HIT));
-    }
-    let (mut flight, recovered) = match flight::acquire(plan, &cache_key, request, context).await? {
+    plan.cache
+        .activity
+        .misses
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let (mut flight, recovered) = match flight::acquire(plan, &key, request, context).await? {
         flight::Acquired::Response {
             response,
             recovered,
         } => {
-            trace.add_cache_elapsed(cache_started);
-            trace.cache = if recovered {
-                "cancel-recovered-shared"
-            } else {
-                DNS_TRACE_CACHE_LOCKED_HIT
+            if let Some(t) = trace {
+                t.add_cache_elapsed(started);
+                t.cache = if recovered {
+                    "cancel-recovered-shared"
+                } else {
+                    DNS_TRACE_CACHE_LOCKED_HIT
+                }
+                .into();
+                t.response_routing = DNS_TRACE_ROUTING_CACHE.into();
             }
-            .to_owned();
-            trace.response_routing = DNS_TRACE_ROUTING_CACHE.to_owned();
-            return Ok(trace.finish(
+            return Ok((
                 response,
                 if recovered {
                     "resident DNS shared response after leader cancellation recovery"
@@ -273,105 +208,61 @@ pub(super) async fn handle_resident_dns_request_without_preference_trace(
         }
         flight::Acquired::Leader { permit, recovered } => (permit, recovered),
     };
-    trace.add_cache_elapsed(cache_started);
-    trace.cache = if recovered {
-        "cancel-recovered-miss"
-    } else {
-        DNS_TRACE_CACHE_MISS
-    }
-    .to_owned();
-    let result = async {
-        match action {
-            ResidentDnsRequestAction::AsIs => {
-                trace.push_asis_attempt();
-                let asis_transport = asis_transport.ok_or_else(|| {
-                    "asis DNS transport is unavailable for this request".to_owned()
-                })?;
-                plan.cache.record_upstream_exchange();
-                let response = match forward_dns_asis_async(
-                    original_dst,
-                    payload,
-                    plan.mark,
-                    asis_transport,
-                    &plan.forwarders,
-                    context,
-                )
-                .await
-                {
-                    Ok(response) => response,
-                    Err(error) => {
-                        if error.allows_stale_response()
-                            && let Some(stale) = plan.cache.stale_response(&cache_key, request)
-                        {
-                            trace.cache = "stale".to_owned();
-                            return Ok(trace.finish(stale, "DNS upstream transport failed"));
-                        }
-                        return Err(error.to_string());
-                    }
-                };
-                validate_dns_response_for_request(request, &response, true)?;
-                let routing_started = Instant::now();
-                let response_action = select_response_action_for_upstream(
-                    plan,
-                    request,
-                    &response,
-                    DnsRequestOutboundIndex::ASIS,
-                )?;
-                trace.set_response_action(&response_action);
-                trace.add_routing_elapsed(routing_started);
-                match response_action {
-                    ResidentDnsResponseAction::Accept => {
-                        if response[3] & 0x0f == 2
-                            && let Some(stale) = plan.cache.stale_response(&cache_key, request)
-                        {
-                            trace.cache = "stale".to_owned();
-                            return Ok(trace.finish(stale, "DNS upstream returned SERVFAIL"));
-                        }
-                        record_accepted_dns_response_async(plan, &cache_key, &response, context)
-                            .await?;
-                        trace.response_routing = DNS_TRACE_ROUTING_ACCEPT.to_owned();
-                        Ok(trace.finish(response, DNS_TRACE_REASON_ASIS_ACCEPTED))
-                    }
-                    ResidentDnsResponseAction::Reject => {
-                        let response = build_reject_response(payload, request)?;
-                        trace.response_routing = DNS_TRACE_ROUTING_REJECT.to_owned();
-                        Ok(trace.finish(response, DNS_TRACE_REASON_ASIS_REJECTED))
-                    }
-                    ResidentDnsResponseAction::Upstream(upstream) => {
-                        trace.reroutes += 1;
-                        resolve_dns_response_routing_trace(
-                            plan, payload, request, upstream, &cache_key, trace, context,
-                        )
-                        .await
-                    }
-                }
-            }
-            ResidentDnsRequestAction::Reject => unreachable!("reject handled before cache lookup"),
-            ResidentDnsRequestAction::Upstream(ref upstream) => {
-                resolve_dns_response_routing_trace(
-                    plan,
-                    payload,
-                    request,
-                    upstream.clone(),
-                    &cache_key,
-                    trace,
-                    context,
-                )
-                .await
-            }
+    if let Some(t) = trace.as_deref_mut() {
+        t.add_cache_elapsed(started);
+        t.cache = if recovered {
+            "cancel-recovered-miss"
+        } else {
+            DNS_TRACE_CACHE_MISS
         }
+        .into();
     }
-    .await;
+    let query = response_routing::Query {
+        plan,
+        request,
+        key: &key,
+        original_dst,
+        asis_transport,
+        context,
+    };
+    // Keep transport futures out of the per-request hit path. Only a
+    // singleflight leader needs to allocate space for an upstream exchange.
+    let result = Box::pin(query.resolve(action, trace, None)).await;
     let _ = flight.publish(
         result
             .as_ref()
-            .map(|result| result.response.as_slice())
+            .map(|(wire, _)| wire.as_slice())
             .map_err(String::as_str),
     );
     result
 }
 
-async fn forward_dns_asis_async(
+pub(super) async fn lookup(
+    plan: &ResidentDnsPlan,
+    key: &ResidentDnsResponseCacheKey,
+    request: &DnsPacketView<'_>,
+    context: ProxyDnsRequestContext,
+) -> Result<Option<(Vec<u8>, crate::cache::CacheHit)>, String> {
+    let mut wire = Vec::new();
+    let Some(hit) = plan
+        .cache
+        .lookup_for_current_request(key, request, false, false, &mut wire)?
+    else {
+        return Ok(None);
+    };
+    if let Some(routing) = &plan.domain_routing
+        && !hit.entry.ips.is_empty()
+        && hit.owner_epoch != routing.owner_epoch()
+        && !routing
+            .ensure_cached_route(&plan.cache, key, &hit.entry, context)
+            .await?
+    {
+        return Ok(None);
+    }
+    Ok(Some((wire, hit)))
+}
+
+pub(super) async fn forward_dns_asis_async(
     original_dst: SocketAddr,
     payload: &[u8],
     mark: u32,

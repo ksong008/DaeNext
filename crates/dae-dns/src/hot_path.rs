@@ -75,6 +75,17 @@ pub fn build_response_cache_plan_from_packet(
     build_response_cache_plan_with_ttl(now_unix, response_packet, fixed_domain_ttl, 0)
 }
 
+/// Check the entire response before cancelling alternate upstreams. A valid
+/// NXDOMAIN or NODATA is usable even without an SOA suitable for caching.
+pub fn validate_candidate_sections(packet: &[u8]) -> Result<bool, DnsError> {
+    let view = DnsPacketView::parse(packet)?;
+    for answer in view.answers() {
+        answer?;
+    }
+    let (_, extended_error) = negative::section_cache_metadata(&view, "")?;
+    Ok(!extended_error)
+}
+
 pub fn build_response_cache_plan_with_ttl(
     now_unix: i64,
     response_packet: &[u8],

@@ -27,7 +27,15 @@ mod retirement;
 pub enum ResidentDnsRequestAction {
     AsIs,
     Reject,
+    Group(Arc<ResidentDnsUpstreamGroup>),
     Upstream(ResidentDnsUpstream),
+}
+
+#[derive(Clone, Debug)]
+pub struct ResidentDnsUpstreamGroup {
+    pub(super) staggered: bool,
+    pub(super) members: Vec<ResidentDnsUpstream>,
+    pub(super) scope: ResidentDnsResponseCacheScope,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

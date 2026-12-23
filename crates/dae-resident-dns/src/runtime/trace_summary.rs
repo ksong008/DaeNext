@@ -69,14 +69,14 @@ impl ResidentDnsTraceSummary {
     }
 
     pub fn set_request_action(&mut self, action: &ResidentDnsRequestAction) {
-        self.request_routing = dns_request_action_name(action).to_owned();
+        dns_request_action_name(action).clone_into(&mut self.request_routing);
         if let ResidentDnsRequestAction::Upstream(upstream) = action {
             self.set_upstream(upstream);
         }
     }
 
     pub fn set_response_action(&mut self, action: &ResidentDnsResponseAction) {
-        self.response_routing = dns_response_action_name(action).to_owned();
+        dns_response_action_name(action).clone_into(&mut self.response_routing);
         if let ResidentDnsResponseAction::Upstream(upstream) = action {
             self.set_upstream(upstream);
         }
@@ -159,7 +159,7 @@ where
     DNS_TRANSPORT_TRACE
         .scope(RefCell::new(Vec::new()), async {
             let output = future.await;
-            let attempts = DNS_TRANSPORT_TRACE.with(|trace| trace.borrow().clone());
+            let attempts = DNS_TRANSPORT_TRACE.with(RefCell::take);
             (output, attempts)
         })
         .await

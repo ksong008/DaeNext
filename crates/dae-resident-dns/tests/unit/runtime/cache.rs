@@ -660,10 +660,19 @@ async fn truncated_udp_uses_stale_when_tcp_connect_or_read_fails() {
         );
 
         let context = ProxyDnsRequestContext::from_timeout(Duration::from_secs(2));
-        let outcome = time::timeout(
-            Duration::from_secs(3),
-            resolve_dns_response_routing(&plan, QUERY, &request, upstream, &key, context),
-        )
+        let outcome = time::timeout(Duration::from_secs(3), async {
+            response_routing::Query {
+                plan: &plan,
+                request: &request,
+                original_dst: target,
+                asis_transport: None,
+                key: &key,
+                context,
+            }
+            .resolve(ResidentDnsRequestAction::Upstream(upstream), None, None)
+            .await
+            .map(|v| v.0)
+        })
         .await;
         time::timeout(Duration::from_secs(1), udp_server)
             .await
@@ -757,4 +766,83 @@ fn policy_clones_share_matchers_and_edits_do_not_modify_the_published_view() {
     let independent = ResidentDnsPlan::asis(1);
     assert!(!Arc::ptr_eq(&original.cache, &independent.cache));
     assert!(!Arc::ptr_eq(&original.forwarders, &independent.forwarders));
+}
+
+#[tokio::test]
+async fn hot_positive_prefetch_is_bounded_and_discards_superseded_work() {
+    let mut plan = ResidentDnsPlan::asis(0);
+    assert!(plan.prefetch.is_none());
+    plan.prefetch = Some(Arc::new(prefetch::Prefetch::new()));
+    let target = "127.0.0.1:53".parse().unwrap();
+    let request = DnsPacketView::parse(QUERY).unwrap();
+    let key = test_asis_cache_key(&request);
+    seed_cache(
+        &plan.cache,
+        &key,
+        unix_now() - 52,
+        &a_response([192, 0, 2, 1]),
+        None,
+    );
+    for _ in 0..10 {
+        let result = handle_resident_dns_udp_async(&plan, target, QUERY)
+            .await
+            .unwrap();
+        assert!(result.ends_with(&[192, 0, 2, 1]));
+    }
+    assert_eq!(plan.cache.cache_metrics()["prefetchQueued"], 1);
+    plan.cache.discard_response(&key);
+    let plan = Arc::new(plan);
+    let stop = dae_resident_core::ResidentStopSignal::shared();
+    let (lease, owner) = plan.resource_owner(stop).unwrap();
+    let task = tokio::spawn(owner);
+    time::timeout(Duration::from_secs(2), async {
+        while plan.cache.cache_metrics()["prefetchSkipped"] != 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(plan.cache.cache_metrics()["upstreamExchanges"], 0);
+    drop(lease);
+    task.await.unwrap();
+}
+
+#[test]
+fn cached_ttl_offsets_preserve_opt_flags_and_restore_a_mixed_case_question() {
+    let cache = ResidentDnsRuntimeCache::default();
+    let mut packet = QUERY.to_vec();
+    packet[13] = b'E';
+    packet[0] = 0xf0;
+    packet[3] = 16;
+    let request = DnsPacketView::parse(&packet).unwrap();
+    let key = test_asis_cache_key(&request).with_request(&request);
+    let mut answer = a_response([192, 0, 2, 1]);
+    answer[11] = 1;
+    let opt = [0, 0, 41, 4, 208, 0, 0, 128, 0, 0, 0];
+    answer.extend(opt);
+    let now = unix_now();
+    let mut entry = DnsCacheEntry::new(now + 12, now + 12);
+    entry.packed_response = answer;
+    cache.insert_response(now, key.clone(), entry).unwrap();
+    let mut out = vec![];
+    assert!(
+        cache
+            .lookup_response_into(&key, &request, false, &mut out)
+            .unwrap()
+    );
+    assert_eq!(&out[..2], &packet[..2]);
+    assert_eq!(&out[12..packet.len()], &packet[12..]);
+    assert_eq!(out[3] & 16, 16);
+    assert!(out.ends_with(&opt));
+    assert!(
+        (1..=12).contains(
+            &DnsPacketView::parse(&out)
+                .unwrap()
+                .answers()
+                .next()
+                .unwrap()
+                .unwrap()
+                .ttl()
+        )
+    );
 }

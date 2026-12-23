@@ -55,6 +55,29 @@ pub fn parse_dns_upstreams(
         response_actions.push(ResidentDnsResponseAction::Upstream(upstream.clone()));
         by_tag.insert(tag, upstream);
     }
+    // Compound request actions follow all real upstream indexes. Response
+    // rules still see the individual upstream that supplied the wire answer.
+    let request = &config.dns.routing.request;
+    let fallback = dynamic_to_optional_single_function(&request.fallback)?;
+    for function in request
+        .rules
+        .iter()
+        .map(|rule| &rule.outbound)
+        .chain(fallback.iter())
+    {
+        if function.params.is_empty() {
+            continue;
+        }
+        let group = actions::parse_group(function, &by_tag, "dns.routing.request")?;
+        if !request_actions
+            .iter()
+            .any(|a| matches!(a,ResidentDnsRequestAction::Group(p) if p.scope == group.scope))
+        {
+            DnsRequestOutboundIndex::try_from(request_actions.len())
+                .map_err(|_| "too many DNS request actions".to_owned())?;
+            request_actions.push(ResidentDnsRequestAction::Group(Arc::new(group)));
+        }
+    }
     Ok(ResidentDnsUpstreams {
         by_tag,
         tag_to_index,
@@ -463,28 +486,30 @@ fn parse_response_ip_prefix(value: &str) -> Result<IpPrefix, String> {
     IpPrefix::new(ip, bits).map_err(|err| err.to_string())
 }
 
+#[cfg(feature = "test-support")]
 pub fn select_request_action(
     plan: &ResidentDnsPlan,
     request: &DnsPacketView<'_>,
 ) -> Result<ResidentDnsRequestAction, String> {
+    request_action(plan, &response_cache::dns_cache_key_for_request(request)?)
+}
+
+pub(super) fn request_action(
+    plan: &ResidentDnsPlan,
+    key: &DnsCacheKey,
+) -> Result<ResidentDnsRequestAction, String> {
     let Some(matcher) = &plan.request_matcher else {
         return Ok(plan.request_default_action.clone());
     };
-    let question = request
-        .questions()
-        .next()
-        .ok_or_else(|| "DNS request has no question".to_owned())?;
-    let qname = question
-        .qname_to_canonical_string()
-        .map_err(|err| format!("read DNS request qname: {err}"))?;
     let outbound = DNS_ROUTING_BITMAP_SCRATCH.with(|scratch| {
         matcher
-            .match_request_into(&qname, question.qtype(), &mut scratch.borrow_mut())
+            .match_request_into(&key.qname, key.qtype, &mut scratch.borrow_mut())
             .map_err(|err| format!("match dns.routing.request: {err}"))
     })?;
     request_action_from_index(plan, outbound)
 }
 
+#[cfg(feature = "test-support")]
 pub fn select_response_action(
     plan: &ResidentDnsPlan,
     request: &DnsPacketView<'_>,
@@ -499,9 +524,24 @@ pub fn select_response_action(
     )
 }
 
+#[cfg(feature = "test-support")]
 pub fn select_response_action_for_upstream(
     plan: &ResidentDnsPlan,
     request: &DnsPacketView<'_>,
+    response_payload: &[u8],
+    upstream: DnsRequestOutboundIndex,
+) -> Result<ResidentDnsResponseAction, String> {
+    response_action(
+        plan,
+        &response_cache::dns_cache_key_for_request(request)?,
+        response_payload,
+        upstream,
+    )
+}
+
+pub(super) fn response_action(
+    plan: &ResidentDnsPlan,
+    key: &DnsCacheKey,
     response_payload: &[u8],
     upstream: DnsRequestOutboundIndex,
 ) -> Result<ResidentDnsResponseAction, String> {
@@ -513,13 +553,6 @@ pub fn select_response_action_for_upstream(
     if !response.response() {
         return Err("DNS response expected but DNS request received".to_owned());
     }
-    let question = request
-        .questions()
-        .next()
-        .ok_or_else(|| "DNS request has no question".to_owned())?;
-    let qname = question
-        .qname_to_canonical_string()
-        .map_err(|err| format!("read DNS response routing qname: {err}"))?;
     let mut ips = Vec::new();
     for answer in response.answers() {
         let answer = answer.map_err(|err| format!("read DNS response answer: {err}"))?;
@@ -530,8 +563,8 @@ pub fn select_response_action_for_upstream(
     let outbound = DNS_ROUTING_BITMAP_SCRATCH.with(|scratch| {
         matcher
             .match_response_into(
-                &qname,
-                question.qtype(),
+                &key.qname,
+                key.qtype,
                 &ips,
                 upstream,
                 &mut scratch.borrow_mut(),
