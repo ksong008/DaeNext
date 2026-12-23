@@ -175,3 +175,34 @@ fn route_swap_requires_stable_outbound_ids_and_physical_bindings() {
     desired.global.tproxy_port += 1;
     assert!(!routing_swap_compatible(&active, &desired));
 }
+
+#[test]
+fn process_change_report_and_generation_decision_use_the_same_fields() {
+    let active = test_config();
+    let mut desired = active.clone();
+    desired.global.resident_tcp_runtime_workers = Some(7);
+    desired.global.allocator_idle_reclaim_enabled = Some(
+        !active
+            .global
+            .allocator_idle_reclaim_enabled
+            .unwrap_or_default(),
+    );
+    let fields = process_owned_field_changes(&active, &desired);
+    assert_eq!(
+        fields,
+        [
+            "resident_tcp_runtime_workers",
+            "allocator_idle_reclaim_enabled"
+        ]
+    );
+    assert_eq!(
+        classify_runtime_transition(&active, None, &desired, None),
+        RuntimeTransitionClass::ProcessRestart
+    );
+    desired.node.push("new-node".into());
+    assert_eq!(
+        classify_runtime_transition(&active, None, &desired, None),
+        RuntimeTransitionClass::GenerationSwap
+    );
+    assert_eq!(process_owned_field_changes(&active, &desired), fields);
+}

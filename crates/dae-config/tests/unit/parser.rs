@@ -423,3 +423,21 @@ fn project_routing_rule(rule: &RoutingRule) -> Value {
         "outbound": project_function(&rule.outbound),
     })
 }
+
+#[test]
+fn generated_tail_shares_the_document_limits_with_the_header() {
+    let header = "global {}";
+    let fits = |tokens, nodes, literal| {
+        parse_generated_prefix(header, header.len(), tokens, nodes, literal).is_some()
+    };
+    assert!(fits(
+        MAX_CONFIG_TOKENS - 3,
+        MAX_CONFIG_AST_NODES - 1,
+        MAX_CONFIG_TOKEN_BYTES
+    ));
+    assert!(!fits(MAX_CONFIG_TOKENS - 2, 0, 0));
+    assert!(!fits(0, MAX_CONFIG_AST_NODES, 0));
+    assert!(!fits(0, 0, MAX_CONFIG_TOKEN_BYTES + 1));
+    assert!(!fits(usize::MAX, usize::MAX, 0));
+    assert!(parse_generated_prefix(&" ".repeat(MAX_CONFIG_BYTES + 1), 0, 0, 0, 0).is_none());
+}

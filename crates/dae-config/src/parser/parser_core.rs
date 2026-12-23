@@ -4,7 +4,7 @@ pub(super) struct Parser<'a> {
     pub(super) tokens: Vec<Token>,
     pub(super) pos: usize,
     section_depth: usize,
-    ast_nodes: usize,
+    pub(super) ast_nodes: usize,
 }
 
 /// Maximum nesting depth for sections.  `parse_section` recurses for nested

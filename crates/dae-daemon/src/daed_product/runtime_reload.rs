@@ -33,10 +33,9 @@ pub(in crate::daed_product) fn prepare_runtime_reload_preview(
 ) -> Result<RuntimeMaterializationPlan, RuntimeReloadPrepareError> {
     let _geodata = lock_geodata_snapshot()
         .map_err(|err| RuntimeReloadPrepareError::BuildConfig(err.to_string()))?;
-    let plan = prepare_runtime_materialization_plan(state)
+    let (inputs, _) = prepare_runtime_inputs_with_modified_state(state, false)
         .map_err(|err| RuntimeReloadPrepareError::Materialize(err.to_string()))?;
-    let config = build_runtime_config_from_content(&plan.content)
-        .map_err(RuntimeReloadPrepareError::BuildConfig)?;
+    let (plan, config) = inputs.prepare_reload()?;
     crate::config_validate::validate_dns_config(&config, Vec::new())
         .map_err(RuntimeReloadPrepareError::BuildConfig)?;
     Ok(plan)
@@ -211,33 +210,17 @@ pub(in crate::daed_product) fn coordinate_runtime_reload_until<'a>(
     if let Err(error) = lead.checkpoint("materializing") {
         return lead.finish(Err(error));
     }
-    let plan = match inputs.materialize() {
-        Ok(plan) => plan,
-        Err(error) => {
-            return lead.finish(Err(CoordinatedRuntimeReloadError::Prepare(
-                RuntimeReloadPrepareError::Materialize(error.to_string()),
-            )));
-        }
+    let (plan, mut config) = match inputs.prepare_reload() {
+        Ok(result) => result,
+        Err(error) => return lead.finish(Err(CoordinatedRuntimeReloadError::Prepare(error))),
     };
-    // Legacy rebuilds the control plane on both startup and reload, so a
-    // reload that will pull subscriptions must honor the selected network
-    // waiting policy as well.  Dry previews still use the non-waiting helper.
-    let config = match build_runtime_config_from_content(&plan.content) {
-        Ok(mut config) => {
-            // Keep the saved preference in the materialized text. When the
-            // environment owns the profile, editing it must not tear down
-            // live connections for an ineffective change.
-            if dae_resident_dataplane::facade::daed_configured_runtime_profile().is_none() {
-                config.global.resident_runtime_profile = None;
-            }
-            Arc::new(config)
-        }
-        Err(error) => {
-            return lead.finish(Err(CoordinatedRuntimeReloadError::Prepare(
-                RuntimeReloadPrepareError::BuildConfig(error),
-            )));
-        }
-    };
+    // Keep the saved preference in the text. When the environment owns the
+    // profile, editing it must not tear down live connections.
+    if dae_resident_dataplane::facade::daed_configured_runtime_profile().is_none() {
+        config.global.resident_runtime_profile = None;
+    }
+    let config = Arc::new(config);
+    // Startup and reload honor the network wait policy. Dry previews do not.
     if !config.global.disable_waiting_network
         && !config.subscription.is_empty()
         && let Err(error) =

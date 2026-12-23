@@ -6,7 +6,7 @@ use dae_product_persistence::group_rows::{
     compile_subscription_name_filter, load_group_rows, subscription_node_row_value,
 };
 use rusqlite::Connection;
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use serde_json::{Value, json};
 
 use crate::{referenced_group_names_from_routing, render_routing_section};
@@ -61,14 +61,10 @@ pub fn load_active_runtime_resources(
     })
 }
 
-// The field order matches the sorted keys of the original JSON fingerprint.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 pub(crate) struct RuntimeGroup {
     pub name: String,
-    pub node_tags: Vec<String>,
+    node_indices: Vec<usize>,
     pub policy: String,
-    #[serde(skip)]
     pub fixed: bool,
 }
 
@@ -86,10 +82,59 @@ pub(crate) struct RuntimeResources {
     pub group_version_sum: i64,
 }
 
+// Match the field order and names of the original sorted JSON object.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GroupFingerprint<'a> {
+    name: &'a str,
+    node_tags: NodeTags<'a>,
+    policy: &'a str,
+}
+
+pub(crate) struct NodeTags<'a> {
+    indices: &'a [usize],
+    nodes: &'a [RuntimeNode],
+}
+
+impl NodeTags<'_> {
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.indices
+            .iter()
+            .map(|&i| self.nodes[i].runtime_tag.as_str())
+    }
+}
+
+impl Serialize for NodeTags<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.iter())
+    }
+}
+
+pub(crate) struct GroupFingerprints<'a>(pub &'a RuntimeResources);
+
+impl Serialize for GroupFingerprints<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.groups.iter().map(|group| GroupFingerprint {
+            name: &group.name,
+            node_tags: self.0.node_tags(group),
+            policy: &group.policy,
+        }))
+    }
+}
+
+impl RuntimeResources {
+    pub fn node_tags<'a>(&'a self, group: &'a RuntimeGroup) -> NodeTags<'a> {
+        NodeTags {
+            indices: &group.node_indices,
+            nodes: &self.nodes,
+        }
+    }
+}
+
 struct NodeRow {
-    id: i64,
     link: String,
     name: String,
+    active: bool,
 }
 
 pub(crate) fn runtime_resources(
@@ -97,63 +142,75 @@ pub(crate) fn runtime_resources(
     routing_raw: &str,
 ) -> io::Result<RuntimeResources> {
     let names = referenced_groups(routing_raw)?;
+    // A direct binding and a subscription can return the same row. Decode
+    // its strings once and keep only the row index in both lists.
+    let mut by_id = BTreeMap::new();
+    let mut nodes = Vec::new();
     let mut rows = load_group_rows(conn, Some(&names), |row| {
-        Ok(NodeRow {
-            id: row.get(0)?,
-            link: row.get(1)?,
-            name: decode_product_label(&row.get::<_, String>(2)?),
+        let id: i64 = row.get(0)?;
+        Ok(match by_id.entry(id) {
+            std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                nodes.push(NodeRow {
+                    link: row.get(1)?,
+                    name: decode_product_label(&row.get::<_, String>(2)?),
+                    active: false,
+                });
+                *entry.insert(nodes.len() - 1)
+            }
         })
     })?;
-    let mut active = BTreeMap::new();
     let mut groups = Vec::with_capacity(rows.groups.len());
     let mut group_ids = Vec::with_capacity(rows.groups.len());
     let mut group_version_sum = 0_i64;
     for group in rows.groups {
         group_ids.push(group.id);
         group_version_sum = group_version_sum.saturating_add(group.version);
-        let mut ids = Vec::new();
-        let mut add = |node: &mut NodeRow| {
-            active.entry(node.id).or_insert_with(|| RuntimeNode {
-                link: std::mem::take(&mut node.link),
-                runtime_tag: RuntimeNodeTag::from_node_id(node.id).into_string(),
-            });
-            ids.push(node.id);
-        };
-        for node in rows.direct_nodes.get_mut(&group.id).into_iter().flatten() {
-            add(node);
-        }
+        let mut indices = rows.direct_nodes.remove(&group.id).unwrap_or_default();
         for binding in rows.bindings.get(&group.id).into_iter().flatten() {
             let filter = compile_subscription_name_filter(binding.name_filter_regex.as_deref())?;
-            for node in rows
-                .subscription_nodes
-                .get_mut(&binding.subscription_id)
-                .into_iter()
-                .flatten()
-            {
-                if filter
-                    .as_ref()
-                    .is_none_or(|filter| filter.is_match(&node.name))
-                {
-                    add(node);
-                }
+            if let Some(members) = rows.subscription_nodes.get(&binding.subscription_id) {
+                indices.extend(members.iter().copied().filter(|&index| {
+                    filter
+                        .as_ref()
+                        .is_none_or(|filter| filter.is_match(&nodes[index].name))
+                }));
             }
         }
-        // Database tags are derived solely from the node id.
-        let node_tags = crate::rendering::ordered_unique(ids)
-            .into_iter()
-            .map(|id| active[&id].runtime_tag.clone())
-            .collect();
+        let node_indices = crate::rendering::ordered_unique(indices);
+        for &index in &node_indices {
+            nodes[index].active = true;
+        }
         let params = rows.policy_params.remove(&group.id).unwrap_or_default();
         groups.push(RuntimeGroup {
             name: group.name,
-            node_tags,
+            node_indices,
             fixed: group.policy.trim() == "fixed",
             policy: crate::rendering::policy_text(&group.policy, &params),
         });
     }
+    // Keep the historical ID order for the fingerprint and generated text,
+    // dropping nodes that matched no filter. Remap group indices in place.
+    let mut active = Vec::new();
+    let mut remap = vec![0; nodes.len()];
+    for (id, index) in by_id {
+        let row = &mut nodes[index];
+        if row.active {
+            remap[index] = active.len();
+            active.push(RuntimeNode {
+                link: std::mem::take(&mut row.link),
+                runtime_tag: RuntimeNodeTag::from_node_id(id).into_string(),
+            });
+        }
+    }
+    for group in &mut groups {
+        for index in &mut group.node_indices {
+            *index = remap[*index];
+        }
+    }
     Ok(RuntimeResources {
         groups,
-        nodes: active.into_values().collect(),
+        nodes: active,
         group_ids,
         group_version_sum,
     })

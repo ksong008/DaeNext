@@ -28,8 +28,14 @@ fn compact_snapshot_preserves_fingerprint_bytes_and_config() {
     let full = load_active_runtime_resources(&conn, routing).unwrap();
     assert_eq!(data.group_ids, vec![1, 3]);
     assert_eq!(data.group_version_sum, 9);
+    let tags = data.node_tags(&data.groups[0]);
+    let first_group_tags: Vec<_> = tags.iter().collect();
     assert_eq!(
-        data.groups[0].node_tags,
+        data.groups[0].node_indices[2],
+        data.groups[1].node_indices[0]
+    );
+    assert_eq!(
+        first_group_tags,
         [4, 2, 1].map(|id| RuntimeNodeTag::from_node_id(id).into_string())
     );
     assert_eq!(data.nodes.len(), 3);
@@ -52,7 +58,7 @@ fn compact_snapshot_preserves_fingerprint_bytes_and_config() {
         .map(|node| json!({"runtimeTag":runtime_node_tag(node).as_str(),"link":node["link"]}))
         .collect();
     assert_eq!(
-        serde_json::to_vec(&data.groups).unwrap(),
+        serde_json::to_vec(&GroupFingerprints(&data)).unwrap(),
         serde_json::to_vec(&groups).unwrap()
     );
     assert_eq!(
@@ -68,7 +74,7 @@ fn compact_snapshot_preserves_fingerprint_bytes_and_config() {
         &full.nodes,
     )
     .unwrap();
-    let actual =
+    let (actual, _) =
         crate::rendering::render_snapshot("fixed", "global {}".into(), "dns {}", routing, &data)
             .unwrap();
     assert_eq!(actual, expected);

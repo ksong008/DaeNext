@@ -1,4 +1,4 @@
-use crate::active_resources::{RuntimeGroup, RuntimeResources};
+use crate::active_resources::RuntimeResources;
 use std::collections::{BTreeSet, HashSet};
 use std::fmt::Write as _;
 use std::io;
@@ -41,9 +41,10 @@ pub(crate) fn render_snapshot(
     dns: &str,
     routing: &str,
     resources: &RuntimeResources,
-) -> io::Result<String> {
+) -> io::Result<(String, usize)> {
     let routing_text = render_routing_section(Some(routing));
     let mut out = config_header(generated_at, Some(config), Some(dns), &routing_text);
+    let header_len = out.len();
     out.push_str("node {\n");
     for node in &resources.nodes {
         write_node(&mut out, &node.runtime_tag, &node.link);
@@ -51,10 +52,17 @@ pub(crate) fn render_snapshot(
     out.push_str("}\n\n\n# local product groups\ngroup {\n");
     for group in &resources.groups {
         // SQLite has already restricted this snapshot to referenced groups.
-        write_group(&mut out, group, None)?;
+        write_group(
+            &mut out,
+            &group.name,
+            resources.node_tags(group).iter(),
+            group.fixed,
+            &group.policy,
+            None,
+        )?;
     }
     out.push_str("}\n\n");
-    Ok(out)
+    Ok((out, header_len))
 }
 
 fn config_header(
@@ -131,32 +139,33 @@ pub fn render_group_section(
         let Some(name) = group.get("name").and_then(Value::as_str) else {
             continue;
         };
-        let group = RuntimeGroup {
-            name: name.to_owned(),
-            node_tags: runtime_group_node_tags(group)
-                .into_iter()
-                .map(RuntimeNodeTag::into_string)
-                .collect(),
-            fixed: group_policy_is_fixed(group),
-            policy: render_group_policy(group),
-        };
-        write_group(&mut out, &group, referenced_groups)?;
+        let node_tags = runtime_group_node_tags(group);
+        write_group(
+            &mut out,
+            name,
+            node_tags.iter().map(RuntimeNodeTag::as_str),
+            group_policy_is_fixed(group),
+            &render_group_policy(group),
+            referenced_groups,
+        )?;
     }
     out.push_str("}\n");
     Ok(out)
 }
 
-fn write_group(
+fn write_group<'a>(
     out: &mut String,
-    group: &RuntimeGroup,
+    name: &str,
+    node_tags: impl ExactSizeIterator<Item = &'a str>,
+    fixed: bool,
+    policy: &str,
     referenced_groups: Option<&BTreeSet<String>>,
 ) -> io::Result<()> {
-    let name = group.name.as_str();
+    let node_count = node_tags.len();
     if name.trim().is_empty() {
         return Ok(());
     }
-    let node_tags = &group.node_tags;
-    if node_tags.is_empty() {
+    if node_count == 0 {
         if referenced_groups.is_some_and(|groups| !groups.contains(name)) {
             return Ok(());
         }
@@ -166,24 +175,24 @@ fn write_group(
         ));
     }
     out.push_str(&format!("    {} {{\n", dae_key_literal(name)));
-    if group.fixed && node_tags.len() > 1 {
+    if fixed && node_count > 1 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
                 "fixed group {name} can match only one node; got {}",
-                node_tags.len()
+                node_count
             ),
         ));
     }
     out.push_str("        filter: name(");
-    for (index, tag) in node_tags.iter().enumerate() {
+    for (index, tag) in node_tags.enumerate() {
         if index > 0 {
             out.push_str(", ");
         }
         out.push_str(&dae_string_literal(tag));
     }
     out.push_str(")\n        policy: ");
-    out.push_str(&group.policy);
+    out.push_str(policy);
     out.push_str("\n    }\n");
     Ok(())
 }
