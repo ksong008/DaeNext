@@ -51,14 +51,14 @@ async fn exchange(ca_path: &Path) {
         signed_tls_certificate_chain(&upstream.target.host, TestCertificateValidity::Current)
             .unwrap();
     std::fs::write(ca_path, chain.root_pem()).unwrap();
-    let initial = resident_dns_tls_config(&["h2"]).unwrap();
-    assert!(Arc::ptr_eq(
-        &initial,
-        &resident_dns_tls_config(&["h2"]).unwrap()
-    ));
+    let for_alpn =
+        |protocols: &[&str]| tls_config_for_authority(protocols, &upstream.target.authority);
+    let initial = for_alpn(&["h2"]).unwrap();
+    assert!(Arc::ptr_eq(&initial, &for_alpn(&["h2"]).unwrap()));
+    assert!(!Arc::ptr_eq(&initial, &for_alpn(&["http/1.1"]).unwrap()));
     assert!(!Arc::ptr_eq(
         &initial,
-        &resident_dns_tls_config(&["http/1.1"]).unwrap()
+        &tls_config_for_authority(&["h2"], "other.test:8443").unwrap()
     ));
     let identity = chain.leaf_identity;
     let mut server = rustls::ServerConfig::builder_with_provider(Arc::new(
@@ -105,10 +105,7 @@ async fn exchange(ca_path: &Path) {
         }
         std::fs::write(ca_path, replacement.root_pem()).unwrap();
         dae_tls::refresh_system_ca_snapshot().unwrap();
-        assert!(!Arc::ptr_eq(
-            &initial,
-            &resident_dns_tls_config(&["h2"]).unwrap()
-        ));
+        assert!(!Arc::ptr_eq(&initial, &for_alpn(&["h2"]).unwrap()));
         let peer = async {
             let (tcp, _) = listener.accept().await.unwrap();
             assert!(acceptor.accept(tcp).await.is_err());

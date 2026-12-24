@@ -157,11 +157,6 @@ async fn open_dns_tls_with_alpn(
     Ok(Box::new(tls))
 }
 
-#[cfg(test)]
-fn resident_dns_tls_config(alpn: &[&str]) -> Result<Arc<DnsTlsConfig>, String> {
-    tls_config_for_authority(alpn, "")
-}
-
 fn tls_config_for_authority(alpn: &[&str], authority: &str) -> Result<Arc<DnsTlsConfig>, String> {
     static CACHE: OnceLock<ResidentDnsTlsContextCache> = OnceLock::new();
     let snapshot =
