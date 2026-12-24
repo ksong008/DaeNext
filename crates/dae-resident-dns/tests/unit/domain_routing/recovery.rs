@@ -120,3 +120,42 @@ fn rotating_zero_ttl_owners_are_bounded_and_never_restored() {
     r.sweep_expired_until(now + 16).unwrap();
     assert_eq!(r.lock_state().unwrap().owner.tracker().ip_count(), 0);
 }
+
+#[test]
+fn full_dirty_set_reconciles_latest_additions_and_deletions_in_bounded_batches() {
+    static ADDED: AtomicUsize = AtomicUsize::new(0);
+    static DELETED: AtomicUsize = AtomicUsize::new(0);
+    let mut r = matching_domain_routing();
+    r.test_apply_map = Some(|_, updates, deletes| {
+        assert!(updates.len() + deletes.len() <= 128);
+        ADDED.fetch_add(updates.len(), Ordering::SeqCst);
+        DELETED.fetch_add(deletes.len(), Ordering::SeqCst);
+        Ok(())
+    });
+    // Force a delta larger than the retry set without relying on a wire
+    // packet or filling the machine's kernel maps.
+    let mut p = response_plan("overflow.example.test", "192.0.2.1", unix_now() + 600);
+    p.entry
+        .ips
+        .extend((0..8192u32).map(|n| std::net::IpAddr::V4((0xc6120000 + n).into())));
+    for deleting in [false, true] {
+        if deleting {
+            p.entry.ips.clear();
+        }
+        assert!(
+            !r.commit_live(&p, false, &r.lock_mutation().unwrap())
+                .unwrap()
+        );
+        let mut batches = 0;
+        while r.repair_wait().is_some() {
+            r.repair_batch().unwrap();
+            batches += 1;
+            assert!(batches <= 66);
+        }
+        assert_eq!(ADDED.load(Ordering::SeqCst), 8193);
+        assert_eq!(
+            DELETED.load(Ordering::SeqCst),
+            if deleting { 8193 } else { 0 }
+        );
+    }
+}
