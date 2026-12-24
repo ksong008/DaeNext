@@ -1,0 +1,300 @@
+use super::*;
+use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
+
+const MAX_DIRTY: usize = 8192;
+const BATCH: usize = 128;
+const ADDRESS_TYPES: [u16; 4] = [1, 28, 64, 65];
+
+pub(crate) struct Change {
+    pub cache: Arc<crate::ResidentDnsRuntimeCache>,
+    pub version: crate::cache::Publication,
+    pub whole: bool,
+    pub refresh: Option<crate::cache::RefreshGuard>,
+}
+
+impl Change {
+    pub fn discard_related(&self, key: &DnsCacheKey) -> Result<(), String> {
+        for other in related(key) {
+            self.cache.discard_base_key(&other)?;
+        }
+        Ok(())
+    }
+}
+
+fn related(key: &DnsCacheKey) -> impl Iterator<Item = DnsCacheKey> + '_ {
+    ADDRESS_TYPES
+        .into_iter()
+        .filter(move |&kind| kind != key.qtype)
+        .map(|qtype| DnsCacheKey {
+            qtype,
+            ..key.clone()
+        })
+}
+
+/// The active fence owns applied state and unknown keys. The tracker owns
+/// desired state, including a missing entry for a pending deletion.
+#[derive(Debug, Default)]
+pub(super) struct Repair {
+    dirty: BTreeSet<DomainRoutingIpKey>,
+    reconcile: bool,
+    retry: Option<Instant>,
+    failures: u8,
+}
+
+impl Repair {
+    pub(super) fn keys(&self) -> impl Iterator<Item = &DomainRoutingIpKey> {
+        self.dirty.iter()
+    }
+    pub(super) fn contains(&self, key: &DomainRoutingIpKey) -> bool {
+        self.reconcile || self.dirty.contains(key)
+    }
+    fn defer(&mut self) {
+        if self.retry.is_none() {
+            let delay = (100u64 << self.failures.min(6)).min(5000);
+            self.retry = Some(
+                Instant::now()
+                    + Duration::from_millis((delay + fastrand::u64(0..=delay / 10)).min(5000)),
+            );
+        }
+    }
+}
+
+impl ResidentDomainRoutingMapState {
+    fn acknowledged(
+        &mut self,
+        updates: &[DomainRoutingStateEntry],
+        deletes: &[DomainRoutingIpKey],
+    ) {
+        for e in updates {
+            self.published.insert(e.key, e.bitmap);
+            self.repair.dirty.remove(&e.key);
+        }
+        for ip in deletes {
+            self.published.remove(ip);
+            self.repair.dirty.remove(ip);
+        }
+        if self.repair.dirty.is_empty() && !self.repair.reconcile {
+            self.repair = Repair::default();
+        }
+    }
+}
+
+impl ResidentDnsDomainRouting {
+    pub(super) fn write_map(
+        &self,
+        id: u32,
+        updates: &[DomainRoutingStateEntry],
+        deletes: &[DomainRoutingIpKey],
+    ) -> io::Result<()> {
+        #[cfg(test)]
+        if let Some(apply) = self.test_apply_map {
+            return apply(id, updates, deletes);
+        }
+        apply_domain_routing_state_entries_by_id(id, updates, deletes)
+    }
+
+    pub(super) fn commit_live(
+        &self,
+        answer: &DnsResponseCachePlan,
+        whole: bool,
+        mutation: &std::sync::MutexGuard<'_, ()>,
+    ) -> Result<bool, String> {
+        let prepared = self.prepare_response(answer)?;
+        let transient = answer.min_ttl == 0 || matches!(answer.key.qtype, 64 | 65);
+        let update = prepared.as_ref().filter(|_| !transient);
+        if update
+            .as_ref()
+            .is_some_and(|p| p.entry.cache_expires_at() <= unix_now())
+        {
+            return Err("DNS owner expired before admission".into());
+        }
+        let mut state = self.lock_state()?;
+        let delta = if prepared.is_some() || answer.entry.ips.is_empty() {
+            state
+                .temporary
+                .stage(answer, whole, state.cache.capacity(), unix_now())
+        } else {
+            temporary::Delta::default()
+        };
+        let mut removed = Vec::new();
+        let mut keys = Vec::new();
+        if whole {
+            keys.extend(related(&answer.key));
+        }
+        if update.is_none() {
+            keys.push(answer.key.clone());
+        } else if let Some(evicted) = state.cache.capacity_eviction_key_for_insert(&answer.key) {
+            keys.push(evicted);
+        }
+        for key in &keys {
+            if let Some(entry) = state.cache.shared_entry(key) {
+                removed.push(entry);
+            }
+        }
+        let changed = !delta.deleted.is_empty()
+            || !removed.is_empty()
+            || state.cache.contains_key(&answer.key);
+        let mut owner = state.take_owner(mutation);
+        drop(state);
+        let deletes = removed
+            .iter()
+            .map(|e| DomainRoutingDnsEvent::remove(&e.route_owner_key));
+        let additions = update.iter().map(|p| {
+            DomainRoutingDnsEvent::from_keys(
+                &p.entry.route_owner_key,
+                &p.entry.domain_bitmap,
+                p.ips.iter().copied(),
+            )
+        });
+        let mut synced = true;
+        let removals = delta
+            .deleted
+            .iter()
+            .map(|(_, l)| DomainRoutingDnsEvent::remove(&l.owner));
+        let inserts = delta.added.iter().filter_map(|((_, ip), l)| {
+            Some(DomainRoutingDnsEvent::from_keys(
+                &l.owner,
+                &prepared.as_ref()?.entry.domain_bitmap,
+                [ip_to_key(*ip)],
+            ))
+        });
+        let mut events = Some(deletes.chain(removals).chain(additions).chain(inserts));
+        let result =
+            self.fence
+                .inner
+                .with_active(self.generation, |state| {
+                    if state.map_id != Some(self.map_id) {
+                        return Ok::<_, io::Error>(());
+                    }
+                    let batch = events
+                        .take()
+                        .ok_or_else(|| io::Error::other("DNS change reused"))?;
+                    owner.apply_dns_events_with(self.map_id, batch, |id, updates, deletes| {
+                        // Before starting a fallible multi-key write reserve enough
+                        // space to remember every key even after a partial rollback.
+                        if state.repair.dirty.len() + updates.len() + deletes.len() > MAX_DIRTY {
+                            state.repair.reconcile = true;
+                        } else if self.write_map(id, updates, deletes).is_ok() {
+                            state.acknowledged(updates, deletes);
+                            return Ok(());
+                        } else {
+                            state.repair.dirty.extend(
+                                updates.iter().map(|e| e.key).chain(deletes.iter().copied()),
+                            );
+                        }
+                        synced = false;
+                        state.repair.defer();
+                        Ok(())
+                    })?;
+                    if let Some(p) = &prepared {
+                        synced &= !p.ips.iter().any(|ip| state.repair.contains(ip));
+                    }
+                    Ok(())
+                })
+                .and_then(|_| {
+                    // Inactive generations can update their own desired snapshot only.
+                    if let Some(batch) = events.take() {
+                        owner.apply_dns_events_with(self.map_id, batch, |_, _, _| Ok(()))?;
+                    }
+                    Ok(())
+                });
+        let mut state = self.lock_state()?;
+        state.restore_owner(owner, mutation);
+        result.map_err(|e| e.to_string())?;
+        for key in keys {
+            state.cache.discard(&key);
+            self.response_revisions.invalidate(&key)?;
+        }
+        state.temporary.apply(delta);
+        if !transient && let Some(p) = prepared {
+            state
+                .cache
+                .insert_with_eviction(p.key, p.entry, |_, _| Ok::<_, String>(()))?;
+        }
+        if changed || !synced {
+            self.owners_changed();
+        }
+        Ok(synced)
+    }
+
+    pub(super) fn repair_wait(&self) -> Option<Duration> {
+        self.fence
+            .inner
+            .with_active(self.generation, |s| Ok::<_, io::Error>(s.repair.retry))
+            .ok()
+            .flatten()
+            .flatten()
+            .map(|deadline| deadline.saturating_duration_since(Instant::now()))
+    }
+
+    pub(super) fn repair_batch(&self) -> Result<(), String> {
+        let _slot = self.dispatch.blocking_lock();
+        let _mutation = self.lock_mutation()?;
+        let state = self.lock_state()?;
+        // Expiry gets first turn. Never project a stale addition after its deadline.
+        if state
+            .cache
+            .next_expiry_unix()
+            .into_iter()
+            .chain(state.temporary.next())
+            .any(|t| t <= unix_now())
+        {
+            return Ok(());
+        }
+        let tracker = state.owner.tracker();
+        self.fence
+            .inner
+            .with_active(self.generation, |s| {
+                if s.map_id != Some(self.map_id) {
+                    return Ok::<_, io::Error>(());
+                }
+                if s.repair.reconcile && s.repair.dirty.is_empty() {
+                    s.repair.reconcile = false;
+                    for ip in s
+                        .published
+                        .keys()
+                        .filter(|k| tracker.merged_bitmap(k).is_none())
+                        .copied()
+                        .chain(
+                            tracker
+                                .entries()
+                                .into_iter()
+                                .filter(|e| s.published.get(&e.key) != Some(&e.bitmap))
+                                .map(|e| e.key),
+                        )
+                    {
+                        if s.repair.dirty.len() >= MAX_DIRTY {
+                            s.repair.reconcile = true;
+                            break;
+                        }
+                        s.repair.dirty.insert(ip);
+                    }
+                }
+                let mut updates = Vec::new();
+                let mut deletes = Vec::new();
+                for &key in s.repair.keys().take(BATCH) {
+                    if let Some(bitmap) = tracker.merged_bitmap(&key) {
+                        updates.push(DomainRoutingStateEntry { key, bitmap });
+                    } else {
+                        deletes.push(key);
+                    }
+                }
+                s.repair.retry = None;
+                if (!updates.is_empty() || !deletes.is_empty())
+                    && let Err(e) = self.write_map(self.map_id, &updates, &deletes)
+                {
+                    s.repair.failures = s.repair.failures.saturating_add(1);
+                    s.repair.defer();
+                    return Err(e);
+                }
+                s.acknowledged(&updates, &deletes);
+                if s.repair.reconcile || !s.repair.dirty.is_empty() {
+                    s.repair.retry = Some(Instant::now());
+                }
+                Ok(())
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}

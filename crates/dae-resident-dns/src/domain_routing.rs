@@ -20,6 +20,9 @@ use dae_resident_core::{LogicalGenerationId, PhysicalRuntimeId};
 use super::unix_now;
 
 mod dispatch;
+mod projection;
+mod temporary;
+pub(crate) use projection::Change;
 mod maintenance;
 mod reload;
 mod revision;
@@ -54,6 +57,7 @@ pub struct ResidentDnsDomainRouting {
 #[derive(Debug, Default)]
 struct ResidentDomainRoutingMapState {
     map_id: Option<u32>,
+    repair: projection::Repair,
     // The active generation alone owns DNS keys and per-bit reference counts.
     published: HashMap<DomainRoutingIpKey, [u32; 32]>,
     // Only the immediately preceding bank can be restored. Its bitmaps are
@@ -104,6 +108,7 @@ struct ResidentDnsDomainRoutingState {
     // lock. Functional owner readers must also hold the mutation lock.
     owner: DomainRoutingOwner,
     owner_checked_out: bool,
+    temporary: temporary::Index,
     cache: DnsCacheStore,
     domain_bitmap: Vec<u32>,
 }
@@ -186,6 +191,7 @@ impl ResidentDnsDomainRouting {
             state: Mutex::new(ResidentDnsDomainRoutingState {
                 owner: DomainRoutingOwner::default(),
                 owner_checked_out: false,
+                temporary: Default::default(),
                 cache: DnsCacheStore::new(
                     ResidentDnsResourceProfile::selected().dns_routing_cache_entry_limit(),
                 ),
@@ -407,9 +413,7 @@ impl ResidentDnsDomainRouting {
     fn sweep_expired_until(&self, now_unix: i64) -> Result<(), String> {
         loop {
             if self
-                .lock_state()?
-                .cache
-                .next_expiry_unix()
+                .next_expiry_unix()?
                 .is_none_or(|deadline| deadline > now_unix)
             {
                 return Ok(());
@@ -422,8 +426,9 @@ impl ResidentDnsDomainRouting {
     fn sweep_expired_batch(&self, now_unix: i64) -> Result<(), String> {
         let _mutation = self.lock_mutation()?;
         let mut state = self.lock_state()?;
+        let temporary = state.temporary.expired(now_unix);
         let expired = state.cache.expired_entries_shared(now_unix, 128);
-        if expired.is_empty() {
+        if expired.is_empty() && temporary.is_empty() {
             state.cache.discard_expired_entries_limited(now_unix, 128);
             return Ok(());
         }
@@ -433,10 +438,20 @@ impl ResidentDnsDomainRouting {
             .iter()
             .filter(|(_, entry)| !entry.route_owner_key.is_empty())
             .map(|(_, entry)| DomainRoutingDnsEvent::remove(&entry.route_owner_key));
-        let result = self.apply_events(&mut owner, events);
+        let result = self.apply_events(
+            &mut owner,
+            events.chain(
+                temporary
+                    .iter()
+                    .map(|(_, lease)| DomainRoutingDnsEvent::remove(&lease.owner)),
+            ),
+        );
         let mut state = self.lock_state()?;
         state.restore_owner(owner, &_mutation);
         result.map_err(|err| format!("remove expired resident DNS domain routing owner: {err}"))?;
+        for (id, _) in temporary {
+            state.temporary.remove(&id);
+        }
         drop(expired);
         self.owners_changed();
         state.cache.discard_expired_entries_limited(now_unix, 128);
@@ -476,6 +491,7 @@ impl ResidentDnsDomainRouting {
     }
 
     pub fn activate_generation(&self) -> Result<(), String> {
+        self.sweep_expired_until(unix_now())?;
         let _mutation = self.lock_mutation()?;
         let mut state = self.lock_state()?;
         let owner = state.take_owner(&_mutation);
@@ -553,7 +569,10 @@ impl ResidentDomainRoutingMapOwner {
             let mut deletes = Vec::new();
             let obsolete = |key: &&DomainRoutingIpKey| !published.contains_key(*key);
             if same_bank {
-                updates.retain(|e| state.published.get(&e.key) != Some(&e.bitmap));
+                updates.retain(|e| {
+                    state.repair.contains(&e.key) || state.published.get(&e.key) != Some(&e.bitmap)
+                });
+                deletes.extend(state.repair.keys().filter(obsolete).copied());
                 deletes.extend(state.published.keys().filter(obsolete).copied());
             } else if let Some((previous_id, keys)) = &state.previous_bank
                 && *previous_id == map_id
@@ -561,16 +580,26 @@ impl ResidentDomainRoutingMapOwner {
                 deletes.extend(keys.iter().filter(obsolete).copied());
             }
             deletes.sort_unstable();
+            deletes.dedup();
             if !updates.is_empty() || !deletes.is_empty() {
                 apply(map_id, &updates, &deletes)?;
             }
             // Keep the rollback baseline intact until the map transaction succeeds.
             if !same_bank {
                 state.previous_since = state.map_id.map(|_| std::time::Instant::now());
-                state.previous_bank = state
-                    .map_id
-                    .map(|id| (id, state.published.keys().copied().collect()));
+                state.previous_bank = state.map_id.map(|id| {
+                    (
+                        id,
+                        state
+                            .published
+                            .keys()
+                            .chain(state.repair.keys())
+                            .copied()
+                            .collect(),
+                    )
+                });
             }
+            state.repair = Default::default();
             state.map_id = Some(map_id);
             state.published = published;
             Ok(())

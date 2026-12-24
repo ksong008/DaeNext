@@ -49,6 +49,9 @@ impl ResidentDnsRuntimeCache {
                     .entries
                     .iter()
                     .filter(|(_, stored)| {
+                        if stored.entry.hint_targets.is_some() {
+                            return false;
+                        }
                         let expires = if self.stale_enabled() {
                             stored.entry.deadline_unix
                         } else {

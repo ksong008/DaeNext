@@ -807,3 +807,6 @@ fn newly_matched_response_restores_only_routing_fields() {
     assert!(live.entry.packed_response.is_empty());
     assert_eq!(plan.entry, original);
 }
+
+#[path = "domain_routing/recovery.rs"]
+mod recovery;

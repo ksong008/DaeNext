@@ -67,6 +67,13 @@ pub(super) fn section_cache_metadata(
             if end > packet.len() {
                 return Err(DnsError::UnexpectedEof);
             }
+            if section == 0
+                && (class != qclass
+                    || (kind == 1 && end - start != 4)
+                    || (kind == 28 && end - start != 16))
+            {
+                return Err(DnsError::InvalidDnsName);
+            }
             if section == 2 && kind == 41 && ttl >> 24 != 0 {
                 authority.extended_error = true;
             }

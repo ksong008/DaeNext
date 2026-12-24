@@ -121,12 +121,17 @@ impl ResidentDnsDomainRouting {
         ))
     }
 
-    fn next_expiry_unix(&self) -> Result<Option<i64>, String> {
+    pub(super) fn next_expiry_unix(&self) -> Result<Option<i64>, String> {
         let state = self
             .state
             .lock()
             .map_err(|_| "resident DNS domain routing state lock poisoned".to_owned())?;
-        Ok(state.cache.next_expiry_unix())
+        Ok(state
+            .cache
+            .next_expiry_unix()
+            .into_iter()
+            .chain(state.temporary.next())
+            .min())
     }
 
     fn trim_sparse_tables(&self, observed_generation: u64) -> Result<(), String> {
@@ -202,7 +207,16 @@ fn run_domain_routing_maintenance(
             }
             continue;
         }
-        last_error = None;
+        let repair = domain_routing.repair_wait();
+        if repair.is_some_and(|delay| delay.is_zero()) {
+            if let Err(error) = domain_routing.repair_batch() {
+                report_maintenance_error(&mut last_error, error);
+            }
+            continue;
+        }
+        if repair.is_none() {
+            last_error = None;
+        }
         // Trim once after a quiet period. With no subsequent changes the
         // worker can sleep until the next expiry, notification or shutdown.
         if next_trim.is_some_and(|deadline| Instant::now() >= deadline) {
@@ -222,7 +236,10 @@ fn run_domain_routing_maintenance(
         });
         let trim_wait =
             next_trim.map(|deadline| deadline.saturating_duration_since(Instant::now()));
-        if signal.wait_for_change(generation, timeout.into_iter().chain(trim_wait).min()) {
+        if signal.wait_for_change(
+            generation,
+            timeout.into_iter().chain(trim_wait).chain(repair).min(),
+        ) {
             return;
         }
     }

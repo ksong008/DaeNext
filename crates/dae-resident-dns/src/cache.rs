@@ -15,6 +15,8 @@ use dae_resident_transport::{
 use crate::unix_now;
 use dae_dns::{DnsCacheEntry, DnsCacheKey, DnsCacheStats, DnsPacketView};
 
+mod publication;
+pub(crate) use publication::Publication;
 mod reload;
 pub use self::reload::ResidentDnsRuntimeCacheSnapshot;
 mod deadline_index;
@@ -58,6 +60,7 @@ pub(crate) struct CacheActivity {
 
 #[derive(Debug)]
 pub struct ResidentDnsRuntimeCache {
+    publications: publication::Registry,
     shards: Vec<Mutex<ResidentDnsRuntimeCacheState>>,
     shard_hasher: RandomState,
     next_sweep: AtomicI64,
@@ -80,6 +83,7 @@ impl Default for ResidentDnsRuntimeCache {
     fn default() -> Self {
         let resources = ResidentDnsResourceProfile::selected();
         Self {
+            publications: Default::default(),
             shards: Self::new_shards(resources.dns_cache_entry_limit()),
             shard_hasher: RandomState::new(),
             next_sweep: AtomicI64::new(0),

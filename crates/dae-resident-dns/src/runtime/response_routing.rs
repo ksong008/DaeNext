@@ -73,6 +73,7 @@ impl Query<'_> {
         refresh: Option<RefreshGuard>,
     ) -> Result<(Vec<u8>, &'static str), String> {
         // flight::acquire rechecks the cache before entering this path.
+        let version = self.plan.cache.start(&self.key.base);
         let admission = budget::Request::new(
             self.plan.forwarders.resources,
             self.request.packet().len(),
@@ -139,6 +140,7 @@ impl Query<'_> {
                 &answer.wire,
                 self.context,
                 refresh,
+                version,
             )
             .await?;
         }

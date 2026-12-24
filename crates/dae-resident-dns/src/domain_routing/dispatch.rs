@@ -35,6 +35,15 @@ impl ResidentDnsDomainRouting {
         let epoch = self.owner_epoch();
         let plan = {
             let mut state = self.lock_state()?;
+            if entry.hint_targets.is_some() {
+                return Ok(state.temporary.covers(&key.base, entry, unix_now())
+                    || self
+                        .routing_matcher
+                        .domain_bitmap_for_domain_into(&key.base.qname, &mut state.domain_bitmap)
+                        .map_err(|e| e.to_string())?
+                        .iter()
+                        .all(|&word| word == 0));
+            }
             if let Some(owner) = state.cache.shared_entry(&key.base) {
                 drop(state);
                 let matching = owner.ips == entry.ips && owner.cache_expires_at() > unix_now();
@@ -80,36 +89,40 @@ impl ResidentDnsDomainRouting {
         self: &Arc<Self>,
         cache_plan: DnsResponseCachePlan,
         context: ProxyDnsRequestContext,
-        refresh: Option<crate::cache::RefreshGuard>,
-        publish_response: impl FnOnce(DnsResponseCachePlan) -> Result<(), String> + Send + 'static,
+        change: Option<super::Change>,
+        publish: impl FnOnce(DnsResponseCachePlan) -> Result<(), String> + Send + 'static,
     ) -> Result<bool, String> {
-        let foreground = refresh.is_none();
-        // Register before admission so Reject/newer responses can invalidate
-        // an older response even while its transaction is queued.
         let revision = self.response_revisions.begin(&cache_plan.key)?;
         self.dispatch_mutation(context, move |routing, mutation| {
-            if let Some(guard) = refresh
-                && (!routing.active() || !guard.current())
-            {
-                return Err("DNS prefetch superseded before commit".into());
+            if !revision.can_commit()? {
+                return Ok(true);
             }
-            let plan = routing.prepare_response(&cache_plan)?;
-            match routing.commit_response_locked(
-                plan,
-                &revision,
-                || publish_response(cache_plan),
-                mutation,
-            ) {
-                Ok(committed) => {
-                    if committed {
-                        routing.maintenance.notify_deadline_changed();
-                    }
-                    Ok(true)
+            let commit = || {
+                if let Some(change) = &change
+                    && let Some(guard) = &change.refresh
+                    && (!routing.active() || !guard.current())
+                {
+                    return Err("DNS prefetch superseded before commit".into());
                 }
-                // Only an actual kernel transaction failure may degrade to
-                // an uncached foreground answer. Preserve all other errors.
-                Err(CommitError::Map(_)) if foreground => Ok(false),
-                Err(error) => Err(error.into()),
+                let whole = change.as_ref().is_some_and(|c| c.whole);
+                let ok = routing.commit_live(&cache_plan, whole, mutation)?;
+                revision.committed()?;
+                routing.maintenance.notify_deadline_changed();
+                if !ok {
+                    if let Some(change) = &change {
+                        change.cache.discard_base_key(&cache_plan.key)?;
+                        if whole {
+                            change.discard_related(&cache_plan.key)?;
+                        }
+                    }
+                } else {
+                    publish(cache_plan)?
+                }
+                Ok(ok)
+            };
+            match &change {
+                Some(change) => change.version.commit(change.whole, commit),
+                None => commit(),
             }
         })
         .await
