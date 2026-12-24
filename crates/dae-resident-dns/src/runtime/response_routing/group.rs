@@ -46,11 +46,13 @@ impl Query<'_> {
         let mut primary = Some(first);
         let mut next = time::Instant::now();
         let deadline = self.context.deadline();
+        let mut preferred = None;
+        let mut best = usize::MAX;
         let mut started_count = 0;
         loop {
             let mut wake = None;
             let mut blocked = false;
-            while pending.len() != 0 && time::Instant::now() < deadline {
+            while preferred.is_none() && pending.len() != 0 && time::Instant::now() < deadline {
                 if !active.is_empty() && group.staggered && time::Instant::now() < next {
                     wake = Some(next);
                     break;
@@ -117,13 +119,18 @@ impl Query<'_> {
                     break;
                 }
             }
-            if active.is_empty() {
+            if active.is_empty()
+                || preferred.is_some_and(|until| {
+                    time::Instant::now() >= until || !active.iter().any(|a| a.index < best)
+                })
+            {
                 break;
             }
             let Some((index, result, summary, slot, secondary)) = (tokio::select! {
                 biased;
                 done = running.next() => done,
-                _ = time::sleep_until(wake.unwrap_or(deadline).min(deadline)) => {
+                _ = time::sleep_until(preferred.or(wake).unwrap_or(deadline).min(deadline)) => {
+                    if preferred.is_some(){break;}
                     if time::Instant::now() >= deadline {
                         for live in &active {
                             live.health.failed(live.attempt);
@@ -150,6 +157,25 @@ impl Query<'_> {
             let live = active.remove(position);
             if result.as_ref().is_ok_and(Answer::eligible) {
                 live.health.success(live.attempt, live.started.elapsed());
+                if group.ordered && index > 0 && active.iter().any(|a| a.index < index) {
+                    if index < best {
+                        preferred.get_or_insert_with(|| {
+                            (time::Instant::now()
+                                + group.members[0]
+                                    .target
+                                    .resolved_addrs
+                                    .health
+                                    .preference_wait())
+                            .min(deadline)
+                        });
+                        best = index;
+                        fallback = Some((result, summary));
+                    }
+                    continue;
+                }
+                if best < index {
+                    break;
+                }
                 if group.staggered {
                     for other in &active {
                         // Waiting for a legitimate TCP fallback is not
@@ -175,9 +201,10 @@ impl Query<'_> {
             if result.as_ref().is_err_and(|error| error.stale) {
                 live.health.failed(live.attempt)
             }
-            if fallback
-                .as_ref()
-                .is_none_or(|(old, _)| failure_priority(&result) > failure_priority(old))
+            if preferred.is_none()
+                && fallback
+                    .as_ref()
+                    .is_none_or(|(old, _)| failure_priority(&result) > failure_priority(old))
             {
                 fallback = Some((result, summary));
             }

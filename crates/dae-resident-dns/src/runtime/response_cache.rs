@@ -40,6 +40,14 @@ pub(super) async fn record_accepted_dns_response_async(
         &mut action,
     )
     .map_err(|e| format!("analyze DNS response: {e}"))?;
+    let mut parsed = parsed;
+    if plan.max_ttl != 0
+        && let Some(p) = &mut parsed
+    {
+        let deadline = now.saturating_add(i64::from(plan.max_ttl));
+        p.entry.deadline_unix = p.entry.deadline_unix.min(deadline);
+        p.entry.original_deadline_unix = p.entry.original_deadline_unix.min(deadline);
+    }
     if action == RouteDisposition::Keep {
         return if refresh.is_some() {
             Err("DNS refresh yielded no usable answer".into())

@@ -327,6 +327,7 @@ pub(crate) fn parse_dns<'a, M: InputMode>(section: M::Value<'a, Section>) -> Res
                     "ipversion_prefer" => {
                         dns.ipversion_prefer = decode_value(key.get(), val.get(), "int")?
                     }
+                    "max_ttl" => dns.max_ttl = decode_value(key.get(), val.get(), "uint32")?,
                     "cache_ttl" => dns.cache_ttl = decode_value(key.get(), val.get(), "uint32")?,
                     "prefetch" => dns.prefetch = decode_value(key.get(), val.get(), "bool")?,
                     "stale_retention" => {
@@ -337,6 +338,7 @@ pub(crate) fn parse_dns<'a, M: InputMode>(section: M::Value<'a, Section>) -> Res
                 }
             }
             ItemInput::Section(child) => match child.get().name.as_str() {
+                "resolver" => dns.resolver = parse_string_section::<M>(child)?,
                 "fixed_domain_ttl" => dns.fixed_domain_ttl = parse_string_section::<M>(child)?,
                 "upstream" => dns.upstream = parse_string_section::<M>(child)?,
                 "routing" => dns.routing = parse_dns_routing::<M>(child)?,

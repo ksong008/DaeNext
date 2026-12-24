@@ -128,6 +128,56 @@ impl ResidentDnsDomainRouting {
         .await
     }
 
+    pub(crate) async fn restore_stale(
+        self: &Arc<Self>,
+        cache: Arc<ResidentDnsRuntimeCache>,
+        key: ResidentDnsResponseCacheKey,
+        entry: Arc<DnsCacheEntry>,
+        until: i64,
+        context: ProxyDnsRequestContext,
+    ) -> Result<bool, String> {
+        if entry.ips.is_empty() {
+            return Ok(cache.still_stale(&key, &entry, until));
+        }
+        let revision = self.response_revisions.begin(&key.base)?;
+        self.dispatch_mutation(context, move |routing, mutation| {
+            if !routing.active()
+                || !cache.still_stale(&key, &entry, until)
+                || !revision.can_commit()?
+            {
+                return Ok(false);
+            }
+            let mut state = routing.lock_state()?;
+            if let Some(current) = state.cache.shared_entry(&key.base)
+                && current.cache_expires_at() > unix_now()
+            {
+                return Ok(current.ips == entry.ips
+                    && current.cache_expires_at() >= until
+                    && routing.repair_wait().is_none());
+            }
+            let Some(mut plan) = reload::build_resident_dns_domain_routing_update_plan_from_entry(
+                &routing.routing_matcher,
+                &mut state.domain_bitmap,
+                &key.base,
+                &entry,
+            )?
+            else {
+                return Ok(true);
+            };
+            drop(state);
+            plan.entry.deadline_unix = until;
+            plan.entry.original_deadline_unix = until;
+            plan.restore_only = false;
+            let changed =
+                routing.commit_response_locked(Some(plan), &revision, || Ok(()), mutation)?;
+            if changed {
+                routing.maintenance.notify_deadline_changed();
+            }
+            Ok(changed)
+        })
+        .await
+    }
+
     pub(crate) async fn remove_key_async(
         self: &Arc<Self>,
         key: DnsCacheKey,

@@ -1,6 +1,6 @@
 mod negative;
 mod service;
-pub use negative::cap_dns_response_ttls;
+pub use negative::{cap_dns_response_ttls, render_stale_ttls};
 
 use std::net::IpAddr;
 
