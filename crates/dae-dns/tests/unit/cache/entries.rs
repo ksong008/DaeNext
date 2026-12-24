@@ -9,8 +9,8 @@ fn map_victim_recovers_missing_stale_and_incomplete_deadlines() {
     index.insert(b.clone(), DnsCacheEntry::new(200, 200));
     if let DnsCacheEntries::Map { deadlines, .. } = &mut index {
         deadlines.clear();
-        deadlines.insert((10, DnsCacheKey::new("missing.example", 1, 1)));
-        deadlines.insert((20, b.clone()));
+        deadlines.insert((10, 0, DnsCacheKey::new("missing.example", 1, 1)));
+        deadlines.insert((20, 0, b.clone()));
     }
     assert!(
         index
@@ -32,7 +32,7 @@ fn expired_stale_index_does_not_remove_a_refreshed_entry() {
     let key = DnsCacheKey::new("a.example", 1, 1);
     index.insert(key.clone(), DnsCacheEntry::new(200, 200));
     if let DnsCacheEntries::Map { deadlines, .. } = &mut index {
-        deadlines.insert((10, key.clone()));
+        deadlines.insert((10, 0, key.clone()));
     }
     assert!(index.expired_shared(20, 1).is_empty());
     assert!(index.remove_expired_entries(20, 1).is_empty());
@@ -48,8 +48,8 @@ fn expiry_snapshot_and_removal_observe_the_same_mixed_batch_limit() {
     index.insert(live.clone(), DnsCacheEntry::new(200, 200));
     index.insert(expired.clone(), DnsCacheEntry::new(12, 12));
     if let DnsCacheEntries::Map { deadlines, .. } = &mut index {
-        deadlines.insert((10, live.clone()));
-        deadlines.insert((11, DnsCacheKey::new("missing.test", 1, 1)));
+        deadlines.insert((10, 0, live.clone()));
+        deadlines.insert((11, 0, DnsCacheKey::new("missing.test", 1, 1)));
     }
     assert!(index.expired_shared(20, 2).is_empty());
     assert!(index.remove_expired_entries(20, 2).is_empty());
@@ -70,7 +70,9 @@ fn deadline_index_tracks_replace_remove_sweep_and_restore() {
     for tick in 0..1000 {
         entries.insert(a.clone(), DnsCacheEntry::new(tick + 1, tick + 2));
         match &entries {
-            DnsCacheEntries::Map { entries, deadlines } => {
+            DnsCacheEntries::Map {
+                entries, deadlines, ..
+            } => {
                 assert_eq!(entries.len(), deadlines.len())
             }
             _ => unreachable!(),

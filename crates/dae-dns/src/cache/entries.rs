@@ -15,8 +15,11 @@ const DNS_CACHE_SMALL_BACKEND_MAX_ENTRIES: usize = 16;
 pub(super) enum DnsCacheEntries {
     Small(Vec<(DnsCacheKey, Arc<DnsCacheEntry>)>),
     Map {
-        entries: RouteIndex<DnsCacheKey, Arc<DnsCacheEntry>>,
-        deadlines: BTreeSet<(i64, DnsCacheKey)>,
+        // Expiry has second resolution. For equal deadlines evict the
+        // oldest write, so lexical order cannot evict a just-published IP.
+        entries: RouteIndex<DnsCacheKey, (u64, Arc<DnsCacheEntry>)>,
+        deadlines: BTreeSet<(i64, u64, DnsCacheKey)>,
+        sequence: u64,
     },
 }
 
@@ -28,6 +31,7 @@ impl DnsCacheEntries {
             Self::Map {
                 entries: RouteIndex::default(),
                 deadlines: BTreeSet::new(),
+                sequence: 0,
             }
         }
     }
@@ -51,7 +55,7 @@ impl DnsCacheEntries {
             Self::Small(entries) => entries
                 .iter()
                 .find_map(|(candidate, entry)| (candidate == key).then_some(entry.as_ref())),
-            Self::Map { entries, .. } => entries.get(key).map(Arc::as_ref),
+            Self::Map { entries, .. } => entries.get(key).map(|(_, e)| e.as_ref()),
         }
     }
 
@@ -61,7 +65,7 @@ impl DnsCacheEntries {
                 .iter()
                 .find(|(candidate, _)| candidate == key)
                 .map(|(_, entry)| Arc::clone(entry)),
-            Self::Map { entries, .. } => entries.get(key).map(Arc::clone),
+            Self::Map { entries, .. } => entries.get(key).map(|(_, e)| Arc::clone(e)),
         }
     }
 
@@ -77,15 +81,17 @@ impl DnsCacheEntries {
                 .take(limit)
                 .map(|(key, entry)| (key.clone(), Arc::clone(entry)))
                 .collect(),
-            Self::Map { entries, deadlines } => deadlines
+            Self::Map {
+                entries, deadlines, ..
+            } => deadlines
                 .iter()
-                .take_while(|(deadline, _)| *deadline <= now)
+                .take_while(|(deadline, ..)| *deadline <= now)
                 .take(limit)
-                .filter_map(|(deadline, key)| {
+                .filter_map(|(deadline, order, key)| {
                     entries
                         .get(key)
-                        .filter(|entry| entry.cache_expires_at() == *deadline)
-                        .map(|entry| (key.clone(), Arc::clone(entry)))
+                        .filter(|(id, entry)| id == order && entry.cache_expires_at() == *deadline)
+                        .map(|(_, entry)| (key.clone(), Arc::clone(entry)))
                 })
                 .collect(),
         }
@@ -96,7 +102,7 @@ impl DnsCacheEntries {
             Self::Small(entries) => entries.iter().find_map(|(candidate, entry)| {
                 candidate.matches_view(key).then_some(entry.as_ref())
             }),
-            Self::Map { entries, .. } => entries.get(&key).map(Arc::as_ref),
+            Self::Map { entries, .. } => entries.get(&key).map(|(_, e)| e.as_ref()),
         }
     }
 
@@ -115,7 +121,7 @@ impl DnsCacheEntries {
             }
             Self::Map { entries, .. } => Ok(entries
                 .get(&DnsPacketQuestionCacheKey(question))
-                .map(Arc::as_ref)),
+                .map(|(_, e)| e.as_ref())),
         }
     }
 
@@ -134,7 +140,7 @@ impl DnsCacheEntries {
                 }
             }
             Self::Map { entries, .. } => {
-                for (key, entry) in entries.iter() {
+                for (key, (_, entry)) in entries.iter() {
                     f(key, entry.as_ref());
                 }
             }
@@ -149,7 +155,7 @@ impl DnsCacheEntries {
                 }
             }
             Self::Map { entries, .. } => {
-                for (key, entry) in entries.iter() {
+                for (key, (_, entry)) in entries.iter() {
                     f(key, entry);
                 }
             }
@@ -159,24 +165,24 @@ impl DnsCacheEntries {
     pub(super) fn insert(&mut self, key: DnsCacheKey, entry: DnsCacheEntry) {
         match self {
             Self::Small(entries) => {
-                if let Some((_, existing)) =
-                    entries.iter_mut().find(|(candidate, _)| candidate == &key)
-                {
-                    *existing = Arc::new(entry);
-                    return;
+                if let Some(index) = entries.iter().position(|(candidate, _)| candidate == &key) {
+                    entries.remove(index);
                 }
                 entries.push((key, Arc::new(entry)));
             }
-            Self::Map { entries, deadlines } => {
+            Self::Map {
+                entries,
+                deadlines,
+                sequence,
+            } => {
                 let expiry = entry.cache_expires_at();
-                let old = entries.insert(key.clone(), Arc::new(entry));
-                if let Some(old) = old {
-                    let previous = old.cache_expires_at();
-                    if previous != expiry {
-                        deadlines.remove(&(previous, key.clone()));
-                    }
+                // The key remains the final tiebreaker even on counter wrap.
+                *sequence = sequence.wrapping_add(1);
+                let old = entries.insert(key.clone(), (*sequence, Arc::new(entry)));
+                if let Some((order, old)) = old {
+                    deadlines.remove(&(old.cache_expires_at(), order, key.clone()));
                 }
-                deadlines.insert((expiry, key));
+                deadlines.insert((expiry, *sequence, key));
             }
         }
     }
@@ -185,11 +191,13 @@ impl DnsCacheEntries {
         match self {
             Self::Small(entries) => {
                 let index = entries.iter().position(|(candidate, _)| candidate == key)?;
-                Some(entries.swap_remove(index).1)
+                Some(entries.remove(index).1)
             }
-            Self::Map { entries, deadlines } => {
-                let (stored_key, entry) = entries.remove_entry(key)?;
-                deadlines.remove(&(entry.cache_expires_at(), stored_key));
+            Self::Map {
+                entries, deadlines, ..
+            } => {
+                let (stored_key, (order, entry)) = entries.remove_entry(key)?;
+                deadlines.remove(&(entry.cache_expires_at(), order, stored_key));
                 Some(entry)
             }
         }
@@ -201,11 +209,13 @@ impl DnsCacheEntries {
                 let index = entries
                     .iter()
                     .position(|(candidate, _)| candidate.matches_view(key))?;
-                Some(entries.swap_remove(index).1)
+                Some(entries.remove(index).1)
             }
-            Self::Map { entries, deadlines } => {
-                let (stored_key, entry) = entries.remove_entry(&key)?;
-                deadlines.remove(&(entry.cache_expires_at(), stored_key));
+            Self::Map {
+                entries, deadlines, ..
+            } => {
+                let (stored_key, (order, entry)) = entries.remove_entry(&key)?;
+                deadlines.remove(&(entry.cache_expires_at(), order, stored_key));
                 Some(entry)
             }
         }
@@ -229,18 +239,20 @@ impl DnsCacheEntries {
                 let mut index = 0;
                 while index < entries.len() {
                     if packet_question_matches_key(question, &entries[index].0)? {
-                        return Ok(Some(entries.swap_remove(index)));
+                        return Ok(Some(entries.remove(index)));
                     }
                     index += 1;
                 }
                 Ok(None)
             }
-            Self::Map { entries, deadlines } => {
+            Self::Map {
+                entries, deadlines, ..
+            } => {
                 let result = entries.remove_entry(&DnsPacketQuestionCacheKey(question));
-                if let Some((key, entry)) = &result {
-                    deadlines.remove(&(entry.cache_expires_at(), key.clone()));
-                }
-                Ok(result)
+                Ok(result.map(|(key, (order, entry))| {
+                    deadlines.remove(&(entry.cache_expires_at(), order, key.clone()));
+                    (key, entry)
+                }))
             }
         }
     }
@@ -252,24 +264,25 @@ impl DnsCacheEntries {
                 let mut index = 0;
                 while index < entries.len() {
                     if entries[index].1.cache_expires_at() <= now_unix {
-                        entries.swap_remove(index);
+                        entries.remove(index);
                     } else {
                         index += 1;
                     }
                 }
                 before - entries.len()
             }
-            Self::Map { entries, deadlines } => {
+            Self::Map {
+                entries, deadlines, ..
+            } => {
                 let before = entries.len();
                 while deadlines
                     .first()
-                    .is_some_and(|(deadline, _)| *deadline <= now_unix)
+                    .is_some_and(|(deadline, ..)| *deadline <= now_unix)
                 {
-                    let (deadline, key) = deadlines.pop_first().expect("deadline exists");
-                    if entries
-                        .get(&key)
-                        .is_some_and(|entry| entry.cache_expires_at() == deadline)
-                    {
+                    let (deadline, order, key) = deadlines.pop_first().expect("deadline exists");
+                    if entries.get(&key).is_some_and(|(id, entry)| {
+                        *id == order && entry.cache_expires_at() == deadline
+                    }) {
                         entries.remove(&key);
                     }
                 }
@@ -289,27 +302,28 @@ impl DnsCacheEntries {
                 let mut index = 0;
                 while index < entries.len() && removed.len() < limit {
                     if entries[index].1.cache_expires_at() <= now_unix {
-                        removed.push(entries.swap_remove(index));
+                        removed.push(entries.remove(index));
                     } else {
                         index += 1;
                     }
                 }
                 removed
             }
-            Self::Map { entries, deadlines } => {
+            Self::Map {
+                entries, deadlines, ..
+            } => {
                 let mut removed = Vec::new();
                 let mut examined = 0;
                 while examined < limit
                     && deadlines
                         .first()
-                        .is_some_and(|(deadline, _)| *deadline <= now_unix)
+                        .is_some_and(|(deadline, ..)| *deadline <= now_unix)
                 {
-                    let (deadline, key) = deadlines.pop_first().expect("deadline exists");
+                    let (deadline, order, key) = deadlines.pop_first().expect("deadline exists");
                     examined += 1;
-                    if entries
-                        .get(&key)
-                        .is_some_and(|entry| entry.cache_expires_at() == deadline)
-                        && let Some(entry) = entries.remove(&key)
+                    if entries.get(&key).is_some_and(|(id, entry)| {
+                        *id == order && entry.cache_expires_at() == deadline
+                    }) && let Some((_, entry)) = entries.remove(&key)
                     {
                         removed.push((key, entry));
                     }
@@ -325,7 +339,7 @@ impl DnsCacheEntries {
                 .iter()
                 .map(|(_, entry)| entry.cache_expires_at())
                 .min(),
-            Self::Map { deadlines, .. } => deadlines.first().map(|(deadline, _)| *deadline),
+            Self::Map { deadlines, .. } => deadlines.first().map(|(deadline, ..)| *deadline),
         }
     }
 
@@ -337,7 +351,7 @@ impl DnsCacheEntries {
                 .count(),
             Self::Map { entries, .. } => entries
                 .iter()
-                .filter(|(_, entry)| entry.cache_expires_at() > now_unix)
+                .filter(|(_, (_, entry))| entry.cache_expires_at() > now_unix)
                 .count(),
         }
     }
@@ -350,6 +364,9 @@ impl DnsCacheEntries {
         if let Some(existing) = self.get(key) {
             return (existing.ips.len() <= 1).then_some(SingleAddressSlot::Replace);
         }
+        if self.len() > capacity {
+            return None;
+        }
         if self.len() < capacity || self.is_empty() {
             return Some(SingleAddressSlot::Vacant);
         }
@@ -360,10 +377,15 @@ impl DnsCacheEntries {
                     .min_by_key(|(_, entry)| entry.cache_expires_at())?;
                 (key, entry)
             }
-            Self::Map { entries, deadlines } => {
-                let (deadline, key) = deadlines.first()?;
-                let entry = entries.get(key)?;
-                if deadlines.len() != entries.len() || entry.cache_expires_at() != *deadline {
+            Self::Map {
+                entries, deadlines, ..
+            } => {
+                let (deadline, order, key) = deadlines.first()?;
+                let (id, entry) = entries.get(key)?;
+                if id != order
+                    || deadlines.len() != entries.len()
+                    || entry.cache_expires_at() != *deadline
+                {
                     return None;
                 }
                 (key, entry)
@@ -378,23 +400,25 @@ impl DnsCacheEntries {
                 .iter()
                 .min_by_key(|(_, entry)| entry.cache_expires_at())
                 .map(|(key, _)| key.clone()),
-            Self::Map { entries, deadlines } => {
+            Self::Map {
+                entries, deadlines, ..
+            } => {
                 // Normal mutations maintain both indexes. Recover defensively if
                 // an old/missing record is encountered, instead of repeatedly
                 // selecting a key whose removal cannot make progress.
                 if deadlines.len() != entries.len()
-                    || deadlines.first().is_some_and(|(deadline, key)| {
-                        entries
-                            .get(key)
-                            .is_none_or(|entry| entry.cache_expires_at() != *deadline)
+                    || deadlines.first().is_some_and(|(deadline, order, key)| {
+                        entries.get(key).is_none_or(|(id, entry)| {
+                            id != order || entry.cache_expires_at() != *deadline
+                        })
                     })
                 {
                     *deadlines = entries
                         .iter()
-                        .map(|(key, entry)| (entry.cache_expires_at(), key.clone()))
+                        .map(|(key, (id, entry))| (entry.cache_expires_at(), *id, key.clone()))
                         .collect();
                 }
-                deadlines.first().map(|(_, key)| key.clone())
+                deadlines.first().map(|(_, _, key)| key.clone())
             }
         }
     }
