@@ -143,6 +143,14 @@ impl Query<'_> {
             return Ok((wire, reason));
         }
         let answer = result.map_err(|e| e.message)?;
+        let len = answer.wire.len();
+        let bin = [128, 256, 512, 1232, 4096].partition_point(|&upper| upper < len);
+        self.plan.cache.activity.wire_sizes[bin].fetch_add(1, Relaxed);
+        self.plan
+            .cache
+            .activity
+            .wire_bytes
+            .fetch_add(len as u64, Relaxed);
         if answer.rejected {
             let reason = if answer.asis {
                 DNS_TRACE_REASON_ASIS_REJECTED

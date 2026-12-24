@@ -283,11 +283,12 @@ pub(super) async fn lookup(
     request: &DnsPacketView<'_>,
     context: ProxyDnsRequestContext,
 ) -> Result<Option<(Vec<u8>, crate::cache::CacheHit)>, String> {
-    let mut wire = Vec::new();
+    let mut wire = listener::buffer();
     let Some(hit) = plan
         .cache
         .lookup_for_current_request(key, request, false, false, &mut wire)?
     else {
+        plan.recycle_udp_response(wire);
         return Ok(None);
     };
     if let Some(routing) = &plan.domain_routing

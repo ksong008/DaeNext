@@ -43,6 +43,8 @@ const FLIGHT_SHARDS: usize = 16;
 
 #[derive(Default, Debug)]
 pub(crate) struct CacheActivity {
+    pub(crate) wire_sizes: [AtomicU64; 6],
+    pub(crate) wire_bytes: AtomicU64,
     pub(crate) misses: AtomicU64,
     pub(crate) recheck_hits: AtomicU64,
     pub(crate) route_repairs: AtomicU64,
@@ -826,6 +828,8 @@ impl ResidentDnsRuntimeCache {
             "misses": self.activity.misses.load(Ordering::Relaxed),
             "recheckHits": self.activity.recheck_hits.load(Ordering::Relaxed),
             "exchangeBudget":crate::runtime::exchanges::metrics(),
+            "wireSizes":self.activity.wire_sizes.each_ref().map(|n|n.load(Ordering::Relaxed)),
+            "wireBytes":self.activity.wire_bytes.load(Ordering::Relaxed),
             "routingTimings":crate::domain_routing::timings::metrics(),
             "upstreamBudget":crate::runtime::budget::metrics(),
             "byteBudgetEvictions":by_bytes,

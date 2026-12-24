@@ -16,7 +16,7 @@ use tokio::time;
 use super::dns::{
     DNS_MAX_UDP_MESSAGE_SIZE, ResidentDnsPlan, ResidentDnsQueryResult, ResidentDnsTraceSummary,
     ResidentDnsTransportTrace, build_dns_server_failure_response,
-    handle_resident_dns_local_trace_async, handle_resident_dns_local_udp_trace_async,
+    handle_resident_dns_local_trace_async,
 };
 #[cfg(test)]
 use super::dns::{
@@ -417,17 +417,16 @@ async fn run_resident_dns_udp_bind_listener_async(
                     ).await;
                     continue;
                 }
-                let request = buf[..read].to_vec();
                 let permit = match Arc::clone(&semaphore).try_acquire_owned() {
                     Ok(permit) => permit,
                     Err(tokio::sync::TryAcquireError::NoPermits) => {
                         let metrics = Arc::clone(&generation.physical.metrics);
                         drop(generation);
-                        metrics.add_upload(request.len());
+                        metrics.add_upload(read);
                         let _ = send_resident_dns_udp_bind_failure_response(
                             &socket,
                             peer,
-                            &request,
+                            &buf[..read],
                             metrics.as_ref(),
                         ).await;
                         append_event(
@@ -445,6 +444,7 @@ async fn run_resident_dns_udp_bind_listener_async(
                     }
                     Err(tokio::sync::TryAcquireError::Closed) => break,
                 };
+                let request=buf[..read].to_vec();
                 let dns = generation.services.dns.clone();
                 let metrics = Arc::clone(&generation.physical.metrics);
                 let flow_stop = generation.drain_control.flow_stop_handle();
@@ -512,25 +512,25 @@ async fn handle_resident_dns_udp_bind_packet_async(
 ) {
     let _udp_guard = ResidentUdpActivityGuard::new(Arc::clone(&metrics));
     metrics.add_upload(request.len());
-    let result = handle_resident_dns_local_udp_trace_async(dns, local_addr, &request).await;
+    use dae_resident_core::events::{admit_event, append_admitted_event};
+    let admission = admit_event(ResidentEventMetadata::new(ResidentEventKind::DnsPathChosen));
+    let result = dns
+        .local_udp(local_addr, peer, &request, admission.is_some())
+        .await;
     match result {
-        Ok(result) => {
-            let response = result.response;
+        Ok((response, trace, limited)) => {
             let response_len = response.len();
-            if matches!(result.trace.rcode, Some(1 | 4 | 16))
-                && result.trace.upstream_chain.is_empty()
-                && !socket.allow_error(time::Instant::now())
-            {
+            if limited && !socket.allow_error(time::Instant::now()) {
                 return;
             }
             match socket.io.send_to(&response, peer).await {
                 Ok(sent) => {
                     metrics.add_download(sent);
-                    append_event_with_metadata(
-                        &event_file,
-                        &event_lock,
-                        ResidentEventMetadata::new(ResidentEventKind::DnsPathChosen),
-                        || {
+                    if let (Some(admission), Some(trace)) = (admission, trace.as_ref()) {
+                        append_admitted_event(
+                            &event_file,
+                            &event_lock,
+                            admission,
                             dns_path_chosen_event(DnsPathChosenEventInput {
                                 local_addr,
                                 peer,
@@ -540,10 +540,10 @@ async fn handle_resident_dns_udp_bind_packet_async(
                                 response_bytes: response_len,
                                 sent_bytes: Some(sent),
                                 send_error: None,
-                                trace: &result.trace,
-                            })
-                        },
-                    );
+                                trace,
+                            }),
+                        );
+                    }
                     append_event_with_metadata(
                         &event_file,
                         &event_lock,
@@ -564,11 +564,11 @@ async fn handle_resident_dns_udp_bind_packet_async(
                 }
                 Err(err) => {
                     let err = err.to_string();
-                    append_event_with_metadata(
-                        &event_file,
-                        &event_lock,
-                        ResidentEventMetadata::new(ResidentEventKind::DnsPathChosen),
-                        || {
+                    if let (Some(admission), Some(trace)) = (admission, trace.as_ref()) {
+                        append_admitted_event(
+                            &event_file,
+                            &event_lock,
+                            admission,
                             dns_path_chosen_event(DnsPathChosenEventInput {
                                 local_addr,
                                 peer,
@@ -578,10 +578,10 @@ async fn handle_resident_dns_udp_bind_packet_async(
                                 response_bytes: response_len,
                                 sent_bytes: None,
                                 send_error: Some(&err),
-                                trace: &result.trace,
-                            })
-                        },
-                    );
+                                trace,
+                            }),
+                        );
+                    }
                     append_event(
                         &event_file,
                         &event_lock,
@@ -597,6 +597,7 @@ async fn handle_resident_dns_udp_bind_packet_async(
                     );
                 }
             }
+            dns.recycle_udp_response(response);
         }
         Err(err) => {
             let _ = send_resident_dns_udp_bind_failure_response(

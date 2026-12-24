@@ -39,6 +39,7 @@ pub(crate) mod budget;
 mod health;
 mod prefetch;
 use crate::cache::RefreshGuard;
+mod listener;
 mod request;
 use self::request::handle_resident_dns_request_without_preference;
 pub use self::request::{
