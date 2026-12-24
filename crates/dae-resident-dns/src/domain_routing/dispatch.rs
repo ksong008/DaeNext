@@ -147,6 +147,7 @@ impl ResidentDnsDomainRouting {
         + Send
         + 'static,
     ) -> Result<T, String> {
+        let started = std::time::Instant::now();
         let admission = context
             .run(
                 ProxyDnsRequestStage::Queued,
@@ -157,12 +158,15 @@ impl ResidentDnsDomainRouting {
             )
             .await
             .map_err(|error| error.to_string())?;
+        super::timings::record(0, started);
+        let queued = std::time::Instant::now();
         let cancelled = Arc::new(AtomicBool::new(false));
         let _cancel_on_drop = CancelOnDrop(Arc::clone(&cancelled));
         let routing = Arc::clone(self);
         // Admission remains owned by the blocking job even when its caller
         // times out. No second blocking job can accumulate behind this one.
         let task = tokio::task::spawn_blocking(move || {
+            super::timings::record(1, queued);
             let _admission = admission;
             let mutation = routing.lock_mutation()?;
             if cancelled.load(Ordering::Acquire) {
@@ -175,7 +179,10 @@ impl ResidentDnsDomainRouting {
                 .map_err(|error| error.to_string())?;
             // Once BPF starts, finish the transaction, including rollback and
             // cache publication. Cancellation must not split those effects.
-            operation(&routing, &mutation)
+            let start = std::time::Instant::now();
+            let result = operation(&routing, &mutation);
+            super::timings::record(3, start);
+            result
         });
         context
             .run(

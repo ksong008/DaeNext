@@ -203,6 +203,16 @@ pub fn apply_domain_routing_map_by_id(
     apply_domain_entries(&map, updates, deletes)
 }
 
+impl ValidatedRuntimeMapHandle {
+    pub fn apply_domain_routes(
+        &self,
+        updates: &[DomainRoutingMapEntry],
+        deletes: &[[u32; 4]],
+    ) -> io::Result<DomainRoutingMapApplyReport> {
+        apply_domain_entries(self, updates, deletes)
+    }
+}
+
 fn domain_value_width(value_size: u32, updates: &[DomainRoutingMapEntry]) -> io::Result<usize> {
     let width = value_size as usize;
     if !matches!(width, 32 | 128)

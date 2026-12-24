@@ -58,11 +58,11 @@ pub use connectivity_owned::{
     OutboundConnectivityOwner, OutboundConnectivityState,
 };
 pub use domain_routing::{
-    DomainRoutingDnsEvent, DomainRoutingIpKey, DomainRoutingMapReplay, DomainRoutingOwner,
-    DomainRoutingOwnerSnapshot, DomainRoutingOwnerUpdate, DomainRoutingReloadClearPlan,
-    DomainRoutingStateEntry, DomainRoutingSyncPlan, DomainRoutingTracker, DomainRoutingView,
-    IpRoutingView, apply_domain_routing_state_entries_by_id, format_ip_key, ip_to_key,
-    parse_ip_key,
+    DomainMapWriter, DomainRoutingDnsEvent, DomainRoutingIpKey, DomainRoutingMapReplay,
+    DomainRoutingOwner, DomainRoutingOwnerSnapshot, DomainRoutingOwnerUpdate,
+    DomainRoutingReloadClearPlan, DomainRoutingStateEntry, DomainRoutingSyncPlan,
+    DomainRoutingTracker, DomainRoutingView, IpRoutingView,
+    apply_domain_routing_state_entries_by_id, format_ip_key, ip_to_key, parse_ip_key,
 };
 pub use overview::{
     DnsObservabilityStats, RuntimeOverview, RuntimeStatsSnapshot, RuntimeTrafficSample,

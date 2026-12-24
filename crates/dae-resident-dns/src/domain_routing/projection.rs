@@ -91,7 +91,10 @@ impl ResidentDnsDomainRouting {
         if let Some(apply) = self.test_apply_map {
             return apply(id, updates, deletes);
         }
-        apply_domain_routing_state_entries_by_id(id, updates, deletes)
+        let start = Instant::now();
+        let result = self.writer.apply(id, updates, deletes);
+        super::timings::record(2, start);
+        result
     }
 
     pub(super) fn commit_live(
