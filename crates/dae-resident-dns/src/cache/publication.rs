@@ -3,8 +3,14 @@ use std::collections::HashMap;
 
 #[derive(Default, Debug)]
 pub(super) struct Registry {
-    names: Mutex<HashMap<DnsCacheKey, Arc<Mutex<Versions>>>>,
+    names: Mutex<HashMap<DnsCacheKey, ActiveName>>,
     sequence: AtomicU64,
+}
+
+#[derive(Default, Debug)]
+struct ActiveName {
+    publishers: usize,
+    state: Arc<Mutex<Versions>>,
 }
 
 #[derive(Default, Debug)]
@@ -32,7 +38,9 @@ impl ResidentDnsRuntimeCache {
             .names
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let state = Arc::clone(names.entry(name.clone()).or_default());
+        let active = names.entry(name.clone()).or_default();
+        active.publishers += 1;
+        let state = Arc::clone(&active.state);
         let sequence = self.publications.sequence.fetch_add(1, Ordering::Relaxed) + 1;
         Publication {
             cache: Arc::clone(self),
@@ -85,8 +93,17 @@ impl Drop for Publication {
             .names
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        if Arc::strong_count(&self.state) == 2 {
-            names.remove(&self.name);
+        // Concurrent destructors release their Arc fields only after leaving
+        // this lock. Count registrations here so neither can miss the last one.
+        if let Some(active) = names.get_mut(&self.name) {
+            active.publishers -= 1;
+            if active.publishers == 0 {
+                names.remove(&self.name);
+            }
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/cache/publication.rs"]
+mod tests;
