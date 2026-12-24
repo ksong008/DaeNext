@@ -51,6 +51,7 @@ impl ResidentDnsRuntimeCache {
                     .filter(|(_, stored)| {
                         if stored.deadline.key.base.view_id != 0
                             || stored.entry.hint_targets.is_some()
+                            || !self.publications.valid(&stored.deadline.key.base, stored)
                         {
                             return false;
                         }
@@ -107,12 +108,14 @@ impl ResidentDnsRuntimeCache {
             if entry.cache_expires_at() <= now_unix && stale_until.is_none() {
                 continue;
             }
+            let mut metadata = stored.metadata.clone();
+            metadata.dependency_epoch = self.publications.epoch();
             restored += usize::from(self.store_response(
                 now_unix,
                 Arc::clone(&stored.key),
                 Arc::clone(entry),
                 stale_until,
-                stored.metadata.clone(),
+                metadata,
                 true,
             ));
         }

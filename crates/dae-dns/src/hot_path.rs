@@ -86,6 +86,17 @@ pub fn validate_candidate_sections(packet: &[u8]) -> Result<bool, DnsError> {
     Ok(!negative::section_cache_metadata(&view, "")?.extended_error)
 }
 
+/// Recover the actual denied endpoint when no negative cache template
+/// could be built (e.g. NXDOMAIN without SOA).
+pub fn uncached_alias_path(
+    packet: &[u8],
+    qname: &str,
+) -> Result<Option<std::sync::Arc<[String]>>, DnsError> {
+    let view = DnsPacketView::parse(packet)?;
+    Ok(negative::alias_path(&view, qname)?
+        .and_then(|(path, _)| (!path.is_empty()).then(|| path.into())))
+}
+
 pub fn build_response_cache_plan_with_ttl(
     now_unix: i64,
     response_packet: &[u8],
@@ -117,10 +128,12 @@ impl AnswerFacts {
         for rr in view.answers() {
             let rr = rr?;
             facts.alias |= rr.cname_target().is_some();
-            facts.min_ttl = Some(facts.min_ttl.map_or(rr.ttl(), |old| old.min(rr.ttl())));
             let matched = rr.qtype() == qtype
                 && (!addresses || rr.ip().is_some())
                 && rr.name().canonical_eq_ignore_ascii_case(owner)?;
+            if matched {
+                facts.min_ttl = Some(facts.min_ttl.map_or(rr.ttl(), |old| old.min(rr.ttl())));
+            }
             facts.terminal_answer |= matched;
             if let Some(ip) = rr.ip() {
                 facts.has_any_ip = true;
@@ -193,20 +206,24 @@ pub fn analyze_response(
         return Ok(None);
     }
     let mut answers = AnswerFacts::read(&response, &qname, question.qtype())?;
-    let terminal = if answers.alias && question.qtype() != 5 {
-        let Some(name) = negative::terminal_name(&response, &qname)? else {
+    let aliases = if answers.alias && question.qtype() != 5 {
+        let Some((path, ttl)) = negative::alias_path(&response, &qname)? else {
             return Ok(None);
         };
-        if name != qname {
-            // RR order is arbitrary. Revisit only packets with an alias chain.
-            answers = AnswerFacts::read(&response, &name, question.qtype())?;
-        }
-        Some(name)
+        let Some(name) = path.last() else {
+            return Ok(None);
+        };
+        answers = AnswerFacts::read(&response, name, question.qtype())?;
+        answers.min_ttl = Some(ttl.min(answers.min_ttl.unwrap_or(u32::MAX)));
+        Some(std::sync::Arc::<[String]>::from(path))
     } else {
         None
     };
-    let authority =
-        negative::section_cache_metadata(&response, terminal.as_deref().unwrap_or(&qname))?;
+    let terminal = aliases
+        .as_deref()
+        .and_then(|path| path.last())
+        .map(String::as_str);
+    let authority = negative::section_cache_metadata(&response, terminal.unwrap_or(&qname))?;
     use negative::AnswerKind;
     let kind = authority.classify(
         flags & DNS_RCODE_MASK == 3,
@@ -242,14 +259,18 @@ pub fn analyze_response(
             if ttl == 0 || fixed == Some(0) {
                 return Ok(None);
             }
-            return build_negative_response_cache_plan(
+            let mut plan = build_negative_response_cache_plan(
                 now_unix,
                 (response_packet.len() <= wire_limit).then_some(response_packet),
                 &response,
                 qname,
                 ttl,
                 fixed,
-            );
+            )?;
+            if let Some(value) = &mut plan {
+                value.entry.aliases = aliases;
+            }
+            return Ok(plan);
         }
     }
     let Some(min_ttl) = min_ttl else {
@@ -273,13 +294,10 @@ pub fn analyze_response(
     entry.route_owner_key = key.to_string();
     entry.ips = ips;
     if matches!(question.qtype(), 64 | 65) && question.qclass() == 1 {
-        let (hints, targets): (Vec<_>, Vec<_>) = service::addresses(
-            &response,
-            terminal.as_deref().unwrap_or(&qname),
-            question.qtype(),
-        )?
-        .into_iter()
-        .unzip();
+        let (hints, targets): (Vec<_>, Vec<_>) =
+            service::addresses(&response, terminal.unwrap_or(&qname), question.qtype())?
+                .into_iter()
+                .unzip();
         entry.ips = hints;
         entry.hint_targets = Some(targets.into_boxed_slice());
         if !entry.ips.is_empty() {
@@ -290,6 +308,7 @@ pub fn analyze_response(
             entry.original_deadline_unix = entry.original_deadline_unix.min(until);
         }
     }
+    entry.aliases = aliases;
     entry.has_any_ip = has_any_ip || !entry.ips.is_empty();
     entry.packed_response = packed_response;
 

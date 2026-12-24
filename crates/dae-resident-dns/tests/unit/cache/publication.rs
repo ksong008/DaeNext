@@ -18,3 +18,38 @@ fn only_registered_publishers_retain_a_name() {
     assert!(cache.publications.names.lock().unwrap().is_empty());
     assert!(!Arc::ptr_eq(&pending_drop, &cache.start(&key).state));
 }
+
+#[test]
+fn negative_fences_untracked_templates_and_does_not_replay_them_on_reload() {
+    let cache = Arc::new(ResidentDnsRuntimeCache::default());
+    let base = DnsCacheKey::new("app.test", 1, 1);
+    let key = ResidentDnsResponseCacheKey::new(base, ResidentDnsResponseCacheScope::Reject);
+    let now = unix_now();
+    let mut entry = DnsCacheEntry::new(now + 20, now + 20);
+    entry.aliases = Some(Arc::from(["edge.test.".into()]));
+    entry.ips.push("192.0.2.1".parse().unwrap());
+    let insert = || {
+        cache
+            .insert_response(now, key.clone(), entry.clone())
+            .unwrap()
+    };
+    insert();
+    let target = DnsCacheKey::new("edge.test", 1, 1);
+    let denial = cache.start(&target);
+    let mut other = target.clone();
+    other.view_id = 2;
+    denial.deny(&[other], 1);
+    assert_eq!(cache.snapshot_for_reload().unwrap().entry_count(), 1);
+    denial.deny(std::slice::from_ref(&target), 1);
+    assert_eq!(cache.snapshot_for_reload().unwrap().entry_count(), 0);
+    // A response template can outlive its routing owner. It must not
+    // recreate that owner through the cached-response repair path.
+    let mut state = cache.shard(&key.base).lock().unwrap();
+    assert!(
+        lookup_scoped_response_snapshot(&mut state, now, &key, false, &cache.publications)
+            .is_none()
+    );
+    drop(state);
+    insert();
+    assert_eq!(cache.snapshot_for_reload().unwrap().entry_count(), 1);
+}

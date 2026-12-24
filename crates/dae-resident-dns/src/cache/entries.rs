@@ -5,8 +5,13 @@ pub(super) fn lookup_scoped_response_snapshot(
     now_unix: i64,
     key: &ResidentDnsResponseCacheKey,
     ignore_fixed_ttl: bool,
+    registry: &publication::Registry,
 ) -> Option<CacheHit> {
     let stored = state.entries.get_mut(key)?;
+    if !registry.valid(&key.base, stored) {
+        remove_cache_entry_shared(state, key);
+        return None;
+    }
     if stored.entry.lookup_deadline(ignore_fixed_ttl) > now_unix {
         state.stats.hit_total += 1;
         stored.metadata.referenced = true;
@@ -156,6 +161,9 @@ pub(super) fn cache_entry_bytes(key: &ResidentDnsResponseCacheKey, entry: &DnsCa
         + entry.route_owner_key.capacity()
         + entry.ips.capacity() * size_of::<std::net::IpAddr>()
         + entry.domain_bitmap.capacity() * size_of::<u32>()
+        + entry.aliases.as_deref().map_or(0, |names| {
+            size_of_val(names) + names.iter().map(String::capacity).sum::<usize>()
+        })
         + entry.hint_targets.as_deref().map_or(0, |targets| {
             size_of_val(targets) + targets.iter().map(String::capacity).sum::<usize>()
         })

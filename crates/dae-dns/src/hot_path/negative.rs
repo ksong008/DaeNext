@@ -117,32 +117,43 @@ pub(super) fn section_cache_metadata(
     Ok(authority)
 }
 
-pub(super) fn terminal_name(
+/// Follow only CNAMEs rooted at this question. Reject conflicting targets,
+/// address data at an alias, cycles and excessively deep chains. RR order
+/// is immaterial. The TTL comes only from links on this path.
+pub(super) fn alias_path(
     response: &DnsPacketView<'_>,
     qname: &str,
-) -> Result<Option<String>, DnsError> {
-    let mut name = qname.to_owned();
-    let mut seen = std::collections::BTreeSet::new();
-    for _ in 0..16 {
-        if !seen.insert(name.clone()) {
-            return Ok(None);
-        }
+) -> Result<Option<(Vec<String>, u32)>, DnsError> {
+    let mut path = Vec::new();
+    let mut ttl = u32::MAX;
+    loop {
+        let owner = path.last().map_or(qname, String::as_str);
         let mut next = None;
+        let mut has_data = false;
         for answer in response.answers() {
             let answer = answer?;
-            if let Some(target) = answer.cname_target()
-                && answer.name().canonical_eq_ignore_ascii_case(&name)?
-            {
-                next = Some(target.to_canonical_string()?);
-                break;
+            if !answer.name().canonical_eq_ignore_ascii_case(owner)? {
+                continue;
+            }
+            if let Some(target) = answer.cname_target() {
+                let target = target.to_canonical_string()?;
+                if next.as_ref().is_some_and(|name| name != &target) {
+                    return Ok(None);
+                }
+                next = Some(target);
+                ttl = ttl.min(answer.ttl());
+            } else if matches!(answer.qtype(), 1 | 28 | 64 | 65) {
+                has_data = true;
             }
         }
-        match next {
-            Some(target) => name = target,
-            None => return Ok(Some(name)),
+        let Some(target) = next else {
+            return Ok(Some((path, ttl)));
+        };
+        if has_data || path.len() >= 16 || target == qname || path.contains(&target) {
+            return Ok(None);
         }
+        path.push(target);
     }
-    Ok(None)
 }
 
 pub fn cap_dns_response_ttls(packet: &mut [u8], limit: u32) -> Result<(), DnsError> {

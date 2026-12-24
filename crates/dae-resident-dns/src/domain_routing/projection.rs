@@ -11,6 +11,8 @@ pub(crate) struct Change {
     pub cache: Arc<crate::ResidentDnsRuntimeCache>,
     pub version: crate::cache::Publication,
     pub whole: bool,
+    pub negative: bool,
+    pub nx: bool,
     pub refresh: Option<crate::cache::RefreshGuard>,
 }
 
@@ -101,7 +103,7 @@ impl ResidentDnsDomainRouting {
     pub(super) fn commit_live(
         &self,
         answer: &DnsResponseCachePlan,
-        whole: bool,
+        change: Option<&Change>,
         mutation: &std::sync::MutexGuard<'_, ()>,
     ) -> Result<bool, String> {
         let started = Instant::now();
@@ -115,23 +117,46 @@ impl ResidentDnsDomainRouting {
             return Err("DNS owner expired before admission".into());
         }
         let mut state = self.lock_state()?;
-        let delta = if prepared.is_some() || answer.entry.ips.is_empty() {
-            state
-                .temporary
-                .stage(answer, whole, state.cache.capacity(), unix_now())
-        } else {
-            temporary::Delta::default()
-        };
+        let mut denied = Vec::new();
+        if change.map_or(answer.entry.ips.is_empty(), |c| c.negative) {
+            denied.push(answer.key.clone());
+            let terminal = answer.entry.aliases.as_deref().and_then(|path| path.last());
+            if let Some(name) = terminal {
+                denied.push(dependencies::named(&answer.key, name, answer.key.qtype));
+            }
+            if change.is_some_and(|c| c.nx) {
+                // A CNAME NXDOMAIN denies only the actual endpoint. The
+                // policy name may still have a separate route for its sibling.
+                let endpoint = denied.last().cloned().unwrap_or_else(|| answer.key.clone());
+                denied.extend(related(&endpoint));
+            }
+        }
+        let delta = state.temporary.stage(
+            answer,
+            &denied,
+            prepared.is_some(),
+            state.cache.capacity(),
+            unix_now(),
+        );
         let mut removed = Vec::new();
         let mut keys = Vec::new();
-        if whole {
-            keys.extend(related(&answer.key));
+        for target in &denied {
+            keys.push(target.clone());
+            keys.extend(state.dependencies.dependents(target).cloned());
+        }
+        let mut invalidated = keys.clone();
+        if !denied.is_empty() {
+            invalidated.extend(delta.deleted.iter().map(|(id, _)| id.0.clone()));
+            invalidated.sort_unstable();
+            invalidated.dedup();
         }
         if update.is_none() {
             keys.push(answer.key.clone());
         } else if let Some(evicted) = state.cache.capacity_eviction_key_for_insert(&answer.key) {
             keys.push(evicted);
         }
+        keys.sort_unstable();
+        keys.dedup();
         for key in &keys {
             if let Some(entry) = state.cache.shared_entry(key) {
                 removed.push(entry);
@@ -157,7 +182,7 @@ impl ResidentDnsDomainRouting {
             .deleted
             .iter()
             .map(|(_, l)| DomainRoutingDnsEvent::remove(&l.owner));
-        let inserts = delta.added.iter().filter_map(|((_, ip), l)| {
+        let inserts = delta.added.iter().filter_map(|((_, ip, _), l)| {
             Some(DomainRoutingDnsEvent::from_keys(
                 &l.owner,
                 &prepared.as_ref()?.entry.domain_bitmap,
@@ -211,14 +236,23 @@ impl ResidentDnsDomainRouting {
         state.restore_owner(owner, mutation);
         result.map_err(|e| e.to_string())?;
         for key in keys {
-            state.cache.discard(&key);
+            state.discard_owner(&key);
             self.response_revisions.invalidate(&key)?;
         }
         state.temporary.apply(delta);
         if !transient && let Some(p) = prepared {
-            state
-                .cache
-                .insert_with_eviction(p.key, p.entry, |_, _| Ok::<_, String>(()))?;
+            state.install_owner(p.key, p.entry)?;
+        }
+        if let Some(change) = change {
+            change.version.deny(&denied, state.cache.capacity().max(1));
+        }
+        drop(state);
+        if let Some(change) = change {
+            for key in invalidated {
+                if key != answer.key {
+                    change.cache.discard_base_key(&key)?;
+                }
+            }
         }
         if changed || !synced {
             self.owners_changed();

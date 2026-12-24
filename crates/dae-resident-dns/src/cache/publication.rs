@@ -6,6 +6,74 @@ use std::collections::HashMap;
 pub(super) struct Registry {
     names: Mutex<HashMap<DnsCacheKey, ActiveName>>,
     sequence: AtomicU64,
+    dependencies: Mutex<History>,
+    epoch: AtomicU64,
+}
+
+// Arrival order guards cached templates. Issue order guards older queries
+// that discover a dependency only after the negative answer was committed.
+// On overflow a conservative floor prevents resurrection of a removed key.
+#[derive(Default, Debug)]
+struct Stamp {
+    issued: u64,
+    epoch: u64,
+}
+#[derive(Default, Debug)]
+struct History {
+    denied: HashMap<DnsCacheKey, Stamp>,
+    floor: Stamp,
+}
+impl History {
+    fn newer(
+        &self,
+        key: &DnsCacheKey,
+        entry: &DnsCacheEntry,
+        at: u64,
+        read: impl Fn(&Stamp) -> u64,
+    ) -> bool {
+        if self.denied.is_empty() && read(&self.floor) == 0 {
+            return false;
+        }
+        let newer = |target: &DnsCacheKey| self.denied.get(target).is_some_and(|s| read(s) > at);
+        if newer(key) {
+            return true;
+        }
+        let check = |name: &str, qtype| {
+            read(&self.floor) > at
+                || newer(&DnsCacheKey {
+                    qname: name.to_owned(),
+                    qtype,
+                    qclass: key.qclass,
+                    view_id: key.view_id,
+                })
+        };
+        entry
+            .aliases
+            .as_deref()
+            .is_some_and(|path| path.iter().any(|n| check(n, key.qtype)))
+            || entry.hint_targets.iter().any(|names| {
+                names
+                    .iter()
+                    .zip(&entry.ips)
+                    .any(|(n, ip)| check(n, if ip.is_ipv4() { 1 } else { 28 }))
+            })
+    }
+}
+impl Registry {
+    pub(super) fn epoch(&self) -> u64 {
+        self.epoch.load(Ordering::Acquire)
+    }
+    pub(super) fn valid(&self, key: &DnsCacheKey, s: &ResidentDnsStoredCacheEntry) -> bool {
+        (s.entry.aliases.is_none() && s.entry.hint_targets.is_none())
+            || s.metadata.dependency_epoch == self.epoch()
+            || !self
+                .dependencies
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .newer(key, &s.entry, s.metadata.dependency_epoch, |stamp| {
+                    stamp.epoch
+                })
+    }
 }
 
 #[derive(Default, Debug)]
@@ -54,6 +122,43 @@ impl ResidentDnsRuntimeCache {
 }
 
 impl Publication {
+    pub(crate) fn superseded(&self, key: &DnsCacheKey, entry: &DnsCacheEntry) -> bool {
+        if self.cache.publications.epoch() == 0 {
+            return false;
+        }
+        self.cache
+            .publications
+            .dependencies
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .newer(key, entry, self.sequence, |v| v.issued)
+    }
+
+    pub(crate) fn deny(&self, targets: &[DnsCacheKey], limit: usize) {
+        if targets.is_empty() {
+            return;
+        }
+        let registry = &self.cache.publications;
+        let mut history = registry
+            .dependencies
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let epoch = registry.epoch.load(Ordering::Relaxed) + 1;
+        for key in targets {
+            if history.denied.len() >= limit && !history.denied.contains_key(key) {
+                let History { floor, denied } = &mut *history;
+                for (_, stamp) in denied.drain() {
+                    floor.issued = floor.issued.max(stamp.issued);
+                    floor.epoch = floor.epoch.max(stamp.epoch);
+                }
+            }
+            let stamp = history.denied.entry(key.clone()).or_default();
+            stamp.issued = stamp.issued.max(self.sequence);
+            stamp.epoch = epoch;
+        }
+        registry.epoch.store(epoch, Ordering::Release);
+    }
+
     // Called inside routing admission when enabled, otherwise this short
     // per-name section serializes cross-shard cache invalidation and insertion.
     pub(crate) fn commit<T>(
