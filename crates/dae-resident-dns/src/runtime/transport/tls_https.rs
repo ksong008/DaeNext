@@ -10,9 +10,8 @@ use super::wire::{
     parse_doh_http_response, read_doh_http1_close_response_async,
     read_http1_response_message_capped_async, restore_dns_response_id, validate_doh_content_length,
 };
-use boring::ssl::SslContext;
 use dae_outbound_quic::system_ca::{SystemCaIdentity, system_ca_snapshot};
-use dae_tls::{build_boring_tls_context_with_system_ca, connect_boring_tls_async};
+use dae_tls::BoringTlsOrigin;
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
@@ -23,11 +22,11 @@ use self::proxy::forward_dns_https_to_proxy_async;
 mod https;
 
 const DNS_HTTPS_H2_RETRY_COOLDOWN: std::time::Duration = RESIDENT_UDP_RESPONSE_TIMEOUT;
-type ResidentDnsTlsContextCache = Mutex<BTreeMap<(SystemCaIdentity, String), Arc<SslContext>>>;
+type ResidentDnsTlsContextCache = Mutex<BTreeMap<(SystemCaIdentity, String), Arc<BoringTlsOrigin>>>;
 
 fn lock_boring_context_cache(
     cache: &ResidentDnsTlsContextCache,
-) -> MutexGuard<'_, BTreeMap<(SystemCaIdentity, String), Arc<SslContext>>> {
+) -> MutexGuard<'_, BTreeMap<(SystemCaIdentity, String), Arc<BoringTlsOrigin>>> {
     cache.lock().unwrap_or_else(|poisoned| {
         let mut contexts = poisoned.into_inner();
         // Rebuild with the normal CA and ALPN policy; live Arc users survive.
@@ -135,35 +134,32 @@ pub async fn open_dns_boring_tls_stream_async(
     context: ProxyDnsRequestContext,
 ) -> Result<ResidentDnsTlsStream, String> {
     let context = budget::handshake(context);
-    let tls_context = boring_context_for_authority(alpn, &upstream.target.authority)?;
-    let tls = time::timeout_at(
-        context.deadline(),
-        connect_boring_tls_async(&tls_context, &upstream.target.host, stream),
-    )
-    .await
-    .map_err(|_| "DNS BoringSSL handshake timeout".to_owned())?
-    .map_err(|err| {
-        format!(
-            "connect DNS BoringSSL upstream {} {}: {err}",
-            upstream.tag, upstream.target.authority
-        )
-    })?;
+    let tls_context =
+        boring_context_for_authority(alpn, &upstream.target.authority, &upstream.target.host)?;
+    let tls = time::timeout_at(context.deadline(), tls_context.connect(stream))
+        .await
+        .map_err(|_| "DNS BoringSSL handshake timeout".to_owned())?
+        .map_err(|err| {
+            format!(
+                "connect DNS BoringSSL upstream {} {}: {err}",
+                upstream.tag, upstream.target.authority
+            )
+        })?;
     crate::domain_routing::timings::handshake(!alpn.is_empty(), tls.ssl().session_reused());
     Ok(ResidentDnsTlsStream::Boring(tls))
 }
 
-#[cfg(test)]
-fn resident_dns_boring_context(alpn: &[&str]) -> Result<Arc<SslContext>, String> {
-    boring_context_for_authority(alpn, "")
-}
-
-fn boring_context_for_authority(alpn: &[&str], authority: &str) -> Result<Arc<SslContext>, String> {
+fn boring_context_for_authority(
+    alpn: &[&str],
+    authority: &str,
+    host: &str,
+) -> Result<Arc<BoringTlsOrigin>, String> {
     static CACHE: OnceLock<ResidentDnsTlsContextCache> = OnceLock::new();
     let snapshot =
         system_ca_snapshot().map_err(|err| format!("load DNS system CA bundle: {err}"))?;
     let key = (
         snapshot.identity().clone(),
-        format!("{authority}\0{}", alpn.join("\0")),
+        format!("{host}\0{authority}\0{}", alpn.join("\0")),
     );
     let cache = CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
     if let Some(context) = lock_boring_context_cache(cache).get(&key).cloned() {
@@ -173,8 +169,10 @@ fn boring_context_for_authority(alpn: &[&str], authority: &str) -> Result<Arc<Ss
         .iter()
         .map(|protocol| protocol.as_bytes())
         .collect::<Vec<_>>();
-    let context = build_boring_tls_context_with_system_ca(&snapshot, &protocol_bytes)
-        .map_err(|err| format!("build DNS BoringSSL context: {err}"))?;
+    let context = Arc::new(
+        BoringTlsOrigin::new(&snapshot, host, &protocol_bytes)
+            .map_err(|err| format!("build DNS BoringSSL context: {err}"))?,
+    );
     let mut guard = lock_boring_context_cache(cache);
     guard.retain(|(identity, _), _| identity == &key.0);
     if guard.len() >= 128 && !guard.contains_key(&key) {

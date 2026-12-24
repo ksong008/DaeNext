@@ -98,6 +98,19 @@ fn build_boring_tls_context_with_alpn_and_snapshot(
     alpn: &[&[u8]],
     snapshot: Option<&SystemCaSnapshot>,
 ) -> io::Result<Arc<SslContext>> {
+    Ok(Arc::new(
+        context_builder(verification, alpn, snapshot)?.build(),
+    ))
+}
+
+mod origin;
+pub use origin::BoringTlsOrigin;
+
+fn context_builder(
+    verification: BoringTlsVerification,
+    alpn: &[&[u8]],
+    snapshot: Option<&SystemCaSnapshot>,
+) -> io::Result<SslContextBuilder> {
     let mut builder = SslContextBuilder::new(SslMethod::tls())
         .map_err(|error| tls_configuration_error("create BoringSSL context", error))?;
 
@@ -152,7 +165,7 @@ fn build_boring_tls_context_with_alpn_and_snapshot(
         BoringTlsVerification::ExplicitInsecure => builder.set_verify(SslVerifyMode::NONE),
     }
 
-    Ok(Arc::new(builder.build()))
+    Ok(builder)
 }
 
 pub fn configure_boring_tls_client(context: &SslContext, server_name: &str) -> io::Result<Ssl> {

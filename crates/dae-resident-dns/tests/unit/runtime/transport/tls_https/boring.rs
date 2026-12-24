@@ -51,14 +51,15 @@ async fn exchange(ca_path: &Path) {
         signed_tls_certificate_chain(&upstream.target.host, TestCertificateValidity::Current)
             .unwrap();
     std::fs::write(ca_path, chain.root_pem().unwrap()).unwrap();
-    let initial = resident_dns_boring_context(&["h2"]).unwrap();
-    assert!(Arc::ptr_eq(
-        &initial,
-        &resident_dns_boring_context(&["h2"]).unwrap()
-    ));
+    let for_alpn = |protocols: &[&str]| {
+        boring_context_for_authority(protocols, &upstream.target.authority, &upstream.target.host)
+    };
+    let initial = for_alpn(&["h2"]).unwrap();
+    assert!(Arc::ptr_eq(&initial, &for_alpn(&["h2"]).unwrap()));
+    assert!(!Arc::ptr_eq(&initial, &for_alpn(&["http/1.1"]).unwrap()));
     assert!(!Arc::ptr_eq(
         &initial,
-        &resident_dns_boring_context(&["http/1.1"]).unwrap()
+        &boring_context_for_authority(&["h2"], "other.test:8443", &upstream.target.host).unwrap()
     ));
     let identity = chain.leaf_identity;
     let acceptor = dae_outbound::shared_transport::test_support::tls13_acceptor(
@@ -69,7 +70,12 @@ async fn exchange(ca_path: &Path) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     time::timeout(Duration::from_secs(8), async {
-        for alpn in [None, Some("http/1.1"), Some("h2")] {
+        for (alpn, resumed) in [
+            (None, false),
+            (Some("http/1.1"), false),
+            (Some("h2"), false),
+            (Some("h2"), true),
+        ] {
             let protocols = alpn.as_slice();
             let peer = async {
                 let (tcp, _) = listener.accept().await.unwrap();
@@ -88,6 +94,7 @@ async fn exchange(ca_path: &Path) {
                         .await
                         .unwrap();
                 assert_eq!(tls.ssl().selected_alpn_protocol(), alpn.map(str::as_bytes));
+                assert_eq!(tls.ssl().session_reused(), resumed);
                 tls.write_all(b"ping").await.unwrap();
                 tls.flush().await.unwrap();
                 let mut payload = [0; 4];
@@ -98,10 +105,7 @@ async fn exchange(ca_path: &Path) {
         }
         std::fs::write(ca_path, replacement.root_pem().unwrap()).unwrap();
         dae_tls::refresh_system_ca_snapshot().unwrap();
-        assert!(!Arc::ptr_eq(
-            &initial,
-            &resident_dns_boring_context(&["h2"]).unwrap()
-        ));
+        assert!(!Arc::ptr_eq(&initial, &for_alpn(&["h2"]).unwrap()));
         let peer = async {
             let (tcp, _) = listener.accept().await.unwrap();
             assert!(tokio_boring::accept(&acceptor, tcp).await.is_err());
