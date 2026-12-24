@@ -204,6 +204,11 @@ impl ResidentDnsResponseCacheKey {
         self
     }
 
+    pub(crate) fn recursive_answer(mut self) -> Self {
+        self.reuse = self.reuse.map(dae_dns::DnsRequestReuse::recursive_answer);
+        self
+    }
+
     pub fn with_base(&self, base: DnsCacheKey) -> Self {
         Self {
             base,

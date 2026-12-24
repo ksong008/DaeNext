@@ -17,6 +17,13 @@ impl Default for DnsRequestReuse {
 }
 
 impl DnsRequestReuse {
+    /// Read an already resolved answer for a local, cache-only RD=0 request.
+    /// CD, AD, DO, version and all other reuse constraints remain unchanged.
+    pub fn recursive_answer(mut self) -> Self {
+        self.flags |= 0x0100;
+        self
+    }
+
     /// Unknown options and request layouts are forwarded without reuse.
     pub fn from_request(request: &DnsPacketView<'_>) -> Option<Self> {
         let packet = request.packet();

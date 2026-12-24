@@ -245,6 +245,20 @@ async fn servfail_is_suppressed_and_nonrecursive_misses_do_not_send() {
         respond(&socket, 0)
     );
     assert!(recovered.unwrap().ends_with(&[192, 0, 2, 3]));
+    wire[2] = 0;
+    wire[1] = 91;
+    let cached = handle_resident_dns_udp_async(&plan, addr, &wire)
+        .await
+        .unwrap();
+    assert!(cached.ends_with(&[192, 0, 2, 3]));
+    assert_eq!(cached[1], 91);
+    assert_eq!(cached[2] & 1, 0);
+    wire[3] |= 0x10;
+    let different = handle_resident_dns_udp_async(&plan, addr, &wire)
+        .await
+        .unwrap();
+    assert_eq!(different[3] & 15, 5);
+    assert_eq!(plan.cache.cache_metrics()["upstreamExchanges"], 2);
 }
 
 #[tokio::test]
