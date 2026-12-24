@@ -181,7 +181,7 @@ fn generation_for(physical: u64, logical: u64) -> GenerationToken {
     )
 }
 
-fn matching_domain_routing() -> ResidentDnsDomainRouting {
+pub(super) fn matching_domain_routing() -> ResidentDnsDomainRouting {
     let matcher = RoutingMatcher::from_fixture_value(&serde_json::json!({
         "domain_sets": [
             {"bit": 0, "key": "suffix", "patterns": ["example.test"]}
@@ -198,7 +198,7 @@ fn matching_domain_routing() -> ResidentDnsDomainRouting {
     domain_routing
 }
 
-fn response_plan(name: &str, ip: &str, deadline_unix: i64) -> DnsResponseCachePlan {
+pub(super) fn response_plan(name: &str, ip: &str, deadline_unix: i64) -> DnsResponseCachePlan {
     let key = DnsCacheKey::new(name, 1, 1);
     let mut entry = DnsCacheEntry::new(deadline_unix, deadline_unix);
     entry.route_owner_key = key.to_string();

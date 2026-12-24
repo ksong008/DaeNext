@@ -24,6 +24,7 @@ const BPF_MAP_GET_NEXT_KEY: libc::c_uint = 4;
 const BPF_MAP_GET_FD_BY_ID: libc::c_uint = 14;
 const BPF_OBJ_GET_INFO_BY_FD: libc::c_uint = 15;
 const BPF_ANY: u64 = 0;
+const BPF_NOEXIST: u64 = 1;
 const BPF_MAP_TYPE_HASH: u32 = 1;
 const BPF_MAP_TYPE_LRU_HASH: u32 = 9;
 const BPF_MAP_TYPE_LPM_TRIE: u32 = 11;
@@ -135,6 +136,24 @@ impl ValidatedRuntimeMapHandle {
 
     pub fn info(&self) -> &RuntimeMapInfo {
         &self.info
+    }
+
+    pub(crate) fn supports_conditional_insert(&self) -> bool {
+        matches!(
+            self.info.map_type,
+            BPF_MAP_TYPE_HASH | BPF_MAP_TYPE_LRU_HASH
+        )
+    }
+
+    pub(crate) fn insert_if_absent(&self, key: &[u8], value: &[u8]) -> io::Result<()> {
+        elements::update_with_flags(
+            self.as_raw_fd(),
+            key,
+            value,
+            self.info.key_size,
+            self.info.value_size,
+            BPF_NOEXIST,
+        )
     }
 
     pub fn update_elem_bytes(&self, key: &[u8], value: &[u8]) -> io::Result<()> {

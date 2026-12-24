@@ -211,6 +211,25 @@ impl ValidatedRuntimeMapHandle {
     ) -> io::Result<DomainRoutingMapApplyReport> {
         apply_domain_entries(self, updates, deletes)
     }
+
+    /// Under the owner's write permit, replace a different address with a
+    /// presumed new one. Never trust the userspace mirror for rollback.
+    pub fn replace_new_domain_route(
+        &self,
+        entry: &DomainRoutingMapEntry,
+        retired: &[u32; 4],
+    ) -> io::Result<()> {
+        if entry.key == *retired || !self.supports_conditional_insert() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid domain replacement",
+            ));
+        }
+        let width = domain_value_width(self.info().value_size, std::slice::from_ref(entry))?;
+        replace_domain_route(self, entry, width, || {
+            self.delete_elem_bytes(plain_bytes(retired))
+        })
+    }
 }
 
 fn domain_value_width(value_size: u32, updates: &[DomainRoutingMapEntry]) -> io::Result<usize> {
@@ -241,12 +260,70 @@ pub fn domain_element_operations() -> [u64; 3] {
         .map(|n| n.load(std::sync::atomic::Ordering::Relaxed))
 }
 
+// The last operation never needs a snapshot. A successful NOEXIST proves
+// absence at insertion time, even when an earlier repair left an orphan.
+// LRU pressure can still evict unrelated keys, as with a normal BPF_ANY write.
+fn replace_domain_route(
+    map: &ValidatedRuntimeMapHandle,
+    entry: &DomainRoutingMapEntry,
+    width: usize,
+    retire: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let key = plain_bytes(&entry.key);
+    let value = &plain_bytes(&entry.value)[..width];
+    DOMAIN_CALLS[1].fetch_add(1, Relaxed);
+    let previous = match map.insert_if_absent(key, value) {
+        Ok(()) => None,
+        Err(error) if error.raw_os_error() == Some(libc::EEXIST) => {
+            let snapshot = domain_snapshot(map, &entry.key, width)?;
+            DOMAIN_CALLS[1].fetch_add(1, Relaxed);
+            map.update_elem_bytes(key, value)?;
+            snapshot
+        }
+        Err(error) => return Err(error),
+    };
+    DOMAIN_CALLS[2].fetch_add(1, Relaxed);
+    if let Err(error) = retire()
+        && error.raw_os_error() != Some(libc::ENOENT)
+    {
+        return Err(domain_routing_apply_error(
+            error,
+            rollback_domain_routing_snapshot(map, &[(entry.key, previous)]),
+        ));
+    }
+    Ok(())
+}
+
+fn domain_snapshot(
+    map: &ValidatedRuntimeMapHandle,
+    key: &[u32; 4],
+    width: usize,
+) -> io::Result<Option<[u8; size_of::<BpfDomainRouting>()]>> {
+    let mut old_value = [0_u8; size_of::<BpfDomainRouting>()];
+    DOMAIN_CALLS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    match map.lookup_elem_bytes(plain_bytes(key), &mut old_value[..width]) {
+        Ok(()) => Ok(Some(old_value)),
+        Err(error) if error.raw_os_error() == Some(libc::ENOENT) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 fn apply_domain_entries(
     map: &ValidatedRuntimeMapHandle,
     updates: &[DomainRoutingMapEntry],
     deletes: &[[u32; 4]],
 ) -> io::Result<DomainRoutingMapApplyReport> {
     let width = domain_value_width(map.info().value_size, updates)?;
+    // A single syscall has no earlier writes to undo.
+    if let ([entry], []) = (updates, deletes) {
+        DOMAIN_CALLS[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        map.update_elem_bytes(plain_bytes(&entry.key), &plain_bytes(&entry.value)[..width])?;
+        return Ok(DomainRoutingMapApplyReport {
+            entries_updated: 1,
+            entries_deleted: 0,
+        });
+    }
     let mut snapshots = Vec::with_capacity(updates.len().saturating_add(deletes.len()));
     let mut seen =
         std::collections::HashSet::with_capacity(updates.len().saturating_add(deletes.len()));
@@ -258,14 +335,7 @@ fn apply_domain_entries(
         if !seen.insert(key) {
             continue;
         }
-        let mut old_value = [0_u8; size_of::<BpfDomainRouting>()];
-        DOMAIN_CALLS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let old_value = match map.lookup_elem_bytes(plain_bytes(&key), &mut old_value[..width]) {
-            Ok(()) => Some(old_value),
-            Err(error) if error.raw_os_error() == Some(libc::ENOENT) => None,
-            Err(error) => return Err(error),
-        };
-        snapshots.push((key, old_value));
+        snapshots.push((key, domain_snapshot(map, &key, width)?));
     }
 
     for entry in updates {
@@ -312,7 +382,7 @@ fn rollback_domain_routing_snapshot(
             None => map.delete_elem_bytes(plain_bytes(key)),
         };
         if let Err(error) = result
-            && error.raw_os_error() != Some(libc::ENOENT)
+            && (old_value.is_some() || error.raw_os_error() != Some(libc::ENOENT))
             && first_error.is_none()
         {
             first_error = Some(error);

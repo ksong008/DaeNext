@@ -1,5 +1,18 @@
 use super::*;
 impl DomainRoutingOwner {
+    /// Reserve one IP per route as a hint only. Multi-address answers can
+    /// exceed it, and allocation failure keeps ordinary on-demand growth.
+    pub fn reserve_route_capacity(&mut self, routes: usize) {
+        let _ = self
+            .tracker
+            .owners
+            .try_reserve(routes.saturating_sub(self.tracker.owners.len()));
+        let _ = self
+            .tracker
+            .ips
+            .try_reserve(routes.saturating_sub(self.tracker.ips.len()));
+    }
+
     /// Called by idle maintenance only. Leave headroom for the next burst.
     pub fn trim_sparse_tables(&mut self) {
         fn trim<K: Eq + std::hash::Hash, V>(table: &mut std::collections::HashMap<K, V>) {
@@ -109,6 +122,68 @@ impl DomainRoutingOwner {
         events: impl IntoIterator<Item = DomainRoutingDnsEvent<'event>>,
         apply: impl FnOnce(u32, &[DomainRoutingStateEntry], &[DomainRoutingIpKey]) -> io::Result<()>,
     ) -> io::Result<DomainRoutingOwnerApplyReport> {
+        // The common eviction is one exclusive old address followed by
+        // one fresh owner. A changed map, shared IP, unknown removal, or
+        // replacement of an existing name must use the full merge below.
+        let mut rest = events.into_iter().fuse().peekable();
+        let first = rest.next();
+        let second = rest.next();
+        if self.map_id == Some(map_id)
+            && rest.peek().is_none()
+            && let Some(new) = second.as_ref().or(first.as_ref())
+            && let [ip] = new.ips.as_slice()
+            && !new.owner_key.is_empty()
+            && new.bitmap.iter().any(|&word| word != 0)
+            && !self.tracker.owners.contains_key(new.owner_key)
+            && !self.tracker.ips.contains_key(ip)
+        {
+            let retired = first.as_ref().filter(|_| second.is_some()).and_then(|old| {
+                if old.owner_key.is_empty() || !old.ips.is_empty() {
+                    return None;
+                }
+                let [ip] = self.tracker.owners.get(old.owner_key)?.ips.as_slice() else {
+                    return None;
+                };
+                let row = self.tracker.ips.get(ip)?;
+                (row.owners.len() == 1 && row.owners.contains(old.owner_key))
+                    .then_some((old.owner_key, *ip))
+            });
+            if second.is_none() || retired.is_some() {
+                let entry = DomainRoutingStateEntry {
+                    key: *ip,
+                    bitmap: new.bitmap,
+                };
+                let deleted = retired.map(|(_, ip)| ip);
+                apply(map_id, &[entry], deleted.as_slice())?;
+                if let Some((key, ip)) = retired {
+                    self.tracker.owners.remove(key);
+                    self.tracker.ips.remove(&ip);
+                }
+                let key = new.owner_key;
+                self.tracker
+                    .ips
+                    .entry(*ip)
+                    .or_default()
+                    .add(key, new.bitmap);
+                if let Some(event) = second.or(first) {
+                    self.tracker
+                        .owners
+                        .insert(key.to_owned(), event.into_snapshot());
+                }
+                return Ok(DomainRoutingOwnerApplyReport {
+                    map_id,
+                    map_id_changed: false,
+                    skipped: false,
+                    owner_snapshot_changed: true,
+                    affected_keys: 1 + deleted.as_slice().len(),
+                    entries_updated: 1,
+                    entries_deleted: deleted.as_slice().len(),
+                    owner_count: self.tracker.owner_count(),
+                    ip_count: self.tracker.ip_count(),
+                });
+            }
+        }
+        let events = first.into_iter().chain(second).chain(rest);
         // Coalesce owner replacements before staging only the affected IPs.
         // Neither the local tracker nor its map id changes until BPF succeeds.
         let mut replacements = HashMap::new();

@@ -51,13 +51,24 @@ pub(super) fn update_map_elem_bytes_with_sizes(
     key_size: u32,
     value_size: u32,
 ) -> io::Result<()> {
+    update_with_flags(map_fd, key, value, key_size, value_size, BPF_ANY)
+}
+
+pub(super) fn update_with_flags(
+    map_fd: RawFd,
+    key: &[u8],
+    value: &[u8],
+    key_size: u32,
+    value_size: u32,
+    flags: u64,
+) -> io::Result<()> {
     validate_elem_len("update", "key", map_fd, key.len(), key_size)?;
     validate_elem_len("update", "value", map_fd, value.len(), value_size)?;
     let attr = BpfMapUpdateElemAttr {
         map_fd: map_fd as u32,
         key: key.as_ptr() as u64,
         value: value.as_ptr() as u64,
-        flags: BPF_ANY,
+        flags,
         ..BpfMapUpdateElemAttr::default()
     };
     // SAFETY: The key and value slices remain alive for the syscall and the

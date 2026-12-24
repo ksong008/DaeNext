@@ -732,3 +732,55 @@ fn shared_ip_counts_survive_mixed_batches_duplicates_and_rollback() {
     );
     assert_eq!(owner.tracker().ip_count(), 0);
 }
+
+#[test]
+fn independent_owner_eviction_is_atomic_and_falls_back_for_shared_addresses() {
+    let mut owner = DomainRoutingOwner::default();
+    owner.install_map(7);
+    owner.reserve_route_capacity(usize::MAX);
+    let a = parse_ip_key("192.0.2.10").unwrap();
+    let b = parse_ip_key("2001:db8::1").unwrap();
+    let add = |name, ip| DomainRoutingDnsEvent::from_keys(name, &[2], [ip]);
+    owner
+        .apply_dns_events_with(7, [add("a", a)], |_, _, _| Ok(()))
+        .unwrap();
+    let before = owner.clone();
+    let batch = [DomainRoutingDnsEvent::remove("a"), add("b", b)];
+    owner
+        .apply_dns_events_with(7, batch.clone(), |_, u, d| {
+            assert_eq!(u.len(), 1);
+            assert_eq!(u[0].key, b);
+            assert_eq!(d, &[a]);
+            Err(std::io::Error::other("injected"))
+        })
+        .unwrap_err();
+    assert_eq!(owner, before);
+    let report = owner
+        .apply_dns_events_with(7, batch, |_, _, _| Ok(()))
+        .unwrap();
+    assert_eq!(
+        (
+            report.affected_keys,
+            report.entries_updated,
+            report.entries_deleted
+        ),
+        (2, 1, 1)
+    );
+    assert_eq!(owner.tracker().entries()[0].key, b);
+    owner
+        .apply_dns_events_with(7, [add("also-b", b)], |_, _, _| panic!("redundant write"))
+        .unwrap();
+    let report = owner
+        .apply_dns_events_with(
+            7,
+            [DomainRoutingDnsEvent::remove("b"), add("c", a)],
+            |_, u, d| {
+                assert!(d.is_empty());
+                assert_eq!(u.len(), 1);
+                assert_eq!(u[0].key, a);
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!((report.ip_count, report.owner_count), (2, 2));
+}

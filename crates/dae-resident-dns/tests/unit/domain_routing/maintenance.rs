@@ -201,3 +201,44 @@ fn coalesced_deadlines_still_restart_the_idle_period() {
     signal.record_change(false);
     assert!(signal.shared.0.lock().unwrap().trim_pending);
 }
+
+#[test]
+fn route_reservation_follows_the_profile_and_rearms_after_quiet_trim() {
+    use super::super::tests::{matching_domain_routing, response_plan};
+    for limit in [1024, 4096] {
+        let route = matching_domain_routing();
+        route.lock_state().unwrap().cache = DnsCacheStore::new(limit);
+        let capacity = || {
+            route
+                .fence
+                .inner
+                .with_active(route.generation, |s| {
+                    Ok::<_, io::Error>(s.published.capacity())
+                })
+                .unwrap()
+                .unwrap()
+        };
+        let submit = |n| {
+            let plan = response_plan(
+                &format!("n{n}.example.test"),
+                &format!("192.0.2.{n}"),
+                unix_now() + 60,
+            );
+            route
+                .commit_live(&plan, None, &route.lock_mutation().unwrap())
+                .unwrap()
+        };
+        assert_eq!(capacity(), 0);
+        assert!(submit(1));
+        assert!(capacity() >= limit);
+        assert!(!route.lock_state().unwrap().reserve_on_insert);
+        route
+            .trim_sparse_tables(route.maintenance.generation().unwrap())
+            .unwrap();
+        assert!(capacity() < limit);
+        assert!(route.lock_state().unwrap().reserve_on_insert);
+        assert!(submit(2));
+        assert!(capacity() >= limit);
+        assert_eq!(route.lock_state().unwrap().owner.tracker().ip_count(), 2);
+    }
+}
