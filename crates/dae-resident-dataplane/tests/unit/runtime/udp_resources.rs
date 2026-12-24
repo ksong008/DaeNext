@@ -11,6 +11,7 @@ fn udp_runtime_config_bounds_shards_and_derived_queues() {
         session_idle_timeout: Duration::from_secs(120),
         proxy_session_idle_timeout: Duration::from_secs(120),
         runtime_shards: 4,
+        dns_direct_socket_limit: 4,
         runtime_worker_threads: 3,
         worker_stack_bytes: 512 * 1024,
         socket_buffer_bytes: 4 * 1024 * 1024,
@@ -124,6 +125,7 @@ fn dns_udp_runtime_config_comes_from_the_generation_resource_contract() {
         session_idle_timeout: Duration::from_secs(120),
         proxy_session_idle_timeout: Duration::from_secs(120),
         runtime_shards: 3,
+        dns_direct_socket_limit: 3,
         runtime_worker_threads: 2,
         worker_stack_bytes: 768 * 1024,
         socket_buffer_bytes: 4 * 1024 * 1024,
@@ -203,4 +205,53 @@ fn dns_udp_actor_partitions_preserve_the_generation_limits() {
             .sum::<usize>(),
         5
     );
+}
+
+#[test]
+fn dns_direct_expansion_preserves_total_queue_pending_and_inflight_budgets() {
+    let sections = dae_config::parser::parse_config(
+        "global {}\nnode {}\ngroup {}\nrouting { fallback: direct }\ndns {}",
+    )
+    .unwrap();
+    let config = dae_config::schema::build_config(&sections).unwrap();
+    let resources = ResidentRuntimeResourceConfig::from_config(&config);
+    let mut runtime = ResidentUdpRuntimeConfig::from_resources(
+        9,
+        &resources,
+        ResidentUdpPayloadAdmission::new(9, 32 * 1024 * 1024),
+    );
+    if resources.udp_runtime_shards.explicit_value().is_none() {
+        assert!(runtime.dns_direct_socket_limit >= 6);
+    }
+    runtime.runtime_shards = 2;
+    runtime.runtime_worker_threads = 1;
+    runtime.dns_direct_socket_limit = 6;
+    for (queue, pending, window, count) in [
+        (256, 256, 32, 6),
+        (3, 24, 7, 3),
+        (10, 2, 2, 2),
+        (17, 13, 1, 1),
+    ] {
+        runtime.dns_udp_forwarder_queue_depth = queue;
+        runtime.dns_udp_forwarder_pending_limit = pending;
+        runtime.dns_udp_forwarder_inflight_window = window;
+        let dns = runtime.dns_udp_runtime_config();
+        assert_eq!(dns.direct_shards, count);
+        assert_eq!(dns.actor_worker_threads, 1);
+        let partitions = (0..count)
+            .map(|i| dns.actor_partition(i, count))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            partitions.iter().map(|p| p.queue_depth).sum::<usize>(),
+            queue
+        );
+        assert_eq!(
+            partitions.iter().map(|p| p.pending_limit).sum::<usize>(),
+            pending
+        );
+        assert_eq!(
+            partitions.iter().map(|p| p.inflight_window).sum::<usize>(),
+            window
+        );
+    }
 }

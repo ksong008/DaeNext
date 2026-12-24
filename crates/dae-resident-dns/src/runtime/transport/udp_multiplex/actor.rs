@@ -9,7 +9,7 @@ pub async fn run_udp_multiplex_actor(
     config: UdpMultiplexActorConfig,
 ) -> bool {
     let mut pending = HashMap::<u16, PendingUdpRequest>::new();
-    let mut id_allocator = DnsRequestIdAllocator::new(config.attempt_timeout);
+    let mut id_allocator = DnsRequestIdAllocator::direct_udp(config.attempt_timeout);
     let mut deadlines = VecDeque::<PendingUdpDeadline>::new();
     let mut next_generation = 1_u64;
     let mut cancelled = Vec::new();
@@ -28,7 +28,14 @@ pub async fn run_udp_multiplex_actor(
         if receiver.is_closed() && pending.is_empty() {
             break;
         }
-        let cleanup_deadline = next_udp_multiplex_deadline(&mut deadlines, &pending);
+        let mut cleanup_deadline = next_udp_multiplex_deadline(&mut deadlines, &pending);
+        // Depleted actors may be skipped by dispatch indefinitely. Wake
+        // them even when there is no traffic. Ordinary actors reap lazily.
+        if id_allocator.available() < ID_LOW_WATERMARK
+            && let Some(at) = id_allocator.next_release()
+        {
+            cleanup_deadline = Some(cleanup_deadline.map_or(at, |d| d.min(at)));
+        }
         tokio::select! {
             biased;
 
@@ -118,6 +125,8 @@ pub async fn run_udp_multiplex_actor(
             }
 
             _ = wait_for_udp_multiplex_deadline(cleanup_deadline) => {
+                id_allocator.reap_quarantine(time::Instant::now());
+                config.remaining_ids.store(id_allocator.available(), Ordering::Relaxed);
                 expire_pending_udp_requests(
                     &mut pending,
                     &mut deadlines,
@@ -280,13 +289,20 @@ fn prepare_udp_multiplex_request(
     };
     let original_id = request_view.id();
     let questions = pending_dns_questions(&request_view);
-    let upstream_id = match id_allocator.allocate(config.pending_capacity) {
+    let allocated = id_allocator.allocate(config.pending_capacity);
+    config
+        .remaining_ids
+        .store(id_allocator.available(), Ordering::Relaxed);
+    let upstream_id = match allocated {
         Ok(id) => id,
         Err(err) => {
-            config.metrics.dns_udp_id_exhausted();
-            let _ = request
-                .response
-                .send(Err(ResidentDnsTransportError::message(err)));
+            let error = if id_allocator.available() == 0 {
+                config.metrics.dns_udp_id_exhausted();
+                ResidentDnsTransportError::UdpIdExhausted
+            } else {
+                ResidentDnsTransportError::message(err)
+            };
+            let _ = request.response.send(Err(error));
             return None;
         }
     };

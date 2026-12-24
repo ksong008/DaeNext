@@ -481,3 +481,49 @@ fn pending_question_storage_boundary_preserves_wire_identity() {
         assert!(validate_and_restore_udp_multiplex_response(&pending, &reply).is_err());
     }
 }
+
+#[tokio::test]
+async fn direct_udp_expands_on_id_pressure_and_never_retries_an_exhausted_set() {
+    let (upstream, target) = test_udp_upstream().await;
+    let mut cache = ResidentDnsForwarderCache::default();
+    cache.udp_runtime.direct_shards = 2;
+    cache.udp_runtime.attempts = 3;
+    let forwarder = cache.asis_udp_forwarder(target, 0).unwrap();
+    let first = forwarder.handle(0).await.unwrap();
+    first.remaining_ids.store(1, Ordering::Relaxed);
+    let server = tokio::spawn(async move {
+        let mut packet = [0; 512];
+        let (len, peer) = upstream.recv_from(&mut packet).await.unwrap();
+        let wire = a_response_for_query(&packet[..len], [192, 0, 2, 10]);
+        upstream.send_to(&wire, peer).await.unwrap();
+        upstream
+    });
+    let query = build_dns_query_packet(1234, "id-pressure.example", DNS_QTYPE_A).unwrap();
+    let context = || ProxyDnsRequestContext::from_timeout(Duration::from_secs(1));
+    assert!(forwarder.exchange(&query, context()).await.is_ok());
+    let upstream = server.await.unwrap();
+    assert_eq!(first.remaining_ids(), 1);
+    assert!(forwarder.shards[1].opened.load(Ordering::Acquire));
+    let second = forwarder.handle(1).await.unwrap();
+    first.remaining_ids.store(0, Ordering::Relaxed);
+    second.remaining_ids.store(0, Ordering::Relaxed);
+    assert!(matches!(
+        forwarder.exchange(&query, context()).await,
+        Err(ResidentDnsTransportError::UdpIdExhausted)
+    ));
+    let stats = cache.metrics.snapshot();
+    assert_eq!(stats["dnsUdpIdExhausted"], 1);
+    assert_eq!(stats["dnsUdpRetries"], 0);
+    assert!(upstream.try_recv_from(&mut [0; 512]).is_err());
+    assert!(
+        forwarder
+            .shards
+            .iter()
+            .all(|s| s.inflight.load(Ordering::Acquire) == 0)
+    );
+    let deadline = time::Instant::now() + RESIDENT_RUNTIME_RESOURCE_DRAIN_GRACE;
+    assert_eq!(
+        cache.udp_executor.shutdown(deadline).await["status"],
+        "pass"
+    );
+}

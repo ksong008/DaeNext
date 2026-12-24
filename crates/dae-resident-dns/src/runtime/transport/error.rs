@@ -11,6 +11,7 @@ pub enum ResidentDnsTransportError {
     ResponseTimeout(String),
     Protocol(String),
     UdpTruncated(SocketAddr),
+    UdpIdExhausted,
     Proxy(ProxyDnsRequestError),
 }
 
@@ -73,7 +74,7 @@ impl ResidentDnsTransportError {
 
     pub fn allows_next_candidate(&self) -> bool {
         match self {
-            Self::Message(_) => true,
+            Self::Message(_) | Self::UdpIdExhausted => true,
             Self::TargetConnect(_) => true,
             Self::Refresh(_) => false,
             Self::ResponseTimeout(_) => true,
@@ -90,7 +91,7 @@ impl ResidentDnsTransportError {
 
     pub fn invalidates_stale_target(&self) -> bool {
         match self {
-            Self::Message(_) => false,
+            Self::Message(_) | Self::UdpIdExhausted => false,
             Self::TargetConnect(_) => true,
             Self::Refresh(_) => false,
             Self::ResponseTimeout(_) | Self::Protocol(_) => false,
@@ -118,6 +119,7 @@ impl fmt::Display for ResidentDnsTransportError {
             | Self::Refresh(error)
             | Self::ResponseTimeout(error)
             | Self::Protocol(error) => formatter.write_str(error),
+            Self::UdpIdExhausted => formatter.write_str("DNS UDP request id space is quarantined"),
             Self::UdpTruncated(target) => write!(formatter, "{target} UDP response truncated"),
             Self::Proxy(error) => error.fmt(formatter),
         }

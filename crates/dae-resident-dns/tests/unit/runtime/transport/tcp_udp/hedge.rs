@@ -54,6 +54,7 @@ fn protocol_truncation_does_not_accelerate_later_tcp_hedges() {
         super::super::ResidentDnsTransportError::udp_truncated("127.0.0.1:53".parse().unwrap());
     for _ in 0..5 {
         registry.record_udp_error(1, &tc);
+        registry.record_udp_error(1, &super::super::ResidentDnsTransportError::UdpIdExhausted);
     }
     assert_eq!(registry.delay(1, profile), initial);
     registry.record_udp_error(

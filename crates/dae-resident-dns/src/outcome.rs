@@ -60,6 +60,7 @@ impl From<Transport> for Failure {
             Transport::Protocol(_) => Kind::Protocol,
             Transport::ResponseTimeout(_) => Kind::Deadline,
             Transport::UdpTruncated(_) => Kind::Truncated,
+            Transport::UdpIdExhausted => Kind::Capacity,
             Transport::Message(_) | Transport::TargetConnect(_) | Transport::Refresh(_) => {
                 Kind::Network
             }
