@@ -23,7 +23,34 @@ pub async fn forward_cached_proxy_dns_h3(
         )
         .await?;
     let (mut client, connection_id) = cached_proxy_dns_h3_client(&forwarder, context).await?;
-    match forward_proxied_dns_h3_request(upstream, payload, &mut client, context).await {
+    let exchange = forward_proxied_dns_h3_request(upstream, payload, &mut client, context).await;
+    let retire = {
+        let mut state = forwarder.lock().await;
+        if let Some(current) = state
+            .connection
+            .as_ref()
+            .filter(|c| c.stable_id() == connection_id)
+        {
+            let closed = current.close_reason().is_some()
+                || state
+                    .driver_task
+                    .as_ref()
+                    .is_some_and(|task| task.is_finished());
+            crate::runtime::transport::quic::retire_exchange(
+                &mut state.consecutive_timeouts,
+                exchange.as_ref().err(),
+                closed,
+            )
+        } else {
+            // Another stream already retired this connection. Retry on the
+            // replacement. The reset below checks the old connection ID.
+            exchange.is_err()
+        }
+    };
+    if !retire {
+        return exchange;
+    }
+    match exchange {
         Ok(response) => Ok(response),
         Err(first_error) => {
             let cleanup = reset_cached_proxy_dns_h3(&forwarder, connection_id, context).await?;
@@ -319,6 +346,7 @@ async fn open_cached_proxy_dns_h3_client(
     }
     state.bridge = Some(bridge);
     state.endpoint = Some(endpoint);
+    state.consecutive_timeouts = 0;
     state.connection = Some(connection);
     state.client = Some(client.clone());
     state.driver_task = Some(driver_task);

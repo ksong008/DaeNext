@@ -41,7 +41,30 @@ async fn forward_dns_quic_to_proxy_with_context(
         .await?;
 
     let connection = cached_proxy_dns_quic_connection(&forwarder, context).await?;
-    match forward_proxy_dns_over_quic(upstream, &connection, payload, context).await {
+    let exchange = forward_proxy_dns_over_quic(upstream, &connection, payload, context).await;
+    let retire = {
+        let mut state = forwarder.lock().await;
+        if let Some(current) = state
+            .connection
+            .as_ref()
+            .filter(|c| c.stable_id() == connection.stable_id())
+        {
+            let closed = current.close_reason().is_some();
+            crate::runtime::transport::quic::retire_exchange(
+                &mut state.consecutive_timeouts,
+                exchange.as_ref().err(),
+                closed,
+            )
+        } else {
+            // Another stream already retired this connection. Retry on the
+            // replacement. The reset below checks the old connection ID.
+            exchange.is_err()
+        }
+    };
+    if !retire {
+        return exchange;
+    }
+    match exchange {
         Ok(response) => Ok(response),
         Err(first_error) => {
             let cleanup =
@@ -206,6 +229,7 @@ async fn open_cached_proxy_dns_quic_connection(
     }
     state.bridge = Some(bridge);
     state.endpoint = Some(endpoint);
+    state.consecutive_timeouts = 0;
     state.connection = Some(connection.clone());
     Ok(connection)
 }
@@ -391,22 +415,27 @@ async fn forward_proxy_dns_over_quic(
     payload: &[u8],
     context: ProxyDnsRequestContext,
 ) -> Result<Vec<u8>, ProxyDnsRequestError> {
-    let (mut send, mut recv) = context
+    let (send, recv) = context
         .run(
             ProxyDnsRequestStage::OwnerAcquire,
             ProxyDnsRequestFailure::Network,
             connection.open_bi(),
         )
         .await?;
+    let mut stream = DnsStream {
+        send,
+        recv,
+        complete: false,
+    };
     let query = dns_data_with_zero_id(payload);
     context
         .run(
             ProxyDnsRequestStage::Send,
             ProxyDnsRequestFailure::Network,
-            write_dns_tcp_message_async(&mut send, &query),
+            write_dns_tcp_message_async(&mut stream.send, &query),
         )
         .await?;
-    send.finish().map_err(|error| {
+    stream.send.finish().map_err(|error| {
         ProxyDnsRequestError::new(
             ProxyDnsRequestStage::Send,
             ProxyDnsRequestFailure::Network,
@@ -417,9 +446,10 @@ async fn forward_proxy_dns_over_quic(
         .run(
             ProxyDnsRequestStage::Read,
             ProxyDnsRequestFailure::Network,
-            read_dns_tcp_message_async(&mut recv),
+            read_dns_tcp_message_async(&mut stream.recv),
         )
         .await?;
+    stream.complete = true;
     restore_dns_response_id(payload, &response).map_err(|error| {
         ProxyDnsRequestError::new(
             ProxyDnsRequestStage::Read,

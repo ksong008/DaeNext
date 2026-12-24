@@ -22,6 +22,7 @@ pub struct ResidentDnsTcpMultiplexRegistration {
 
 struct ResidentDnsTcpMultiplexLifecycle {
     closing: AtomicBool,
+    timeouts: AtomicUsize,
     notify: tokio::sync::Notify,
     capacity_notify: tokio::sync::Notify,
 }
@@ -109,6 +110,7 @@ impl ResidentDnsTcpMultiplexHandle {
         let (commands, command_receiver) = tokio::sync::mpsc::channel(capacity);
         let lifecycle = Arc::new(ResidentDnsTcpMultiplexLifecycle {
             closing: AtomicBool::new(false),
+            timeouts: AtomicUsize::new(0),
             notify: tokio::sync::Notify::new(),
             capacity_notify: tokio::sync::Notify::new(),
         });
@@ -187,9 +189,20 @@ impl ResidentDnsTcpMultiplexHandle {
                 ProxyDnsRequestFailure::Cancelled,
                 response_receiver,
             )
-            .await?
-            .map_err(|error| error.with_context("DNS TCP multiplex exchange"));
-        cancellation.armed = false;
+            .await;
+        cancellation.armed = result.is_err();
+        let result = result.and_then(|reply| {
+            reply.map_err(|error| error.with_context("DNS TCP multiplex exchange"))
+        });
+        if result.is_ok() {
+            self.lifecycle.timeouts.store(0, Ordering::Relaxed);
+        } else if result
+            .as_ref()
+            .is_err_and(|e| e.failure() == ProxyDnsRequestFailure::Deadline)
+            && self.lifecycle.timeouts.fetch_add(1, Ordering::Relaxed) >= 2
+        {
+            self.close();
+        }
         result
     }
 
@@ -261,6 +274,11 @@ impl ResidentDnsTcpMultiplexHandle {
 }
 
 impl ResidentDnsTcpMultiplexRegistration {
+    pub(super) async fn run_tls(self, stream: ResidentDnsTlsStream) -> Result<(), String> {
+        let (reader, writer) = tokio::io::split(stream);
+        run_resident_dns_tcp_multiplex_actor(reader, writer, self).await
+    }
+
     pub async fn run(self, stream: TokioTcpStream) -> Result<(), String> {
         let (reader, writer) = stream.into_split();
         run_resident_dns_tcp_multiplex_actor(reader, writer, self).await
@@ -278,8 +296,8 @@ impl Drop for ResidentDnsTcpMultiplexRegistration {
 }
 
 async fn run_resident_dns_tcp_multiplex_actor(
-    reader: tokio::net::tcp::OwnedReadHalf,
-    writer: tokio::net::tcp::OwnedWriteHalf,
+    reader: impl AsyncRead + Unpin,
+    writer: impl AsyncWrite + Unpin,
     mut registration: ResidentDnsTcpMultiplexRegistration,
 ) -> Result<(), String> {
     // Framed reads use read_exact internally and are not cancellation-safe. Keep the
@@ -427,7 +445,7 @@ async fn run_resident_dns_tcp_multiplex_actor(
 }
 
 async fn run_resident_dns_tcp_reader(
-    mut reader: tokio::net::tcp::OwnedReadHalf,
+    mut reader: impl AsyncRead + Unpin,
     responses: tokio::sync::mpsc::Sender<ResidentDnsTcpRead>,
 ) {
     let mut frame_reader = DnsTcpFrameReader::default();
@@ -557,7 +575,7 @@ fn discard_cancelled_resident_dns_tcp_requests(
 }
 
 async fn run_resident_dns_tcp_writer(
-    mut writer: tokio::net::tcp::OwnedWriteHalf,
+    mut writer: impl AsyncWrite + Unpin,
     mut writes: tokio::sync::mpsc::Receiver<ResidentDnsTcpWrite>,
 ) -> Result<(), String> {
     while let Some(write) = writes.recv().await {

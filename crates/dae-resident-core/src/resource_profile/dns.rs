@@ -5,7 +5,7 @@ const BALANCED_DNS_FLIGHT_ENTRY_LIMIT: usize = 4_096;
 const HIGH_PERFORMANCE_DNS_FLIGHT_ENTRY_LIMIT: usize = 16_384;
 const LOW_MEMORY_DNS_CACHE_ENTRY_LIMIT: usize = 8_192;
 const BALANCED_DNS_CACHE_ENTRY_LIMIT: usize = 16_384;
-const HIGH_PERFORMANCE_DNS_CACHE_ENTRY_LIMIT: usize = 65_535;
+const HIGH_PERFORMANCE_DNS_CACHE_ENTRY_LIMIT: usize = 65_536;
 const LOW_MEMORY_DNS_ROUTING_CACHE_ENTRY_LIMIT: usize = 1_024;
 const DNS_ROUTING_CACHE_ENTRY_LIMIT: usize = 4_096;
 const LOW_MEMORY_DNS_FLIGHT_FOLLOWERS_PER_ENTRY: usize = 512;
@@ -59,7 +59,7 @@ pub struct ResidentDnsResourceProfile {
     flight_followers_per_entry: usize,
     flight_retained_bytes: usize,
     upstream_candidate_race_width: usize,
-    upstream_group_width: usize,
+    upstream_inflight_limit: usize,
     tcp_udp_hedge: ResidentDnsTcpUdpHedgeProfile,
     target_refresh_concurrency: usize,
     target_refresh_queue_depth: usize,
@@ -145,7 +145,7 @@ impl ResidentDnsResourceProfile {
                 flight_entry_limit: LOW_MEMORY_DNS_FLIGHT_ENTRY_LIMIT,
                 flight_followers_per_entry: LOW_MEMORY_DNS_FLIGHT_FOLLOWERS_PER_ENTRY,
                 flight_retained_bytes: LOW_MEMORY_DNS_FLIGHT_RETAINED_BYTES,
-                upstream_group_width: 2,
+                upstream_inflight_limit: 128,
                 upstream_candidate_race_width: DNS_UPSTREAM_CANDIDATE_RACE_WIDTH,
                 tcp_udp_hedge: ResidentDnsTcpUdpHedgeProfile::from_runtime_profile(profile),
                 target_refresh_concurrency: LOW_MEMORY_DNS_TARGET_REFRESH_CONCURRENCY,
@@ -163,7 +163,7 @@ impl ResidentDnsResourceProfile {
                 flight_entry_limit: BALANCED_DNS_FLIGHT_ENTRY_LIMIT,
                 flight_followers_per_entry: BALANCED_DNS_FLIGHT_FOLLOWERS_PER_ENTRY,
                 flight_retained_bytes: BALANCED_DNS_FLIGHT_RETAINED_BYTES,
-                upstream_group_width: 4,
+                upstream_inflight_limit: 512,
                 upstream_candidate_race_width: DNS_UPSTREAM_CANDIDATE_RACE_WIDTH,
                 tcp_udp_hedge: ResidentDnsTcpUdpHedgeProfile::from_runtime_profile(profile),
                 target_refresh_concurrency: BALANCED_DNS_TARGET_REFRESH_CONCURRENCY,
@@ -181,7 +181,7 @@ impl ResidentDnsResourceProfile {
                 flight_entry_limit: HIGH_PERFORMANCE_DNS_FLIGHT_ENTRY_LIMIT,
                 flight_followers_per_entry: HIGH_PERFORMANCE_DNS_FLIGHT_FOLLOWERS_PER_ENTRY,
                 flight_retained_bytes: HIGH_PERFORMANCE_DNS_FLIGHT_RETAINED_BYTES,
-                upstream_group_width: 8,
+                upstream_inflight_limit: 1024,
                 upstream_candidate_race_width: DNS_UPSTREAM_CANDIDATE_RACE_WIDTH,
                 tcp_udp_hedge: ResidentDnsTcpUdpHedgeProfile::from_runtime_profile(profile),
                 target_refresh_concurrency: HIGH_PERFORMANCE_DNS_TARGET_REFRESH_CONCURRENCY,
@@ -217,8 +217,8 @@ impl ResidentDnsResourceProfile {
         self.flight_retained_bytes
     }
 
-    pub const fn upstream_group_width(self) -> usize {
-        self.upstream_group_width
+    pub const fn upstream_inflight_limit(self) -> usize {
+        self.upstream_inflight_limit
     }
 
     pub const fn upstream_candidate_race_width(self) -> usize {

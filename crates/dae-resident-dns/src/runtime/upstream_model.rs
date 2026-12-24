@@ -417,6 +417,7 @@ pub struct ResidentDnsQuicForwarder {
     pub quic_endpoint_transport: Arc<dyn ResidentDnsQuicEndpointTransport>,
     pub endpoint: Option<ObservedQuicEndpoint>,
     pub connection: Option<quinn::Connection>,
+    pub(crate) consecutive_timeouts: u8,
     pub session_cache: dae_outbound_quic::boring_quic::BoringQuicSessionCache,
     pub permits: Arc<Semaphore>,
     pub open_lock: Arc<AsyncMutex<()>>,
@@ -434,6 +435,7 @@ pub struct ResidentDnsProxyQuicForwarder {
     pub bridge: Option<Box<dyn ResidentDnsProxyUdpBridge>>,
     pub endpoint: Option<ObservedQuicEndpoint>,
     pub connection: Option<quinn::Connection>,
+    pub(crate) consecutive_timeouts: u8,
     pub session_cache: dae_outbound_quic::boring_quic::BoringQuicSessionCache,
     pub permits: Arc<Semaphore>,
     pub open_lock: Arc<AsyncMutex<()>>,
@@ -454,6 +456,7 @@ pub struct ResidentDnsProxyH3Forwarder {
     pub bridge: Option<Box<dyn ResidentDnsProxyUdpBridge>>,
     pub endpoint: Option<ObservedQuicEndpoint>,
     pub connection: Option<quinn::Connection>,
+    pub(crate) consecutive_timeouts: u8,
     pub session_cache: dae_outbound_quic::boring_quic::BoringQuicSessionCache,
     pub client: Option<h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>>,
     pub driver_task: Option<tokio::task::JoinHandle<()>>,
@@ -520,14 +523,7 @@ impl Drop for ResidentDnsTcpForwarder {
     }
 }
 
-pub struct ResidentDnsTlsForwarder {
-    pub owner_observation: Arc<ResidentDnsTransportOwnerObservation>,
-    pub upstream: ResidentDnsUpstream,
-    pub target: SocketAddr,
-    pub mark: u32,
-    pub idle: AsyncMutex<Vec<ResidentDnsTlsConnection>>,
-    pub permits: Semaphore,
-}
+pub type ResidentDnsTlsForwarder = ResidentDnsTcpForwarder;
 
 pub struct ResidentDnsHttpsForwarder {
     pub owner_observation: Arc<ResidentDnsTransportOwnerObservation>,
@@ -553,6 +549,7 @@ pub struct ResidentDnsH2State {
 
 pub struct ResidentDnsH2Forwarder {
     pub sender: h2::client::SendRequest<Bytes>,
+    pub(crate) consecutive_timeouts: std::sync::atomic::AtomicUsize,
     pub driver_abort: tokio::task::AbortHandle,
 }
 
@@ -576,6 +573,7 @@ pub struct ResidentDnsH3Forwarder {
     pub quic_endpoint_transport: Arc<dyn ResidentDnsQuicEndpointTransport>,
     pub endpoint: Option<ObservedQuicEndpoint>,
     pub connection: Option<quinn::Connection>,
+    pub(crate) consecutive_timeouts: u8,
     pub session_cache: dae_outbound_quic::boring_quic::BoringQuicSessionCache,
     pub client: Option<h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>>,
     pub driver_task: Option<tokio::task::JoinHandle<()>>,

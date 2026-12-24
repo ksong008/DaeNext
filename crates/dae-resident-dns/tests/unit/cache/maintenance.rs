@@ -206,6 +206,7 @@ fn byte_budget_evicts_even_below_the_entry_limit() {
     let metrics = cache.cache_metrics();
     assert!(metrics["retainedBytes"].as_u64().unwrap() <= 32 * 1024);
     assert!(metrics["capacityEvictions"].as_u64().unwrap() > 0);
+    assert_eq!(metrics["capacityEvictions"], metrics["byteBudgetEvictions"]);
     assert!(cache.entry_len() < 10);
 }
 

@@ -137,6 +137,32 @@ async fn forward_dns_h3_cached(
             forward_dns_h3_with_client_async(upstream, payload, &mut client),
         )
         .await;
+    let retire = {
+        let mut state = forwarder.lock().await;
+        if let Some(current) = state
+            .connection
+            .as_ref()
+            .filter(|c| c.stable_id() == connection_id)
+        {
+            let closed = current.close_reason().is_some()
+                || state
+                    .driver_task
+                    .as_ref()
+                    .is_some_and(|task| task.is_finished());
+            crate::runtime::transport::quic::retire_exchange(
+                &mut state.consecutive_timeouts,
+                exchange.as_ref().err(),
+                closed,
+            )
+        } else {
+            // Another stream already retired this connection. Retry on the
+            // replacement. The reset below checks the old connection ID.
+            exchange.is_err()
+        }
+    };
+    if !retire {
+        return exchange;
+    }
     match exchange {
         Ok(response) => Ok(response),
         Err(first_err) => {
@@ -321,6 +347,7 @@ async fn open_cached_dns_h3_client(
         return Err("DNS H3 forwarder closed during connect".to_owned());
     }
     forwarder.endpoint = Some(endpoint);
+    forwarder.consecutive_timeouts = 0;
     forwarder.connection = Some(connection);
     forwarder.client = Some(client.clone());
     forwarder.driver_task = Some(driver_task);

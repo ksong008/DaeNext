@@ -26,6 +26,7 @@ impl std::fmt::Display for ResidentDnsTargetRefreshError {
 
 #[derive(Debug)]
 pub struct ResidentDnsResolvedTargetCache {
+    pub(crate) health: health::Health,
     state: RwLock<Option<ResidentDnsResolvedTargetEntry>>,
     initial_refresh: AsyncMutex<()>,
     refresh_handle: OnceLock<ResidentDnsTargetRefreshHandle>,
@@ -68,6 +69,7 @@ struct ResidentDnsResolvedTargetEntry {
 impl ResidentDnsResolvedTargetCache {
     pub fn new(refresh_interval: Duration) -> Self {
         Self {
+            health: Default::default(),
             state: RwLock::new(None),
             initial_refresh: AsyncMutex::new(()),
             refresh_handle: OnceLock::new(),

@@ -417,7 +417,7 @@ pub async fn open_dns_tcp_stream_with_context_async(
 ) -> Result<TokioTcpStream, ProxyDnsRequestError> {
     context.ensure(ProxyDnsRequestStage::Connect)?;
     time::timeout_at(
-        context.deadline(),
+        budget::handshake(context).deadline(),
         open_dns_tcp_stream_async(upstream, target, mark),
     )
     .await
@@ -445,7 +445,7 @@ pub async fn forward_dns_tcp_asis_async(
     context: ProxyDnsRequestContext,
 ) -> Result<Vec<u8>, ResidentDnsTransportError> {
     let connected = time::timeout_at(
-        context.deadline(),
+        budget::handshake(context).deadline(),
         open_direct_tcp_connection_async(target.to_string(), mark, false),
     )
     .await

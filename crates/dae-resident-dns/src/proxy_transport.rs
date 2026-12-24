@@ -301,16 +301,19 @@ where
     F: FnOnce(TcpStream) -> Fut,
     Fut: Future<Output = Result<(), ProxyDnsRequestError>>,
 {
-    let mut session = transport
-        .open(ResidentDnsProxyTcpOpenRequest {
+    let mut session = tokio::time::timeout_at(
+        context.deadline(),
+        transport.open(ResidentDnsProxyTcpOpenRequest {
             binding,
             target,
             dial_ip,
             sniff_payload,
             sniff_domain,
             context,
-        })
-        .await?;
+        }),
+    )
+    .await
+    .map_err(|_| ProxyDnsRequestError::deadline(ProxyDnsRequestStage::Connect))??;
     let stream = session.take_stream().ok_or_else(|| {
         ProxyDnsRequestError::new(
             ProxyDnsRequestStage::OwnerAcquire,

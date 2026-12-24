@@ -312,10 +312,18 @@ where
         let mut every_attempt_allows_stale_response = true;
         let mut single_truncated_error = None;
         for _ in 0..width.max(1) {
-            let Some(target) = remaining.next() else {
+            if remaining.len() == 0 {
                 break;
+            }
+            let lease = if attempts.is_empty() {
+                None
+            } else {
+                let Ok(extra) = budget::nested() else { break };
+                extra
             };
-            attempts.push(attempt(target));
+            if let Some(target) = remaining.next() {
+                attempts.push(budget::scoped(lease, attempt(target)));
+            }
         }
         while let Some(result) = attempts.next().await {
             match result {
@@ -334,8 +342,19 @@ where
                     }
                 }
             }
-            if let Some(target) = remaining.next() {
-                attempts.push(attempt(target));
+            if remaining.len() > 0 {
+                // The surviving address may own the extra permit. Transfer
+                // the base permit only after the last live attempt finishes.
+                let admission = if attempts.is_empty() {
+                    Ok(None)
+                } else {
+                    budget::nested()
+                };
+                if let Ok(lease) = admission
+                    && let Some(target) = remaining.next()
+                {
+                    attempts.push(budget::scoped(lease, attempt(target)));
+                }
             }
         }
 

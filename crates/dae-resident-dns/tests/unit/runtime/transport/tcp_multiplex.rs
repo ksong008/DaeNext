@@ -186,3 +186,29 @@ async fn write_response(stream: &mut TokioTcpStream, request: &[u8], ip: [u8; 4]
     stream.write_u16(response.len() as u16).await.unwrap();
     stream.write_all(&response).await.unwrap();
 }
+
+#[tokio::test]
+async fn repeated_read_timeouts_retire_only_the_unresponsive_connection() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let stream = TokioTcpStream::connect(listener.local_addr().unwrap())
+        .await
+        .unwrap();
+    let (_blackhole, _) = listener.accept().await.unwrap();
+    let (handle, reg) = ResidentDnsTcpMultiplexHandle::new(4);
+    let actor = tokio::spawn(reg.run(stream));
+    let query = build_dns_query_packet(42, "silent.example", DNS_QTYPE_A).unwrap();
+    for n in 1..=3 {
+        let context = ProxyDnsRequestContext::from_timeout(Duration::from_millis(30));
+        assert_eq!(
+            handle
+                .exchange(&query, context)
+                .await
+                .unwrap_err()
+                .failure(),
+            ProxyDnsRequestFailure::Deadline
+        );
+        assert_eq!(handle.is_closed(), n == 3);
+    }
+    actor.await.unwrap().unwrap();
+    assert_eq!(handle.pending(), 0);
+}

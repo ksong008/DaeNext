@@ -117,7 +117,14 @@ impl ResidentDnsHttpsForwarder {
         let mut sender = connection.sender.clone();
         let result =
             forward_dns_https_over_h2_async(&self.upstream, payload, &mut sender, context).await;
-        if result.as_ref().is_err_and(|error| error.is_connection()) {
+        let timeouts = &connection.consecutive_timeouts;
+        let expired = result.is_err() && time::Instant::now() >= context.deadline();
+        if !expired {
+            timeouts.store(0, std::sync::atomic::Ordering::Relaxed);
+        }
+        if result.as_ref().is_err_and(|error| error.is_connection())
+            || (expired && timeouts.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 2)
+        {
             self.invalidate_h2(&connection, context).await;
         }
         result.map_err(|error| ResidentDnsTransportError::message(error.to_string()))
@@ -164,8 +171,13 @@ impl ResidentDnsHttpsForwarder {
                 "DNS HTTPS HTTP/2 retry cooldown is active",
             ));
         }
-        match open_dns_https_h2_forwarder_async(&self.upstream, self.target, self.mark, context)
-            .await
+        match open_dns_https_h2_forwarder_async(
+            &self.upstream,
+            self.target,
+            self.mark,
+            budget::handshake(context),
+        )
+        .await
         {
             Ok((sender, driver)) => self.install_h2(sender, driver, context).await,
             Err(err) => {
@@ -201,6 +213,7 @@ impl ResidentDnsHttpsForwarder {
         let connection = Arc::new(ResidentDnsH2Forwarder {
             sender,
             driver_abort,
+            consecutive_timeouts: Default::default(),
         });
         h2.current = Some(Arc::clone(&connection));
         self.record_h2_success();

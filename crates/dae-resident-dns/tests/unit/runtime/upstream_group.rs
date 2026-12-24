@@ -97,3 +97,90 @@ async fn staggered_does_not_send_a_backup_after_a_fast_nxdomain() {
     assert_eq!(answer.unwrap()[3] & 15, 3);
     assert_eq!(plan.cache.cache_metrics()["secondaryStarted"], 0);
 }
+
+fn padded_response(query: &[u8], size: usize) -> Vec<u8> {
+    let mut wire = tests::a_response_for_query(query, [192, 0, 2, 44]);
+    wire[11] = 1;
+    let pad = (size - wire.len() - 15) as u16;
+    wire.extend_from_slice(&[0, 0, 41, 16, 0, 0, 0, 0, 0]);
+    wire.extend_from_slice(&(pad + 4).to_be_bytes());
+    wire.extend_from_slice(&12u16.to_be_bytes());
+    wire.extend_from_slice(&pad.to_be_bytes());
+    wire.resize(size, 0);
+    wire
+}
+
+#[tokio::test]
+async fn oversized_foreground_and_prefetch_keep_distinct_stale_and_reload_semantics() {
+    let mut plan = ResidentDnsPlan::asis(0);
+    plan.cache = Arc::new(ResidentDnsRuntimeCache::with_stale_retention(60));
+    let addr = "127.0.0.1:53".parse().unwrap();
+    let payload = build_dns_query_packet(11, "size.example", 1).unwrap();
+    let request = DnsPacketView::parse(&payload).unwrap();
+    let key =
+        dns_response_cache_key_for_request_action(&request, &plan.request_default_action, addr)
+            .unwrap();
+    let small = padded_response(&payload, 4096);
+    let large = padded_response(&payload, 4097);
+    let context = ProxyDnsRequestContext::from_timeout(Duration::from_secs(2));
+    record_accepted_dns_response_async(&plan, &key, &small, context, None)
+        .await
+        .unwrap();
+    let (_, hit) = request::lookup(&plan, &key, &request, context)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(hit.entry.packed_response.len(), 4096);
+    let route_only = response_cache::plan_dns_response_cache(&plan, unix_now(), &large)
+        .unwrap()
+        .unwrap();
+    assert!(route_only.entry.packed_response.is_empty());
+    assert_eq!(route_only.entry.ips, hit.entry.ips);
+    let refresh = RefreshGuard {
+        cache: plan.cache.clone(),
+        key: key.clone(),
+        entry: hit.entry.clone(),
+    };
+    assert!(
+        record_accepted_dns_response_async(&plan, &key, &large, context, Some(refresh))
+            .await
+            .is_err()
+    );
+    assert!(plan.cache.is_current(&key, &hit.entry));
+    record_accepted_dns_response_async(&plan, &key, &large, context, None)
+        .await
+        .unwrap();
+    assert_eq!(plan.cache.cache_metrics()["oversizedSkipped"], 2);
+    assert_eq!(plan.cache.entry_count().unwrap(), 0);
+    let snapshot = plan.cache.snapshot_for_reload().unwrap();
+    assert_eq!(
+        ResidentDnsRuntimeCache::default()
+            .restore_reload_snapshot(&snapshot)
+            .unwrap(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn explicit_failure_advances_without_waiting_for_the_first_gap() {
+    let a = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let b = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let addresses = [
+        a.local_addr().unwrap(),
+        b.local_addr().unwrap(),
+        "127.0.0.1:1".parse().unwrap(),
+    ];
+    let mut plan = ResidentDnsPlan::asis(0);
+    plan.request_default_action = group("staggered", "one,two,three", &addresses);
+    let query = build_dns_query_packet(22, "immediate.example", 1).unwrap();
+    let (answer, (), ()) = time::timeout(Duration::from_millis(240), async {
+        tokio::join!(
+            handle_resident_dns_udp_async(&plan, addresses[0], &query),
+            respond(&a, 2),
+            respond(&b, 0)
+        )
+    })
+    .await
+    .unwrap();
+    assert!(answer.unwrap().ends_with(&[192, 0, 2, 3]));
+}

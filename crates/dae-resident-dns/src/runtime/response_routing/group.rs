@@ -1,0 +1,188 @@
+use super::*;
+use futures_util::{StreamExt, stream::FuturesUnordered};
+use std::sync::atomic::Ordering::Relaxed;
+use std::time::Duration;
+use tokio::sync::oneshot;
+
+// One very wide group must not monopolize all speculative capacity.
+const MAX_PARALLEL: usize = 16;
+
+struct Live<'a> {
+    index: usize,
+    health: &'a health::Health,
+    attempt: health::Attempt,
+    started: time::Instant,
+    interrupt: Option<oneshot::Sender<()>>,
+}
+
+impl Live<'_> {
+    fn transfer_at(&self, deadline: time::Instant, left: usize) -> time::Instant {
+        let timeout = (2 * self.attempt.gap).max(Duration::from_millis(1500));
+        let share = deadline.saturating_duration_since(self.started) / (left as u32 + 1);
+        self.started + timeout.min(share)
+    }
+}
+
+impl Query<'_> {
+    pub(super) async fn group(
+        &self,
+        group: &upstream_model::ResidentDnsUpstreamGroup,
+        trace: Option<&mut ResidentDnsTraceSummary>,
+        admission: budget::Request,
+        first: Arc<budget::Lease>,
+    ) -> Candidate {
+        let stats = &self.plan.cache.activity;
+        stats.races.fetch_add(1, Relaxed);
+        let mut order: Vec<_> = group.members.iter().enumerate().collect();
+        if group.staggered || admission.background {
+            // Snapshot once so concurrent completions cannot change the sort order.
+            order.sort_by_cached_key(|(_, u)| u.target.resolved_addrs.health.rank());
+        }
+        let mut pending = order.into_iter();
+        let mut running = FuturesUnordered::new();
+        let mut active = Vec::<Live<'_>>::new();
+        let mut fallback: Option<(Candidate, Option<ResidentDnsTraceSummary>)> = None;
+        let mut primary = Some(first);
+        let mut next = time::Instant::now();
+        let deadline = self.context.deadline();
+        let mut started_count = 0;
+        loop {
+            let mut wake = None;
+            let mut blocked = false;
+            while pending.len() != 0 && time::Instant::now() < deadline {
+                if !active.is_empty() && group.staggered && time::Instant::now() < next {
+                    wake = Some(next);
+                    break;
+                }
+                let slot = if active.is_empty() {
+                    match primary.take() {
+                        Some(held) => held,
+                        None => admission.first(deadline).await?,
+                    }
+                } else if let Some(slot) = (active.len() < MAX_PARALLEL)
+                    .then(|| admission.extra())
+                    .flatten()
+                {
+                    slot
+                } else {
+                    // No amplification available. A silent request must leave
+                    // time for serial failover, even at the hard watermark.
+                    wake =
+                        Some(active[0].transfer_at(deadline, pending.len().div_ceil(active.len())));
+                    blocked = true;
+                    break;
+                };
+                let Some((index, upstream)) = pending.next() else {
+                    break;
+                };
+                let health = &upstream.target.resolved_addrs.health;
+                let Some(attempt) = health.begin() else {
+                    if active.is_empty() {
+                        primary = Some(slot)
+                    }
+                    continue;
+                };
+                let started = time::Instant::now();
+                next = started + attempt.gap;
+                let (interrupt, mut cutoff) = oneshot::channel();
+                active.push(Live {
+                    index,
+                    health,
+                    attempt,
+                    started,
+                    interrupt: Some(interrupt),
+                });
+                let mut summary = trace.as_deref().cloned();
+                let secondary = started_count > 0;
+                started_count += 1;
+                running.push(GROUPED.scope((), async move {
+                    if secondary {
+                        stats.secondary_started.fetch_add(1, Relaxed);
+                    }
+                    let work = self.candidate(Some(upstream.clone()), summary.as_mut());
+                    let result = tokio::select! {
+                        biased;
+                        result = budget::scoped(Some(Arc::clone(&slot)), work) => result,
+                        _ = &mut cutoff => Err(Failure {
+                            message: "DNS upstream serial failover timeout".into(),
+                            stale: true,
+                        }),
+                    };
+                    (index, result, summary, slot, secondary)
+                }));
+                if admission.background {
+                    break;
+                }
+            }
+            if active.is_empty() {
+                break;
+            }
+            let Some((index, result, summary, slot, secondary)) = (tokio::select! {
+                biased;
+                done = running.next() => done,
+                _ = time::sleep_until(wake.unwrap_or(deadline).min(deadline)) => {
+                    if time::Instant::now() >= deadline {
+                        for live in &active {
+                            live.health.failed(live.attempt);
+                        }
+                        fallback.get_or_insert((Err(Failure {
+                            message: "DNS upstream group deadline expired".into(),
+                            stale: true,
+                        }), None));
+                        break;
+                    }
+                    if blocked && let Some(stop) = active[0].interrupt.take() {
+                        budget::handoff();
+                        let _ = stop.send(());
+                    }
+                    continue;
+                }
+            }) else {
+                break;
+            };
+            let position = active
+                .iter()
+                .position(|l| l.index == index)
+                .ok_or_else(|| "DNS attempt disappeared".to_owned())?;
+            let live = active.remove(position);
+            if result.as_ref().is_ok_and(Answer::eligible) {
+                live.health.success(live.attempt, live.started.elapsed());
+                if group.staggered {
+                    for other in &active {
+                        other
+                            .health
+                            .slow_cancel(other.attempt, other.started.elapsed())
+                    }
+                }
+                if secondary {
+                    stats.secondary_wins.fetch_add(1, Relaxed);
+                }
+                fallback = Some((result, summary));
+                break;
+            }
+            if result.as_ref().is_err_and(|error| error.stale) {
+                live.health.failed(live.attempt)
+            }
+            if fallback
+                .as_ref()
+                .is_none_or(|(old, _)| failure_priority(&result) > failure_priority(old))
+            {
+                fallback = Some((result, summary));
+            }
+            // If an aborted cross-runtime handshake still owns a clone, its
+            // charge survives until that task exits. Never lend it twice.
+            if active.is_empty() && Arc::strong_count(&slot) == 1 {
+                primary = Some(slot)
+            }
+            next = time::Instant::now();
+            if admission.background {
+                break;
+            }
+        }
+        let (result, summary) = fallback.ok_or_else(|| "no DNS candidate available".to_owned())?;
+        if let (Some(t), Some(winner)) = (trace, summary) {
+            *t = winner;
+        }
+        result
+    }
+}

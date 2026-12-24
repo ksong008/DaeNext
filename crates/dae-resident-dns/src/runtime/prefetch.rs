@@ -18,7 +18,7 @@ pub(super) struct Job {
 }
 
 fn available(plan: &ResidentDnsPlan) -> bool {
-    !dae_resident_core::resident_memory_pressure()
+    budget::prefetch_available(plan.forwarders.resources)
         && plan.domain_routing.as_ref().is_none_or(|r| r.active())
 }
 

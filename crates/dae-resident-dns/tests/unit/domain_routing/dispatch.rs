@@ -454,3 +454,58 @@ async fn failed_cache_hit_repair_keeps_the_eviction_victim_and_propagates_failur
     assert_eq!(state.owner.tracker().ip_count(), 1);
     assert_eq!(plan.cache.cache_metrics()["routeRepairs"], 0);
 }
+
+#[tokio::test]
+async fn map_failure_returns_valid_wire_to_waiters_without_publishing_an_answer() {
+    use crate::runtime::{ResidentDnsPlan, build_dns_query_packet, handle_resident_dns_tcp_async};
+    fn fail(_: u32, _: &[DomainRoutingStateEntry], _: &[DomainRoutingIpKey]) -> io::Result<()> {
+        Err(io::Error::other("injected map failure"))
+    }
+    // ASIS TCP queries share the accepted wire response even if the map
+    // transaction fails. The next independent request must visit the server.
+    let mut routing = matching_domain_routing();
+    routing.test_apply_map = Some(fail);
+    let mut plan = ResidentDnsPlan::asis(0);
+    plan.domain_routing = Some(Arc::new(routing));
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = socket.local_addr().unwrap();
+    let server = async {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        for _ in 0..2 {
+            let (mut tcp, _) = socket.accept().await.unwrap();
+            let mut query = vec![0; tcp.read_u16().await.unwrap() as usize];
+            tcp.read_exact(&mut query).await.unwrap();
+            query[2] = 0x81;
+            query[3] = 0x80;
+            query[7] = 1;
+            query.extend_from_slice(&[192, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, 33]);
+            tcp.write_u16(query.len() as u16).await.unwrap();
+            tcp.write_all(&query).await.unwrap();
+        }
+    };
+    let client = async {
+        let a = build_dns_query_packet(1, "fail.example.test", 1).unwrap();
+        let b = build_dns_query_packet(2, "fail.example.test", 1).unwrap();
+        let (x, y) = tokio::join!(
+            handle_resident_dns_tcp_async(&plan, addr, &a),
+            handle_resident_dns_tcp_async(&plan, addr, &b)
+        );
+        let x = x.unwrap();
+        let y = y.unwrap();
+        assert_eq!(x[1], 1);
+        assert_eq!(y[1], 2);
+        assert_eq!(x[2..], y[2..]);
+        assert!(x.ends_with(&[192, 0, 2, 33]));
+        assert_eq!(plan.cache.cache_metrics()["routeWriteFailures"], 1);
+        handle_resident_dns_tcp_async(&plan, addr, &b)
+            .await
+            .unwrap();
+        assert_eq!(plan.cache.cache_metrics()["routeWriteFailures"], 2);
+        assert_eq!(plan.cache.entry_count().unwrap(), 0);
+    };
+    tokio::time::timeout(Duration::from_secs(4), async {
+        tokio::join!(server, client)
+    })
+    .await
+    .unwrap();
+}

@@ -44,6 +44,8 @@ pub(crate) struct CacheActivity {
     pub(crate) misses: AtomicU64,
     pub(crate) recheck_hits: AtomicU64,
     pub(crate) route_repairs: AtomicU64,
+    pub(crate) route_write_failures: AtomicU64,
+    pub(crate) oversized: AtomicU64,
     pub(crate) prefetch_queued: AtomicU64,
     pub(crate) prefetch_success: AtomicU64,
     pub(crate) prefetch_skipped: AtomicU64,
@@ -107,6 +109,7 @@ struct ResidentDnsRuntimeCacheState {
     next_sweep_unix: i64,
     retained_bytes: usize,
     capacity_evictions: u64,
+    byte_evictions: u64,
     stale_candidates: BTreeSet<(i64, Arc<ResidentDnsResponseCacheKey>)>,
 }
 
@@ -612,6 +615,7 @@ impl ResidentDnsRuntimeCache {
             return Ok(());
         }
         if entry.packed_response.len() > DNS_RUNTIME_CACHE_MAX_PACKED_RESPONSE_BYTES {
+            self.activity.oversized.fetch_add(1, Ordering::Relaxed);
             if self.stale_enabled() {
                 self.discard_response(&key);
             }
@@ -652,6 +656,9 @@ impl ResidentDnsRuntimeCache {
         metadata: EntryMetadata,
         restore: bool,
     ) -> bool {
+        if entry.packed_response.len() > DNS_RUNTIME_CACHE_MAX_PACKED_RESPONSE_BYTES {
+            return false;
+        }
         let limit = self.shard_limit(&key.base);
         let byte_limit =
             (limit * DNS_RUNTIME_CACHE_BYTES_PER_SLOT).max(DNS_RUNTIME_CACHE_MIN_SHARD_BYTES);
@@ -745,16 +752,22 @@ impl ResidentDnsRuntimeCache {
         let mut hits = 0;
         let mut expired = 0;
         let mut capacity = 0;
+        let mut by_bytes = 0;
         for state in self.shards.iter().map(lock_cache_shard) {
             entries += state.entries.len();
             bytes += state.retained_bytes;
             hits += state.stats.hit_total;
             expired += state.stats.expired_removal_total;
             capacity += state.capacity_evictions;
+            by_bytes += state.byte_evictions;
         }
         serde_json::json!({
             "misses": self.activity.misses.load(Ordering::Relaxed),
             "recheckHits": self.activity.recheck_hits.load(Ordering::Relaxed),
+            "upstreamBudget":crate::runtime::budget::metrics(),
+            "byteBudgetEvictions":by_bytes,
+            "oversizedSkipped":self.activity.oversized.load(Ordering::Relaxed),
+            "routeWriteFailures":self.activity.route_write_failures.load(Ordering::Relaxed),
             "routeRepairs": self.activity.route_repairs.load(Ordering::Relaxed),
             "prefetchQueued": self.activity.prefetch_queued.load(Ordering::Relaxed),
             "prefetchSuccess": self.activity.prefetch_success.load(Ordering::Relaxed),
