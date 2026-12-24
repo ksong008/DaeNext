@@ -146,6 +146,16 @@ pub(super) fn terminal_name(
 }
 
 pub fn cap_dns_response_ttls(packet: &mut [u8], limit: u32) -> Result<(), DnsError> {
+    adjust_ttls(packet, limit, false)
+}
+
+pub fn render_stale_ttls(packet: &mut [u8], ttl: u32) -> Result<(), DnsError> {
+    adjust_ttls(packet, ttl, true)?;
+    packet[3] &= !0x20;
+    Ok(())
+}
+
+fn adjust_ttls(packet: &mut [u8], limit: u32, stale: bool) -> Result<(), DnsError> {
     let view = DnsPacketView::parse(packet)?;
     let mut offset = view.answer_offset();
     let count = view.answer_count()
@@ -159,7 +169,11 @@ pub fn cap_dns_response_ttls(packet: &mut [u8], limit: u32) -> Result<(), DnsErr
             return Err(DnsError::UnexpectedEof);
         }
         if kind != 41 {
-            let ttl = read_u32(packet, fixed + 4)?.min(limit);
+            let ttl = if stale {
+                limit
+            } else {
+                read_u32(packet, fixed + 4)?.min(limit)
+            };
             packet[fixed + 4..fixed + 8].copy_from_slice(&ttl.to_be_bytes());
         }
         offset = end;

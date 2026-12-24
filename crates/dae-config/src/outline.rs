@@ -171,6 +171,8 @@ fn dns_outline() -> Value {
         "desc": "See more at https://github.com/daeuniverse/dae/blob/main/docs/en/configuration/dns.md.",
         "structure": [
             leaf("IpVersionPrefer", "ipversion_prefer", "int", None, Some("0 means no family preference; 4 prefers IPv4 and 6 prefers IPv6 for internal address ordering and connection establishment while retaining the other family as fallback. Client A/AAAA DNS responses are preserved. Strict family-only modes are not admitted."), false, false),
+            leaf("MaxTtl","max_ttl","uint32",Some("0"),Some("Cap DNS answer and route lifetime in seconds. Zero disables the cap."),false,false),
+            leaf("Resolver","resolver","config.KeyableString",None,Some("Named DNS upstream groups and aliases."),true,false),
             leaf("CacheTtl", "cache_ttl", "uint32", Some("0"), Some("Seconds to cache positive DNS answers. Zero follows upstream TTL. A matching fixed_domain_ttl takes precedence."), false, false),
             leaf("Prefetch", "prefetch", "bool", Some("false"), Some("Refresh frequently used positive DNS answers shortly before expiry."), false, false),
             leaf("StaleRetention", "stale_retention", "uint32", Some("0"), Some("Seconds an expired positive DNS answer may be reused after an upstream failure. Zero disables stale reuse."), false, false),

@@ -106,7 +106,7 @@ pub(super) fn parse_group(
     context: &str,
 ) -> Result<upstream_model::ResidentDnsUpstreamGroup, String> {
     let staggered = match function.name.as_str() {
-        "parallel" => false,
+        "parallel" | "ordered" => false,
         "staggered" => true,
         _ => return Err(format!("{context} does not admit action parameters")),
     };
@@ -143,10 +143,12 @@ pub(super) fn parse_group(
         }
     }
     let scope = ResidentDnsResponseCacheScope::Group {
+        ordered: function.name == "ordered",
         staggered,
         upstreams: members.iter().map(response_cache::upstream_scope).collect(),
     };
     Ok(upstream_model::ResidentDnsUpstreamGroup {
+        ordered: function.name == "ordered",
         staggered,
         members,
         scope,

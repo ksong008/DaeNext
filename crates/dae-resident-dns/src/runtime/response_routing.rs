@@ -75,7 +75,7 @@ impl Query<'_> {
         // flight::acquire rechecks the cache before entering this path.
         let version = self.plan.cache.start(&self.key.base);
         if refresh.is_none() && self.plan.cache.suppressed(self.key) {
-            if let Some(response) = self.plan.cache.stale_response(self.key, self.request) {
+            if let Some(response) = self.stale().await {
                 return Ok((response, "DNS stale after SERVFAIL"));
             }
             return Ok((
@@ -135,14 +135,18 @@ impl Query<'_> {
             _ => None,
         };
         if let Some(reason) = stale_reason
-            && let Some(wire) = self.plan.cache.stale_response(self.key, self.request)
+            && let Some(wire) = self.stale().await
         {
             if let Some(t) = trace {
                 t.cache = "stale".into();
             }
             return Ok((wire, reason));
         }
-        let answer = result.map_err(|e| e.message)?;
+        let mut answer = result.map_err(|e| e.message)?;
+        if self.plan.max_ttl != 0 && answer.eligible() {
+            dae_dns::hot_path::cap_dns_response_ttls(&mut answer.wire, self.plan.max_ttl)
+                .map_err(|e| e.to_string())?;
+        }
         let len = answer.wire.len();
         let bin = [128, 256, 512, 1232, 4096].partition_point(|&upper| upper < len);
         self.plan.cache.activity.wire_sizes[bin].fetch_add(1, Relaxed);
@@ -183,6 +187,35 @@ impl Query<'_> {
             DNS_TRACE_REASON_UPSTREAM_ACCEPTED
         };
         Ok((answer.wire, reason))
+    }
+
+    async fn stale(&self) -> Option<Vec<u8>> {
+        let cache = &self.plan.cache;
+        let (entry, mut wire, until) = cache.stale_snapshot(self.key, self.request)?;
+        if let Some(routing) = &self.plan.domain_routing
+            && !routing
+                .restore_stale(
+                    Arc::clone(cache),
+                    self.key.clone(),
+                    Arc::clone(&entry),
+                    until,
+                    self.context,
+                )
+                .await
+                .ok()?
+        {
+            return None;
+        }
+        if !cache.still_stale(self.key, &entry, until) {
+            return None;
+        }
+        let remaining = until - unix_now();
+        if remaining <= 0 {
+            return None;
+        }
+        dae_dns::hot_path::render_stale_ttls(&mut wire, remaining as u32).ok()?;
+        cache.count_stale();
+        Some(wire)
     }
 
     async fn candidate(

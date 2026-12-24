@@ -225,6 +225,15 @@ impl Marshaller {
 
     fn marshal_dns(&mut self, dns: &Dns) -> Result<(), ConfigError> {
         self.leaf("ipversion_prefer", dns.ipversion_prefer, 1);
+        if dns.max_ttl != 0 {
+            self.leaf("max_ttl", dns.max_ttl, 1);
+        }
+        if !dns.resolver.is_empty() {
+            self.section("resolver", 1, |this| {
+                this.marshal_keyable_string_list(&dns.resolver, 2);
+                Ok(())
+            })?;
+        }
         if !dns.fixed_domain_ttl.is_empty() {
             self.section("fixed_domain_ttl", 1, |this| {
                 this.marshal_keyable_string_list(&dns.fixed_domain_ttl, 2);

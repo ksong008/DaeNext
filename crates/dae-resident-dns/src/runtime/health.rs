@@ -29,15 +29,26 @@ fn now_ms() -> u64 {
 }
 
 impl Health {
-    fn gap(&self) -> Duration {
+    pub(super) fn preference_wait(&self) -> Duration {
+        self.p90()
+            .unwrap_or(Duration::from_millis(200))
+            .min(Duration::from_millis(200))
+    }
+    fn p90(&self) -> Option<Duration> {
         let n = (self.completed.load(Acquire) as usize).min(WINDOW);
         if n < 8 {
-            return Duration::from_millis(300);
+            return None;
         }
         let mut values = self.samples.each_ref().map(|s| s.load(Relaxed));
         values[..n].sort_unstable();
         let p90 = u64::from(values[(9 * n).div_ceil(10) - 1]);
-        Duration::from_millis((p90 * 6 / 5).clamp(150, 800))
+        Some(Duration::from_millis(p90))
+    }
+    fn gap(&self) -> Duration {
+        let Some(p90) = self.p90() else {
+            return Duration::from_millis(300);
+        };
+        Duration::from_millis((p90.as_millis() as u64 * 6 / 5).clamp(150, 800))
     }
 
     pub(super) fn rank(&self) -> u8 {

@@ -459,6 +459,20 @@
           },
           {
             "defaultValue": "0",
+            "desc": "Cap DNS answer and route lifetime in seconds. Zero disables the cap.",
+            "mapping": "max_ttl",
+            "name": "MaxTtl",
+            "type": "uint32"
+          },
+          {
+            "desc": "Named DNS upstream groups and aliases.",
+            "isArray": true,
+            "mapping": "resolver",
+            "name": "Resolver",
+            "type": "config.KeyableString"
+          },
+          {
+            "defaultValue": "0",
             "desc": "Seconds to cache positive DNS answers. Zero follows upstream TTL. A matching fixed_domain_ttl takes precedence.",
             "mapping": "cache_ttl",
             "name": "CacheTtl",

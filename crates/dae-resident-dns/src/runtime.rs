@@ -42,6 +42,7 @@ mod health;
 mod prefetch;
 use crate::cache::RefreshGuard;
 mod listener;
+mod named;
 mod request;
 use self::request::handle_resident_dns_request_without_preference;
 pub use self::request::{
@@ -242,6 +243,7 @@ pub struct ResidentDnsPolicy {
     pub request_matcher: Option<RequestMatcher>,
     pub response_matcher: Option<ResponseMatcher>,
     cache_ttl: u32,
+    max_ttl: u32,
     pub fixed_domain_ttl: Arc<BTreeMap<String, i64>>,
     pub ipversion_prefer: Option<u16>,
     pub mark: u32,
@@ -377,6 +379,7 @@ impl ResidentDnsPlan {
                 request_matcher: None,
                 response_matcher: None,
                 cache_ttl: 0,
+                max_ttl: 0,
                 fixed_domain_ttl: Arc::default(),
                 ipversion_prefer: None,
                 mark,
@@ -536,6 +539,9 @@ pub fn build_resident_dns_plan_with_refresh_interval(
     refresh_interval: std::time::Duration,
 ) -> Result<ResidentDnsPlan, String> {
     let so_mark_from_dae = effective_so_mark_from_dae(config.global.so_mark_from_dae);
+    let named = named::Resolvers::new(config)?;
+    let expanded = named.expand_config(config)?;
+    let config = expanded.as_ref().unwrap_or(config);
     let upstreams = parse_dns_upstreams(config, refresh_interval)?;
     let (target_refresh_owner, target_refresh_handle) =
         ResidentDnsTargetRefreshOwner::new(ResidentDnsResourceProfile::selected());
@@ -557,6 +563,7 @@ pub fn build_resident_dns_plan_with_refresh_interval(
             request_matcher,
             response_matcher,
             cache_ttl: config.dns.cache_ttl,
+            max_ttl: config.dns.max_ttl,
             fixed_domain_ttl: Arc::new(fixed_domain_ttl),
             ipversion_prefer,
             mark: so_mark_from_dae,
@@ -638,7 +645,9 @@ pub fn dns_request_action_name(action: &ResidentDnsRequestAction) -> &'static st
         ResidentDnsRequestAction::AsIs => DNS_TRACE_ROUTING_ASIS,
         ResidentDnsRequestAction::Reject => DNS_TRACE_ROUTING_REJECT,
         ResidentDnsRequestAction::Group(group) => {
-            if group.staggered {
+            if group.ordered {
+                "ordered"
+            } else if group.staggered {
                 "staggered"
             } else {
                 "parallel"

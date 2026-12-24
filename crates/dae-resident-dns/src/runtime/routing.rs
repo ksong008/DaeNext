@@ -10,8 +10,8 @@ mod actions;
 mod qtype;
 mod upstream_parse;
 
+pub(super) use actions::{dynamic_to_optional_single_function, parse_request_action_function};
 use actions::{
-    dynamic_to_optional_single_function, parse_request_action_function,
     parse_response_action_function, request_action_from_index, request_index_for_dynamic,
     request_index_for_function, response_action_from_index, response_index_for_dynamic,
     response_index_for_function,

@@ -50,7 +50,7 @@ async fn assert_stale_superseded_by_negative_answer(negative_rcode: u8) {
             .unwrap()
             .unwrap()
             .ttl(),
-        0,
+        5,
     );
     let negative = handle_resident_dns_udp_async(&plan, addr, QUERY)
         .await

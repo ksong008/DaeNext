@@ -294,3 +294,53 @@ fn edns_capacity_is_upstream_local_and_does_not_mutate_client_question() {
         512
     );
 }
+
+#[test]
+fn named_resolvers_expand_matching_groups_and_refuse_cycles() {
+    let mut config = dae_config::schema::build_config(
+        &dae_config::parser::parse_config("global {}\nrouting {}\n").unwrap(),
+    )
+    .unwrap();
+    config.dns.upstream = vec![
+        "a:udp://127.0.0.1".into(),
+        "b:udp://127.0.0.2".into(),
+        "c:udp://127.0.0.3".into(),
+    ];
+    config.dns.resolver = vec!["pair:ordered(a,b)".into(), "all:ordered(pair,c)".into()];
+    let named = named::Resolvers::new(&config).unwrap();
+    let action = named
+        .resolve(&named::Resolvers::parse("all").unwrap())
+        .unwrap();
+    assert_eq!(action.params.len(), 3);
+    config.dns.resolver = vec!["pair:all".into(), "all:pair".into()];
+    assert!(named::Resolvers::new(&config).is_err());
+}
+
+#[tokio::test]
+async fn ordered_prefers_a_valid_primary_but_never_waits_for_a_blackhole() {
+    for silent in [false, true] {
+        let primary = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let backup = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let a = primary.local_addr().unwrap();
+        let b = backup.local_addr().unwrap();
+        let mut plan = ResidentDnsPlan::asis(0);
+        plan.request_default_action = group("ordered", "one,two", &[a, b, a]);
+        let wire = build_dns_query_packet(1, "wait.test", 1).unwrap();
+        let reply = async {
+            if !silent {
+                time::sleep(Duration::from_millis(30)).await;
+                respond(&primary, 3).await
+            }
+        };
+        let (result, _, _) = time::timeout(Duration::from_millis(700), async {
+            tokio::join!(
+                handle_resident_dns_udp_async(&plan, a, &wire),
+                reply,
+                respond(&backup, 0)
+            )
+        })
+        .await
+        .unwrap();
+        assert_eq!(result.unwrap()[3] & 15, if silent { 0 } else { 3 });
+    }
+}

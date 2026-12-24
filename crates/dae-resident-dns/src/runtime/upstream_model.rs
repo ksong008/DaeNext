@@ -33,6 +33,7 @@ pub enum ResidentDnsRequestAction {
 
 #[derive(Clone, Debug)]
 pub struct ResidentDnsUpstreamGroup {
+    pub(super) ordered: bool,
     pub(super) staggered: bool,
     pub(super) members: Vec<ResidentDnsUpstream>,
     pub(super) scope: ResidentDnsResponseCacheScope,

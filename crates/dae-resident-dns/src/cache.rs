@@ -175,6 +175,7 @@ pub struct ResidentDnsResponseCacheKey {
 pub enum ResidentDnsResponseCacheScope {
     Reject,
     Group {
+        ordered: bool,
         staggered: bool,
         upstreams: Arc<[Self]>,
     },
@@ -381,27 +382,60 @@ impl ResidentDnsRuntimeCache {
         self.stale_retention != 0
     }
 
+    #[cfg(test)]
     pub(crate) fn stale_response(
         &self,
         key: &ResidentDnsResponseCacheKey,
         request: &DnsPacketView<'_>,
     ) -> Option<Vec<u8>> {
+        self.stale_snapshot(key, request).map(|(_, wire, _)| wire)
+    }
+
+    pub(crate) fn still_stale(
+        &self,
+        key: &ResidentDnsResponseCacheKey,
+        entry: &Arc<DnsCacheEntry>,
+        until: i64,
+    ) -> bool {
+        let now = unix_now();
+        lock_cache_shard(self.shard(&key.base))
+            .entries
+            .get(key)
+            .is_some_and(|s| {
+                Arc::ptr_eq(entry, &s.entry)
+                    && now < until
+                    && s.stale_until.is_some_and(|end| end >= until)
+            })
+    }
+
+    pub(crate) fn stale_snapshot(
+        &self,
+        key: &ResidentDnsResponseCacheKey,
+        request: &DnsPacketView<'_>,
+    ) -> Option<(Arc<DnsCacheEntry>, Vec<u8>, i64)> {
         if !self.stale_enabled() || key.reuse.is_none() {
             return None;
         }
         let now = unix_now();
-        let (entry, layout) = {
+        let (entry, layout, until) = {
             let state = lock_cache_shard(self.shard(&key.base));
             let stored = state.entries.get(key)?;
             if stored.entry.deadline_unix > now || stored.stale_until? <= now {
                 return None;
             }
-            (Arc::clone(&stored.entry), stored.metadata.layout.clone())
+            (
+                Arc::clone(&stored.entry),
+                stored.metadata.layout.clone(),
+                stored.stale_until?.min(now + 5),
+            )
         };
         let mut response = entry.fill_packed_response(request.id())?;
         layout.restore(request, &mut response, 0).then_some(())?;
+        Some((entry, response, until))
+    }
+
+    pub(crate) fn count_stale(&self) {
         self.stale_hits.fetch_add(1, Ordering::Relaxed);
-        Some(response)
     }
 
     pub(crate) fn discard_response(&self, key: &ResidentDnsResponseCacheKey) {
