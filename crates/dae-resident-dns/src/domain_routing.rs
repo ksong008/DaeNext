@@ -21,6 +21,7 @@ use super::unix_now;
 
 mod dispatch;
 mod projection;
+mod submissions;
 mod temporary;
 pub(crate) mod timings;
 pub(crate) use projection::Change;
@@ -49,6 +50,7 @@ pub struct ResidentDnsDomainRouting {
     // FIFO admission bounds blocking submissions to one per generation and
     // gives foreground commits a turn between maintenance batches.
     dispatch: Arc<tokio::sync::Mutex<()>>,
+    submissions: submissions::Queue,
     response_revisions: Arc<revision::ResponseRevisions>,
     state: Mutex<ResidentDnsDomainRoutingState>,
     maintenance: maintenance::ResidentDnsDomainRoutingMaintenanceSignal,
@@ -190,6 +192,7 @@ impl ResidentDnsDomainRouting {
             routing_matcher,
             mutation: Mutex::new(()),
             dispatch: Arc::new(tokio::sync::Mutex::new(())),
+            submissions: Default::default(),
             response_revisions: Arc::new(revision::ResponseRevisions::default()),
             state: Mutex::new(ResidentDnsDomainRoutingState {
                 owner: DomainRoutingOwner::default(),

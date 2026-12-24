@@ -298,6 +298,12 @@ fn timed_out_blocking_job_keeps_admission_until_it_exits_without_publishing() {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
         let routing = Arc::new(matching_domain_routing());
+        // Queue slots bound pending work. Maintenance admission is taken
+        // separately, only when the worker is actually running.
+        let mut held = Vec::new();
+        for _ in 0..62 {
+            held.push(routing.submissions.reserve().await.unwrap());
+        }
         for _ in 0..2 {
             assert!(
                 routing
@@ -310,11 +316,13 @@ fn timed_out_blocking_job_keeps_admission_until_it_exits_without_publishing() {
                     .await
                     .is_err()
             );
-            assert!(
-                routing.dispatch.try_lock().is_err(),
-                "timed out caller released a queued blocking job's slot"
-            );
         }
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), routing.submissions.reserve())
+                .await
+                .is_err(),
+            "timed out caller released a queued blocking job's slot"
+        );
         gate.release();
         blocker.await.unwrap();
         routing
@@ -508,4 +516,62 @@ async fn map_failure_returns_valid_wire_to_waiters_without_publishing_an_answer(
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn burst_beyond_queue_capacity_releases_abandoned_jobs_and_restarts() {
+    let routing = Arc::new(matching_domain_routing());
+    routing.state.lock().unwrap().cache = DnsCacheStore::new(128);
+    let guard = routing.dispatch.lock().await;
+    let count = Arc::new(AtomicUsize::new(0));
+    let mut pending = Vec::new();
+    for id in 0..96 {
+        let r = Arc::clone(&routing);
+        let calls = Arc::clone(&count);
+        pending.push(tokio::spawn(async move {
+            r.record_accepted_response_async(
+                response_plan(
+                    &format!("queued-{id}.example.test"),
+                    "203.0.113.1",
+                    unix_now() + 60,
+                ),
+                context(),
+                None,
+                move |_| {
+                    calls.fetch_add(1, Ordering::Relaxed);
+                    Ok(())
+                },
+            )
+            .await
+        }));
+    }
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    for job in pending.iter().step_by(2) {
+        job.abort();
+    }
+    let mut remaining = Vec::new();
+    for (id, job) in pending.into_iter().enumerate() {
+        if id % 2 == 0 {
+            assert!(job.await.unwrap_err().is_cancelled());
+        } else {
+            remaining.push(job);
+        }
+    }
+    drop(guard);
+    for job in remaining {
+        assert!(job.await.unwrap().unwrap());
+    }
+    assert_eq!(count.load(Ordering::Relaxed), 48);
+    assert_eq!(routing.cache_entry_count().unwrap(), 48);
+    assert!(
+        routing
+            .record_accepted_response_async(
+                response_plan("after.example.test", "203.0.113.2", unix_now() + 60),
+                context(),
+                None,
+                |_| Ok(())
+            )
+            .await
+            .unwrap()
+    );
 }

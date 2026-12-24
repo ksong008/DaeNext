@@ -18,6 +18,10 @@ pub struct DomainRoutingDnsEvent<'a> {
 pub(super) struct IpState {
     pub(super) owners: std::collections::HashSet<String>,
     // Most addresses have just one distinct policy, even with many owners.
+    #[expect(
+        clippy::box_collection,
+        reason = "single-policy IPs store only a pointer instead of an empty HashMap header"
+    )]
     pub(super) counts: Option<Box<HashMap<[u32; 32], usize>>>,
     pub(super) merged: [u32; 32],
 }
