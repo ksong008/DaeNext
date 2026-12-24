@@ -169,10 +169,21 @@ async fn resolve(
     if matches!(action, ResidentDnsRequestAction::AsIs) && asis_transport.is_none() {
         return Err(r#"dns request routing cannot use "asis" for locally bound dns listener; configure an explicit upstream instead"#.into());
     }
+    let terminating = !matches!(action, ResidentDnsRequestAction::AsIs);
+    let recursive = request.packet()[2] & 1 != 0;
+    let normalized = terminating
+        .then(|| crate::edns::upstream_query(request, complete(&action)))
+        .transpose()?
+        .flatten();
+    let request = match normalized.as_deref() {
+        Some(wire) => &DnsPacketView::parse(wire).map_err(|e| e.to_string())?,
+        None => request,
+    };
     let key = response_cache::scoped_key(base, request, &action, original_dst);
     let started = Instant::now();
     if let Some((wire, hit)) = lookup(plan, &key, request, context).await? {
-        if hit.refresh
+        if recursive
+            && hit.refresh
             && let Some(queue) = &plan.prefetch
         {
             queue.enqueue(
@@ -190,6 +201,11 @@ async fn resolve(
             DNS_TRACE_ROUTING_CACHE.clone_into(&mut t.response_routing);
         }
         return Ok((wire, DNS_TRACE_REASON_CACHE_HIT));
+    }
+    if terminating && !recursive {
+        let mut reply = build_reject_response(request.packet(), request)?;
+        reply[3] = (reply[3] & 0xf0) | 5;
+        return Ok((reply, "nonrecursive DNS cache miss"));
     }
     plan.cache
         .activity
@@ -248,6 +264,17 @@ async fn resolve(
             .map_err(String::as_str),
     );
     result
+}
+
+fn complete(action: &ResidentDnsRequestAction) -> bool {
+    match action {
+        ResidentDnsRequestAction::Upstream(u) => u.scheme != ResidentDnsUpstreamScheme::Udp,
+        ResidentDnsRequestAction::Group(g) => g
+            .members
+            .iter()
+            .all(|u| u.scheme != ResidentDnsUpstreamScheme::Udp),
+        _ => false,
+    }
 }
 
 pub(super) async fn lookup(

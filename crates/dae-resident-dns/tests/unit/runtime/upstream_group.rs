@@ -205,3 +205,92 @@ async fn explicit_failure_advances_without_waiting_for_the_first_gap() {
     .unwrap();
     assert!(answer.unwrap().ends_with(&[192, 0, 2, 3]));
 }
+
+#[tokio::test]
+async fn servfail_is_suppressed_and_nonrecursive_misses_do_not_send() {
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let addr = socket.local_addr().unwrap();
+    let mut plan = ResidentDnsPlan::asis(0);
+    let ResidentDnsRequestAction::Group(g) = group(
+        "parallel",
+        "one,two",
+        &[addr, "127.0.0.1:3".parse().unwrap(), addr],
+    ) else {
+        unreachable!()
+    };
+    plan.request_default_action = ResidentDnsRequestAction::Upstream(g.members[0].clone());
+    let mut wire = build_dns_query_packet(17, "failure.test", 1).unwrap();
+    wire[2] = 0;
+    let r = handle_resident_dns_udp_async(&plan, addr, &wire)
+        .await
+        .unwrap();
+    assert_eq!(r[3] & 15, 5);
+    assert_eq!(plan.cache.cache_metrics()["upstreamExchanges"], 0);
+    wire[2] = 1;
+    let (first, _) = tokio::join!(
+        handle_resident_dns_udp_async(&plan, addr, &wire),
+        respond(&socket, 2)
+    );
+    assert_eq!(first.unwrap()[3] & 15, 2);
+    wire[1] = 55;
+    let second = handle_resident_dns_udp_async(&plan, addr, &wire)
+        .await
+        .unwrap();
+    assert_eq!(second[1], 55);
+    assert_eq!(second[3] & 15, 2);
+    assert_eq!(plan.cache.cache_metrics()["upstreamExchanges"], 1);
+    time::sleep(Duration::from_millis(2050)).await;
+    let (recovered, _) = tokio::join!(
+        handle_resident_dns_udp_async(&plan, addr, &wire),
+        respond(&socket, 0)
+    );
+    assert!(recovered.unwrap().ends_with(&[192, 0, 2, 3]));
+}
+
+#[tokio::test]
+async fn wide_allowance_reserves_late_candidates_and_tcp_fallback() {
+    let addr = "127.0.0.1:53".parse().unwrap();
+    let ResidentDnsRequestAction::Group(g) = group(
+        "parallel",
+        "one,two",
+        &[addr, "127.0.0.1:3".parse().unwrap(), addr],
+    ) else {
+        unreachable!()
+    };
+    let mut g = (*g).clone();
+    g.members = (0..17)
+        .map(|index| ResidentDnsUpstream {
+            index,
+            ..g.members[0].clone()
+        })
+        .collect();
+    exchanges::scope(&ResidentDnsRequestAction::Group(Arc::new(g)), async {
+        assert!(exchanges::charge(None, false).is_ok());
+        assert!(exchanges::charge(None, false).is_err());
+        for id in 0..17 {
+            assert!(exchanges::charge(Some(id), false).is_ok());
+        }
+        assert!(exchanges::charge(Some(16), true).is_ok());
+        assert!(exchanges::charge(Some(16), true).is_err());
+    })
+    .await;
+}
+
+#[test]
+fn edns_capacity_is_upstream_local_and_does_not_mutate_client_question() {
+    let mut query = build_dns_query_packet(9, "sizing.test", 1).unwrap();
+    query[11] = 1;
+    query.extend([0, 0, 41, 2, 0, 0, 0, 128, 0, 0, 4, 0, 12, 0, 0]);
+    let request = DnsPacketView::parse(&query).unwrap();
+    let wire = crate::edns::upstream_query(&request, true)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        &wire[wire.len() - 11..],
+        &[0, 0, 41, 4, 208, 0, 0, 128, 0, 0, 0]
+    );
+    assert_eq!(
+        crate::edns::Edns::limit(crate::edns::inspect(&request).unwrap()),
+        512
+    );
+}

@@ -6,6 +6,7 @@ pub(crate) const UDP_LIMIT: u16 = 1232;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Edns {
+    offset: usize,
     size: u16,
     pub version: u8,
     pub extended_rcode: u8,
@@ -72,6 +73,7 @@ fn scan(view: &DnsPacketView<'_>, opt: &mut Option<Edns>) -> Result<(), String> 
             }
             let version = packet[fixed + 5];
             *opt = Some(Edns {
+                offset,
                 size: field(fixed + 2),
                 version,
                 extended_rcode: packet[fixed + 4],
@@ -103,4 +105,77 @@ pub(crate) fn extended_rcode(response: &[u8]) -> Option<u8> {
     inspect(&view)
         .ok()
         .map(|opt| opt.map_or(0, |x| x.extended_rcode))
+}
+
+/// Terminate only layouts with one final, uncompressed OPT. Unknown
+/// extensions, signatures and additional records retain their wire semantics.
+pub(crate) fn upstream_query(
+    request: &DnsPacketView<'_>,
+    complete: bool,
+) -> Result<Option<Vec<u8>>, String> {
+    let p = request.packet();
+    let start = request.answer_offset();
+    if p[6..12] != [0, 0, 0, 0, 0, 1] || p.len() < start + 11 || p[start..start + 3] != [0, 0, 41] {
+        return Ok(None);
+    }
+    let Some(opt) = inspect(request)? else {
+        return Ok(None);
+    };
+    if opt.version != 0 || opt.extended_rcode != 0 {
+        return Ok(None);
+    }
+    let mut data = &p[start + 11..];
+    let mut stripped = Vec::new();
+    while !data.is_empty() {
+        let kind = u16::from_be_bytes([data[0], data[1]]);
+        let end = 4 + usize::from(u16::from_be_bytes([data[2], data[3]]));
+        if !matches!(kind, 10..=12) {
+            stripped.extend_from_slice(&data[..end]);
+        }
+        data = &data[end..];
+    }
+    let resize = complete && stripped.is_empty() && opt.size != UDP_LIMIT;
+    if !resize && p.len() == start + 11 + stripped.len() {
+        return Ok(None);
+    }
+    let mut query = p[..start + 11].to_vec();
+    if resize {
+        query[start + 3..start + 5].copy_from_slice(&UDP_LIMIT.to_be_bytes());
+    }
+    query[start + 9..start + 11].copy_from_slice(&(stripped.len() as u16).to_be_bytes());
+    query.extend_from_slice(&stripped);
+    Ok(Some(query))
+}
+
+/// A final OPT can be rebuilt without moving any compressed owner names.
+pub(crate) fn render_opt(request: &DnsPacketView<'_>, wire: &mut Vec<u8>) -> Result<(), String> {
+    let Some(offer) = inspect(request)? else {
+        return Ok(());
+    };
+    if dae_dns::DnsRequestReuse::from_request(request).is_none() {
+        return Ok(());
+    }
+    let response = DnsPacketView::parse(wire).map_err(|e| e.to_string())?;
+    let received = inspect(&response)?;
+    let mut n = u16::from_be_bytes([wire[10], wire[11]]);
+    if let Some(opt) = received {
+        if opt.version != 0
+            || opt.offset
+                + 11
+                + usize::from(u16::from_be_bytes([
+                    wire[opt.offset + 9],
+                    wire[opt.offset + 10],
+                ]))
+                != wire.len()
+        {
+            return Err("cannot safely terminate a non-final upstream OPT".into());
+        }
+        wire.truncate(opt.offset);
+        n -= 1;
+    }
+    if wire.len() <= 65535 - 11 {
+        offer.append(wire, received.map_or(0, |opt| opt.extended_rcode));
+        wire[10..12].copy_from_slice(&(n + 1).to_be_bytes());
+    }
+    Ok(())
 }

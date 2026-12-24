@@ -300,6 +300,11 @@ where
     } else {
         width
     };
+    let fallback = exchanges::TCP_FALLBACK.try_with(|_| ()).is_ok();
+    let submit = |target| async {
+        exchanges::charge(Some(upstream.index), fallback)?;
+        attempt(target).await
+    };
     let mut current_targets = targets;
     let mut current_failures = failures;
     for pass in 0..=1 {
@@ -320,7 +325,7 @@ where
                 extra
             };
             if let Some(target) = remaining.next() {
-                attempts.push(budget::scoped(lease, attempt(target)));
+                attempts.push(budget::scoped(lease, submit(target)));
             }
         }
         while let Some(result) = attempts.next().await {
@@ -351,7 +356,7 @@ where
                 if let Ok(lease) = admission
                     && let Some(target) = remaining.next()
                 {
-                    attempts.push(budget::scoped(lease, attempt(target)));
+                    attempts.push(budget::scoped(lease, submit(target)));
                 }
             }
         }

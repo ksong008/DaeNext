@@ -178,6 +178,7 @@ impl ResidentDnsUdpForwarder {
                 .await
                 .map_err(ResidentDnsTransportError::message)?;
             if attempt > 0 {
+                exchanges::charge(None, false)?;
                 handle.record_retry();
             }
             match handle

@@ -225,24 +225,36 @@ async fn forward_dns_tcp_branch_async(
             upstream.tag, upstream.target.authority
         ));
     }
-    race_dns_upstream_targets_with_refresh(
-        upstream,
-        resolved,
-        "forward DNS tcp+udp TCP branch to",
-        targets,
-        failures,
-        forwarders.resources.upstream_candidate_race_width(),
-        context,
-        || async {
-            refresh_dns_upstream_targets(plan, upstream, resolved, L4Proto::Tcp, context.deadline())
-                .await
-        },
-        |target| async move {
-            forward_dns_tcp_to_routed_target_async(upstream, target, payload, forwarders, context)
-                .await
-        },
-    )
-    .await
+    exchanges::TCP_FALLBACK
+        .scope(
+            (),
+            race_dns_upstream_targets_with_refresh(
+                upstream,
+                resolved,
+                "forward DNS tcp+udp TCP branch to",
+                targets,
+                failures,
+                forwarders.resources.upstream_candidate_race_width(),
+                context,
+                || async {
+                    refresh_dns_upstream_targets(
+                        plan,
+                        upstream,
+                        resolved,
+                        L4Proto::Tcp,
+                        context.deadline(),
+                    )
+                    .await
+                },
+                |target| async move {
+                    forward_dns_tcp_to_routed_target_async(
+                        upstream, target, payload, forwarders, context,
+                    )
+                    .await
+                },
+            ),
+        )
+        .await
 }
 
 fn combined_tcp_udp_error(

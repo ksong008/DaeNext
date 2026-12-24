@@ -180,6 +180,7 @@ async fn forward_dns_h3_cached(
                     )
                 })?;
             context.ensure(ProxyDnsRequestStage::Retry)?;
+            exchanges::retry()?;
             let (mut client, _) =
                 cached_dns_h3_client(&forwarder, context)
                     .await
