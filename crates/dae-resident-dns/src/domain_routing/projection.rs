@@ -103,6 +103,7 @@ impl ResidentDnsDomainRouting {
         whole: bool,
         mutation: &std::sync::MutexGuard<'_, ()>,
     ) -> Result<bool, String> {
+        let started = Instant::now();
         let prepared = self.prepare_response(answer)?;
         let transient = answer.min_ttl == 0 || matches!(answer.key.qtype, 64 | 65);
         let update = prepared.as_ref().filter(|_| !transient);
@@ -163,6 +164,8 @@ impl ResidentDnsDomainRouting {
             ))
         });
         let mut events = Some(deletes.chain(removals).chain(additions).chain(inserts));
+        timings::record(5, started);
+        let merging = Instant::now();
         let result =
             self.fence
                 .inner
@@ -202,6 +205,7 @@ impl ResidentDnsDomainRouting {
                     }
                     Ok(())
                 });
+        timings::record(4, merging);
         let mut state = self.lock_state()?;
         state.restore_owner(owner, mutation);
         result.map_err(|e| e.to_string())?;

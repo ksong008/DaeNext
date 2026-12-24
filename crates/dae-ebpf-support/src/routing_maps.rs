@@ -229,6 +229,18 @@ fn domain_value_width(value_size: u32, updates: &[DomainRoutingMapEntry]) -> io:
     Ok(width)
 }
 
+// Only the DNS domain transaction path contributes to these counters.
+// A failed operation and the subsequent rollback are both counted.
+static DOMAIN_CALLS: [std::sync::atomic::AtomicU64; 3] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
+/// Attempted domain element operations in lookup, update and delete order.
+pub fn domain_element_operations() -> [u64; 3] {
+    DOMAIN_CALLS
+        .each_ref()
+        .map(|n| n.load(std::sync::atomic::Ordering::Relaxed))
+}
+
 fn apply_domain_entries(
     map: &ValidatedRuntimeMapHandle,
     updates: &[DomainRoutingMapEntry],
@@ -247,6 +259,7 @@ fn apply_domain_entries(
             continue;
         }
         let mut old_value = [0_u8; size_of::<BpfDomainRouting>()];
+        DOMAIN_CALLS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let old_value = match map.lookup_elem_bytes(plain_bytes(&key), &mut old_value[..width]) {
             Ok(()) => Some(old_value),
             Err(error) if error.raw_os_error() == Some(libc::ENOENT) => None,
@@ -256,6 +269,7 @@ fn apply_domain_entries(
     }
 
     for entry in updates {
+        DOMAIN_CALLS[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if let Err(err) =
             map.update_elem_bytes(plain_bytes(&entry.key), &plain_bytes(&entry.value)[..width])
         {
@@ -266,6 +280,7 @@ fn apply_domain_entries(
         }
     }
     for key in deletes {
+        DOMAIN_CALLS[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if let Err(err) = map.delete_elem_bytes(plain_bytes(key))
             && err.raw_os_error() != Some(libc::ENOENT)
         {
@@ -287,6 +302,8 @@ fn rollback_domain_routing_snapshot(
 ) -> io::Result<()> {
     let mut first_error = None;
     for (key, old_value) in snapshots.iter().rev() {
+        DOMAIN_CALLS[if old_value.is_some() { 1 } else { 2 }]
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let result = match old_value {
             Some(old_value) => map.update_elem_bytes(
                 plain_bytes(key),
