@@ -154,9 +154,7 @@ pub fn apply_state_schema(conn: &Connection) -> io::Result<()> {
         params![RUNTIME_EXTERNAL_INPUT_VERSION_METADATA_KEY],
     )
     .map_err(sqlite_io_error)?;
-    for field in ["fetch_dns", "node_dns"] {
-        ensure_table_column(conn, "subscriptions", field, "TEXT")?;
-    }
+    ensure_subscription_dns_columns(conn)?;
     ensure_table_column(
         conn,
         "subscriptions",
@@ -243,6 +241,25 @@ fn migrate_legacy_geodata_reload_pending(conn: &Connection) -> io::Result<()> {
         params![migration_id],
     )
     .map_err(sqlite_io_error)?;
+    Ok(())
+}
+
+// v2 predates these additive, nullable fields. Keep the database readable
+// by the previous release without replaying unrelated v1 migrations.
+pub(super) fn subscription_dns_columns_ready(conn: &Connection) -> io::Result<bool> {
+    conn.query_row(
+        "SELECT COUNT(*) = 2 FROM pragma_table_info('subscriptions')
+         WHERE name IN ('fetch_dns', 'node_dns')",
+        [],
+        |row| row.get(0),
+    )
+    .map_err(sqlite_io_error)
+}
+
+pub(super) fn ensure_subscription_dns_columns(conn: &Connection) -> io::Result<()> {
+    for field in ["fetch_dns", "node_dns"] {
+        ensure_table_column(conn, "subscriptions", field, "TEXT")?;
+    }
     Ok(())
 }
 

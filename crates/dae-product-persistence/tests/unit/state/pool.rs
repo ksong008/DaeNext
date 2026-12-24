@@ -99,3 +99,51 @@ fn pooled_metadata_serializes_parallel_transactions_and_read_only_copy_includes_
     );
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn current_v2_adds_optional_subscription_dns_atomically_even_on_cached_connections() {
+    let (dir, path) = fixture();
+    let external = open_state_connection(&path).unwrap();
+    external
+        .execute_batch(
+            "INSERT INTO subscriptions (link,tag) VALUES ('fixture', 'original');
+         ALTER TABLE subscriptions DROP COLUMN fetch_dns;
+         ALTER TABLE subscriptions DROP COLUMN node_dns;",
+        )
+        .unwrap();
+    assert_eq!(state_schema_version(&external).unwrap(), 2);
+    assert!(ensure_state_schema_with_precommit_failure(&path).is_err());
+    let count: i64 = external.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info('subscriptions') WHERE name IN ('fetch_dns', 'node_dns')",
+        [], |row| row.get(0)
+    ).unwrap();
+    assert_eq!(count, 0);
+    ensure_state_schema(&path).unwrap();
+    let original: (String, Option<String>, Option<String>) = external
+        .query_row(
+            "SELECT tag,fetch_dns,node_dns FROM subscriptions WHERE link='fixture'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(original, ("original".to_owned(), None, None));
+    external
+        .execute_batch(
+            "UPDATE subscriptions SET node_dns='192.0.2.1:53';
+         ALTER TABLE subscriptions DROP COLUMN fetch_dns;",
+        )
+        .unwrap();
+    ensure_state_schema(&path).unwrap();
+    ensure_state_schema(&path).unwrap();
+    let retained: bool = external
+        .query_row(
+            "SELECT fetch_dns IS NULL AND node_dns='192.0.2.1:53' FROM subscriptions",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(retained);
+    assert_eq!(state_schema_version(&external).unwrap(), 2);
+    drop(external);
+    fs::remove_dir_all(dir).unwrap();
+}

@@ -148,9 +148,21 @@ pub(crate) fn runtime_resources(
     // A direct binding and a subscription can return the same row. Decode
     // its strings once and keep only the row index in both lists.
     let mut resolver_by_subscription = BTreeMap::new();
-    let mut statement = conn
-        .prepare("SELECT id,node_dns FROM subscriptions WHERE node_dns IS NOT NULL")
+    // Read-only validation can precede the writable v2 schema upgrade.
+    // Old subscriptions have no override. Keep other SQL errors visible.
+    let has_node_dns: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('subscriptions') WHERE name='node_dns')",
+            [],
+            |row| row.get(0),
+        )
         .map_err(io::Error::other)?;
+    let sql = if has_node_dns {
+        "SELECT id,node_dns FROM subscriptions WHERE node_dns IS NOT NULL"
+    } else {
+        "SELECT id,NULL FROM subscriptions WHERE 0"
+    };
+    let mut statement = conn.prepare(sql).map_err(io::Error::other)?;
     let overrides = statement
         .query_map([], |row| {
             Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
