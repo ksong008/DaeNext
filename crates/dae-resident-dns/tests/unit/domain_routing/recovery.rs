@@ -62,7 +62,8 @@ fn retry_uses_latest_intent_and_cannot_cross_a_bank_switch() {
                 &p,
                 r.prepare_response(&p).unwrap(),
                 None,
-                &r.lock_mutation().unwrap()
+                &r.lock_mutation().unwrap(),
+                None,
             )
             .unwrap()
         );
@@ -73,7 +74,8 @@ fn retry_uses_latest_intent_and_cannot_cross_a_bank_switch() {
             &p,
             r.prepare_response(&p).unwrap(),
             None,
-            &r.lock_mutation().unwrap()
+            &r.lock_mutation().unwrap(),
+            None,
         )
         .unwrap()
     );
@@ -127,6 +129,7 @@ fn rotating_zero_ttl_owners_are_bounded_and_never_restored() {
             r.prepare_response(&p).unwrap(),
             None,
             &r.lock_mutation().unwrap(),
+            None,
         )
         .unwrap();
     }
@@ -162,7 +165,8 @@ fn full_dirty_set_reconciles_latest_additions_and_deletions_in_bounded_batches()
                 &p,
                 r.prepare_response(&p).unwrap(),
                 None,
-                &r.lock_mutation().unwrap()
+                &r.lock_mutation().unwrap(),
+                None,
             )
             .unwrap()
         );
@@ -223,6 +227,7 @@ fn failed_replacement_and_failed_retry_keep_both_intents_until_convergence() {
                 route.prepare_response(&plan).unwrap(),
                 None,
                 &route.lock_mutation().unwrap(),
+                None,
             )
             .unwrap()
     };
@@ -248,4 +253,67 @@ fn failed_replacement_and_failed_retry_keep_both_intents_until_convergence() {
         })
         .unwrap()
         .unwrap();
+}
+
+#[tokio::test]
+async fn inline_eviction_fences_the_old_revision_and_repairs_both_ips_before_reuse() {
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    let mut r = matching_domain_routing();
+    r.test_apply_map = Some(|_, adds, deletes| {
+        let call = CALLS.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(adds.len(), 1);
+        if call == 0 {
+            assert!(deletes.is_empty());
+            return Ok(());
+        }
+        assert_eq!(adds[0].key, ip_to_key("192.0.2.2".parse().unwrap()));
+        assert_eq!(deletes, &[ip_to_key("192.0.2.1".parse().unwrap())]);
+        if call == 1 {
+            Err(io::Error::other("failed replacement"))
+        } else {
+            Ok(())
+        }
+    });
+    let r = Arc::new(r);
+    let cache = Arc::new(crate::ResidentDnsRuntimeCache::default());
+    let old = response_plan("old.example.test", "192.0.2.1", unix_now() + 60);
+    let new = response_plan("new.example.test", "192.0.2.2", unix_now() + 60);
+    let submit = |p: DnsResponseCachePlan, expected: bool| {
+        let change = Change {
+            version: cache.start(&p.key),
+            cache: Arc::clone(&cache),
+            whole: false,
+            source: None,
+            negative: false,
+            nx: false,
+            refresh: None,
+        };
+        r.record_accepted_response_async(
+            p,
+            ProxyDnsRequestContext::from_timeout(Duration::from_secs(2)),
+            Some(change),
+            move |_| {
+                assert!(expected);
+                Ok(())
+            },
+        )
+    };
+    assert!(submit(old.clone(), true).await.unwrap());
+    let revision = r.response_revisions.begin(&old.key).unwrap();
+    assert!(!submit(new.clone(), false).await.unwrap());
+    assert!(!revision.can_commit().unwrap());
+    assert!(r.repair_wait().is_some());
+    {
+        let state = r.lock_state().unwrap();
+        assert!(!state.cache.contains_key(&old.key));
+        assert!(state.cache.contains_key(&new.key));
+        assert_eq!(state.owner.tracker().ip_count(), 1);
+    }
+    tokio::task::spawn_blocking(move || {
+        r.repair_batch().unwrap();
+        assert!(r.repair_wait().is_none());
+    })
+    .await
+    .unwrap();
+    assert_eq!(CALLS.load(Ordering::SeqCst), 3);
 }

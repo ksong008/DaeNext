@@ -100,7 +100,13 @@ pub(super) async fn record_accepted_dns_response_async(
     if accepted.min_ttl == 0 {
         accepted.entry.original_deadline_unix = now;
     }
-    let key = cache_key.with_base(accepted.key.clone());
+    let prepared = can_store.then(|| {
+        plan.cache.prepare_response(
+            now,
+            cache_key.with_base(accepted.key.clone()),
+            &accepted.entry,
+        )
+    });
     let cache = Arc::clone(&plan.cache);
     let publish = move |p: DnsResponseCachePlan| {
         if whole {
@@ -113,11 +119,12 @@ pub(super) async fn record_accepted_dns_response_async(
                 }
             }
         }
-        if !can_store {
+        if let Some(prepared) = prepared {
+            cache.publish_prepared(now, prepared, p.entry)
+        } else {
             cache.discard_base_key(&p.key)?;
-            return Ok(());
+            Ok(())
         }
-        cache.publish_response(now, key, p.entry)
     };
     if let Some(routing) = &plan.domain_routing {
         let background = refresh.is_some();

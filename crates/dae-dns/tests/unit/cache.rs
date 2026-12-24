@@ -222,3 +222,37 @@ fn routing_reservation_is_fallible_without_affecting_expiry_or_capacity() {
     cache.reserve_entry_capacity();
     assert!(capacity(&cache) >= 1024);
 }
+
+#[test]
+fn single_address_admission_reuses_the_exact_victim_and_rejects_fanout() {
+    for capacity in [2, 17] {
+        let mut cache = DnsCacheStore::new(capacity);
+        let new = DnsCacheKey::new("new.test", 1, 1);
+        let victim = DnsCacheKey::new("0.test", 1, 1);
+        assert!(matches!(
+            cache.single_address_slot(&new),
+            Some(SingleAddressSlot::Vacant)
+        ));
+        for i in (0..capacity).rev() {
+            let deadline = 100 + i as i64;
+            let mut entry = DnsCacheEntry::new(deadline, deadline);
+            entry.ips.push("192.0.2.1".parse().unwrap());
+            cache.insert(0, DnsCacheKey::new(format!("{i}.test"), 1, 1), entry);
+        }
+        assert!(matches!(
+            cache.single_address_slot(&victim),
+            Some(SingleAddressSlot::Replace)
+        ));
+        let Some(SingleAddressSlot::Evict(key, old)) = cache.single_address_slot(&new) else {
+            panic!("expected capacity eviction")
+        };
+        assert_eq!(key, victim);
+        assert!(Arc::ptr_eq(&old, &cache.shared_entry(&key).unwrap()));
+        assert_eq!(Some(key), cache.capacity_eviction_key_for_insert(&new));
+        let mut multiple = (*old).clone();
+        multiple.ips.push("192.0.2.2".parse().unwrap());
+        cache.insert(0, victim.clone(), multiple);
+        assert!(!cache.single_address_replacement(&new));
+        assert!(!cache.single_address_replacement(&victim));
+    }
+}

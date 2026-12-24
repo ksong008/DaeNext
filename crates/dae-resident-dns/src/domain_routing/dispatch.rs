@@ -1,6 +1,7 @@
 use super::*;
 use crate::outcome::{self, Kind};
 use crate::{ResidentDnsResponseCacheKey, ResidentDnsRuntimeCache};
+use dae_dns::cache::SingleAddressSlot;
 use dae_resident_transport::{
     ProxyDnsRequestContext, ProxyDnsRequestFailure, ProxyDnsRequestStage,
 };
@@ -130,65 +131,74 @@ impl ResidentDnsDomainRouting {
             let inline = admission
                 .as_ref()
                 .and_then(|_| self.try_address_mutation(key));
-            let operation =
-                move |routing: &Self, mutation: Option<&std::sync::RwLockWriteGuard<'_, ()>>| {
-                    if !revision.can_commit()? {
-                        return Ok(true);
+            let operation = move |routing: &Self,
+                                  mutation: Option<&std::sync::RwLockWriteGuard<'_, ()>>,
+                                  slot: Option<&SingleAddressSlot>,
+                                  revision: &revision::ResponseRevision,
+                                  change: Option<&Change>| {
+                if !revision.can_commit()? {
+                    return Ok(true);
+                }
+                let commit = || {
+                    if let Some(change) = change
+                        && let Some(guard) = &change.refresh
+                        && (!routing.active() || !guard.current())
+                    {
+                        return Err(Kind::Superseded.error("DNS prefetch superseded before commit"));
                     }
-                    let commit = || {
-                        if let Some(change) = &change
-                            && let Some(guard) = &change.refresh
-                            && (!routing.active() || !guard.current())
-                        {
-                            return Err(
-                                Kind::Superseded.error("DNS prefetch superseded before commit")
-                            );
+                    if let Some(c) = change
+                        && c.version.superseded(&cache_plan.key, &cache_plan.entry)
+                    {
+                        return Err(
+                            Kind::Superseded.error("DNS target invalidated before publication")
+                        );
+                    }
+                    let whole = change.is_some_and(|c| c.whole);
+                    let ok = if let Some(mutation) = mutation {
+                        routing
+                            .commit_live(&cache_plan, prepared, change, mutation, slot)
+                            .map_err(|e| Kind::Projection.error(e))?
+                    } else {
+                        // Shared readers can overlap. Recheck under the name's
+                        // publication lock before invalidating older repairs.
+                        if !revision.can_commit()? {
+                            return Ok(true);
                         }
-                        if let Some(c) = &change
-                            && c.version.superseded(&cache_plan.key, &cache_plan.entry)
-                        {
-                            return Err(
-                                Kind::Superseded.error("DNS target invalidated before publication")
-                            );
-                        }
-                        let whole = change.as_ref().is_some_and(|c| c.whole);
-                        let ok = if let Some(mutation) = mutation {
-                            routing
-                                .commit_live(&cache_plan, prepared, change.as_ref(), mutation)
-                                .map_err(|e| Kind::Projection.error(e))?
-                        } else {
-                            // Shared readers can overlap. Recheck under the name's
-                            // publication lock before invalidating older repairs.
-                            if !revision.can_commit()? {
-                                return Ok(true);
-                            }
-                            routing.response_revisions.invalidate(&cache_plan.key)?;
-                            true
-                        };
-                        revision.committed()?;
-                        if !ok {
-                            if let Some(change) = &change {
-                                change.cache.discard_base_key(&cache_plan.key)?;
-                                if whole {
-                                    change.discard_related(&cache_plan.key)?;
-                                }
-                            }
-                        } else {
-                            let start = std::time::Instant::now();
-                            publish(cache_plan)?;
-                            timings::Stage::Publish.record(start);
-                        }
-                        Ok(ok)
+                        routing.response_revisions.invalidate(&cache_plan.key)?;
+                        true
                     };
-                    match &change {
-                        Some(change) => change.version.commit(change.whole, commit),
-                        None => commit(),
+                    revision.committed()?;
+                    if !ok {
+                        if let Some(change) = change {
+                            change.cache.discard_base_key(&cache_plan.key)?;
+                            if whole {
+                                change.discard_related(&cache_plan.key)?;
+                            }
+                        }
+                    } else {
+                        let start = std::time::Instant::now();
+                        publish(cache_plan)?;
+                        timings::Stage::Publish.record(start);
                     }
+                    Ok(ok)
                 };
+                match change {
+                    Some(change) => change.version.commit(change.whole, commit),
+                    None => commit(),
+                }
+            };
             if read.is_some() || inline.is_some() {
                 context.ensure(ProxyDnsRequestStage::Cleanup)?;
                 let start = std::time::Instant::now();
-                let result = operation(self, inline.as_ref());
+                // Borrow the revision and publication guards so their registry
+                // cleanup happens only after releasing the address turn.
+                let result = operation(
+                    self,
+                    inline.as_ref().map(|(guard, _)| guard),
+                    inline.as_ref().map(|(_, slot)| slot),
+                    &revision,
+                    change.as_ref(),
+                );
                 if read.is_some() {
                     timings::Stage::Unrouted.record(start);
                 }
@@ -205,7 +215,7 @@ impl ResidentDnsDomainRouting {
             operation
         };
         self.dispatch_mutation(context, move |routing, mutation| {
-            operation(routing, Some(mutation))
+            operation(routing, Some(mutation), None, &revision, change.as_ref())
         })
         .await
     }
@@ -245,7 +255,7 @@ impl ResidentDnsDomainRouting {
     fn try_address_mutation(
         &self,
         key: &DnsCacheKey,
-    ) -> Option<std::sync::RwLockWriteGuard<'_, ()>> {
+    ) -> Option<(std::sync::RwLockWriteGuard<'_, ()>, SingleAddressSlot)> {
         let mutation = self.mutation.try_write().ok()?;
         let state = self.lock_state().ok()?;
         // Replacing a large RRset, evicting one, or changing temporary
@@ -253,10 +263,7 @@ impl ResidentDnsDomainRouting {
         if state.temporary.related(key) {
             return None;
         }
-        state
-            .cache
-            .single_address_replacement(key)
-            .then_some(mutation)
+        Some((mutation, state.cache.single_address_slot(key)?))
     }
 
     pub(crate) async fn restore_stale(

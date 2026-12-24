@@ -1,5 +1,6 @@
 use super::*;
 use crate::outcome::{self, Kind};
+use dae_dns::cache::SingleAddressSlot;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
@@ -120,6 +121,7 @@ impl ResidentDnsDomainRouting {
         prepared: Option<ResidentDnsDomainRoutingUpdatePlan>,
         change: Option<&Change>,
         mutation: &std::sync::RwLockWriteGuard<'_, ()>,
+        slot: Option<&SingleAddressSlot>,
     ) -> Result<bool, String> {
         let started = Instant::now();
         let mut state = self.lock_state()?;
@@ -166,24 +168,41 @@ impl ResidentDnsDomainRouting {
             invalidated.sort_unstable();
             invalidated.dedup();
         }
-        let replaces = state.cache.contains_key(&answer.key);
-        if update.is_none() {
-            // Even unmatched answers must invalidate an outstanding revision.
-            // Avoid manufacturing empty work when no owner is installed.
-            if replaces || !denied.is_empty() {
-                keys.push(answer.key.clone());
+        // Admission and installation share one exclusive mutation guard.
+        // An unmatched answer must never evict an unrelated capacity victim.
+        let mut victim = None;
+        let replaces = match slot.filter(|_| update.is_some() && denied.is_empty()) {
+            Some(SingleAddressSlot::Replace) => true,
+            Some(SingleAddressSlot::Vacant) => false,
+            Some(SingleAddressSlot::Evict(key, entry)) => {
+                victim = Some((key, entry));
+                false
             }
-        } else if let Some(evicted) = state.cache.capacity_eviction_key_for_insert(&answer.key) {
-            keys.push(evicted);
-        }
-        keys.sort_unstable();
-        keys.dedup();
-        for key in &keys {
-            if let Some(entry) = state.cache.shared_entry(key) {
-                removed.push(entry);
+            None => {
+                let replaces = state.cache.contains_key(&answer.key);
+                if update.is_none() {
+                    // Even unmatched answers must invalidate an outstanding revision.
+                    // Avoid manufacturing empty work when no owner is installed.
+                    if replaces || !denied.is_empty() {
+                        keys.push(answer.key.clone());
+                    }
+                } else if let Some(evicted) =
+                    state.cache.capacity_eviction_key_for_insert(&answer.key)
+                {
+                    keys.push(evicted);
+                }
+                keys.sort_unstable();
+                keys.dedup();
+                for key in &keys {
+                    if let Some(entry) = state.cache.shared_entry(key) {
+                        removed.push(entry);
+                    }
+                }
+                replaces
             }
-        }
-        let changed = !delta.deleted.is_empty() || !removed.is_empty() || replaces;
+        };
+        let changed =
+            victim.is_some() || !delta.deleted.is_empty() || !removed.is_empty() || replaces;
         if update.is_none() && denied.is_empty() && !replaces && delta.is_empty() {
             timings::Stage::Prepare.record(started);
             drop(state);
@@ -213,6 +232,7 @@ impl ResidentDnsDomainRouting {
         let result = {
             let deletes = removed
                 .iter()
+                .chain(victim.map(|(_, entry)| entry))
                 .map(|e| DomainRoutingDnsEvent::remove(&e.route_owner_key));
             let additions = update.iter().map(|p| {
                 DomainRoutingDnsEvent::from_keys(
@@ -286,9 +306,9 @@ impl ResidentDnsDomainRouting {
         let mut state = self.lock_state()?;
         state.restore_owner(owner, mutation);
         result.map_err(|e| e.to_string())?;
-        for key in keys {
-            state.discard_owner(&key);
-            self.response_revisions.invalidate(&key)?;
+        for key in keys.iter().chain(victim.map(|(key, _)| key)) {
+            state.discard_owner(key);
+            self.response_revisions.invalidate(key)?;
         }
         state.temporary.apply(delta);
         if !transient && let Some(p) = prepared {

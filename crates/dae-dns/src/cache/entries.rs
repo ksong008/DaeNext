@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use crate::cache::DnsCacheEntry;
+use crate::cache::{DnsCacheEntry, SingleAddressSlot};
 use crate::cache_key::{DnsCacheKey, DnsCacheKeyView, hash_dns_cache_key_wire_parts};
 use crate::error::DnsError;
 use crate::message::DnsPacketQuestionView;
@@ -342,29 +342,34 @@ impl DnsCacheEntries {
         }
     }
 
-    // Borrow the potential victim during inline admission. A cache miss
-    // doesn't need a second membership check, a key clone or an Arc clone.
-    pub(super) fn small_replacement(&self, key: &DnsCacheKey, capacity: usize) -> bool {
+    pub(super) fn small_replacement(
+        &self,
+        key: &DnsCacheKey,
+        capacity: usize,
+    ) -> Option<SingleAddressSlot> {
         if let Some(existing) = self.get(key) {
-            return existing.ips.len() <= 1;
+            return (existing.ips.len() <= 1).then_some(SingleAddressSlot::Replace);
         }
-        if self.len() < capacity {
-            return true;
+        if self.len() < capacity || self.is_empty() {
+            return Some(SingleAddressSlot::Vacant);
         }
-        match self {
-            Self::Small(entries) => entries
-                .iter()
-                .min_by_key(|(_, entry)| entry.cache_expires_at())
-                .is_none_or(|(_, entry)| entry.ips.len() <= 1),
-            Self::Map { entries, deadlines } => deadlines
-                .first()
-                .and_then(|(deadline, key)| entries.get(key).map(|entry| (*deadline, entry)))
-                .is_some_and(|(deadline, entry)| {
-                    deadlines.len() == entries.len()
-                        && entry.cache_expires_at() == deadline
-                        && entry.ips.len() <= 1
-                }),
-        }
+        let (victim, entry) = match self {
+            Self::Small(entries) => {
+                let (key, entry) = entries
+                    .iter()
+                    .min_by_key(|(_, entry)| entry.cache_expires_at())?;
+                (key, entry)
+            }
+            Self::Map { entries, deadlines } => {
+                let (deadline, key) = deadlines.first()?;
+                let entry = entries.get(key)?;
+                if deadlines.len() != entries.len() || entry.cache_expires_at() != *deadline {
+                    return None;
+                }
+                (key, entry)
+            }
+        };
+        (entry.ips.len() <= 1).then(|| SingleAddressSlot::Evict(victim.clone(), Arc::clone(entry)))
     }
 
     pub(super) fn oldest_key(&mut self) -> Option<DnsCacheKey> {

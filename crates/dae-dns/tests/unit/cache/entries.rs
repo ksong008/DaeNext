@@ -12,6 +12,11 @@ fn map_victim_recovers_missing_stale_and_incomplete_deadlines() {
         deadlines.insert((10, DnsCacheKey::new("missing.example", 1, 1)));
         deadlines.insert((20, b.clone()));
     }
+    assert!(
+        index
+            .small_replacement(&DnsCacheKey::new("new.test", 1, 1), 2)
+            .is_none()
+    );
     assert_eq!(index.oldest_key(), Some(a.clone()));
     index.remove(&a).unwrap();
     assert_eq!(index.oldest_key(), Some(b.clone()));
@@ -100,21 +105,21 @@ fn inline_replacement_checks_the_old_rrset_or_the_actual_victim() {
         let mut rrset = DnsCacheEntry::new(1, 1);
         rrset.ips = vec!["192.0.2.1".parse().unwrap(), "192.0.2.2".parse().unwrap()];
         index.insert(first.clone(), rrset);
-        assert!(!index.small_replacement(&first, capacity));
-        assert!(index.small_replacement(&new, capacity));
+        assert!(index.small_replacement(&first, capacity).is_none());
+        assert!(index.small_replacement(&new, capacity).is_some());
         for n in 1..capacity {
             let key = DnsCacheKey::new(format!("n{n}.example"), 1, 1);
             index.insert(key.clone(), DnsCacheEntry::new(2, 2));
-            assert!(index.small_replacement(&key, capacity));
+            assert!(index.small_replacement(&key, capacity).is_some());
         }
-        assert!(!index.small_replacement(&new, capacity));
+        assert!(index.small_replacement(&new, capacity).is_none());
         index.insert(first, DnsCacheEntry::new(1, 1));
-        assert!(index.small_replacement(&new, capacity));
+        assert!(index.small_replacement(&new, capacity).is_some());
         if let DnsCacheEntries::Map { deadlines, .. } = &mut index {
             deadlines.clear();
-            assert!(!index.small_replacement(&new, capacity));
+            assert!(index.small_replacement(&new, capacity).is_none());
             assert!(index.oldest_key().is_some());
-            assert!(index.small_replacement(&new, capacity));
+            assert!(index.small_replacement(&new, capacity).is_some());
         }
     }
 }
