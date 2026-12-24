@@ -23,7 +23,8 @@ fn apply(r: &ResidentDnsDomainRouting, p: &DnsResponseCachePlan) {
             p,
             r.prepare_response(p).unwrap(),
             None,
-            &r.lock_mutation().unwrap()
+            &r.lock_mutation().unwrap(),
+            None,
         )
         .unwrap()
     );
@@ -119,6 +120,7 @@ fn earlier_alias_and_hint_are_fenced_by_later_target_denial() {
         r.prepare_response(&target).unwrap(),
         Some(&change),
         &r.lock_mutation().unwrap(),
+        None,
     )
     .unwrap();
     assert!(earlier.superseded(&p.key, &p.entry));
@@ -159,7 +161,8 @@ fn formal_first_requires_a_live_compatible_target_and_is_released_on_denial() {
             &service,
             r.prepare_response(&service).unwrap(),
             Some(&change),
-            &r.lock_mutation().unwrap()
+            &r.lock_mutation().unwrap(),
+            None,
         )
         .unwrap()
     );
@@ -177,4 +180,28 @@ fn formal_first_requires_a_live_compatible_target_and_is_released_on_denial() {
     assert_eq!(r.lock_state().unwrap().owner.tracker().ip_count(), 2);
     apply(&r, &plan("edge.other", 1, None));
     assert_eq!(r.lock_state().unwrap().owner.tracker().ip_count(), 0);
+}
+
+#[test]
+fn unmatched_admission_cannot_consume_an_unrelated_eviction() {
+    let r = matching_domain_routing();
+    let old = plan("old.example.test", 1, Some("192.0.2.1"));
+    let new = plan("new.other.test", 1, Some("192.0.2.2"));
+    apply(&r, &old);
+    let guard = r.lock_mutation().unwrap();
+    let slot = r
+        .lock_state()
+        .unwrap()
+        .cache
+        .single_address_slot(&new.key)
+        .unwrap();
+    assert!(matches!(slot, dae_dns::cache::SingleAddressSlot::Evict(..)));
+    assert!(r.prepare_response(&new).unwrap().is_none());
+    assert!(
+        r.commit_live(&new, None, None, &guard, Some(&slot))
+            .unwrap()
+    );
+    let state = r.lock_state().unwrap();
+    assert!(state.cache.contains_key(&old.key));
+    assert_eq!(state.owner.tracker().ip_count(), 1);
 }

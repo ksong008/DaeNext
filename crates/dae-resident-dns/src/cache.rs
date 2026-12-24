@@ -151,6 +151,15 @@ struct EntryMetadata {
     refresh_at: Option<std::time::Instant>,
 }
 
+// Contains no mutable publication state. Epochs and conflicts must be
+// evaluated only after the version and projection checks have succeeded.
+pub(crate) struct PreparedResponse {
+    key: ResidentDnsResponseCacheKey,
+    layout: WireLayout,
+    refresh_at: Option<std::time::Instant>,
+    stale_until: Option<i64>,
+}
+
 pub(crate) struct RefreshGuard {
     pub(crate) cache: Arc<ResidentDnsRuntimeCache>,
     pub(crate) key: ResidentDnsResponseCacheKey,
@@ -763,25 +772,66 @@ impl ResidentDnsRuntimeCache {
         key: ResidentDnsResponseCacheKey,
         entry: DnsCacheEntry,
     ) -> Result<(), String> {
-        self.insert(now_unix, key, entry, StoreMode::Insert)
+        let prepared = self.prepare_response(now_unix, key, &entry);
+        self.insert(now_unix, prepared, entry, StoreMode::Insert)
     }
 
-    pub(crate) fn publish_response(
+    pub(crate) fn prepare_response(
         &self,
         now_unix: i64,
         key: ResidentDnsResponseCacheKey,
+        entry: &DnsCacheEntry,
+    ) -> PreparedResponse {
+        if key.reuse.is_none()
+            || entry.packed_response.len() > DNS_RUNTIME_CACHE_MAX_PACKED_RESPONSE_BYTES
+        {
+            return PreparedResponse {
+                key,
+                layout: WireLayout::default(),
+                refresh_at: None,
+                stale_until: None,
+            };
+        }
+        let lifetime = entry.deadline_unix.saturating_sub(now_unix);
+        let positive = lifetime > 0 && is_positive_response(&key, entry);
+        let refresh_at = (positive && lifetime >= 5).then(|| {
+            let permille = 900 + self.shard_hasher.hash_one((&key.base, entry.deadline_unix)) % 201;
+            let advance = (lifetime as u64 * 200).min(30000) * permille / 1000;
+            crate::clock::instant_for(entry.deadline_unix)
+                - std::time::Duration::from_millis(advance)
+        });
+        let stale_until = (self.stale_enabled() && positive && entry.hint_targets.is_none())
+            .then(|| entry.deadline_unix.saturating_add(self.stale_retention));
+        PreparedResponse {
+            key,
+            layout: WireLayout::index(&entry.packed_response).unwrap_or_default(),
+            refresh_at,
+            stale_until,
+        }
+    }
+
+    pub(crate) fn publish_prepared(
+        &self,
+        now_unix: i64,
+        prepared: PreparedResponse,
         entry: DnsCacheEntry,
     ) -> Result<(), String> {
-        self.insert(now_unix, key, entry, StoreMode::Publish)
+        self.insert(now_unix, prepared, entry, StoreMode::Publish)
     }
 
     fn insert(
         &self,
         now_unix: i64,
-        key: ResidentDnsResponseCacheKey,
+        prepared: PreparedResponse,
         mut entry: DnsCacheEntry,
         mode: StoreMode,
     ) -> Result<(), String> {
+        let PreparedResponse {
+            key,
+            layout,
+            refresh_at,
+            stale_until,
+        } = prepared;
         if key.reuse.is_none() {
             if mode == StoreMode::Publish {
                 Self::discard_conflicting_answers(
@@ -804,22 +854,12 @@ impl ResidentDnsRuntimeCache {
         {
             entry.route_owner_key = key.base.to_string();
         }
-        let lifetime = entry.deadline_unix.saturating_sub(now_unix);
-        let positive = lifetime > 0 && is_positive_response(&key, &entry);
         let metadata = EntryMetadata {
             dependency_epoch: self.publications.epoch(),
-            layout: WireLayout::index(&entry.packed_response).unwrap_or_default(),
-            refresh_at: (positive && lifetime >= 5).then(|| {
-                let permille =
-                    900 + self.shard_hasher.hash_one((&key.base, entry.deadline_unix)) % 201;
-                let advance = (lifetime as u64 * 200).min(30000) * permille / 1000;
-                crate::clock::instant_for(entry.deadline_unix)
-                    - std::time::Duration::from_millis(advance)
-            }),
+            layout,
+            refresh_at,
             ..Default::default()
         };
-        let stale_until = (self.stale_enabled() && positive && entry.hint_targets.is_none())
-            .then(|| entry.deadline_unix.saturating_add(self.stale_retention));
         self.store_response(
             now_unix,
             Arc::new(key),

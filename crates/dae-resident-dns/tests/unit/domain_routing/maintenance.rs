@@ -230,6 +230,7 @@ fn route_reservation_follows_the_profile_and_rearms_after_quiet_trim() {
                     route.prepare_response(&plan).unwrap(),
                     None,
                     &route.lock_mutation().unwrap(),
+                    None,
                 )
                 .unwrap()
         };

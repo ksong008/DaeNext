@@ -16,6 +16,15 @@ use entries::DnsCacheEntries;
 
 pub const DNS_CACHE_MAX_ENTRIES: usize = 4096;
 
+/// One-address admission snapshot. Only valid until the next store mutation.
+/// A replacement updates its owner in place, an eviction removes another key.
+#[derive(Debug)]
+pub enum SingleAddressSlot {
+    Vacant,
+    Replace,
+    Evict(DnsCacheKey, Arc<DnsCacheEntry>),
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DnsCacheEntry {
     pub route_owner_key: String,
@@ -351,6 +360,12 @@ impl DnsCacheStore {
     /// This is a read-only admission hint. An inconsistent deadline index
     /// must fall back to the transactional path for repair.
     pub fn single_address_replacement(&self, key: &DnsCacheKey) -> bool {
+        self.single_address_slot(key).is_some()
+    }
+
+    /// Return the exact victim for a caller holding exclusive mutation access.
+    /// Complex replacements and inconsistent indexes require the general path.
+    pub fn single_address_slot(&self, key: &DnsCacheKey) -> Option<SingleAddressSlot> {
         self.entries.small_replacement(key, self.capacity)
     }
 

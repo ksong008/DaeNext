@@ -1,5 +1,16 @@
 use super::*;
 
+impl ResidentDnsRuntimeCache {
+    fn publish_response(
+        &self,
+        now: i64,
+        key: ResidentDnsResponseCacheKey,
+        entry: DnsCacheEntry,
+    ) -> Result<(), String> {
+        self.publish_prepared(now, self.prepare_response(now, key, &entry), entry)
+    }
+}
+
 #[test]
 fn only_registered_publishers_retain_a_name() {
     let cache = Arc::new(ResidentDnsRuntimeCache::default());
