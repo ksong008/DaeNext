@@ -16,7 +16,9 @@ pub struct DomainRoutingDnsEvent<'a> {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct IpState {
-    pub(super) owners: HashMap<String, [u32; 32]>,
+    pub(super) owners: std::collections::HashSet<String>,
+    // Most addresses have just one distinct policy, even with many owners.
+    pub(super) counts: Option<Box<HashMap<[u32; 32], usize>>>,
     pub(super) merged: [u32; 32],
 }
 

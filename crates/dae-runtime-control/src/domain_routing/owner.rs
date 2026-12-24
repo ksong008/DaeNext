@@ -139,28 +139,26 @@ impl DomainRoutingOwner {
         // Stage just the resulting bitmap, never a clone of every
         // domain string sharing a CDN address. Install contributions only
         // after the external transaction succeeds.
-        let additions_only = replacements
-            .keys()
-            .all(|key| !self.tracker.owners.contains_key(*key));
-        let mut staged = HashMap::with_capacity(affected.len());
-        for ip in &affected {
-            let mut bitmap = [0; 32];
-            let mut present = false;
-            if let Some(state) = self.tracker.ips.get(ip) {
-                // A new owner cannot remove an existing bit. Shared CDN
-                // additions can start with the previous union in constant time.
-                if additions_only {
-                    staged.insert(*ip, (state.merged, true));
-                    continue;
-                }
-                for (name, bits) in &state.owners {
-                    if !replacements.contains_key(name.as_str()) {
-                        or_bitmap(&mut bitmap, bits);
-                        present = true;
+        let mut removed = HashMap::<DomainRoutingIpKey, Vec<&[u32; 32]>>::new();
+        for key in replacements.keys() {
+            if let Some(old) = self.tracker.owners.get(*key) {
+                // Public snapshots can be unordered and contain duplicate IPs.
+                let mut seen = std::collections::HashSet::new();
+                for &ip in &old.ips {
+                    if old.ips.len() == 1 || seen.insert(ip) {
+                        removed.entry(ip).or_default().push(&old.bitmap);
                     }
                 }
             }
-            staged.insert(*ip, (bitmap, present));
+        }
+        let mut staged = HashMap::with_capacity(affected.len());
+        for ip in &affected {
+            let next = self.tracker.ips.get(ip).map_or(([0; 32], false), |state| {
+                removed.get(ip).map_or((state.merged, true), |lost| {
+                    state.without(lost.iter().copied())
+                })
+            });
+            staged.insert(*ip, next);
         }
         for snapshot in replacements.values().filter(|s| !s.is_empty()) {
             for ip in &snapshot.ips {
@@ -212,7 +210,7 @@ impl DomainRoutingOwner {
             if let Some(old) = self.tracker.owners.remove(key) {
                 for ip in old.ips {
                     if let Some(row) = self.tracker.ips.get_mut(&ip) {
-                        row.owners.remove(key);
+                        row.remove(key, &old.bitmap);
                     }
                 }
             }
@@ -222,8 +220,7 @@ impl DomainRoutingOwner {
                         .ips
                         .entry(ip)
                         .or_default()
-                        .owners
-                        .insert(key.to_owned(), snapshot.bitmap);
+                        .add(key, snapshot.bitmap);
                 }
                 self.tracker.owners.insert(key.to_owned(), snapshot);
             }
