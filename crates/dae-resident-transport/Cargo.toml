@@ -54,6 +54,7 @@ url.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
+tokio-util = { workspace = true, features = ["io"] }
 base64.workspace = true
 dae-outbound = { workspace = true, features = ["test-support"] }
 dae-resident-core = { workspace = true, features = ["test-support"] }

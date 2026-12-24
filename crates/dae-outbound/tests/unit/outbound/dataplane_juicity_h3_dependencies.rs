@@ -7,7 +7,7 @@ fn case_juicity_h3_dependencies_are_compile_admitted() {
     assert_eq!(admission.quinn_version, "0.11.9");
     assert_eq!(admission.h3_version, "0.0.8");
     assert_eq!(admission.h3_quinn_version, "0.0.10");
-    assert_eq!(admission.tokio_version, "1.52.3");
+    assert_eq!(admission.tokio_version, "1.55.0");
     assert!(admission.quinn_endpoint_type.contains("quinn"));
     assert!(admission.quinn_endpoint_type.contains("Endpoint"));
     assert!(admission.h3_quinn_connection_type.contains("h3_quinn"));
