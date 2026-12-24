@@ -53,9 +53,13 @@ pub async fn forward_dns_h3_async(
             )
             .await
         },
-        |remote| async move {
-            forward_dns_h3_to_routed_target_async(upstream, remote, payload, forwarders, context)
-                .await
+        // Keep QUIC and HTTP/3 state out of the address-race future.
+        // Several nested selections otherwise move a large state machine
+        // through the low-memory worker's stack on each poll.
+        |remote| {
+            Box::pin(forward_dns_h3_to_routed_target_async(
+                upstream, remote, payload, forwarders, context,
+            ))
         },
     )
     .await
@@ -76,7 +80,7 @@ async fn forward_dns_h3_to_routed_target_async(
             let forwarder = forwarders
                 .h3_forwarder(upstream, target, *mark, &remote.selection)
                 .map_err(ResidentDnsTransportError::message)?;
-            forward_dns_h3_cached(upstream, forwarder, payload, context)
+            Box::pin(forward_dns_h3_cached(upstream, forwarder, payload, context))
                 .await
                 .map_err(|error| {
                     if error.failure() == ProxyDnsRequestFailure::Protocol {
@@ -90,9 +94,11 @@ async fn forward_dns_h3_to_routed_target_async(
             let forwarder = forwarders
                 .proxy_h3_forwarder(upstream, target, binding.clone(), &remote.selection)
                 .map_err(ResidentDnsTransportError::message)?;
-            forward_dns_h3_to_proxy_async(upstream, payload, forwarder, context)
-                .await
-                .map_err(|error| ResidentDnsTransportError::proxy(error.with_context(target)))
+            Box::pin(forward_dns_h3_to_proxy_async(
+                upstream, payload, forwarder, context,
+            ))
+            .await
+            .map_err(|error| ResidentDnsTransportError::proxy(error.with_context(target)))
         }
     };
     record_dns_transport_trace(|| ResidentDnsTransportTraceInput {
@@ -138,7 +144,11 @@ async fn forward_dns_h3_cached(
         .run(
             ProxyDnsRequestStage::Send,
             ProxyDnsRequestFailure::Protocol,
-            forward_dns_h3_with_client_async(upstream, payload, &mut client),
+            Box::pin(forward_dns_h3_with_client_async(
+                upstream,
+                payload,
+                &mut client,
+            )),
         )
         .await;
     let retire = {
@@ -191,7 +201,11 @@ async fn forward_dns_h3_cached(
                 .run(
                     ProxyDnsRequestStage::Send,
                     ProxyDnsRequestFailure::Protocol,
-                    forward_dns_h3_with_client_async(upstream, payload, &mut client),
+                    Box::pin(forward_dns_h3_with_client_async(
+                        upstream,
+                        payload,
+                        &mut client,
+                    )),
                 )
                 .await
                 .map_err(|retry_err| {
@@ -304,7 +318,7 @@ async fn open_cached_dns_h3_client(
         .run(
             ProxyDnsRequestStage::Authenticate,
             ProxyDnsRequestFailure::Network,
-            h3::client::new(h3_connection),
+            Box::pin(h3::client::new(h3_connection)),
         )
         .await
         .map_err(|error| error.to_string());
