@@ -35,32 +35,33 @@ struct Answer {
 }
 
 impl Answer {
+    fn kind(&self) -> Kind {
+        if self.rejected {
+            return Kind::Rejected;
+        }
+        if self.wire[2] & 2 != 0 {
+            return Kind::Truncated;
+        }
+        match self.wire[3] & 15 {
+            0 => Kind::Answer,
+            2 => Kind::ServFail,
+            3 => Kind::NxDomain,
+            5 => Kind::Refused,
+            _ => Kind::Other,
+        }
+    }
+
     fn eligible(&self) -> bool {
         !self.rejected && self.wire[2] & 2 == 0 && matches!(self.wire[3] & 15, 0 | 3)
     }
 }
 
-struct Failure {
-    message: String,
-    stale: bool,
-}
+use crate::outcome::{self, Failure, Kind};
 
-impl From<String> for Failure {
-    fn from(message: String) -> Self {
-        Self {
-            message,
-            stale: false,
-        }
-    }
-}
-
-impl From<ResidentDnsTransportError> for Failure {
-    fn from(error: ResidentDnsTransportError) -> Self {
-        Self {
-            stale: error.allows_stale_response(),
-            message: error.to_string(),
-        }
-    }
+pub(super) struct Resolution {
+    pub wire: Vec<u8>,
+    pub reason: &'static str,
+    pub kind: Kind,
 }
 
 type Candidate = Result<Answer, Failure>;
@@ -71,26 +72,36 @@ impl Query<'_> {
         action: ResidentDnsRequestAction,
         mut trace: Option<&mut ResidentDnsTraceSummary>,
         refresh: Option<RefreshGuard>,
-    ) -> Result<(Vec<u8>, &'static str), String> {
+    ) -> outcome::Result<Resolution> {
         // flight::acquire rechecks the cache before entering this path.
         let version = self.plan.cache.start(&self.key.base);
         if refresh.is_none() && self.plan.cache.suppressed(self.key) {
-            if let Some(response) = self.stale().await {
-                return Ok((response, "DNS stale after SERVFAIL"));
+            if let Some(wire) = self.stale().await? {
+                return Ok(Resolution {
+                    wire,
+                    reason: "DNS stale after SERVFAIL",
+                    kind: Kind::Stale,
+                });
             }
-            return Ok((
-                crate::error_response::build_dns_server_failure_response(self.request.packet())?,
-                "DNS SERVFAIL suppressed",
-            ));
+            return Ok(Resolution {
+                wire: crate::error_response::build_dns_server_failure_response(
+                    self.request.packet(),
+                )?,
+                reason: "DNS SERVFAIL suppressed",
+                kind: Kind::Suppressed,
+            });
         }
         let admission = budget::Request::new(
             self.plan.forwarders.resources,
             self.request.packet().len(),
             refresh.is_some(),
         );
-        let first = admission.first(self.context.deadline()).await?;
+        let first = admission
+            .first(self.context.deadline())
+            .await
+            .map_err(|e| Kind::Capacity.error(e))?;
         let result = exchanges::scope(&action, async {
-            Ok::<_, String>(match &action {
+            Ok::<_, Failure>(match &action {
                 ResidentDnsRequestAction::Group(group) => {
                     self.group(group, trace.as_deref_mut(), admission, first)
                         .await
@@ -106,13 +117,20 @@ impl Query<'_> {
                     budget::scoped(Some(first), self.candidate(None, trace.as_deref_mut())).await
                 }
                 ResidentDnsRequestAction::Reject => {
-                    return Err("rejected DNS request reached upstream selection".into());
+                    return Err(
+                        Kind::Policy.error("rejected DNS request reached upstream selection")
+                    );
                 }
             })
         })
         .await?;
-        if refresh.is_some() && !result.as_ref().is_ok_and(Answer::eligible) {
-            return Err("DNS prefetch received no usable answer".into());
+        if refresh.is_some()
+            && let Ok(answer) = &result
+            && !answer.eligible()
+        {
+            return Err(answer
+                .kind()
+                .error("DNS prefetch received no usable answer"));
         }
         if let Ok(answer) = &result
             && !answer.rejected
@@ -134,15 +152,21 @@ impl Query<'_> {
             }
             _ => None,
         };
-        if let Some(reason) = stale_reason
-            && let Some(wire) = self.stale().await
+        if refresh.is_none()
+            && let Some(reason) = stale_reason
+            && let Some(wire) = self.stale().await?
         {
             if let Some(t) = trace {
                 t.cache = "stale".into();
             }
-            return Ok((wire, reason));
+            return Ok(Resolution {
+                wire,
+                reason,
+                kind: Kind::Stale,
+            });
         }
-        let mut answer = result.map_err(|e| e.message)?;
+        let mut answer = result?;
+        let mut kind = answer.kind();
         if self.plan.max_ttl != 0 && answer.eligible() {
             dae_dns::hot_path::cap_dns_response_ttls(&mut answer.wire, self.plan.max_ttl)
                 .map_err(|e| e.to_string())?;
@@ -161,17 +185,18 @@ impl Query<'_> {
             } else {
                 DNS_TRACE_REASON_UPSTREAM_REJECTED
             };
-            return Ok((
-                build_reject_response(self.request.packet(), self.request)?,
+            return Ok(Resolution {
+                wire: build_reject_response(self.request.packet(), self.request)?,
                 reason,
-            ));
+                kind,
+            });
         }
         // A truncated answer can be relayed, but it never supersedes either
         // a complete cache entry or its route owner.
         if answer.wire[2] & 2 == 0 {
             // This is the only publication site. A losing branch never owns a
             // cache transaction, including when a response rule reroutes it.
-            record_accepted_dns_response_async(
+            if let Some(classified) = record_accepted_dns_response_async(
                 self.plan,
                 self.key,
                 &answer.wire,
@@ -179,19 +204,28 @@ impl Query<'_> {
                 refresh,
                 version,
             )
-            .await?;
+            .await?
+            {
+                kind = classified;
+            }
         }
         let reason = if answer.asis {
             DNS_TRACE_REASON_ASIS_ACCEPTED
         } else {
             DNS_TRACE_REASON_UPSTREAM_ACCEPTED
         };
-        Ok((answer.wire, reason))
+        Ok(Resolution {
+            wire: answer.wire,
+            reason,
+            kind,
+        })
     }
 
-    async fn stale(&self) -> Option<Vec<u8>> {
+    async fn stale(&self) -> outcome::Result<Option<Vec<u8>>> {
         let cache = &self.plan.cache;
-        let (entry, mut wire, until) = cache.stale_snapshot(self.key, self.request)?;
+        let Some((entry, mut wire, until)) = cache.stale_snapshot(self.key, self.request) else {
+            return Ok(None);
+        };
         if let Some(routing) = &self.plan.domain_routing
             && !routing
                 .restore_stale(
@@ -202,20 +236,21 @@ impl Query<'_> {
                     self.context,
                 )
                 .await
-                .ok()?
+                .map_err(|e| Kind::Projection.error(e))?
         {
-            return None;
+            return Ok(None);
         }
         if !cache.still_stale(self.key, &entry, until) {
-            return None;
+            return Ok(None);
         }
         let remaining = until - unix_now();
         if remaining <= 0 {
-            return None;
+            return Ok(None);
         }
-        dae_dns::hot_path::render_stale_ttls(&mut wire, remaining as u32).ok()?;
+        dae_dns::hot_path::render_stale_ttls(&mut wire, remaining as u32)
+            .map_err(|e| Kind::Protocol.error(e.to_string()))?;
         cache.count_stale();
-        Some(wire)
+        Ok(Some(wire))
     }
 
     async fn candidate(
@@ -232,14 +267,14 @@ impl Query<'_> {
                         .prefetch
                         .as_ref()
                         .and_then(|p| p.reserve(index, self.plan.forwarders.resources))
-                        .ok_or_else(|| "DNS refresh upstream busy".to_owned())?,
+                        .ok_or_else(|| Kind::Capacity.error("DNS refresh upstream busy"))?,
                 )
             } else {
                 None
             };
             let (mut wire, index, match_id) = if let Some(current) = &upstream {
                 if remaining == 0 {
-                    return Err(format!("dns.routing.response exceeded reroute limit of {DNS_RESPONSE_REROUTE_LIMIT}").into());
+                    return Err(Kind::Policy.error(format!("dns.routing.response exceeded reroute limit of {DNS_RESPONSE_REROUTE_LIMIT}")));
                 }
                 remaining -= 1;
                 if let Some(t) = trace.as_deref_mut() {
@@ -249,7 +284,8 @@ impl Query<'_> {
                 let ecs = self.plan.views.ecs(self.key.base.view_id);
                 let patched = ecs
                     .map(|prefix| crate::edns::ecs_query(self.request, prefix))
-                    .transpose()?;
+                    .transpose()
+                    .map_err(|e| Kind::Protocol.error(e))?;
                 let wire = forward_dns_to_upstream_async(
                     current,
                     patched.as_deref().unwrap_or(self.request.packet()),
@@ -283,23 +319,28 @@ impl Query<'_> {
                 .await?;
                 (wire, DnsRequestOutboundIndex::ASIS, true)
             };
-            validate_dns_response_for_request(self.request, &wire, match_id)?;
+            validate_dns_response_for_request(self.request, &wire, match_id)
+                .map_err(|e| Kind::Protocol.error(e))?;
             if let Some(prefix) = self.plan.views.ecs(self.key.base.view_id) {
-                crate::edns::finish_ecs(self.request, &mut wire, prefix)?;
+                crate::edns::finish_ecs(self.request, &mut wire, prefix)
+                    .map_err(|e| Kind::Protocol.error(e))?;
             } else if upstream.is_some() && wire[2] & 2 == 0 && self.request.packet()[11] != 0 {
-                crate::edns::render_opt(self.request, &mut wire)?;
+                crate::edns::render_opt(self.request, &mut wire)
+                    .map_err(|e| Kind::Protocol.error(e))?;
             }
             if wire[2] & 2 != 0 {
                 record_truncation(self.plan);
             }
             if in_group()
-                && !dae_dns::hot_path::validate_candidate_sections(&wire)
-                    .map_err(|e| format!("invalid DNS candidate sections: {e}"))?
+                && !dae_dns::hot_path::validate_candidate_sections(&wire).map_err(|e| {
+                    Kind::Protocol.error(format!("invalid DNS candidate sections: {e}"))
+                })?
             {
-                return Err("DNS upstream returned extended error".to_owned().into());
+                return Err(Kind::Protocol.error("DNS upstream returned extended error"));
             }
             let started = Instant::now();
-            let action = routing::response_action(self.plan, &self.key.base, &wire, index)?;
+            let action = routing::response_action(self.plan, &self.key.base, &wire, index)
+                .map_err(|e| Kind::Policy.error(e))?;
             if let Some(t) = trace.as_deref_mut() {
                 t.set_response_action(&action);
                 t.add_routing_elapsed(started);

@@ -210,7 +210,7 @@ fn run_domain_routing_maintenance(
         let repair = domain_routing.repair_wait();
         if repair.is_some_and(|delay| delay.is_zero()) {
             if let Err(error) = domain_routing.repair_batch() {
-                report_maintenance_error(&mut last_error, error);
+                report_maintenance_error(&mut last_error, error.message);
             }
             continue;
         }

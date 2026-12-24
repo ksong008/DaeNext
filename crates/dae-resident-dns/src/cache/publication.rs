@@ -1,4 +1,5 @@
 use super::*;
+use crate::outcome::{self, Kind};
 use std::collections::HashMap;
 
 #[derive(Default, Debug)]
@@ -58,12 +59,12 @@ impl Publication {
     pub(crate) fn commit<T>(
         &self,
         whole_name: bool,
-        operation: impl FnOnce() -> Result<T, String>,
-    ) -> Result<T, String> {
+        operation: impl FnOnce() -> outcome::Result<T>,
+    ) -> outcome::Result<T> {
         let mut versions = self
             .state
             .lock()
-            .map_err(|_| "DNS publication lock poisoned")?;
+            .map_err(|_| Kind::Internal.error("DNS publication lock poisoned"))?;
         if versions.denied > self.sequence
             || if whole_name {
                 versions.types.values().any(|&n| n > self.sequence)
@@ -74,7 +75,7 @@ impl Publication {
                     .is_some_and(|&n| n > self.sequence)
             }
         {
-            return Err("DNS answer superseded by a newer publication".into());
+            return Err(Kind::Superseded.error("DNS answer superseded by a newer publication"));
         }
         let result = operation()?;
         if whole_name {

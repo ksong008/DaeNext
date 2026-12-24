@@ -1,4 +1,5 @@
 use super::*;
+use crate::outcome::{self, Kind};
 use std::sync::atomic::Ordering;
 use tokio::sync::mpsc;
 
@@ -118,29 +119,33 @@ impl Job {
         }
         stats.refreshing.fetch_add(1, Ordering::Relaxed);
         let _active = Active(&stats.refreshing);
+        let operation = outcome::PREFETCH.begin();
         let result = self.refresh(plan).await;
-        if !matches!(result, Ok(true)) {
+        operation.finish(&result, |kind| *kind);
+        if !matches!(result,Ok(kind) if kind!=Kind::Skipped) {
             plan.cache.retry_prefetch(&self.key, &self.entry);
         }
         match result {
-            Ok(true) => &stats.prefetch_success,
-            Ok(false) => &stats.prefetch_skipped,
+            Ok(Kind::Skipped) => &stats.prefetch_skipped,
+            Ok(_) => &stats.prefetch_success,
             Err(_) => &stats.prefetch_failed,
         }
         .fetch_add(1, Ordering::Relaxed);
     }
 
-    async fn refresh(&self, plan: &ResidentDnsPlan) -> Result<bool, String> {
+    async fn refresh(&self, plan: &ResidentDnsPlan) -> outcome::Result<Kind> {
         let guard = RefreshGuard {
             cache: Arc::clone(&plan.cache),
             key: self.key.clone(),
             entry: Arc::clone(&self.entry),
         };
         if !available(plan) || !guard.current() {
-            return Ok(false);
+            return Ok(Kind::Skipped);
         }
-        let request = DnsPacketView::parse(&self.payload).map_err(|e| e.to_string())?;
-        let action = routing::request_action(plan, &self.key.base)?;
+        let request =
+            DnsPacketView::parse(&self.payload).map_err(|e| Kind::Protocol.error(e.to_string()))?;
+        let action =
+            routing::request_action(plan, &self.key.base).map_err(|e| Kind::Policy.error(e))?;
         // Never register a background leader in the foreground registry.
         // The entry's refresh_attempted bit owns this version until completion.
         let query = response_routing::Query {
@@ -151,7 +156,9 @@ impl Job {
             key: &self.key,
             context: ProxyDnsRequestContext::from_timeout(std::time::Duration::from_secs(2)),
         };
-        query.resolve(action, None, Some(guard)).await?;
-        Ok(true)
+        query
+            .resolve(action, None, Some(guard))
+            .await
+            .map(|v| v.kind)
     }
 }
