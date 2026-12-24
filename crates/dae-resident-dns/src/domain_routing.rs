@@ -7,8 +7,8 @@ use dae_dns::{DnsCacheEntry, DnsCacheKey, DnsCacheStore, DnsPacketView, DnsRespo
 use dae_routing::RoutingMatcher;
 
 use dae_runtime_control::{
-    DomainRoutingDnsEvent, DomainRoutingIpKey, DomainRoutingOwner, DomainRoutingStateEntry,
-    apply_domain_routing_state_entries_by_id, ip_to_key,
+    DomainMapWriter, DomainRoutingDnsEvent, DomainRoutingIpKey, DomainRoutingOwner,
+    DomainRoutingStateEntry, ip_to_key,
 };
 
 use dae_resident_core::{
@@ -22,6 +22,7 @@ use super::unix_now;
 mod dispatch;
 mod projection;
 mod temporary;
+pub(crate) mod timings;
 pub(crate) use projection::Change;
 mod maintenance;
 mod reload;
@@ -39,6 +40,7 @@ pub use self::reload::{
 #[derive(Debug)]
 pub struct ResidentDnsDomainRouting {
     map_id: u32,
+    writer: DomainMapWriter,
     owner_epoch: AtomicU64,
     generation: GenerationToken,
     fence: Arc<ResidentDomainRoutingMapOwner>,
@@ -181,6 +183,7 @@ impl ResidentDnsDomainRouting {
     ) -> Self {
         Self {
             map_id,
+            writer: Default::default(),
             owner_epoch: AtomicU64::new(next_owner_epoch()),
             generation,
             fence,
@@ -481,13 +484,10 @@ impl ResidentDnsDomainRouting {
                 apply_map,
             );
         }
-        self.fence.apply_events_with(
-            self.generation,
-            self.map_id,
-            owner,
-            events,
-            apply_domain_routing_state_entries_by_id,
-        )
+        self.fence
+            .apply_events_with(self.generation, self.map_id, owner, events, |id, u, d| {
+                self.write_map(id, u, d)
+            })
     }
 
     pub fn activate_generation(&self) -> Result<(), String> {
@@ -496,12 +496,11 @@ impl ResidentDnsDomainRouting {
         let mut state = self.lock_state()?;
         let owner = state.take_owner(&_mutation);
         drop(state);
-        let result = self.fence.activate_with(
-            self.generation,
-            self.map_id,
-            &owner,
-            apply_domain_routing_state_entries_by_id,
-        );
+        let result = self
+            .fence
+            .activate_with(self.generation, self.map_id, &owner, |id, u, d| {
+                self.write_map(id, u, d)
+            });
         self.lock_state()?.restore_owner(owner, &_mutation);
         result.map_err(|error| format!("activate resident DNS domain routing generation: {error}"))
     }

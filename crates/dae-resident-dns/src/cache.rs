@@ -790,6 +790,7 @@ impl ResidentDnsRuntimeCache {
         serde_json::json!({
             "misses": self.activity.misses.load(Ordering::Relaxed),
             "recheckHits": self.activity.recheck_hits.load(Ordering::Relaxed),
+            "routingTimings":crate::domain_routing::timings::metrics(),
             "upstreamBudget":crate::runtime::budget::metrics(),
             "byteBudgetEvictions":by_bytes,
             "oversizedSkipped":self.activity.oversized.load(Ordering::Relaxed),

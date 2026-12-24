@@ -136,46 +136,39 @@ impl DomainRoutingOwner {
         affected.sort_unstable();
         affected.dedup();
         let affected_keys = affected.len();
-        let mut staged = affected
-            .iter()
-            .map(|ip| (*ip, self.tracker.ips.get(ip).cloned().unwrap_or_default()))
-            .collect::<HashMap<_, _>>();
-        for (key, snapshot) in &replacements {
-            if let Some(old) = self.tracker.owners.get(*key) {
-                for ip in &old.ips {
-                    staged
-                        .get_mut(ip)
-                        .expect("old IP is staged")
-                        .owners
-                        .remove(*key);
+        // Stage just the resulting bitmap, never a clone of every
+        // domain string sharing a CDN address. Install contributions only
+        // after the external transaction succeeds.
+        let mut staged = HashMap::with_capacity(affected.len());
+        for ip in &affected {
+            let mut bitmap = [0; 32];
+            let mut present = false;
+            if let Some(state) = self.tracker.ips.get(ip) {
+                for (name, bits) in &state.owners {
+                    if !replacements.contains_key(name.as_str()) {
+                        or_bitmap(&mut bitmap, bits);
+                        present = true;
+                    }
                 }
             }
-            if !snapshot.is_empty() {
-                for ip in &snapshot.ips {
-                    staged
-                        .get_mut(ip)
-                        .expect("new IP is staged")
-                        .owners
-                        .insert((*key).to_owned(), snapshot.bitmap);
+            staged.insert(*ip, (bitmap, present));
+        }
+        for snapshot in replacements.values().filter(|s| !s.is_empty()) {
+            for ip in &snapshot.ips {
+                if let Some((bits, present)) = staged.get_mut(ip) {
+                    or_bitmap(bits, &snapshot.bitmap);
+                    *present = true;
                 }
             }
         }
         let mut updates = Vec::new();
         let mut deletes = Vec::new();
         for ip in &affected {
-            let next = staged.get_mut(ip).expect("affected IP is staged");
-            next.merged = merge_owner_bitmaps(&next.owners);
-            match (self.tracker.ips.get(ip), next.owners.is_empty()) {
-                (Some(_), true) => deletes.push(*ip),
-                (None, false) => updates.push(DomainRoutingStateEntry {
-                    key: *ip,
-                    bitmap: next.merged,
-                }),
-                (Some(old), false) if old.merged != next.merged => {
-                    updates.push(DomainRoutingStateEntry {
-                        key: *ip,
-                        bitmap: next.merged,
-                    })
+            let (bitmap, present) = staged[ip];
+            match (self.tracker.ips.get(ip), present) {
+                (Some(_), false) => deletes.push(*ip),
+                (old, true) if old.is_none_or(|o| o.merged != bitmap) => {
+                    updates.push(DomainRoutingStateEntry { key: *ip, bitmap })
                 }
                 _ => {}
             }
@@ -192,15 +185,12 @@ impl DomainRoutingOwner {
                     key: *ip,
                     bitmap: state.merged,
                 })
-                .chain(
-                    staged
-                        .iter()
-                        .filter(|(_, state)| !state.owners.is_empty())
-                        .map(|(ip, state)| DomainRoutingStateEntry {
-                            key: *ip,
-                            bitmap: state.merged,
-                        }),
-                )
+                .chain(staged.iter().filter(|(_, (_, present))| *present).map(
+                    |(ip, (bitmap, _))| DomainRoutingStateEntry {
+                        key: *ip,
+                        bitmap: *bitmap,
+                    },
+                ))
                 .collect();
             updates.sort_by_key(|entry| entry.key);
             deletes.clear();
@@ -210,17 +200,30 @@ impl DomainRoutingOwner {
             apply(map_id, &updates, &deletes)?;
         }
         for (key, snapshot) in replacements {
-            if snapshot.is_empty() {
-                self.tracker.owners.remove(key);
-            } else {
+            if let Some(old) = self.tracker.owners.remove(key) {
+                for ip in old.ips {
+                    if let Some(row) = self.tracker.ips.get_mut(&ip) {
+                        row.owners.remove(key);
+                    }
+                }
+            }
+            if !snapshot.is_empty() {
+                for &ip in &snapshot.ips {
+                    self.tracker
+                        .ips
+                        .entry(ip)
+                        .or_default()
+                        .owners
+                        .insert(key.to_owned(), snapshot.bitmap);
+                }
                 self.tracker.owners.insert(key.to_owned(), snapshot);
             }
         }
-        for (ip, state) in staged {
-            if state.owners.is_empty() {
+        for (ip, (bitmap, present)) in staged {
+            if !present {
                 self.tracker.ips.remove(&ip);
-            } else {
-                self.tracker.ips.insert(ip, state);
+            } else if let Some(row) = self.tracker.ips.get_mut(&ip) {
+                row.merged = bitmap;
             }
         }
         self.map_id = Some(map_id);
