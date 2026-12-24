@@ -1,5 +1,6 @@
 use super::*;
 use crate::cache::DNS_RUNTIME_CACHE_MAX_PACKED_RESPONSE_BYTES as WIRE_LIMIT;
+use crate::outcome::{self, Kind};
 use std::sync::atomic::Ordering;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -26,7 +27,7 @@ pub(super) async fn record_accepted_dns_response_async(
     context: ProxyDnsRequestContext,
     refresh: Option<RefreshGuard>,
     version: crate::cache::Publication,
-) -> Result<(), String> {
+) -> outcome::Result<Option<Kind>> {
     use dae_dns::hot_path::RouteDisposition;
     let now = unix_now();
     let mut action = RouteDisposition::Keep;
@@ -39,7 +40,7 @@ pub(super) async fn record_accepted_dns_response_async(
         WIRE_LIMIT,
         &mut action,
     )
-    .map_err(|e| format!("analyze DNS response: {e}"))?;
+    .map_err(|e| Kind::Protocol.error(format!("analyze DNS response: {e}")))?;
     let mut parsed = parsed;
     if plan.max_ttl != 0
         && let Some(p) = &mut parsed
@@ -50,11 +51,13 @@ pub(super) async fn record_accepted_dns_response_async(
     }
     if action == RouteDisposition::Keep {
         return if refresh.is_some() {
-            Err("DNS refresh yielded no usable answer".into())
+            Err(Kind::Other.error("DNS refresh yielded no usable answer"))
         } else {
-            Ok(())
+            Ok(None)
         };
     }
+    let classified =
+        (action == RouteDisposition::ClearType && response[3] & 15 == 0).then_some(Kind::NoData);
     let oversized = response.len() > WIRE_LIMIT;
     if oversized {
         plan.cache
@@ -67,7 +70,7 @@ pub(super) async fn record_accepted_dns_response_async(
             .as_ref()
             .is_some_and(|p| p.min_ttl != 0 && p.entry.deadline_unix > now);
     if refresh.as_ref().is_some_and(|g| !g.current() || !can_store) {
-        return Err("DNS prefetch superseded or unusable".into());
+        return Err(Kind::Superseded.error("DNS prefetch superseded or unusable"));
     }
     let whole = action == RouteDisposition::ClearName;
     let mut accepted = parsed.unwrap_or_else(|| DnsResponseCachePlan {
@@ -122,16 +125,18 @@ pub(super) async fn record_accepted_dns_response_async(
                 .route_write_failures
                 .fetch_add(1, Ordering::Relaxed);
             if background {
-                return Err("DNS refresh could not synchronize routes".into());
+                return Err(Kind::Projection.error("DNS refresh could not synchronize routes"));
             }
+            return Ok(Some(Kind::Projection));
         }
-        Ok(())
+        Ok(classified)
     } else {
         version.commit(whole, || {
             if refresh.is_some_and(|g| !g.current()) {
-                return Err("DNS refresh lost ownership".into());
+                return Err(Kind::Superseded.error("DNS refresh lost ownership"));
             }
-            publish(accepted)
+            publish(accepted)?;
+            Ok(classified)
         })
     }
 }

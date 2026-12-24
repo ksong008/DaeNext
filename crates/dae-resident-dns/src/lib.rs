@@ -4,6 +4,7 @@ mod domain_routing;
 mod edns;
 mod error_response;
 mod geodata;
+mod outcome;
 mod proxy_probe;
 mod proxy_transport;
 #[cfg(feature = "test-support")]

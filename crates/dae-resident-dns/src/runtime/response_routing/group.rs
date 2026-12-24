@@ -108,7 +108,7 @@ impl Query<'_> {
                     let result = tokio::select! {
                         biased;
                         result = budget::scoped(Some(Arc::clone(&slot)), work) => result,
-                        _ = &mut cutoff => Err(Failure {
+                        _ = &mut cutoff => Err(Failure { kind:Kind::Deadline,
                             message: "DNS upstream serial failover timeout".into(),
                             stale: true,
                         }),
@@ -135,7 +135,7 @@ impl Query<'_> {
                         for live in &active {
                             live.health.failed(live.attempt);
                         }
-                        fallback.get_or_insert((Err(Failure {
+                        fallback.get_or_insert((Err(Failure { kind:Kind::Deadline,
                             message: "DNS upstream group deadline expired".into(),
                             stale: true,
                         }), None));
@@ -218,7 +218,8 @@ impl Query<'_> {
                 break;
             }
         }
-        let (result, summary) = fallback.ok_or_else(|| "no DNS candidate available".to_owned())?;
+        let (result, summary) =
+            fallback.ok_or_else(|| Kind::Capacity.error("no DNS candidate available"))?;
         if let (Some(t), Some(winner)) = (trace, summary) {
             *t = winner;
         }

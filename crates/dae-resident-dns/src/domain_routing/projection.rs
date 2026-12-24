@@ -1,4 +1,5 @@
 use super::*;
+use crate::outcome::{self, Kind};
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
@@ -235,7 +236,13 @@ impl ResidentDnsDomainRouting {
             .map(|deadline| deadline.saturating_duration_since(Instant::now()))
     }
 
-    pub(super) fn repair_batch(&self) -> Result<(), String> {
+    pub(super) fn repair_batch(&self) -> outcome::Result<Kind> {
+        let operation = outcome::REPAIR.begin();
+        let result = self.repair_pending();
+        operation.finish(&result, |kind| *kind);
+        result
+    }
+    fn repair_pending(&self) -> outcome::Result<Kind> {
         let _slot = self.dispatch.blocking_lock();
         let _mutation = self.lock_mutation()?;
         let state = self.lock_state()?;
@@ -247,14 +254,14 @@ impl ResidentDnsDomainRouting {
             .chain(state.temporary.next())
             .any(|t| t <= unix_now())
         {
-            return Ok(());
+            return Ok(Kind::Skipped);
         }
         let tracker = state.owner.tracker();
         self.fence
             .inner
             .with_active(self.generation, |s| {
                 if s.map_id != Some(self.map_id) {
-                    return Ok::<_, io::Error>(());
+                    return Ok::<_, io::Error>(Kind::Skipped);
                 }
                 if s.repair.reconcile && s.repair.dirty.is_empty() {
                     s.repair.reconcile = false;
@@ -299,9 +306,13 @@ impl ResidentDnsDomainRouting {
                 if s.repair.reconcile || !s.repair.dirty.is_empty() {
                     s.repair.retry = Some(Instant::now());
                 }
-                Ok(())
+                Ok(if updates.is_empty() && deletes.is_empty() {
+                    Kind::Skipped
+                } else {
+                    Kind::Repaired
+                })
             })
-            .map_err(|e| e.to_string())?;
-        Ok(())
+            .map_err(|e| Kind::Projection.error(e.to_string()))
+            .map(|r| r.unwrap_or(Kind::Skipped))
     }
 }

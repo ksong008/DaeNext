@@ -1,4 +1,5 @@
 use super::*;
+use crate::outcome::{self, Kind};
 use crate::{ResidentDnsResponseCacheKey, ResidentDnsRuntimeCache};
 use dae_resident_transport::{
     ProxyDnsRequestContext, ProxyDnsRequestFailure, ProxyDnsRequestStage,
@@ -65,8 +66,9 @@ impl ResidentDnsDomainRouting {
             if let Some(owner) = routing.lock_state()?.cache.shared_entry(&key.base) {
                 return Ok(owner.ips == entry.ips && owner.cache_expires_at() > unix_now());
             }
-            let repaired =
-                routing.commit_response_locked(Some(plan), &revision, || Ok(()), mutation)?;
+            let repaired = routing
+                .commit_response_locked(Some(plan), &revision, || Ok(()), mutation)
+                .map_err(|e| Kind::Projection.error(String::from(e)))?;
             if repaired {
                 routing.maintenance.notify_deadline_changed();
                 cache.activity.route_repairs.fetch_add(1, Ordering::Relaxed);
@@ -74,6 +76,7 @@ impl ResidentDnsDomainRouting {
             Ok(repaired)
         })
         .await
+        .map_err(|e| e.message)
     }
 
     pub(crate) async fn record_accepted_response_async(
@@ -82,7 +85,7 @@ impl ResidentDnsDomainRouting {
         context: ProxyDnsRequestContext,
         change: Option<super::Change>,
         publish: impl FnOnce(DnsResponseCachePlan) -> Result<(), String> + Send + 'static,
-    ) -> Result<bool, String> {
+    ) -> outcome::Result<bool> {
         let revision = self.response_revisions.begin(&cache_plan.key)?;
         self.dispatch_mutation(context, move |routing, mutation| {
             if !revision.can_commit()? {
@@ -93,10 +96,12 @@ impl ResidentDnsDomainRouting {
                     && let Some(guard) = &change.refresh
                     && (!routing.active() || !guard.current())
                 {
-                    return Err("DNS prefetch superseded before commit".into());
+                    return Err(Kind::Superseded.error("DNS prefetch superseded before commit"));
                 }
                 let whole = change.as_ref().is_some_and(|c| c.whole);
-                let ok = routing.commit_live(&cache_plan, whole, mutation)?;
+                let ok = routing
+                    .commit_live(&cache_plan, whole, mutation)
+                    .map_err(|e| Kind::Projection.error(e))?;
                 revision.committed()?;
                 routing.maintenance.notify_deadline_changed();
                 if !ok {
@@ -161,14 +166,16 @@ impl ResidentDnsDomainRouting {
             plan.entry.deadline_unix = until;
             plan.entry.original_deadline_unix = until;
             plan.restore_only = false;
-            let changed =
-                routing.commit_response_locked(Some(plan), &revision, || Ok(()), mutation)?;
+            let changed = routing
+                .commit_response_locked(Some(plan), &revision, || Ok(()), mutation)
+                .map_err(|e| Kind::Projection.error(String::from(e)))?;
             if changed {
                 routing.maintenance.notify_deadline_changed();
             }
             Ok(changed)
         })
         .await
+        .map_err(|e| e.message)
     }
 
     pub(crate) async fn remove_key_async(
@@ -178,18 +185,19 @@ impl ResidentDnsDomainRouting {
         remove_response: impl FnOnce() -> Result<(), String> + Send + 'static,
     ) -> Result<(), String> {
         self.dispatch_mutation(context, move |routing, mutation| {
-            routing.remove_key_locked(&key, remove_response, mutation)
+            Ok(routing.remove_key_locked(&key, remove_response, mutation)?)
         })
         .await
+        .map_err(|e| e.message)
     }
 
     async fn dispatch_mutation<T: Send + 'static>(
         self: &Arc<Self>,
         context: ProxyDnsRequestContext,
-        operation: impl FnOnce(&Self, &std::sync::MutexGuard<'_, ()>) -> Result<T, String>
+        operation: impl FnOnce(&Self, &std::sync::MutexGuard<'_, ()>) -> outcome::Result<T>
         + Send
         + 'static,
-    ) -> Result<T, String> {
+    ) -> outcome::Result<T> {
         let started = std::time::Instant::now();
         let slot = context
             .run(
@@ -197,31 +205,30 @@ impl ResidentDnsDomainRouting {
                 ProxyDnsRequestFailure::Cancelled,
                 self.submissions.reserve(),
             )
-            .await
-            .map_err(|error| error.to_string())?;
+            .await?;
         let (send, receive) = tokio::sync::oneshot::channel();
         self.submissions.push(
             self,
             Box::new(move |routing| {
                 let _slot = slot;
                 super::timings::record(0, started);
-                let result = routing.lock_mutation().and_then(|mutation| {
-                    if send.is_closed() {
-                        return Err(
-                            "resident DNS domain routing transaction cancelled before commit"
-                                .into(),
-                        );
-                    }
-                    context
-                        .ensure(ProxyDnsRequestStage::Cleanup)
-                        .map_err(|error| error.to_string())?;
-                    // Once BPF starts, finish the transaction, including rollback
-                    // and publication, even if the receiver subsequently leaves.
-                    let start = std::time::Instant::now();
-                    let result = operation(routing, &mutation);
-                    super::timings::record(3, start);
-                    result
-                });
+                let result = routing
+                    .lock_mutation()
+                    .map_err(outcome::Failure::from)
+                    .and_then(|mutation| {
+                        if send.is_closed() {
+                            return Err(Kind::Cancelled.error(
+                                "resident DNS domain routing transaction cancelled before commit",
+                            ));
+                        }
+                        context.ensure(ProxyDnsRequestStage::Cleanup)?;
+                        // Once BPF starts, finish the transaction, including rollback
+                        // and publication, even if the receiver subsequently leaves.
+                        let start = std::time::Instant::now();
+                        let result = operation(routing, &mutation);
+                        super::timings::record(3, start);
+                        result
+                    });
                 let _ = send.send(result);
             }),
         );
@@ -231,7 +238,6 @@ impl ResidentDnsDomainRouting {
                 ProxyDnsRequestFailure::Cancelled,
                 receive,
             )
-            .await
-            .map_err(|error| error.to_string())?
+            .await?
     }
 }

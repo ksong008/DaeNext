@@ -671,7 +671,7 @@ async fn truncated_udp_uses_stale_when_tcp_connect_or_read_fails() {
             }
             .resolve(ResidentDnsRequestAction::Upstream(upstream), None, None)
             .await
-            .map(|v| v.0)
+            .map(|v| v.wire)
         })
         .await;
         time::timeout(Duration::from_secs(1), udp_server)

@@ -191,7 +191,8 @@ async fn resolve(
                 None,
                 plan.cache.start(&key.base),
             )
-            .await?;
+            .await
+            .map_err(|e| e.message)?;
         }
         if let Some(t) = trace {
             t.request_routing = "local".into();
@@ -309,7 +310,10 @@ async fn resolve(
     };
     // Keep transport futures out of the per-request hit path. Only a
     // singleflight leader needs to allocate space for an upstream exchange.
+    let operation = crate::outcome::FOREGROUND.begin();
     let result = Box::pin(query.resolve(action, trace, None)).await;
+    operation.finish(&result, |v| v.kind);
+    let result = result.map(|r| (r.wire, r.reason)).map_err(|e| e.message);
     let _ = flight.publish(
         result
             .as_ref()

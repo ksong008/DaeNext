@@ -878,6 +878,7 @@ impl ResidentDnsRuntimeCache {
             "wireBytes":self.activity.wire_bytes.load(Ordering::Relaxed),
             "tlsHandshakes":crate::domain_routing::timings::tls_metrics(),
             "routingTimings":crate::domain_routing::timings::metrics(),
+            "processOutcomes":crate::outcome::metrics(),
             "upstreamBudget":crate::runtime::budget::metrics(),
             "byteBudgetEvictions":by_bytes,
             "oversizedSkipped":self.activity.oversized.load(Ordering::Relaxed),
