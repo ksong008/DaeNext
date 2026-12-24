@@ -3,16 +3,7 @@ use crate::{ResidentDnsResponseCacheKey, ResidentDnsRuntimeCache};
 use dae_resident_transport::{
     ProxyDnsRequestContext, ProxyDnsRequestFailure, ProxyDnsRequestStage,
 };
-use std::sync::atomic::{AtomicBool, Ordering};
-
-struct CancelOnDrop(Arc<AtomicBool>);
-
-impl Drop for CancelOnDrop {
-    fn drop(&mut self) {
-        self.0.store(true, Ordering::Release);
-    }
-}
-
+use std::sync::atomic::Ordering;
 impl ResidentDnsDomainRouting {
     pub(crate) fn active(&self) -> bool {
         self.fence.gate().is_active(self.generation)
@@ -200,53 +191,47 @@ impl ResidentDnsDomainRouting {
         + 'static,
     ) -> Result<T, String> {
         let started = std::time::Instant::now();
-        let admission = context
+        let slot = context
             .run(
                 ProxyDnsRequestStage::Queued,
                 ProxyDnsRequestFailure::Cancelled,
-                async {
-                    Ok::<_, std::convert::Infallible>(Arc::clone(&self.dispatch).lock_owned().await)
-                },
+                self.submissions.reserve(),
             )
             .await
             .map_err(|error| error.to_string())?;
-        super::timings::record(0, started);
-        let queued = std::time::Instant::now();
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let _cancel_on_drop = CancelOnDrop(Arc::clone(&cancelled));
-        let routing = Arc::clone(self);
-        // Admission remains owned by the blocking job even when its caller
-        // times out. No second blocking job can accumulate behind this one.
-        let task = tokio::task::spawn_blocking(move || {
-            super::timings::record(1, queued);
-            let _admission = admission;
-            let mutation = routing.lock_mutation()?;
-            if cancelled.load(Ordering::Acquire) {
-                return Err(
-                    "resident DNS domain routing transaction cancelled before commit".into(),
-                );
-            }
-            context
-                .ensure(ProxyDnsRequestStage::Cleanup)
-                .map_err(|error| error.to_string())?;
-            // Once BPF starts, finish the transaction, including rollback and
-            // cache publication. Cancellation must not split those effects.
-            let start = std::time::Instant::now();
-            let result = operation(&routing, &mutation);
-            super::timings::record(3, start);
-            result
-        });
+        let (send, receive) = tokio::sync::oneshot::channel();
+        self.submissions.push(
+            self,
+            Box::new(move |routing| {
+                let _slot = slot;
+                super::timings::record(0, started);
+                let result = routing.lock_mutation().and_then(|mutation| {
+                    if send.is_closed() {
+                        return Err(
+                            "resident DNS domain routing transaction cancelled before commit"
+                                .into(),
+                        );
+                    }
+                    context
+                        .ensure(ProxyDnsRequestStage::Cleanup)
+                        .map_err(|error| error.to_string())?;
+                    // Once BPF starts, finish the transaction, including rollback
+                    // and publication, even if the receiver subsequently leaves.
+                    let start = std::time::Instant::now();
+                    let result = operation(routing, &mutation);
+                    super::timings::record(3, start);
+                    result
+                });
+                let _ = send.send(result);
+            }),
+        );
         context
             .run(
                 ProxyDnsRequestStage::Cleanup,
                 ProxyDnsRequestFailure::Cancelled,
-                async {
-                    task.await.map_err(|error| {
-                        format!("join resident DNS domain routing transaction: {error}")
-                    })?
-                },
+                receive,
             )
             .await
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string())?
     }
 }
