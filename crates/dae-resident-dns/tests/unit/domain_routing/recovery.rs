@@ -159,3 +159,68 @@ fn full_dirty_set_reconciles_latest_additions_and_deletions_in_bounded_batches()
         );
     }
 }
+
+#[test]
+fn failed_replacement_and_failed_retry_keep_both_intents_until_convergence() {
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    fn write(_: u32, u: &[DomainRoutingStateEntry], d: &[DomainRoutingIpKey]) -> io::Result<()> {
+        let call = CALLS.fetch_add(1, Ordering::SeqCst);
+        let ip = |i| ip_to_key(std::net::Ipv4Addr::new(192, 0, 2, i).into());
+        match call {
+            0 => {
+                assert_eq!(u[0].key, ip(1));
+                assert!(d.is_empty());
+            }
+            1 | 2 => {
+                assert_eq!(u.len(), 1);
+                assert_eq!(u[0].key, ip(2));
+                assert_eq!(d, &[ip(1)]);
+                return Err(io::Error::other("retire and compensation both failed"));
+            }
+            3 => {
+                assert_eq!(u[0].key, ip(3));
+                assert_eq!(d, &[ip(2)]);
+            }
+            4 => {
+                assert!(u.is_empty());
+                assert_eq!(d, &[ip(1)]);
+            }
+            _ => panic!("unexpected extra repair"),
+        }
+        Ok(())
+    }
+    let mut route = matching_domain_routing();
+    route.test_apply_map = Some(write);
+    let submit = |n| {
+        let plan = response_plan(
+            &format!("n{n}.example.test"),
+            &format!("192.0.2.{n}"),
+            unix_now() + 60,
+        );
+        route
+            .commit_live(&plan, None, &route.lock_mutation().unwrap())
+            .unwrap()
+    };
+    assert!(submit(1));
+    assert!(!submit(2));
+    assert!(route.repair_wait().is_some());
+    assert!(route.repair_batch().is_err());
+    assert!(route.repair_wait().is_some());
+    assert!(submit(3));
+    route.repair_batch().unwrap();
+    assert!(route.repair_wait().is_none());
+    assert_eq!(CALLS.load(Ordering::SeqCst), 5);
+    route
+        .fence
+        .inner
+        .with_active(route.generation, |s| {
+            assert_eq!(s.published.len(), 1);
+            assert!(
+                s.published
+                    .contains_key(&ip_to_key("192.0.2.3".parse().unwrap()))
+            );
+            Ok::<_, io::Error>(())
+        })
+        .unwrap()
+        .unwrap();
+}

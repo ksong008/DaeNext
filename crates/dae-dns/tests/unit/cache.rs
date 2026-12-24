@@ -201,3 +201,24 @@ fn capacity_eviction_can_be_committed_or_rolled_back() {
     assert!(store.contains_key(&first));
     assert_eq!(store.stats().remove_callback_total, 0);
 }
+
+#[test]
+fn routing_reservation_is_fallible_without_affecting_expiry_or_capacity() {
+    let mut cache = DnsCacheStore::new(usize::MAX);
+    cache.reserve_entry_capacity();
+    let key = DnsCacheKey::new("reserve.test", 1, 1);
+    cache.insert(1, key.clone(), DnsCacheEntry::new(100, 100));
+    assert!(cache.contains_key(&key));
+    assert_eq!(cache.next_expiry_unix(), Some(100));
+    let mut cache = DnsCacheStore::new(1024);
+    cache.reserve_entry_capacity();
+    let capacity = |cache: &DnsCacheStore| match &cache.entries {
+        DnsCacheEntries::Map { entries, .. } => entries.capacity(),
+        _ => panic!("expected routing index"),
+    };
+    assert!(capacity(&cache) >= 1024);
+    cache.trim_sparse_entries();
+    assert_eq!(capacity(&cache), 0);
+    cache.reserve_entry_capacity();
+    assert!(capacity(&cache) >= 1024);
+}

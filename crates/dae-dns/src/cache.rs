@@ -87,6 +87,14 @@ impl Default for DnsCacheStore {
 }
 
 impl DnsCacheStore {
+    /// Best-effort preallocation for a bounded routing index. It must not
+    /// change the admission limit, deadlines or the response cache policy.
+    pub fn reserve_entry_capacity(&mut self) {
+        if let DnsCacheEntries::Map { entries, .. } = &mut self.entries {
+            let _ = entries.try_reserve(self.capacity.saturating_sub(entries.len()));
+        }
+    }
+
     /// Release excess buckets after a burst without evicting any responses.
     pub fn trim_sparse_entries(&mut self) {
         if let DnsCacheEntries::Map { entries, .. } = &mut self.entries

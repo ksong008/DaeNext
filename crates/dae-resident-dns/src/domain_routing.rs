@@ -116,6 +116,7 @@ struct ResidentDnsDomainRoutingState {
     // lock. Functional owner readers must also hold the mutation lock.
     owner: DomainRoutingOwner,
     owner_checked_out: bool,
+    reserve_on_insert: bool,
     temporary: temporary::Index,
     dependencies: dependencies::Index,
     cache: DnsCacheStore,
@@ -206,6 +207,7 @@ impl ResidentDnsDomainRouting {
             state: Mutex::new(ResidentDnsDomainRoutingState {
                 owner: DomainRoutingOwner::default(),
                 owner_checked_out: false,
+                reserve_on_insert: true,
                 temporary: Default::default(),
                 dependencies: Default::default(),
                 cache: DnsCacheStore::new(
@@ -500,7 +502,7 @@ impl ResidentDnsDomainRouting {
         }
         self.fence
             .apply_events_with(self.generation, self.map_id, owner, events, |id, u, d| {
-                self.write_map(id, u, d)
+                self.write_map(id, u, d, None)
             })
     }
 
@@ -513,7 +515,7 @@ impl ResidentDnsDomainRouting {
         let result = self
             .fence
             .activate_with(self.generation, self.map_id, &owner, |id, u, d| {
-                self.write_map(id, u, d)
+                self.write_map(id, u, d, None)
             });
         self.lock_state()?.restore_owner(owner, &_mutation);
         result.map_err(|error| format!("activate resident DNS domain routing generation: {error}"))

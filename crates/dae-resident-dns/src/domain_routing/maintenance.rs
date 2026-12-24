@@ -170,6 +170,7 @@ impl ResidentDnsDomainRouting {
             let mut state = self.lock_state()?;
             state.owner.trim_sparse_tables();
             state.cache.trim_sparse_entries();
+            state.reserve_on_insert = true;
         }
         self.fence
             .inner

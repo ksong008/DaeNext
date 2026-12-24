@@ -90,13 +90,26 @@ impl ResidentDnsDomainRouting {
         id: u32,
         updates: &[DomainRoutingStateEntry],
         deletes: &[DomainRoutingIpKey],
+        new_address: Option<&ResidentDomainRoutingMapState>,
     ) -> io::Result<()> {
         #[cfg(test)]
         if let Some(apply) = self.test_apply_map {
             return apply(id, updates, deletes);
         }
         let start = Instant::now();
-        let result = self.writer.apply(id, updates, deletes);
+        let result = match (new_address, updates, deletes) {
+            (Some(state), [update], [old])
+                if update.key != *old
+                    && !state.repair.contains(&update.key)
+                    && !state.repair.contains(old)
+                    && !state.published.contains_key(&update.key)
+                    && state.published.contains_key(old) =>
+            {
+                self.writer
+                    .replace_new(id, update, old, state.published.len())
+            }
+            _ => self.writer.apply(id, updates, deletes),
+        };
         super::timings::Stage::KernelTransaction.record(start);
         result
     }
@@ -181,6 +194,23 @@ impl ResidentDnsDomainRouting {
             self.response_revisions.invalidate(&answer.key)?;
             return Ok(true);
         }
+        // Do not charge unmatched queries, hints or idle generations for
+        // four full tables. Retry only after idle maintenance shrinks them.
+        let reserve = if update.is_some() && state.reserve_on_insert {
+            state.reserve_on_insert = false;
+            state.cache.reserve_entry_capacity();
+            let routes = state.cache.capacity();
+            state.owner.reserve_route_capacity(routes);
+            Some(routes)
+        } else {
+            None
+        };
+        let fresh = update.is_some()
+            && !replaces
+            && delta.is_empty()
+            && denied.is_empty()
+            && matches!(answer.key.qtype, 1 | 28)
+            && prepared.as_ref().is_some_and(|p| p.ips.len() == 1);
         let mut owner = state.take_owner(mutation);
         drop(state);
         let mut synced = true;
@@ -210,6 +240,11 @@ impl ResidentDnsDomainRouting {
                     if state.map_id != Some(self.map_id) {
                         return Ok::<_, io::Error>(());
                     }
+                    if let Some(routes) = reserve {
+                        let _ = state
+                            .published
+                            .try_reserve(routes.saturating_sub(state.published.len()));
+                    }
                     let batch = events
                         .take()
                         .ok_or_else(|| io::Error::other("DNS change reused"))?;
@@ -218,7 +253,10 @@ impl ResidentDnsDomainRouting {
                         // space to remember every key even after a partial rollback.
                         if state.repair.dirty.len() + updates.len() + deletes.len() > MAX_DIRTY {
                             state.repair.reconcile = true;
-                        } else if self.write_map(id, updates, deletes).is_ok() {
+                        } else if self
+                            .write_map(id, updates, deletes, fresh.then_some(state))
+                            .is_ok()
+                        {
                             state.acknowledged(updates, deletes);
                             return Ok(());
                         } else {
@@ -350,7 +388,7 @@ impl ResidentDnsDomainRouting {
                 }
                 s.repair.retry = None;
                 if (!updates.is_empty() || !deletes.is_empty())
-                    && let Err(e) = self.write_map(self.map_id, &updates, &deletes)
+                    && let Err(e) = self.write_map(self.map_id, &updates, &deletes, None)
                 {
                     s.repair.failures = s.repair.failures.saturating_add(1);
                     s.repair.defer();
