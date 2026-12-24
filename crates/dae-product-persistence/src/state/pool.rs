@@ -74,10 +74,11 @@ pub(super) fn with_initialized_connection<T>(
             && sqlite_data_version(&entry.connection).ok() == Some(entry.data_version)
     });
     let schema_current = if !reusable && path.exists() {
-        match open_state_connection_read_only(&path)
-            .and_then(|conn| inspect_state_connection_read_only(&conn, false))
-        {
-            Ok(snapshot) => !snapshot.migration_required,
+        match open_state_connection_read_only(&path).and_then(|conn| {
+            let snapshot = inspect_state_connection_read_only(&conn, false)?;
+            Ok(snapshot.schema_current && subscription_dns_columns_ready(&conn)?)
+        }) {
+            Ok(ready) => ready,
             Err(error) => {
                 // Keep an existing WAL handle alive on rejection; closing it can
                 // checkpoint/delete sidecars before a newer schema is rejected.

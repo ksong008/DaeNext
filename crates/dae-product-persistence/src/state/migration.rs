@@ -27,6 +27,8 @@ fn ensure_state_schema_with_fault(
         reject_newer_state_schema(version)?;
         if version == STATE_SCHEMA_VERSION {
             validate_required_state_tables(&list_tables(&read_only)?)?;
+        }
+        if version == STATE_SCHEMA_VERSION && subscription_dns_columns_ready(&read_only)? {
             drop(read_only);
             if let Some(parent) = path.parent() {
                 set_private_state_dir_permissions(parent)?;
@@ -56,6 +58,10 @@ fn ensure_state_schema_with_fault(
     reject_newer_state_schema(version)?;
     if version != STATE_SCHEMA_VERSION {
         apply_state_schema(&transaction)?;
+    } else {
+        // Recheck both columns under the write lock in case a second
+        // initializer completed the upgrade while this connection waited.
+        ensure_subscription_dns_columns(&transaction)?;
     }
     if fault == StateMigrationFault::BeforeCommit {
         return Err(io::Error::other(
