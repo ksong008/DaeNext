@@ -18,6 +18,9 @@ pub(crate) fn runtime_overview_report(app: &AppState, request: &HttpRequest) -> 
     if telemetry {
         report["runtime"] = app.runtime.telemetry_summary();
     } else {
+        report["allocatorRequests"] = crate::allocator::allocation_requests().into();
+        let [lookup, update, delete] = dae_ebpf_support::routing_maps::domain_element_operations();
+        report["dnsDomainOperations"] = json!({"lookup":lookup,"update":update,"delete":delete});
         add_diagnostics(
             app,
             &mut report,

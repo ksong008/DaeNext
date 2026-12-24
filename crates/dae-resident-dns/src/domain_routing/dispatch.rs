@@ -116,7 +116,9 @@ impl ResidentDnsDomainRouting {
                         }
                     }
                 } else {
-                    publish(cache_plan)?
+                    let start = std::time::Instant::now();
+                    publish(cache_plan)?;
+                    timings::record(6, start);
                 }
                 Ok(ok)
             };

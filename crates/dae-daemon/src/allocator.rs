@@ -239,6 +239,26 @@ pub fn allocator_stats_json_from(snapshot: Option<&AllocatorStatsSnapshot>) -> V
     }
 }
 
+/// Process-wide jemalloc requests, including hits in thread caches. Refresh
+/// only on explicit diagnostics, never when handling an individual packet.
+pub(crate) fn allocation_requests() -> Option<u64> {
+    #[cfg(feature = "allocator-jemalloc")]
+    {
+        tikv_jemalloc_ctl::epoch::advance().ok()?;
+        // SAFETY: jemalloc defines both NUL-terminated nrequests fields as
+        // uint64_t on all targets. 4096 selects the aggregate over live arenas.
+        let (small, large) = unsafe {
+            (
+                tikv_jemalloc_ctl::raw::read::<u64>(b"stats.arenas.4096.small.nrequests\0").ok()?,
+                tikv_jemalloc_ctl::raw::read::<u64>(b"stats.arenas.4096.large.nrequests\0").ok()?,
+            )
+        };
+        Some(small.saturating_add(large))
+    }
+    #[cfg(not(feature = "allocator-jemalloc"))]
+    None
+}
+
 pub fn allocator_stats_snapshot() -> Option<AllocatorStatsSnapshot> {
     allocator_stats_bytes().and_then(AllocatorStatsSnapshot::from_bytes)
 }

@@ -12,7 +12,7 @@ pub(crate) fn tls_metrics() -> serde_json::Value {
     serde_json::json!({"dotFull":dot,"dotResumed":dot_resumed,"dohFull":doh,"dohResumed":doh_resumed})
 }
 
-static BUCKETS: [[AtomicU64; 24]; 4] = [const { [const { AtomicU64::new(0) }; 24] }; 4];
+static BUCKETS: [[AtomicU64; 24]; 7] = [const { [const { AtomicU64::new(0) }; 24] }; 7];
 
 pub(super) fn record(stage: usize, start: Instant) {
     let us = start.elapsed().as_micros().max(1);
@@ -22,9 +22,17 @@ pub(super) fn record(stage: usize, start: Instant) {
 
 pub(crate) fn metrics() -> serde_json::Value {
     let mut result = serde_json::Map::new();
-    for (name, bins) in ["admission", "blockingQueue", "kernelTransaction", "commit"]
-        .into_iter()
-        .zip(&BUCKETS)
+    for (name, bins) in [
+        "admission",
+        "blockingQueue",
+        "kernelTransaction",
+        "commit",
+        "ownerMerge",
+        "prepare",
+        "publish",
+    ]
+    .into_iter()
+    .zip(&BUCKETS)
     {
         let bins = bins.each_ref().map(|v| v.load(Relaxed));
         let count: u64 = bins.iter().sum();
