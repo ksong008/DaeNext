@@ -121,6 +121,11 @@ pub(super) async fn record_accepted_dns_response_async(
         let background = refresh.is_some();
         let change = crate::domain_routing::Change {
             whole,
+            source: accepted
+                .entry
+                .hint_targets
+                .as_ref()
+                .map(|_| cache_key.clone()),
             negative: action != RouteDisposition::Replace,
             nx: response[3] & 15 == 3,
             version,
