@@ -333,6 +333,15 @@ pub(crate) fn parse_dns<'a, M: InputMode>(section: M::Value<'a, Section>) -> Res
                     "stale_retention" => {
                         dns.stale_retention = decode_value(key.get(), val.get(), "uint32")?
                     }
+                    "bootstrap" => {
+                        if dns.bootstrap.is_some() {
+                            return Err("duplicate dns.bootstrap".to_owned());
+                        }
+                        dns.bootstrap = Some(
+                            parse_dns_address(val.get())
+                                .map_err(|err| format!("dns.bootstrap {err}"))?,
+                        );
+                    }
                     "bind" => dns.bind = val.take(),
                     key => return Err(format!("unexpected key: {key}")),
                 }
@@ -349,6 +358,7 @@ pub(crate) fn parse_dns<'a, M: InputMode>(section: M::Value<'a, Section>) -> Res
             item => return Err(unexpected_item_error(section_name.get(), &item)),
         }
     }
+    dns.check_bootstrap_listener()?;
     Ok(dns)
 }
 
@@ -419,6 +429,13 @@ fn parse_dns_rule_set<'a, M: InputMode>(
 pub(crate) fn parse_string_section<'a, M: InputMode>(
     section: M::Value<'a, Section>,
 ) -> Result<Vec<KeyableString>, String> {
+    parse_link_section::<M>(section, &mut LinkDns::default())
+}
+
+pub(crate) fn parse_link_section<'a, M: InputMode>(
+    section: M::Value<'a, Section>,
+    dns: &mut LinkDns,
+) -> Result<Vec<KeyableString>, String> {
     let SectionInput {
         name: section_name,
         items,
@@ -434,7 +451,14 @@ pub(crate) fn parse_string_section<'a, M: InputMode>(
                 item.to_config_string(false, false)
             ));
         };
-        out.push(param.get().to_config_string(true, false));
+        let param = param.get();
+        if matches!(section_name.get().as_str(), "node" | "subscription") {
+            if param.val.contains('\0') {
+                return Err("invalid NUL in link".into());
+            }
+            parse_link_dns(section_name.get(), param, dns)?;
+        }
+        out.push(param.to_config_string(true, false));
     }
     Ok(out)
 }
@@ -489,4 +513,38 @@ fn unexpected_item_error<M: InputMode>(section_name: &str, item: &ItemInput<'_, 
             item.to_config_string(false, false)
         ),
     }
+}
+
+fn parse_link_dns(section: &str, param: &Param, dns: &mut LinkDns) -> Result<(), String> {
+    let mut options = SubscriptionDns::default();
+    for item in &param.annotation {
+        let slot = match item.key.as_str() {
+            "node_dns" => &mut options.node_dns,
+            "fetch_dns" if section == "subscription" => &mut options.fetch_dns,
+            "fetch_dns" => return Err("fetch_dns requires a subscription".into()),
+            _ => continue,
+        };
+        if param.key.is_empty() || slot.is_some() {
+            return Err(format!(
+                "{} requires a tagged entry and cannot be repeated",
+                item.key
+            ));
+        }
+        *slot = Some(
+            parse_dns_address(item.val.trim()).map_err(|error| format!("{} {error}", item.key))?,
+        );
+    }
+    // Match the last declaration for a tag, including a cleared override.
+    if section == "subscription" {
+        if options == SubscriptionDns::default() {
+            dns.subscriptions.remove(&param.key);
+        } else {
+            dns.subscriptions.insert(param.key.clone(), options);
+        }
+    } else if let Some(addr) = options.node_dns {
+        dns.nodes.insert(param.key.clone(), addr);
+    } else {
+        dns.nodes.remove(&param.key);
+    }
+    Ok(())
 }

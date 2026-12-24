@@ -38,6 +38,10 @@ pub(crate) fn create_subscription(
         return HttpResponse::json(400, json!({"error": err}));
     }
     let tag = body.get("tag").and_then(Value::as_str);
+    let dns = match dae_product_control::subscription::SubscriptionDnsUpdate::parse(&body) {
+        Ok(value) => value,
+        Err(err) => return HttpResponse::json(400, json!({"error":err.to_string()})),
+    };
     let use_proxy = body
         .get("useProxy")
         .and_then(Value::as_bool)
@@ -57,6 +61,7 @@ pub(crate) fn create_subscription(
             status: DEFAULT_SUBSCRIPTION_STATUS,
             tag,
             use_proxy,
+            dns,
             updated_at: &now_text(),
         },
     ) {
@@ -128,6 +133,10 @@ pub(crate) fn update_subscription(state: &Path, request: &HttpRequest, id: i64) 
         .get("cronEnable")
         .and_then(Value::as_bool)
         .map(|value| value as i64);
+    let dns = match dae_product_control::subscription::SubscriptionDnsUpdate::parse(&body) {
+        Ok(value) => value,
+        Err(err) => return HttpResponse::json(400, json!({"error":err.to_string()})),
+    };
     let use_proxy = body
         .get("useProxy")
         .and_then(Value::as_bool)
@@ -142,6 +151,7 @@ pub(crate) fn update_subscription(state: &Path, request: &HttpRequest, id: i64) 
             cron_exp,
             cron_enable: cron_enable.map(|value| value != 0),
             use_proxy: use_proxy.map(|value| value != 0),
+            dns,
             updated_at: &now_text(),
         },
     ) {

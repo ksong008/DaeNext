@@ -21,6 +21,7 @@ fn server_config() -> quinn::ServerConfig {
 
 fn packet_up_endpoint(server: SocketAddr) -> ResidentXhttpEndpointPlan {
     ResidentXhttpEndpointPlan {
+        node_dns: None,
         server_host: server.ip().to_string(),
         server_port: server.port(),
         server_name: "localhost".to_owned(),

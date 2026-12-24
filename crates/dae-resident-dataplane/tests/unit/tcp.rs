@@ -390,6 +390,7 @@ fn fallback_matcher(outbound: &str, mark: u32) -> RoutingMatcher {
 
 fn dummy_proxy_plan() -> ResidentProxyPlan {
     ResidentProxyPlan {
+        node_dns: None,
         graph_id: "resident-graph:test-flow".to_owned(),
         graph_link_hash: "sha256:test-flow".to_owned(),
         redacted_link_source: "vless:<redacted>#flow".to_owned(),

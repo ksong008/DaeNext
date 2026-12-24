@@ -99,6 +99,7 @@ impl SubscriptionRefreshCallbacks for DaemonSubscriptionRefreshCallbacks<'_> {
                 config_dir,
                 source.tag.as_deref(),
                 &source.link,
+                source.fetch_dns,
                 proxy_config.as_ref(),
             )?;
             let content = content::parse_subscription_content(&fetched.content);

@@ -452,6 +452,12 @@
         "name": "Dns",
         "structure": [
           {
+            "desc": "UDP resolver for DNS upstream hostnames. Required when saving hostname upstreams. Use IPv4:port or [IPv6]:port.",
+            "mapping": "bootstrap",
+            "name": "Bootstrap",
+            "type": "string"
+          },
+          {
             "desc": "0 means no family preference; 4 prefers IPv4 and 6 prefers IPv6 for internal address ordering and connection establishment while retaining the other family as fallback. Client A/AAAA DNS responses are preserved. Strict family-only modes are not admitted.",
             "mapping": "ipversion_prefer",
             "name": "IpVersionPrefer",

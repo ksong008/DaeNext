@@ -4,6 +4,7 @@ const SERVER_NAME: &str = "quic.test";
 
 pub(in super::super) fn endpoint_plan() -> ResidentXhttpEndpointPlan {
     ResidentXhttpEndpointPlan {
+        node_dns: None,
         server_host: SERVER_NAME.to_owned(),
         server_port: 443,
         server_name: SERVER_NAME.to_owned(),

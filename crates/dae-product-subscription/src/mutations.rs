@@ -42,6 +42,7 @@ pub struct NewSubscriptionRecord<'a> {
     pub status: &'a str,
     pub tag: Option<&'a str>,
     pub use_proxy: bool,
+    pub dns: crate::SubscriptionDnsUpdate,
     pub updated_at: &'a str,
 }
 
@@ -53,6 +54,7 @@ pub struct SubscriptionRecordUpdate<'a> {
     pub cron_exp: Option<&'a str>,
     pub cron_enable: Option<bool>,
     pub use_proxy: Option<bool>,
+    pub dns: crate::SubscriptionDnsUpdate,
     pub updated_at: &'a str,
 }
 
@@ -89,7 +91,7 @@ pub fn create_subscription_record(
         return Err(SubscriptionMutationError::TagConflict);
     }
     let result = conn.execute(
-        "INSERT INTO subscriptions(updated_at, link, cron_exp, cron_enable, status, info, tag, use_proxy) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO subscriptions(updated_at, link, cron_exp, cron_enable, status, info, tag, use_proxy, fetch_dns, node_dns) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             record.updated_at,
             record.link,
@@ -98,7 +100,9 @@ pub fn create_subscription_record(
             record.status,
             "",
             record.tag,
-            record.use_proxy as i64
+            record.use_proxy as i64,
+            record.dns.fetch.flatten().map(|v| v.to_string()),
+            record.dns.node.flatten().map(|v| v.to_string())
         ],
     );
     match result {
@@ -119,6 +123,15 @@ pub fn update_subscription_record(
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(SubscriptionMutationError::Database)?;
+    let node_dns = update.dns.node.flatten().map(|v| v.to_string());
+    let node_changed = update.dns.node.is_some()
+        && tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM subscriptions WHERE id=?1 AND node_dns IS NOT ?2)",
+                params![update.id, node_dns],
+                |row| row.get::<_, bool>(0),
+            )
+            .map_err(SubscriptionMutationError::Database)?;
     let updated = match tx.execute(
         "UPDATE subscriptions
          SET link = COALESCE(?1, link),
@@ -126,6 +139,8 @@ pub fn update_subscription_record(
              cron_exp = COALESCE(?4, cron_exp),
              cron_enable = COALESCE(?5, cron_enable),
              use_proxy = COALESCE(?6, use_proxy),
+             fetch_dns = CASE WHEN ?9 THEN ?10 ELSE fetch_dns END,
+             node_dns = CASE WHEN ?11 THEN ?12 ELSE node_dns END,
              updated_at = ?7
          WHERE id = ?8",
         params![
@@ -136,7 +151,11 @@ pub fn update_subscription_record(
             update.cron_enable.map(i64::from),
             update.use_proxy.map(i64::from),
             update.updated_at,
-            update.id
+            update.id,
+            update.dns.fetch.is_some(),
+            update.dns.fetch.flatten().map(|v| v.to_string()),
+            update.dns.node.is_some(),
+            node_dns
         ],
     ) {
         Ok(updated) => updated,
@@ -145,6 +164,10 @@ pub fn update_subscription_record(
         }
         Err(error) => return Err(SubscriptionMutationError::Database(error)),
     };
+    if node_changed {
+        tx.execute("DELETE FROM node_latency_results WHERE node_id IN (SELECT id FROM nodes WHERE subscription_id=?1)",params![update.id]).map_err(SubscriptionMutationError::Database)?;
+        bump_runtime_external_input_version_with_connection(&tx)?;
+    }
     tx.commit().map_err(SubscriptionMutationError::Database)?;
     Ok(updated != 0)
 }

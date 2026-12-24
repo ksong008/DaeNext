@@ -135,6 +135,7 @@ async fn tcp_tls_trust_from_link_authenticates_chain_name_and_current_leaf_pin()
 
 fn xhttp_child() -> ResidentProxyPlan {
     let mut proxy = ResidentProxyPlan {
+        node_dns: None,
         graph_id: "resident-graph:xhttp-chain".to_owned(),
         graph_link_hash: "sha256:xhttp-chain".to_owned(),
         redacted_link_source: "vless://<redacted>".to_owned(),

@@ -62,6 +62,8 @@ pub(crate) fn subscription_schema_migrates_proxy_and_live_group_binding_fields()
             .any(|column| column == "use_proxy")
     };
     assert!(has_use_proxy);
+    let legacy = get_subscription_value(&state, 7).unwrap().unwrap();
+    assert!(legacy["fetchDns"].is_null() && legacy["nodeDns"].is_null());
     let use_proxy: i64 = conn
         .query_row(
             "SELECT use_proxy FROM subscriptions WHERE id = 7",
@@ -535,5 +537,69 @@ pub(crate) fn delete_subscription_removes_dependent_node_state() {
         )
         .unwrap();
     assert_eq!(retained_latency_rows, 1);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn subscription_dns_update_is_partial_and_invalidates_only_affected_probe_keys() {
+    use dae_product_control::subscription::{
+        current_latency_probe_nodes, latency_probe_nodes_for_ids, latency_probe_unique_links,
+    };
+    let dir = std::env::temp_dir().join(format!("daed-product-test-{}", fastrand::u64(..)));
+    let state = dir.join("daed.db");
+    ensure_state_schema(&state).unwrap();
+    snapshot_selected_runtime_resources(&state);
+    let conn = open_state_connection(&state).unwrap();
+    conn.execute_batch("
+        INSERT INTO subscriptions(id,link,tag) VALUES (1,'file://sub/one','one'), (2,'file://sub/two','two');
+        INSERT INTO nodes(id,link,name,address,protocol,subscription_id) VALUES
+         (11,'socks5://same.invalid:1080','same','same.invalid','socks5',1),
+         (12,'socks5://same.invalid:1080','same','same.invalid','socks5',2);
+        INSERT INTO groups(id,name,policy,version) VALUES(31,'egress','random',1);
+        INSERT INTO group_nodes(group_id,node_id) VALUES (31,11);
+        INSERT INTO group_subscriptions(group_id,subscription_id) VALUES(31,2);
+        UPDATE routings SET routing='routing { fallback: egress }' WHERE id=1;
+    ").unwrap();
+    let update = |id, value: Value| {
+        update_subscription(
+            &state,
+            &HttpRequest {
+                method: "PUT".to_owned(),
+                path: format!("/api/subscriptions/{id}"),
+                query: HashMap::new(),
+                headers: HashMap::new(),
+                body: serde_json::to_vec(&value).unwrap(),
+            },
+            id,
+        )
+    };
+    let nodes = || latency_probe_nodes_for_ids(&conn, &[11, 12]).unwrap();
+    let old = nodes();
+    assert_eq!(latency_probe_unique_links(&old).len(), 1);
+    assert_eq!(update(1, json!({"fetchDns":"[::1]:53"})).status, 200);
+    assert_eq!(nodes(), old);
+    assert_eq!(update(1, json!({"nodeDns":"bad:53"})).status, 400);
+    assert_eq!(update(1, json!({"nodeDns":" 192.0.2.1:53 "})).status, 200);
+    assert_eq!(update(2, json!({"nodeDns":"192.0.2.2:53"})).status, 200);
+    assert_eq!(
+        get_subscription_value(&state, 1).unwrap().unwrap()["fetchDns"],
+        "[::1]:53"
+    );
+    let distinct = nodes();
+    assert_eq!(latency_probe_unique_links(&distinct).len(), 2);
+    assert!(current_latency_probe_nodes(&conn, &old).unwrap().is_empty());
+    let materialized = materialize_runtime(&state, None, true).unwrap();
+    let config =
+        build_runtime_config_from_content(materialized["content"].as_str().unwrap()).unwrap();
+    assert_eq!(config.link_dns.nodes.len(), 2);
+    assert_eq!(update(1, json!({"fetchDns":null,"nodeDns":""})).status, 200);
+    assert_eq!(
+        current_latency_probe_nodes(&conn, &distinct).unwrap(),
+        vec![distinct[1].clone()]
+    );
+    assert_eq!(nodes()[0], old[0]);
+    let cleared = get_subscription_value(&state, 1).unwrap().unwrap();
+    assert!(cleared["fetchDns"].is_null() && cleared["nodeDns"].is_null());
+    drop(conn);
     fs::remove_dir_all(dir).unwrap();
 }

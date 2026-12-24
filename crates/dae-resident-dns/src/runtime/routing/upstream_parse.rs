@@ -1,7 +1,11 @@
 use super::*;
 use std::time::Duration;
 
-pub fn parse_dns_fallback_resolver(config: &Config) -> Result<SocketAddr, String> {
+pub fn parse_dns_bootstrap_resolver(config: &Config) -> Result<SocketAddr, String> {
+    if let Some(resolver) = config.dns.bootstrap {
+        return Ok(resolver);
+    }
+    // Older configurations can still start until their next DNS edit.
     config
         .global
         .fallback_resolver

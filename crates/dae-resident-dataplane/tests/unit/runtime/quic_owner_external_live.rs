@@ -213,6 +213,7 @@ fn build_external_binding(link: &str, generation: u64) -> Result<ResidentProxyBi
     let config = dae_config::Config {
         global: dae_config::Global::default(),
         subscription: Vec::new(),
+        link_dns: Default::default(),
         node: Vec::new(),
         group: Vec::new(),
         routing: dae_config::Routing::default(),

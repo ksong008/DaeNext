@@ -120,21 +120,8 @@ pub fn refresh_subscription_from_remote_with_callbacks<C: SubscriptionRefreshCal
 
 pub fn subscription_source_by_id(state: &Path, id: i64) -> io::Result<SubscriptionSourceIdentity> {
     let conn = open_state_connection(state)?;
-    conn.query_row(
-        "SELECT link, tag, use_proxy FROM subscriptions WHERE id = ?1",
-        params![id],
-        |row| {
-            Ok(SubscriptionSourceIdentity {
-                id,
-                link: row.get(0)?,
-                tag: row.get(1)?,
-                use_proxy: row.get::<_, i64>(2)? != 0,
-            })
-        },
-    )
-    .optional()
-    .map_err(sqlite_io_error)?
-    .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "subscription not found"))
+    read_subscription_source(&conn, id)?
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "subscription not found"))
 }
 
 fn record_subscription_fetch_failure(
@@ -361,23 +348,38 @@ fn subscription_source_is_current(
     conn: &Connection,
     expected: &SubscriptionSourceIdentity,
 ) -> io::Result<bool> {
-    Ok(conn
-        .query_row(
-            "SELECT link, tag, use_proxy FROM subscriptions WHERE id = ?1",
-            params![expected.id],
-            |row| {
-                Ok(SubscriptionSourceIdentity {
-                    id: expected.id,
-                    link: row.get(0)?,
-                    tag: row.get(1)?,
-                    use_proxy: row.get::<_, i64>(2)? != 0,
-                })
-            },
-        )
-        .optional()
-        .map_err(sqlite_io_error)?
-        .map(|current| current == *expected)
-        .unwrap_or(false))
+    Ok(read_subscription_source(conn, expected.id)?.as_ref() == Some(expected))
+}
+
+fn read_subscription_source(
+    conn: &Connection,
+    id: i64,
+) -> io::Result<Option<SubscriptionSourceIdentity>> {
+    conn.query_row(
+        "SELECT link, tag, use_proxy, fetch_dns FROM subscriptions WHERE id = ?1",
+        params![id],
+        |row| {
+            Ok(SubscriptionSourceIdentity {
+                id,
+                link: row.get(0)?,
+                tag: row.get(1)?,
+                use_proxy: row.get::<_, i64>(2)? != 0,
+                fetch_dns: row
+                    .get::<_, Option<String>>(3)?
+                    .map(|s| s.parse())
+                    .transpose()
+                    .map_err(|e| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            3,
+                            rusqlite::types::Type::Text,
+                            Box::new(e),
+                        )
+                    })?,
+            })
+        },
+    )
+    .optional()
+    .map_err(sqlite_io_error)
 }
 
 #[cfg(test)]

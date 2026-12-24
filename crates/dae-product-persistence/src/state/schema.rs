@@ -45,7 +45,9 @@ pub fn apply_state_schema(conn: &Connection) -> io::Result<()> {
             status TEXT NOT NULL DEFAULT '',
             info TEXT NOT NULL DEFAULT '',
             tag TEXT UNIQUE,
-            use_proxy INTEGER NOT NULL DEFAULT 0
+            use_proxy INTEGER NOT NULL DEFAULT 0,
+            fetch_dns TEXT,
+            node_dns TEXT
         );
         CREATE TABLE IF NOT EXISTS nodes (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -152,6 +154,9 @@ pub fn apply_state_schema(conn: &Connection) -> io::Result<()> {
         params![RUNTIME_EXTERNAL_INPUT_VERSION_METADATA_KEY],
     )
     .map_err(sqlite_io_error)?;
+    for field in ["fetch_dns", "node_dns"] {
+        ensure_table_column(conn, "subscriptions", field, "TEXT")?;
+    }
     ensure_table_column(
         conn,
         "subscriptions",

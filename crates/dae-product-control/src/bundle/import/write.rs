@@ -89,9 +89,10 @@ fn write_bundle_sections(
 
 fn write_bundle_subscriptions(conn: &Connection, body: &Value) -> io::Result<()> {
     for item in required_array_field(body, "subscriptions")? {
+        let dns = dae_product_subscription::SubscriptionDnsUpdate::parse(item)?;
         conn.execute(
-            "INSERT INTO subscriptions(id, updated_at, link, cron_exp, cron_enable, status, info, tag, use_proxy)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            "INSERT INTO subscriptions(id, updated_at, link, cron_exp, cron_enable, status, info, tag, use_proxy, fetch_dns, node_dns)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 required_i64_field(item, "id")?,
                 item.get("updatedAt")
@@ -107,6 +108,8 @@ fn write_bundle_subscriptions(conn: &Connection, body: &Value) -> io::Result<()>
                 required_string_field(item, "info")?,
                 item.get("tag").and_then(Value::as_str),
                 item.get("useProxy").and_then(Value::as_bool).unwrap_or(false) as i64,
+                dns.fetch.flatten().map(|v|v.to_string()),
+                dns.node.flatten().map(|v|v.to_string()),
             ],
         )
         .map_err(sqlite_io_error)?;

@@ -3,7 +3,7 @@ use super::*;
 use dae_resident_transport::resolve_socket_addr_candidates;
 
 pub(super) fn proxy_server_authority(proxy: &ResidentProxyPlan) -> String {
-    format!("{}:{}", proxy.server_host, proxy.server_port)
+    dae_resident_transport::authority_from_host_port(&proxy.server_host, proxy.server_port)
 }
 
 pub(super) async fn resolve_proxy_udp_socket_addr_candidates_async(

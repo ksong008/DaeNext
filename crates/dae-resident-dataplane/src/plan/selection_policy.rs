@@ -42,7 +42,13 @@ pub(super) fn select_group_nodes(
     let dialer_set = DialerSet {
         dialers: node_links
             .iter()
-            .map(|(tag, link)| Dialer::new(tag.clone(), "").with_link(link.clone()))
+            .map(|(tag, link)| {
+                Dialer::new(tag.clone(), "").with_link(
+                    dae_outbound_stream::link_identity::split_node_execution_key(link)
+                        .0
+                        .to_owned(),
+                )
+            })
             .collect(),
     };
     let matched = dialer_set

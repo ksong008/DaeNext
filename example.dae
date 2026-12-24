@@ -184,6 +184,10 @@ dns {
     #    test.example.org: 3600
     #}
 
+    # Resolve upstream hostnames using a UDP resolver. Required for hostname
+    # upstreams. Use IPv4:port or [IPv6]:port and avoid the local DNS listener.
+    bootstrap: '8.8.8.8:53'
+
     # Bind to local address to listen for DNS queries
     # bind: '127.0.0.1:5353'
     # bind: 'tcp://127.0.0.1:5353'

@@ -15,6 +15,12 @@ pub(super) fn validate_bundle_shape(body: &Value) -> io::Result<()> {
 
     let configs = validate_resource_array(root, "configs", &["name", "global"])?;
     let dnss = validate_resource_array(root, "dnss", &["name", "dns"])?;
+    for (index, item) in dnss.iter().enumerate() {
+        if let Some(raw) = item["dns"].as_str() {
+            crate::sections::validate_dns_write(raw)
+                .map_err(|err| invalid_error(&format!("bundle dnss[{index}]: {err}")))?;
+        }
+    }
     let routings = validate_resource_array(root, "routings", &["name", "routing"])?;
     let subscriptions = validate_resource_array(
         root,

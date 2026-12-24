@@ -13,11 +13,13 @@ const SUBSCRIPTION_HTTP_RESULT_GRACE: Duration = Duration::from_millis(100);
 pub(super) fn exchange_direct_subscription_request(
     control_runtime: &ProductControlRuntime,
     url: &url::Url,
+    fetch_dns: Option<SocketAddr>,
     request: &[u8],
 ) -> io::Result<Vec<u8>> {
     let host = url
         .host_str()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing host"))?
+        .trim_matches(['[', ']'])
         .to_owned();
     let port = url.port_or_known_default().ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "missing port for subscription")
@@ -33,6 +35,7 @@ pub(super) fn exchange_direct_subscription_request(
                     &host,
                     port,
                     use_tls,
+                    fetch_dns,
                     &request,
                     cancellation,
                 )
@@ -46,10 +49,11 @@ async fn exchange_direct_subscription_request_async(
     host: &str,
     port: u16,
     use_tls: bool,
+    fetch_dns: Option<SocketAddr>,
     request: &[u8],
     cancellation: ProductControlCancellation,
 ) -> io::Result<Vec<u8>> {
-    let addrs = resolve_subscription_endpoint(host, port, &cancellation).await?;
+    let addrs = resolve_subscription_endpoint(host, port, fetch_dns, &cancellation).await?;
     let stream = connect_subscription_endpoint(&addrs, &cancellation).await?;
     if use_tls {
         let mut stream = wait_for_subscription_io(
@@ -70,6 +74,7 @@ async fn exchange_direct_subscription_request_async(
 async fn resolve_subscription_endpoint(
     host: &str,
     port: u16,
+    fetch_dns: Option<SocketAddr>,
     cancellation: &ProductControlCancellation,
 ) -> io::Result<Vec<SocketAddr>> {
     if let Ok(ip) = host.parse() {
@@ -79,11 +84,17 @@ async fn resolve_subscription_endpoint(
         _ = cancellation.cancelled() => return Err(subscription_cancelled()),
         resolved = tokio::time::timeout(
             SUBSCRIPTION_DNS_TIMEOUT,
-            tokio::net::lookup_host((host, port)),
+            async {
+                if let Some(dns) = fetch_dns {
+                    return crate::production_runtime_owner::resolve_subscription_host(host,port,dns)
+                        .await.map_err(io::Error::other);
+                }
+                tokio::net::lookup_host((host, port)).await.map(|addresses| addresses.collect::<Vec<_>>())
+            },
         ) => resolved,
     }
     .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "resolve tcp endpoint"))??;
-    let addrs = resolved.collect::<Vec<_>>();
+    let addrs = resolved;
     if addrs.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::AddrNotAvailable,

@@ -109,10 +109,14 @@ pub async fn open_proxy_tcp_stream_with_binding(
     }
     let protocol = &proxy.protocol;
     let target = authority_from_host_port(proxy.server_host.as_str(), proxy.server_port);
-    let connected =
-        open_direct_tcp_connection_async(target.clone(), binding.effective_socket_mark(), mptcp)
-            .await
-            .map_err(|err| format!("connect {protocol} server {target}: {err}"))?;
+    let connected = crate::direct_dial::open_node_tcp_connection(
+        target.clone(),
+        binding.effective_socket_mark(),
+        mptcp,
+        proxy.node_dns,
+    )
+    .await
+    .map_err(|err| format!("connect {protocol} server {target}: {err}"))?;
     connected
         .stream
         .set_read_timeout(None)
@@ -130,10 +134,15 @@ pub(crate) async fn open_xhttp_endpoint_tcp_stream_async(
     mark: u32,
     mptcp: bool,
 ) -> Result<TokioTcpStream, String> {
-    let target = format!("{}:{}", endpoint.server_host, endpoint.server_port);
-    let connected = open_direct_tcp_connection_async(target.clone(), mark, mptcp)
-        .await
-        .map_err(|err| format!("connect xHTTP endpoint {target}: {err}"))?;
+    let target = authority_from_host_port(&endpoint.server_host, endpoint.server_port);
+    let connected = crate::direct_dial::open_node_tcp_connection(
+        target.clone(),
+        mark,
+        mptcp,
+        endpoint.node_dns,
+    )
+    .await
+    .map_err(|err| format!("connect xHTTP endpoint {target}: {err}"))?;
     connected
         .stream
         .set_read_timeout(None)

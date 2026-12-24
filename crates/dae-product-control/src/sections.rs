@@ -275,12 +275,24 @@ pub fn section_request_value(kind: SectionKind, body: &Value) -> String {
         .unwrap_or_default()
 }
 
+pub(crate) fn validate_dns_write(raw: &str) -> Result<(), String> {
+    let rendered = dae_product_runtime::render_dns_section(Some(raw));
+    let sections = dae_config::parser::parse_config(&rendered).map_err(|err| err.to_string())?;
+    let [section] = sections.as_slice() else {
+        return Err("expected a single dns section".to_owned());
+    };
+    dae_config::Dns::validate_section_for_save(section)
+}
+
 fn validated_section_request_value(kind: SectionKind, body: &Value) -> Result<String, String> {
     let value = section_request_value(kind, body);
     if kind == SectionKind::Config {
         let complete = format!("{value}\nrouting {{ fallback: direct }}\n");
         build_runtime_config_from_content(&complete)
             .map_err(|err| format!("invalid rendered global config: {err}"))?;
+    }
+    if kind == SectionKind::Dns {
+        validate_dns_write(&value)?;
     }
     Ok(value)
 }

@@ -142,6 +142,7 @@ fn classify_generation_change(active: &Config, desired: &Config) -> RuntimeTrans
     let Config {
         global,
         subscription,
+        link_dns,
         node,
         group,
         routing,
@@ -163,6 +164,7 @@ fn classify_generation_change(active: &Config, desired: &Config) -> RuntimeTrans
     let process_changed = normalize_process_fields(&active.global, &mut normalized);
     if active.global == normalized
         && &active.subscription == subscription
+        && &active.link_dns == link_dns
         && &active.node == node
         && &active.group == group
         && &active.routing == routing

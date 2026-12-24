@@ -31,3 +31,6 @@ pub(super) async fn test_udp_upstream() -> (tokio::net::UdpSocket, std::net::Soc
     let target = upstream.local_addr().unwrap();
     (upstream, target)
 }
+
+#[path = "runtime/bootstrap.rs"]
+mod bootstrap;

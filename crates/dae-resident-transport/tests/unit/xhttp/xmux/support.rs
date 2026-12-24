@@ -31,6 +31,7 @@ pub fn download_test_key(
         mldsa65_verify: None,
     };
     let endpoint = ResidentXhttpEndpointPlan {
+        node_dns: None,
         server_host: "download.invalid".to_owned(),
         server_port: 443,
         server_name: "download.invalid".to_owned(),
@@ -47,6 +48,7 @@ pub fn download_test_key(
         reality: Some(reality.clone()),
     };
     let mut proxy = ResidentProxyPlan {
+        node_dns: None,
         graph_id: format!("resident-graph:{graph_link_hash}"),
         graph_link_hash: graph_link_hash.to_owned(),
         redacted_link_source: "vless://<redacted>".to_owned(),

@@ -4,6 +4,7 @@ fn test_config() -> Config {
     Config {
         global: Default::default(),
         subscription: Vec::new(),
+        link_dns: Default::default(),
         node: Vec::new(),
         group: Vec::new(),
         routing: Default::default(),

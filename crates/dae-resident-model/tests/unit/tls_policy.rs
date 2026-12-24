@@ -73,6 +73,7 @@ fn xhttp_endpoint_policy_preserves_insecure_and_alpn_intent() {
 
 fn test_proxy_plan(handler: ResidentProxyProtocolPlan) -> ResidentProxyPlan {
     let mut proxy = ResidentProxyPlan {
+        node_dns: None,
         graph_id: "resident-graph:test".to_owned(),
         graph_link_hash: "sha256:test".to_owned(),
         redacted_link_source: "source:<redacted>".to_owned(),

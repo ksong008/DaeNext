@@ -40,7 +40,7 @@ use crate::quic_candidate_race::{
 use crate::{
     ObservedQuicEndpoint, QuicEndpointAdmissionContext, QuicEndpointOpenContext,
     QuicEndpointOpenError, QuicEndpointUnderlay, authority_from_host_port,
-    open_observed_quic_endpoint_waiting, resolve_socket_addr_candidates,
+    open_observed_quic_endpoint_waiting, resolve_node_candidates,
     wait_quic_endpoint_idle_after_close_for,
 };
 #[cfg(test)]
@@ -370,11 +370,11 @@ pub(crate) async fn resolve_proxy_udp_addr_candidates_async(
     proxy: &ResidentProxyPlan,
     deadline: AbsoluteDeadline,
 ) -> Result<Vec<SocketAddr>, String> {
-    let target = format!("{}:{}", proxy.server_host, proxy.server_port);
+    let target = authority_from_host_port(&proxy.server_host, proxy.server_port);
     let timeout = deadline
         .remaining_at(Instant::now())
         .ok_or_else(|| "resolve QUIC endpoint: connect deadline elapsed".to_owned())?;
-    resolve_socket_addr_candidates(&target, timeout, "resolve QUIC endpoint")
+    resolve_node_candidates(&target, proxy.node_dns, timeout, "resolve QUIC endpoint")
         .await
         .map_err(|err| err.to_string())
 }
@@ -395,10 +395,14 @@ pub(crate) async fn resolve_hysteria2_quic_remote_plan_async(
     let timeout = deadline
         .remaining_at(Instant::now())
         .ok_or_else(|| "resolve Hysteria2 QUIC endpoint: connect deadline elapsed".to_owned())?;
-    let resolved =
-        resolve_socket_addr_candidates(&target, timeout, "resolve Hysteria2 QUIC endpoint")
-            .await
-            .map_err(|err| err.to_string())?;
+    let resolved = resolve_node_candidates(
+        &target,
+        proxy.node_dns,
+        timeout,
+        "resolve Hysteria2 QUIC endpoint",
+    )
+    .await
+    .map_err(|err| err.to_string())?;
     let mut addresses = Vec::with_capacity(resolved.len());
     for candidate in resolved {
         if !addresses.contains(&candidate.ip()) {

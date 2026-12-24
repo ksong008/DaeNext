@@ -631,3 +631,5 @@ fn effective_product_usize_with_legacy(
     }
     (default.clamp(min, max), "default")
 }
+
+pub use dae_config::schema::parse_dns_address;

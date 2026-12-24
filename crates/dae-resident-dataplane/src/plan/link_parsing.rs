@@ -4,7 +4,12 @@ pub(super) fn tagged_node_links(config: &Config) -> BTreeMap<String, String> {
     for raw in &config.node {
         let (tag, link) = split_keyable_link(raw);
         if link.contains("://") {
+            let dns = tag
+                .as_ref()
+                .and_then(|tag| config.link_dns.nodes.get(tag))
+                .copied();
             let tag = tag.unwrap_or_else(|| link.clone());
+            let link = dae_outbound_stream::link_identity::node_execution_key(link, dns);
             out.insert(tag, link);
         }
     }

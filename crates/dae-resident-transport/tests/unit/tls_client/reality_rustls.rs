@@ -56,6 +56,7 @@ fn product_reality_authenticates_actual_classical_and_hybrid_client_hellos() {
                     let connect = async {
                         let result = if use_endpoint {
                             let endpoint = ResidentXhttpEndpointPlan {
+                                node_dns: None,
                                 server_host: "127.0.0.1".into(),
                                 server_port: address.port(),
                                 server_name: proxy.server_name.clone(),

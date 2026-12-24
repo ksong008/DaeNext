@@ -245,6 +245,7 @@ fn fetch_geodata_http_response_via_default_proxy(
         config,
         url,
         tls,
+        None,
         request,
         geodata_http_response_limit()?,
     )

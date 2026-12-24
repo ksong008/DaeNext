@@ -46,11 +46,11 @@ impl Marshaller {
     fn marshal_config(&mut self, config: &Config) -> Result<(), ConfigError> {
         self.section("global", 0, |this| this.marshal_global(&config.global))?;
         self.section("subscription", 0, |this| {
-            this.marshal_keyable_string_list(&config.subscription, 1);
+            this.marshal_links(&config.subscription, 1, Some((&config.link_dns, true)));
             Ok(())
         })?;
         self.section("node", 0, |this| {
-            this.marshal_keyable_string_list(&config.node, 1);
+            this.marshal_links(&config.node, 1, Some((&config.link_dns, false)));
             Ok(())
         })?;
         self.section("group", 0, |this| this.marshal_groups(&config.group))?;
@@ -272,6 +272,7 @@ impl Marshaller {
         if dns.stale_retention != 0 {
             self.leaf("stale_retention", dns.stale_retention, 1);
         }
+        self.optional_leaf("bootstrap", dns.bootstrap, 1);
         self.leaf("bind", &dns.bind, 1);
         Ok(())
     }
@@ -381,9 +382,37 @@ impl Marshaller {
     }
 
     fn marshal_keyable_string_list(&mut self, values: &[KeyableString], depth: usize) {
+        self.marshal_links(values, depth, None);
+    }
+
+    fn marshal_links(
+        &mut self,
+        values: &[KeyableString],
+        depth: usize,
+        dns: Option<(&crate::schema::LinkDns, bool)>,
+    ) {
         for value in values {
             if let Some((tag, after_tag)) = split_link_like_tag(value) {
-                self.write_line(depth, &format!("{tag}:{}", quote_string(after_tag)));
+                let mut line = format!("{tag}:{}", quote_string(after_tag));
+                if let Some((dns, sub)) = dns {
+                    let (fetch, node) = if sub {
+                        let options = dns.subscriptions.get(tag).copied().unwrap_or_default();
+                        (options.fetch_dns, options.node_dns)
+                    } else {
+                        (None, dns.nodes.get(tag).copied())
+                    };
+                    let mut params = Vec::new();
+                    if let Some(dns) = fetch {
+                        params.push(format!("fetch_dns: '{dns}'"));
+                    }
+                    if let Some(dns) = node {
+                        params.push(format!("node_dns: '{dns}'"));
+                    }
+                    if !params.is_empty() {
+                        line.push_str(&format!(" [{}]", params.join(", ")));
+                    }
+                }
+                self.write_line(depth, &line);
             } else {
                 self.write_line(depth, &quote_string(value));
             }

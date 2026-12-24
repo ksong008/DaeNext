@@ -61,6 +61,7 @@ pub(crate) fn build_trojan_proxy_plan(
     let alpn = resident_raw_tls_alpn(parsed_alpn, net.as_str(), utls_fingerprint.as_ref());
     validate_resident_h2_carrier_alpn(&alpn, &net, &node_tag)?;
     Ok(ResidentProxyPlan {
+        node_dns: None,
         graph_id: graph.graph_id,
         graph_link_hash: graph.link_hash,
         redacted_link_source: graph.redacted_link_source,

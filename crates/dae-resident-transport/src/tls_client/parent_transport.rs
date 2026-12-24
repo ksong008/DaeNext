@@ -19,10 +19,11 @@ pub(super) async fn open_proxy_tcp_stream_through_parent_async(
         .ok_or_else(|| "resident chain has no parent".to_owned())?;
     let parent_target =
         authority_from_host_port(first_parent.server_host.as_str(), first_parent.server_port);
-    let connection = open_direct_tcp_connection_async(
+    let connection = crate::direct_dial::open_node_tcp_connection(
         parent_target,
         first_parent.effective_socket_mark(),
         first_parent.mptcp,
+        first_parent.node_dns,
     )
     .await?;
     let mut stream = TokioTcpStream::from_std(connection.stream)
@@ -31,8 +32,7 @@ pub(super) async fn open_proxy_tcp_stream_through_parent_async(
     for window in parent_chain.windows(2) {
         let current_parent = &window[0];
         let next_parent = &window[1];
-        let next_target =
-            authority_from_host_port(next_parent.server_host.as_str(), next_parent.server_port);
+        let next_target = chain_target(next_parent).await?;
         connect_plain_parent_to_target_async(&mut stream, current_parent, &next_target).await?;
     }
 
@@ -40,9 +40,26 @@ pub(super) async fn open_proxy_tcp_stream_through_parent_async(
         .last()
         .ok_or_else(|| "resident chain has no final parent".to_owned())?;
     let proxy = binding.plan();
-    let final_target = authority_from_host_port(proxy.server_host.as_str(), proxy.server_port);
+    let final_target = chain_target(proxy).await?;
     connect_plain_parent_to_target_async(&mut stream, final_parent, &final_target).await?;
     Ok(stream)
+}
+
+async fn chain_target(node: &ResidentProxyPlan) -> Result<String, String> {
+    let target = authority_from_host_port(&node.server_host, node.server_port);
+    if node.node_dns.is_none() {
+        return Ok(target);
+    }
+    crate::resolve_node_candidates(
+        &target,
+        node.node_dns,
+        crate::RESIDENT_CONNECT_TIMEOUT,
+        "resolve chain node",
+    )
+    .await?
+    .first()
+    .map(ToString::to_string)
+    .ok_or_else(|| "node_dns returned no chain target".into())
 }
 
 async fn connect_plain_parent_to_target_async(

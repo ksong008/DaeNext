@@ -314,6 +314,7 @@ fn juicity_proxy(addr: SocketAddr, generation: u64) -> plan::ResidentProxyBindin
     let config = dae_config::Config {
         global: dae_config::Global::default(),
         subscription: Vec::new(),
+        link_dns: Default::default(),
         node: Vec::new(),
         group: Vec::new(),
         routing: dae_config::Routing::default(),

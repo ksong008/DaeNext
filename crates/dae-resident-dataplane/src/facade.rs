@@ -45,7 +45,10 @@ pub use super::runtime_owner::{
     ResidentManualProbeHandle, run_resident_manual_latency_probe_helper,
     run_resident_manual_latency_probe_helper_streaming,
 };
-pub use super::subscription_fetch::fetch_http_url_via_default_proxy_async;
+pub use super::subscription_fetch::{
+    fetch_http_url_via_default_proxy_async, fetch_http_url_via_default_proxy_with_dns_async,
+    resolve_subscription_host,
+};
 pub use super::workers::{ResidentDataplaneStartContext, start_resident_dataplane_workers};
 pub use dae_resident_core::{
     ResidentMemoryHeadroom, ResidentTrafficCounters, set_resident_memory_pressure,

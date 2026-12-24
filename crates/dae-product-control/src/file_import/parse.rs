@@ -16,6 +16,12 @@ pub(super) fn parse_dae_file(content: &str) -> io::Result<ParsedDaeFile> {
     reject_external_or_embedded_subscriptions(&sections)?;
     let config = build_config(&sections)
         .map_err(|err| invalid_dae_file(format!("build dae config file: {err}")))?;
+    if !config.link_dns.nodes.is_empty() {
+        return Err(invalid_dae_file(
+            "node_dns must be configured through product subscription resources",
+        ));
+    }
+    config.dns.require_bootstrap().map_err(invalid_dae_file)?;
     Ok(ParsedDaeFile { sections, config })
 }
 

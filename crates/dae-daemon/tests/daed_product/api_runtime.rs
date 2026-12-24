@@ -137,6 +137,31 @@ pub(super) fn daed_run_serves_product_resource_runtime_log_latency_and_bundle_su
         "{select_config}"
     );
 
+    let rejected = http_request(
+        port,
+        "POST",
+        "/api/dns",
+        Some(r#"{"name":"missing","dns":"upstream { secure: 'https://dns.example/dns-query' }"}"#),
+        Some(&token),
+    );
+    assert!(
+        rejected.contains("400 Bad Request") && rejected.contains("dns.bootstrap"),
+        "{rejected}"
+    );
+    let accepted = http_request(
+        port,
+        "POST",
+        "/api/dns",
+        Some(
+            r#"{"name":"secure","dns":"bootstrap: '[2001:db8::1]:53'\nupstream { secure: 'tls://dns.example' }"}"#,
+        ),
+        Some(&token),
+    );
+    assert!(
+        accepted.contains("201 Created") && accepted.contains("[2001:db8::1]:53"),
+        "{accepted}"
+    );
+
     let dns = http_request(
         port,
         "POST",

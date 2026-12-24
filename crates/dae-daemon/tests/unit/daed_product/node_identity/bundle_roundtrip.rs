@@ -17,6 +17,11 @@ fn bundle_roundtrip_preserves_node_id_runtime_tag_and_group_binding() {
         [],
     )
     .unwrap();
+    conn.execute(
+        "UPDATE subscriptions SET fetch_dns='[::1]:53',node_dns='127.0.0.1:5353' WHERE id=11",
+        [],
+    )
+    .unwrap();
     let report = replace_subscription_nodes(&conn, 11, std::slice::from_ref(&link)).unwrap();
     let node_id = report[0]["node"]["id"].as_i64().unwrap();
     conn.execute(
@@ -54,6 +59,9 @@ fn bundle_roundtrip_preserves_node_id_runtime_tag_and_group_binding() {
         .unwrap();
     let outcome = import_bundle(target.state(), target.root(), &bundle, &user).unwrap();
     assert!(outcome.imported);
+    let subscription = get_subscription_value(target.state(), 11).unwrap().unwrap();
+    assert_eq!(subscription["fetchDns"], "[::1]:53");
+    assert_eq!(subscription["nodeDns"], "127.0.0.1:5353");
     let imported_nodes = list_all_nodes_value(target.state()).unwrap();
     let imported = node_by_id(&imported_nodes, node_id);
     assert_eq!(runtime_node_tag(imported), expected_tag);

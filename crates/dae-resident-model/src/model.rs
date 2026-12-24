@@ -68,6 +68,7 @@ pub enum GroupNodeSelection {
 
 #[derive(Clone, Debug)]
 pub struct ResidentProxyPlan {
+    pub node_dns: Option<std::net::SocketAddr>,
     pub graph_id: String,
     pub graph_link_hash: String,
     pub redacted_link_source: String,

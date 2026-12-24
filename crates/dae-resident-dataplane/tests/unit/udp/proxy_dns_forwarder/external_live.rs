@@ -19,6 +19,7 @@ async fn maintained_proxy_dns_actor_reuses_sends_and_drains_concurrent_queries()
     let config = dae_config::Config {
         global: dae_config::Global::default(),
         subscription: Vec::new(),
+        link_dns: Default::default(),
         node: Vec::new(),
         group: Vec::new(),
         routing: dae_config::Routing::default(),

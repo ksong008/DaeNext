@@ -138,8 +138,11 @@ fn write_node_latency_results_chunk(
             result,
             active_probe_generation,
             current_desired_state_revision.as_ref(),
-        ) && node_latency_result_target_exists(&tx, result.node_id, &result.node_link)?
-        {
+        ) && crate::latency_nodes::latency_probe_node_identity_exists(
+            &tx,
+            result.node_id,
+            &result.node_link,
+        )? {
             store_node_latency_result(&tx, result)?;
             written = written.saturating_add(1);
             if result.alive {
@@ -189,21 +192,6 @@ fn latency_result_fence_is_current(
         }
         None => probe_generation_is_current(result.probe_generation, active_probe_generation),
     }
-}
-
-fn node_latency_result_target_exists(
-    conn: &Connection,
-    node_id: i64,
-    node_link: &str,
-) -> io::Result<bool> {
-    conn.query_row(
-        "SELECT 1 FROM nodes WHERE id = ?1 AND link = ?2",
-        params![node_id, node_link],
-        |_| Ok(()),
-    )
-    .optional()
-    .map(|value| value.is_some())
-    .map_err(latency_sqlite_io_error)
 }
 
 fn latency_sqlite_io_error(error: rusqlite::Error) -> io::Error {

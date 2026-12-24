@@ -209,6 +209,7 @@ fn h2_test_proxy(
     graph_link_hash: &str,
 ) -> plan::ResidentProxyBinding {
     let mut proxy = plan::ResidentProxyPlan {
+        node_dns: None,
         graph_id: format!("resident-graph:{graph_link_hash}"),
         graph_link_hash: graph_link_hash.to_owned(),
         redacted_link_source: "vless://<redacted>".to_owned(),

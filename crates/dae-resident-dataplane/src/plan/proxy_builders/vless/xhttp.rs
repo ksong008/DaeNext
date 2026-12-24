@@ -223,6 +223,7 @@ pub(super) fn resident_xhttp_extra_plan(
     }
     Ok(ResidentXhttpExtraPlan {
         download: Some(ResidentXhttpEndpointPlan {
+            node_dns: None,
             server_host,
             server_port,
             server_name,
