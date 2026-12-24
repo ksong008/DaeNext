@@ -17,7 +17,7 @@ pub(super) fn lookup_scoped_response_snapshot(
             && stored
                 .metadata
                 .refresh_at
-                .is_some_and(|when| now_unix >= when);
+                .is_some_and(|when| std::time::Instant::now() >= when);
         stored.refresh_attempted |= refresh;
         return Some(CacheHit {
             entry: Arc::clone(&stored.entry),

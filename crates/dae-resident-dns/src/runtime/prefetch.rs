@@ -5,6 +5,7 @@ use tokio::sync::mpsc;
 #[derive(Debug)]
 pub(super) struct Prefetch {
     sender: mpsc::Sender<Job>,
+    upstreams: Mutex<BTreeMap<u8, Arc<tokio::sync::Semaphore>>>,
     receiver: Mutex<Option<mpsc::Receiver<Job>>>,
 }
 
@@ -27,6 +28,7 @@ impl Prefetch {
         let (sender, receiver) = mpsc::channel(16);
         Self {
             sender,
+            upstreams: Default::default(),
             receiver: Mutex::new(Some(receiver)),
         }
     }
@@ -54,8 +56,29 @@ impl Prefetch {
             });
             stats.prefetch_queued.fetch_add(1, Ordering::Relaxed);
         } else {
+            plan.cache.retry_prefetch(key, entry);
             stats.prefetch_skipped.fetch_add(1, Ordering::Relaxed);
         }
+    }
+
+    pub(super) fn reserve(
+        &self,
+        index: u8,
+        profile: ResidentDnsResourceProfile,
+    ) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        let limit = if profile.upstream_inflight_limit() <= 128 {
+            1
+        } else {
+            2
+        };
+        let pool = self
+            .upstreams
+            .lock()
+            .ok()?
+            .entry(index)
+            .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(limit)))
+            .clone();
+        pool.try_acquire_owned().ok()
     }
 
     pub(super) async fn run(&self, plan: &ResidentDnsPlan, stop: SharedResidentStopSignal) {
@@ -63,54 +86,72 @@ impl Prefetch {
             return;
         };
         let mut listener = stop.listener();
-        tokio::select! {
-            biased;
-            _=listener.cancelled()=>{},
-            _=async {
-                while let Some(job)=queue.recv().await {
-                    let stats=&plan.cache.activity;
-                    let counter=match job.refresh(plan).await {
-                        Ok(true)=>&stats.prefetch_success,
-                        Ok(false)=>&stats.prefetch_skipped,
-                        Err(_)=>&stats.prefetch_failed,
-                    };
-                    counter.fetch_add(1,Ordering::Relaxed);
+        use futures_util::{StreamExt, stream::FuturesUnordered};
+        let limit = match plan.forwarders.resources.upstream_inflight_limit() {
+            0..=128 => 2,
+            129..=512 => 4,
+            _ => 8,
+        };
+        let mut running = FuturesUnordered::new();
+        loop {
+            tokio::select! {
+                biased;
+                _=listener.cancelled()=>break,
+                _=running.next(), if !running.is_empty()=>{},
+                job=queue.recv(), if running.len()<limit=>{
+                    let Some(job)=job else{break};
+                    running.push(job.execute(plan));
                 }
-            }=>{},
+            }
         }
     }
 }
 
 impl Job {
-    async fn refresh(self, plan: &ResidentDnsPlan) -> Result<bool, String> {
+    async fn execute(self, plan: &ResidentDnsPlan) {
+        let stats = &plan.cache.activity;
+        struct Active<'a>(&'a std::sync::atomic::AtomicU64);
+        impl Drop for Active<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::Relaxed);
+            }
+        }
+        stats.refreshing.fetch_add(1, Ordering::Relaxed);
+        let _active = Active(&stats.refreshing);
+        let result = self.refresh(plan).await;
+        if !matches!(result, Ok(true)) {
+            plan.cache.retry_prefetch(&self.key, &self.entry);
+        }
+        match result {
+            Ok(true) => &stats.prefetch_success,
+            Ok(false) => &stats.prefetch_skipped,
+            Err(_) => &stats.prefetch_failed,
+        }
+        .fetch_add(1, Ordering::Relaxed);
+    }
+
+    async fn refresh(&self, plan: &ResidentDnsPlan) -> Result<bool, String> {
         let guard = RefreshGuard {
             cache: Arc::clone(&plan.cache),
             key: self.key.clone(),
-            entry: self.entry,
+            entry: Arc::clone(&self.entry),
         };
         if !available(plan) || !guard.current() {
             return Ok(false);
         }
         let request = DnsPacketView::parse(&self.payload).map_err(|e| e.to_string())?;
         let action = routing::request_action(plan, &self.key.base)?;
-        let mut permit = plan
-            .cache
-            .acquire_flight(std::borrow::Cow::Borrowed(&self.key))?;
-        if !permit.registered_leader() || !guard.current() {
-            return Ok(false);
-        }
+        // Never register a background leader in the foreground registry.
+        // The entry's refresh_attempted bit owns this version until completion.
         let query = response_routing::Query {
             plan,
             request: &request,
             original_dst: self.original_dst,
             asis_transport: self.asis_transport,
             key: &self.key,
-            context: ProxyDnsRequestContext::from_timeout(RESIDENT_UDP_RESPONSE_TIMEOUT),
+            context: ProxyDnsRequestContext::from_timeout(std::time::Duration::from_secs(2)),
         };
-        // On failure drop the permit so any foreground waiter can elect a
-        // leader. Never publish a failed refresh as the answer to a new miss.
-        let (wire, _) = query.resolve(action, None, Some(guard)).await?;
-        permit.publish(Ok(&wire))?;
+        query.resolve(action, None, Some(guard)).await?;
         Ok(true)
     }
 }

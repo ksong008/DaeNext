@@ -136,6 +136,9 @@ pub(super) fn prefetch_available(profile: ResidentDnsResourceProfile) -> bool {
         && Request::new(profile, 512, true).fits(GLOBAL.usage.load(Relaxed), 2)
 }
 
+pub(super) fn background() -> bool {
+    CURRENT.try_with(|l| l.0.background).unwrap_or(false)
+}
 pub(crate) fn current() -> Option<Arc<Lease>> {
     CURRENT.try_with(Arc::clone).ok()
 }

@@ -1,10 +1,6 @@
 use super::*;
 
 impl ResidentDnsFlightPermit<'_> {
-    pub(crate) fn registered_leader(&self) -> bool {
-        matches!(self.role, ResidentDnsFlightRole::Leader(..))
-    }
-
     pub fn is_leader(&self) -> bool {
         matches!(
             self.role,
