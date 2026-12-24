@@ -315,6 +315,7 @@ fn udp_executor_shape(executor: &UdpSessionExecutor) -> UdpExecutorShape {
 
 pub(in crate::udp) fn test_udp_proxy(handler: ResidentProxyProtocolPlan) -> ResidentProxyPlan {
     let mut proxy = ResidentProxyPlan {
+        node_dns: None,
         graph_id: "resident-graph:redacted".to_owned(),
         graph_link_hash: "sha256:redacted".to_owned(),
         redacted_link_source: "source:<redacted>".to_owned(),

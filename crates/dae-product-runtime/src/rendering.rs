@@ -47,7 +47,7 @@ pub(crate) fn render_snapshot(
     let header_len = out.len();
     out.push_str("node {\n");
     for node in &resources.nodes {
-        write_node(&mut out, &node.runtime_tag, &node.link);
+        write_node(&mut out, &node.runtime_tag, &node.link, node.node_dns);
     }
     out.push_str("}\n\n\n# local product groups\ngroup {\n");
     for group in &resources.groups {
@@ -113,20 +113,31 @@ pub fn render_node_section(nodes: &Value) -> String {
         let Some(link) = node.get("link").and_then(Value::as_str) else {
             continue;
         };
-        write_node(&mut out, runtime_node_tag(node).as_str(), link);
+        write_node(
+            &mut out,
+            runtime_node_tag(node).as_str(),
+            link,
+            node.get("nodeDns")
+                .and_then(Value::as_str)
+                .and_then(|s| s.parse().ok()),
+        );
     }
     out.push_str("}\n");
     out
 }
 
-fn write_node(out: &mut String, tag: &str, link: &str) {
+fn write_node(out: &mut String, tag: &str, link: &str, node_dns: Option<std::net::SocketAddr>) {
     if !link.trim().is_empty() {
-        let _ = writeln!(
+        let _ = write!(
             out,
             "    {}: {}",
             dae_key_literal(tag),
             dae_string_literal(link)
         );
+        if let Some(dns) = node_dns {
+            let _ = write!(out, " [node_dns: '{dns}']");
+        }
+        out.push('\n');
     }
 }
 

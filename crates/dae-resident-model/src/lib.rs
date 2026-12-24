@@ -36,7 +36,9 @@ pub fn graph_id_from_link_hash(link_hash: &str) -> String {
 }
 
 pub fn redacted_link_source(link: &str) -> String {
-    let Ok(url) = url::Url::parse(link) else {
+    let Ok(url) =
+        url::Url::parse(dae_outbound_stream::link_identity::split_node_execution_key(link).0)
+    else {
         return "link:<redacted>".to_owned();
     };
     let mut value = format!("{}:<redacted>", url.scheme());
@@ -48,7 +50,7 @@ pub fn redacted_link_source(link: &str) -> String {
 }
 
 pub fn display_name_from_link(link: &str) -> String {
-    url::Url::parse(link)
+    url::Url::parse(dae_outbound_stream::link_identity::split_node_execution_key(link).0)
         .ok()
         .and_then(|url| url.fragment().map(str::to_owned))
         .filter(|fragment| !fragment.is_empty())

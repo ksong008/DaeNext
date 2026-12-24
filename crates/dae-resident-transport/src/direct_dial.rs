@@ -27,7 +27,26 @@ pub async fn open_direct_tcp_connection_async(
     mark: u32,
     mptcp: bool,
 ) -> Result<DirectTcpConnection, String> {
-    let targets = resolve_direct_tcp_targets_async(&dial_target).await?;
+    open_node_tcp_connection(dial_target, mark, mptcp, None).await
+}
+
+pub(crate) async fn open_node_tcp_connection(
+    dial_target: String,
+    mark: u32,
+    mptcp: bool,
+    node_dns: Option<SocketAddr>,
+) -> Result<DirectTcpConnection, String> {
+    let targets = if node_dns.is_some() {
+        crate::resolve_node_candidates(
+            &dial_target,
+            node_dns,
+            RESIDENT_CONNECT_TIMEOUT,
+            "resolve proxy TCP target",
+        )
+        .await?
+    } else {
+        resolve_direct_tcp_targets_async(&dial_target).await?
+    };
     let options = TcpDirectDialOptions {
         mark,
         mptcp,

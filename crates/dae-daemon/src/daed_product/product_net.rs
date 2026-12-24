@@ -8,6 +8,7 @@ pub(super) fn fetch_http_url_via_default_proxy_on_control(
     config: &Config,
     url: &url::Url,
     tls: bool,
+    fetch_dns: Option<SocketAddr>,
     request: &[u8],
     response_limit: usize,
 ) -> Result<Vec<u8>, String> {
@@ -19,10 +20,11 @@ pub(super) fn fetch_http_url_via_default_proxy_on_control(
             ProductControlTaskKind::ProxyHttp,
             PRODUCT_PROXY_FETCH_TIMEOUT.saturating_add(PRODUCT_CONTROL_RESULT_GRACE),
             move |cancellation| async move {
-                crate::production_runtime_owner::fetch_http_url_via_default_proxy_async(
+                crate::production_runtime_owner::fetch_http_url_via_default_proxy_with_dns_async(
                     &config,
                     &url,
                     tls,
+                    fetch_dns,
                     &request,
                     response_limit,
                     cancellation.cancelled(),

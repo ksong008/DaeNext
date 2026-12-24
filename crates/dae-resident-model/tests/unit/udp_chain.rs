@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 fn proxy(handler: ResidentProxyProtocolPlan) -> ResidentProxyPlan {
     let mut proxy = ResidentProxyPlan {
+        node_dns: None,
         graph_id: "graph".to_owned(),
         graph_link_hash: "hash".to_owned(),
         redacted_link_source: "source".to_owned(),

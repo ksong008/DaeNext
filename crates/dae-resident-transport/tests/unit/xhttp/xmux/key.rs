@@ -19,6 +19,7 @@ fn xmux(generation: u64) -> ResidentXhttpXmuxPlan {
 
 fn endpoint(reality: Option<ResidentRealityUnderlayPlan>) -> ResidentXhttpEndpointPlan {
     ResidentXhttpEndpointPlan {
+        node_dns: None,
         server_host: "transport.invalid".to_owned(),
         server_port: 443,
         server_name: "sni.invalid".to_owned(),
@@ -61,6 +62,7 @@ fn chrome_fingerprint() -> ResidentUtlsFingerprintPlan {
 
 fn test_proxy(endpoint: &ResidentXhttpEndpointPlan) -> ResidentProxyPlan {
     ResidentProxyPlan {
+        node_dns: None,
         graph_id: "resident-graph:primary".to_owned(),
         graph_link_hash: "sha256:primary".to_owned(),
         redacted_link_source: "vless://<redacted>".to_owned(),

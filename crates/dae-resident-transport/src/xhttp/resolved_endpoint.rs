@@ -1,6 +1,6 @@
 use std::net::SocketAddr;
 
-use crate::{RESIDENT_CONNECT_TIMEOUT, authority_from_host_port, resolve_socket_addr_candidates};
+use crate::{RESIDENT_CONNECT_TIMEOUT, authority_from_host_port, resolve_node_candidates};
 use dae_resident_model::ResidentXhttpEndpointPlan;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -23,8 +23,9 @@ pub struct XhttpResolvedEndpoint {
 impl XhttpResolvedEndpoint {
     pub async fn resolve(endpoint: &ResidentXhttpEndpointPlan) -> Result<Self, String> {
         let authority = authority_from_host_port(&endpoint.server_host, endpoint.server_port);
-        let candidates = resolve_socket_addr_candidates(
+        let candidates = resolve_node_candidates(
             &authority,
+            endpoint.node_dns,
             RESIDENT_CONNECT_TIMEOUT,
             "resolve xHTTP shared endpoint",
         )

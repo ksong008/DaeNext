@@ -188,6 +188,7 @@ pub(crate) fn test_binding_at(
     address: std::net::SocketAddr,
 ) -> plan::ResidentProxyBinding {
     let mut proxy = plan::ResidentProxyPlan {
+        node_dns: None,
         graph_id: "resident-graph:poison-test".to_owned(),
         graph_link_hash: "sha256:poison-test".to_owned(),
         redacted_link_source: "vless://<redacted>".to_owned(),

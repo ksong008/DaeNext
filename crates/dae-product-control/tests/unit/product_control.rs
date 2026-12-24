@@ -169,3 +169,21 @@ impl ProductControlRuntime {
         Self::start(ProductControlRuntimeConfig::for_test())
     }
 }
+
+#[test]
+fn dns_write_checks_wrapped_and_unwrapped_bootstrap_before_persistence() {
+    use crate::sections::validate_dns_write;
+    let upstream = "upstream { secure: 'https://dns.example/dns-query' }";
+    for raw in [upstream.to_owned(), format!("dns {{ {upstream} }}")] {
+        assert!(
+            validate_dns_write(&raw)
+                .unwrap_err()
+                .contains("dns.bootstrap")
+        );
+    }
+    validate_dns_write(&format!("bootstrap: '1.1.1.1:53'\n{upstream}")).unwrap();
+    validate_dns_write(&format!("dns {{ bootstrap: '[::1]:5300' {upstream} }}")).unwrap();
+    validate_dns_write("upstream { local: 'udp://192.0.2.53:53' }").unwrap();
+    validate_dns_write("").unwrap();
+    assert!(validate_dns_write("bootstrap: 'resolver.test:53'").is_err());
+}

@@ -317,3 +317,131 @@ fn runtime_profile_is_canonical_and_validated() {
             .contains("resident_runtime_profile")
     );
 }
+
+#[test]
+fn bootstrap_round_trips_with_both_config_builders() {
+    for resolver in ["223.5.5.5:53", "[2400:3200::1]:5353"] {
+        let text = format!(
+            "dns {{ bootstrap: '{resolver}' upstream {{ doh: 'https://dns.example/dns-query' }} }}"
+        );
+        let config = crate::parse_config_sections(None, Some(&text), None).unwrap();
+        assert_eq!(config.dns.bootstrap, Some(resolver.parse().unwrap()));
+        config.dns.require_bootstrap().unwrap();
+        let rendered = crate::marshal::marshal_dns_section(&config.dns, 2).unwrap();
+        let sections = parse_config(&format!("global {{}} routing {{}} {rendered}")).unwrap();
+        assert_eq!(build_config(&sections).unwrap(), config);
+    }
+}
+
+#[test]
+fn bootstrap_is_required_on_new_writes_only_for_hostname_targets() {
+    for host in [
+        "resolver.test",
+        "localhost:853",
+        "dns.example:443/dns-query",
+    ] {
+        for scheme in [
+            "udp", "tcp", "tcp+udp", "udp+tcp", "https", "tls", "quic", "h3", "http3",
+        ] {
+            let raw = format!("dns {{ upstream {{ a: 'udp://1.1.1.1' b: '{scheme}://{host}' }} }}");
+            let config = crate::parse_config_sections(None, Some(&raw), None).unwrap();
+            assert_eq!(config.dns.bootstrap, None);
+            assert!(
+                !crate::marshal::marshal_dns_section(&config.dns, 2)
+                    .unwrap()
+                    .contains("bootstrap")
+            );
+            assert!(
+                config
+                    .dns
+                    .require_bootstrap()
+                    .unwrap_err()
+                    .contains("dns.bootstrap")
+            );
+        }
+    }
+    for host in [
+        "1.1.1.1",
+        "1.1.1.1:443/path",
+        "[::1]",
+        "[::1]:443/path",
+        "2001:db8::1",
+    ] {
+        let raw = format!("dns {{ upstream {{ a: 'https://{host}' }} }}");
+        let config = crate::parse_config_sections(None, Some(&raw), None).unwrap();
+        config.dns.require_bootstrap().unwrap();
+    }
+}
+
+#[test]
+fn bootstrap_rejects_invalid_endpoints_duplicates_and_self_reference() {
+    for value in [
+        "",
+        "example.com:53",
+        "https://1.1.1.1",
+        "1.1.1.1",
+        "1.1.1.1:0",
+        "[::]:53",
+        "0.0.0.0:53",
+        "224.0.0.1:53",
+        "[::1]:65536",
+        "[ff02::1]:53",
+    ] {
+        let raw = format!("dns {{ bootstrap: '{value}' }}");
+        assert!(
+            crate::parse_config_sections(None, Some(&raw), None).is_err(),
+            "{value}"
+        );
+    }
+    for other in [
+        "bind: 'udp://127.0.0.1:53'",
+        "bind: 'tcp+udp://0.0.0.0:53'",
+        "bootstrap: '8.8.8.8:53'",
+        "bind: '[::]:53'",
+    ] {
+        let raw = format!("dns {{ bootstrap: '127.0.0.1:53' {other} }}");
+        assert!(
+            crate::parse_config_sections(None, Some(&raw), None).is_err(),
+            "{other}"
+        );
+    }
+    crate::parse_config_sections(
+        None,
+        Some("dns { bootstrap: 127.0.0.1:53 bind: 'tcp://127.0.0.1:53' }"),
+        None,
+    )
+    .unwrap();
+}
+
+#[test]
+fn subscription_dns_annotations_round_trip_without_changing_links() {
+    let text = r#"
+        global {}
+        subscription {
+            home: 'https://a.invalid/feed' [fetch_dns: '192.0.2.1:53', node_dns: '[::1]:5353']
+        }
+        node {
+            work: 'socks5://node.invalid:1080' [node_dns: '127.0.0.1:53']
+        }
+        routing { fallback: direct }
+    "#;
+    let config = build_config(&parse_config(text).unwrap()).unwrap();
+    assert_eq!(config.subscription, ["home:https://a.invalid/feed"]);
+    assert_eq!(
+        config.link_dns.subscriptions["home"].node_dns,
+        Some("[::1]:5353".parse().unwrap())
+    );
+    assert_eq!(
+        config.link_dns.subscriptions["home"].fetch_dns,
+        Some("192.0.2.1:53".parse().unwrap())
+    );
+    assert_eq!(
+        config.link_dns.nodes["work"],
+        "127.0.0.1:53".parse().unwrap()
+    );
+    let out = crate::marshal::marshal_config(&config, 4).unwrap();
+    let rebuilt = build_config_owned(parse_config(&out).unwrap()).unwrap();
+    assert_eq!(rebuilt.link_dns, config.link_dns);
+    let invalid = text.replace("192.0.2.1:53", "host.invalid:53");
+    assert!(build_config(&parse_config(&invalid).unwrap()).is_err());
+}

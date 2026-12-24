@@ -284,6 +284,7 @@ fn tokenish_padding_tracks_hpack_target_within_two_bytes() {
 
 fn test_xhttp_endpoint(settings: ResidentXhttpSettingsPlan) -> ResidentXhttpEndpointPlan {
     ResidentXhttpEndpointPlan {
+        node_dns: None,
         server_host: "server.invalid".to_owned(),
         server_port: 443,
         server_name: "server.invalid".to_owned(),

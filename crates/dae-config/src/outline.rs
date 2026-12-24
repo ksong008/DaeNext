@@ -170,6 +170,7 @@ fn dns_outline() -> Value {
         "type": "config.Dns",
         "desc": "See more at https://github.com/daeuniverse/dae/blob/main/docs/en/configuration/dns.md.",
         "structure": [
+            leaf("Bootstrap", "bootstrap", "string", None, Some("UDP resolver for DNS upstream hostnames. Required when saving hostname upstreams. Use IPv4:port or [IPv6]:port."), false, false),
             leaf("IpVersionPrefer", "ipversion_prefer", "int", None, Some("0 means no family preference; 4 prefers IPv4 and 6 prefers IPv6 for internal address ordering and connection establishment while retaining the other family as fallback. Client A/AAAA DNS responses are preserved. Strict family-only modes are not admitted."), false, false),
             leaf("MaxTtl","max_ttl","uint32",Some("0"),Some("Cap DNS answer and route lifetime in seconds. Zero disables the cap."),false,false),
             leaf("Hosts","hosts","config.KeyableString",None,Some("Static DNS names mapped to address lists."),true,false),

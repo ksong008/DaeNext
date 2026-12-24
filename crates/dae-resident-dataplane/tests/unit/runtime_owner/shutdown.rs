@@ -6,6 +6,7 @@ fn test_owner(reload_generation: u64, name: &str) -> ResidentRuntimeOwner {
     let config = Config {
         global: dae_config::Global::default(),
         subscription: Vec::new(),
+        link_dns: Default::default(),
         node: Vec::new(),
         group: Vec::new(),
         routing: dae_config::Routing::default(),

@@ -119,6 +119,8 @@ fn ensure_default_resources_with_connection(conn: &Connection, body: &Value) -> 
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_owned();
+    crate::sections::validate_dns_write(&dns)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
     let routing = body
         .get("routing")
         .and_then(Value::as_str)

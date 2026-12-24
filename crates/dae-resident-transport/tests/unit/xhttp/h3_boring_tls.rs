@@ -199,6 +199,7 @@ async fn chrome_152_h3_sends_bounded_settings_and_static_qpack_headers() {
 
 pub(in super::super) fn endpoint_plan() -> ResidentXhttpEndpointPlan {
     ResidentXhttpEndpointPlan {
+        node_dns: None,
         server_host: SERVER_NAME.to_owned(),
         server_port: 443,
         server_name: SERVER_NAME.to_owned(),

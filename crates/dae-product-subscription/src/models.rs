@@ -8,6 +8,7 @@ pub struct SubscriptionSourceIdentity {
     pub link: String,
     pub tag: Option<String>,
     pub use_proxy: bool,
+    pub fetch_dns: Option<std::net::SocketAddr>,
 }
 
 #[derive(Clone, Debug)]
@@ -42,4 +43,42 @@ pub struct PreparedSubscriptionRefresh {
 pub enum PersistedSubscriptionContent<'a> {
     Bytes { path: &'a Path, bytes: &'a [u8] },
     StagedFile { path: &'a Path, staging: &'a Path },
+}
+
+/// Omitted fields are unchanged on a partial update. Null or a blank input clears the override.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SubscriptionDnsUpdate {
+    pub fetch: Option<Option<std::net::SocketAddr>>,
+    pub node: Option<Option<std::net::SocketAddr>>,
+}
+
+impl SubscriptionDnsUpdate {
+    pub fn parse(value: &serde_json::Value) -> std::io::Result<Self> {
+        let field = |key: &str| -> std::io::Result<_> {
+            let Some(value) = value.get(key) else {
+                return Ok(None);
+            };
+            let raw = match value {
+                serde_json::Value::Null => "",
+                serde_json::Value::String(raw) => raw.trim(),
+                _ => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        format!("{key} must be an IP address with port"),
+                    ));
+                }
+            };
+            if raw.is_empty() {
+                return Ok(Some(None));
+            }
+            let address = dae_product_core::parse_dns_address(raw).map_err(|s| {
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("{key} {s}"))
+            })?;
+            Ok(Some(Some(address)))
+        };
+        Ok(Self {
+            fetch: field("fetchDns")?,
+            node: field("nodeDns")?,
+        })
+    }
 }

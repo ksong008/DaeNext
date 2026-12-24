@@ -9,6 +9,7 @@ pub fn validate_config_file(path: impl AsRef<Path>) -> Result<usize, String> {
     let path = path.as_ref();
     let merged = merge_config_file(path.to_path_buf()).map_err(|err| err.to_string())?;
     let config = build_config(&merged.sections).map_err(|err| err.to_string())?;
+    config.dns.require_bootstrap()?;
     validate_dns_config(
         &config,
         crate::service_contract::resident_config_geodata_asset_dirs(path),

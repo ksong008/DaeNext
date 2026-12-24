@@ -44,6 +44,7 @@ fn resident_runtime_lifecycle_owner_reports_shutdown_evidence() {
     let config = Config {
         global: dae_config::Global::default(),
         subscription: Vec::new(),
+        link_dns: Default::default(),
         node: Vec::new(),
         group: Vec::new(),
         routing: dae_config::Routing::default(),

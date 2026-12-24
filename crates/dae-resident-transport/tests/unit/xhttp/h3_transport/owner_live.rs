@@ -103,6 +103,7 @@ fn xhttp_h3_owner_plan(
         h_keep_alive_period: 0,
     };
     let endpoint = ResidentXhttpEndpointPlan {
+        node_dns: None,
         server_host: server_address.ip().to_string(),
         server_port: server_address.port(),
         server_name: "localhost".to_owned(),
@@ -119,6 +120,7 @@ fn xhttp_h3_owner_plan(
         reality: None,
     };
     let proxy = ResidentProxyPlan {
+        node_dns: None,
         graph_id: format!("resident-graph:xhttp-h3-owner-{generation}"),
         graph_link_hash: format!("sha256:xhttp-h3-owner-{generation}"),
         redacted_link_source: "vless://<redacted>".to_owned(),

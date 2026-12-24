@@ -15,6 +15,7 @@ const TEST_DNS_QTYPE_A: u16 = 1;
 
 fn proxy_plan(server: SocketAddr) -> ResidentProxyPlan {
     let mut proxy = ResidentProxyPlan {
+        node_dns: None,
         graph_id: "resident-graph:redacted".to_owned(),
         graph_link_hash: "sha256:redacted".to_owned(),
         redacted_link_source: "source:<redacted>".to_owned(),

@@ -9,6 +9,7 @@ const TEST_SECOND_ACCEPT_TIMEOUT: Duration = Duration::from_millis(100);
 
 fn socks5_proxy(server: SocketAddr) -> ResidentProxyPlan {
     ResidentProxyPlan {
+        node_dns: None,
         graph_id: "test-graph".to_owned(),
         graph_link_hash: "test-hash".to_owned(),
         redacted_link_source: "test-source".to_owned(),

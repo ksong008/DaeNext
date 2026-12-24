@@ -73,6 +73,8 @@ pub(crate) struct RuntimeGroup {
 pub(crate) struct RuntimeNode {
     pub link: String,
     pub runtime_tag: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node_dns: Option<std::net::SocketAddr>,
 }
 
 pub(crate) struct RuntimeResources {
@@ -132,6 +134,7 @@ impl RuntimeResources {
 }
 
 struct NodeRow {
+    node_dns: Option<std::net::SocketAddr>,
     link: String,
     name: String,
     active: bool,
@@ -144,6 +147,22 @@ pub(crate) fn runtime_resources(
     let names = referenced_groups(routing_raw)?;
     // A direct binding and a subscription can return the same row. Decode
     // its strings once and keep only the row index in both lists.
+    let mut resolver_by_subscription = BTreeMap::new();
+    let mut statement = conn
+        .prepare("SELECT id,node_dns FROM subscriptions WHERE node_dns IS NOT NULL")
+        .map_err(io::Error::other)?;
+    let overrides = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(io::Error::other)?;
+    for row in overrides {
+        let (id, addr) = row.map_err(io::Error::other)?;
+        resolver_by_subscription.insert(
+            id,
+            dae_product_core::parse_dns_address(&addr).map_err(io::Error::other)?,
+        );
+    }
     let mut by_id = BTreeMap::new();
     let mut nodes = Vec::new();
     let mut rows = load_group_rows(conn, Some(&names), |row| {
@@ -152,6 +171,9 @@ pub(crate) fn runtime_resources(
             std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
             std::collections::btree_map::Entry::Vacant(entry) => {
                 nodes.push(NodeRow {
+                    node_dns: row
+                        .get::<_, Option<i64>>(6)?
+                        .and_then(|id| resolver_by_subscription.get(&id).copied()),
                     link: row.get(1)?,
                     name: decode_product_label(&row.get::<_, String>(2)?),
                     active: false,
@@ -198,6 +220,7 @@ pub(crate) fn runtime_resources(
         if row.active {
             remap[index] = active.len();
             active.push(RuntimeNode {
+                node_dns: row.node_dns,
                 link: std::mem::take(&mut row.link),
                 runtime_tag: RuntimeNodeTag::from_node_id(id).into_string(),
             });

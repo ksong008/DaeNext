@@ -8,7 +8,7 @@ use super::*;
 pub(crate) fn fetch_http_url_with_proxy_config(
     control_runtime: &ProductControlRuntime,
     url: &url::Url,
-    _tls: bool,
+    fetch_dns: Option<SocketAddr>,
     proxy_config: Option<&Config>,
 ) -> io::Result<String> {
     let mut current = url.clone();
@@ -22,7 +22,13 @@ pub(crate) fn fetch_http_url_with_proxy_config(
             ));
         }
         let request = subscription_http_request(&current)?;
-        let raw = exchange_subscription_request(control_runtime, &current, &request, proxy_config)?;
+        let raw = exchange_subscription_request(
+            control_runtime,
+            &current,
+            &request,
+            fetch_dns,
+            proxy_config,
+        )?;
         let response = parse_subscription_http_response(&raw, subscription_http_body_limit())?;
         if is_subscription_redirect(response.status) {
             if redirect_count == SUBSCRIPTION_HTTP_REDIRECT_LIMIT {
@@ -66,6 +72,7 @@ fn exchange_subscription_request(
     control_runtime: &ProductControlRuntime,
     url: &url::Url,
     request: &str,
+    fetch_dns: Option<SocketAddr>,
     proxy_config: Option<&Config>,
 ) -> io::Result<Vec<u8>> {
     if let Some(config) = proxy_config {
@@ -74,6 +81,7 @@ fn exchange_subscription_request(
             config,
             url,
             url.scheme() == "https",
+            fetch_dns,
             request.as_bytes(),
             subscription_http_response_limit(subscription_http_body_limit())?,
         )
@@ -82,6 +90,7 @@ fn exchange_subscription_request(
     super::direct_exchange::exchange_direct_subscription_request(
         control_runtime,
         url,
+        fetch_dns,
         request.as_bytes(),
     )
 }

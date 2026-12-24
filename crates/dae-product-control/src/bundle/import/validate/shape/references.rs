@@ -2,6 +2,8 @@ use super::*;
 
 pub(super) fn validate_subscription_fields(items: &[Value]) -> io::Result<()> {
     for (index, item) in items.iter().enumerate() {
+        dae_product_subscription::SubscriptionDnsUpdate::parse(item)
+            .map_err(|err| invalid_error(&format!("bundle subscriptions[{index}].{err}")))?;
         for key in ["cronEnable", "useProxy"] {
             if let Some(value) = item.get(key)
                 && value.as_bool().is_none()

@@ -7,6 +7,7 @@ use crate::ast::{Function, Item, Param, RoutingRule, Section};
 use crate::dynamic::DynamicFunctionValue;
 use crate::error::ConfigError;
 
+mod bootstrap;
 mod build;
 mod parser;
 mod patch;
@@ -17,5 +18,6 @@ mod utils;
 #[path = "../tests/unit/schema.rs"]
 mod tests;
 
+pub use bootstrap::parse_dns_address;
 pub use build::{build_config, build_config_owned};
 pub use types::*;

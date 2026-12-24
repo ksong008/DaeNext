@@ -721,6 +721,7 @@ fn base_proxy(
     handler: ResidentProxyProtocolPlan,
 ) -> ResidentProxyPlan {
     ResidentProxyPlan {
+        node_dns: None,
         graph_id: "resident-graph:utls-capture".to_owned(),
         graph_link_hash: "sha256:utls-capture".to_owned(),
         redacted_link_source: "capture:<redacted>".to_owned(),

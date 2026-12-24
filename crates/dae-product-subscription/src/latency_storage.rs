@@ -111,8 +111,8 @@ pub fn stored_successful_node_latency_seed_snapshots_from_conn(
 ) -> io::Result<Vec<Value>> {
     let mut stmt = conn
         .prepare(
-            "SELECT n.name, n.link, l.latency_ms, l.tested_at
-             FROM nodes n
+            "SELECT n.name, n.link, l.latency_ms, l.tested_at,s.node_dns
+             FROM nodes n LEFT JOIN subscriptions s ON s.id=n.subscription_id
              JOIN node_latency_results l ON l.node_id = n.id
              WHERE COALESCE(l.alive, 0) != 0 AND l.latency_ms IS NOT NULL
              ORDER BY n.id",
@@ -121,7 +121,7 @@ pub fn stored_successful_node_latency_seed_snapshots_from_conn(
     let rows = stmt
         .query_map([], |row| {
             let display_name = row.get::<_, String>(0)?;
-            let link = row.get::<_, String>(1)?;
+            let link = crate::latency_nodes::probe_key(row.get(1)?, row.get(4)?)?;
             let latency_ms = row.get::<_, i64>(2)?;
             let tested_at = row.get::<_, String>(3)?;
             let link_hash = runtime_link_hash(&link);

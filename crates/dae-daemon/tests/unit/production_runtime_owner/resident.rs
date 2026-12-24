@@ -339,6 +339,7 @@ fn minimal_resident_config() -> Config {
     Config {
         global: Global::default(),
         subscription: Vec::new(),
+        link_dns: Default::default(),
         node: Vec::new(),
         group: Vec::new(),
         routing: Routing {

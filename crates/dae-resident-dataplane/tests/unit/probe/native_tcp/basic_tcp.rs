@@ -6,6 +6,7 @@ async fn mieru_probe_distinguishes_connect_failure_from_rejected_handshake() {
     let config = dae_config::Config {
         global: Default::default(),
         subscription: Vec::new(),
+        link_dns: Default::default(),
         node: Vec::new(),
         group: Vec::new(),
         routing: Default::default(),

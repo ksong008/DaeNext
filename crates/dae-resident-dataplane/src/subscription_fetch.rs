@@ -1,6 +1,7 @@
 use super::control_transport_owners::{ControlTransportOwnerRequirements, ControlTransportOwners};
 use super::tcp::fetch_resident_proxy_http_response_async;
 use super::*;
+use std::net::SocketAddr;
 
 #[cfg(test)]
 #[path = "../tests/unit/subscription_fetch.rs"]
@@ -17,12 +18,64 @@ pub async fn fetch_http_url_via_default_proxy_async<C>(
 where
     C: std::future::Future<Output = ()> + Send,
 {
+    fetch_http_url_via_default_proxy_with_dns_async(
+        config,
+        url,
+        tls,
+        None,
+        request,
+        response_limit,
+        cancellation,
+    )
+    .await
+}
+
+pub async fn resolve_subscription_host(
+    host: &str,
+    port: u16,
+    dns: SocketAddr,
+) -> Result<Vec<SocketAddr>, String> {
+    dae_resident_transport::resolve_host_addrs_with_bootstrap_dns_ttl(
+        host,
+        port,
+        dns,
+        plan::RESIDENT_CONTROL_PLANE_SO_MARK,
+        "subscription fetch_dns",
+        Duration::from_secs(60),
+    )
+    .await
+    .map(|resolved| resolved.addrs)
+}
+
+pub async fn fetch_http_url_via_default_proxy_with_dns_async<C>(
+    config: &Config,
+    url: &url::Url,
+    tls: bool,
+    fetch_dns: Option<SocketAddr>,
+    request: &[u8],
+    response_limit: usize,
+    cancellation: C,
+) -> Result<Vec<u8>, String>
+where
+    C: std::future::Future<Output = ()> + Send,
+{
     let host = url
         .host_str()
         .ok_or_else(|| "subscription proxy fetch missing host".to_owned())?;
     let port = url
         .port_or_known_default()
         .ok_or_else(|| "subscription proxy fetch missing port".to_owned())?;
+    tokio::pin!(cancellation);
+    let host = host.trim_matches(['[', ']']);
+    let target = if let Some(dns) = fetch_dns {
+        tokio::select! {
+            _ = &mut cancellation => return Err("subscription proxy fetch cancelled".to_owned()),
+            result = resolve_subscription_host(host, port, dns) => result?.into_iter().next()
+                .ok_or_else(|| "subscription fetch_dns returned no address".to_owned())?.to_string(),
+        }
+    } else {
+        format_subscription_target(host, port)
+    };
     let plan = build_resident_dataplane_plan(config)?;
     let mut proxy = plan
         .default_proxy_binding()
@@ -33,7 +86,6 @@ where
     let requirements = ControlTransportOwnerRequirements::from_binding(&proxy);
     let resources = ResidentRuntimeResourceConfig::from_config(config);
     let runtime = tokio::runtime::Handle::current();
-    tokio::pin!(cancellation);
     let owner_admission = tokio::select! {
         _ = &mut cancellation => return Err("subscription proxy fetch cancelled".to_owned()),
         admission = ControlTransportOwners::admit(
@@ -51,7 +103,7 @@ where
     .await
     .map_err(|error| error.to_string())?;
     let registries = owners.registries();
-    let target = format_subscription_target(host, port);
+
     let response = tokio::select! {
         _ = &mut cancellation => Err("subscription proxy fetch cancelled".to_owned()),
         response = fetch_resident_proxy_http_response_async(

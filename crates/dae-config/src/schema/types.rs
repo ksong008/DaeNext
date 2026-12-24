@@ -3,6 +3,18 @@ use super::*;
 
 pub type KeyableString = String;
 
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct LinkDns {
+    pub subscriptions: std::collections::BTreeMap<String, SubscriptionDns>,
+    pub nodes: std::collections::BTreeMap<String, SocketAddr>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SubscriptionDns {
+    pub fetch_dns: Option<SocketAddr>,
+    pub node_dns: Option<SocketAddr>,
+}
+
 pub const DEFAULT_RESIDENT_RUNTIME_PROFILE: &str = "auto";
 pub const DEFAULT_LOG_LEVEL: &str = "error";
 pub const DEFAULT_UDP_CHECK_DNS: &str = "dns.google:53,8.8.8.8,2001:4860:4860::8888";
@@ -11,6 +23,7 @@ pub const DEFAULT_UDP_CHECK_DNS: &str = "dns.google:53,8.8.8.8,2001:4860:4860::8
 pub struct Config {
     pub global: Global,
     pub subscription: Vec<KeyableString>,
+    pub link_dns: LinkDns,
     pub node: Vec<KeyableString>,
     pub group: Vec<Group>,
     pub routing: Routing,
@@ -181,6 +194,7 @@ impl Default for Routing {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Dns {
+    pub bootstrap: Option<SocketAddr>,
     pub ipversion_prefer: i32,
     pub cache_ttl: u32,
     pub max_ttl: u32,

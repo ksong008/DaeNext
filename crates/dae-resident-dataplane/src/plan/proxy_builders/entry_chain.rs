@@ -10,6 +10,34 @@ pub(crate) fn build_proxy_plan(
     node_tag: String,
     link: String,
 ) -> Result<ResidentProxyPlan, String> {
+    let (raw, dns) = dae_outbound_stream::link_identity::split_node_execution_key(&link);
+    let Some(dns) = dns else {
+        return build_unscoped_proxy_plan(config, group_name, node_tag, link);
+    };
+    let mut plan = build_unscoped_proxy_plan(config, group_name, node_tag, raw.to_owned())?;
+    let mut node = &mut plan;
+    loop {
+        node.node_dns = Some(dns);
+        if let Some(download) = node.xhttp_download.as_mut() {
+            download.node_dns = Some(dns);
+        }
+        let Some(parent) = node.chain_parent.as_mut() else {
+            break;
+        };
+        node = Arc::make_mut(parent);
+    }
+    let graph = resident_graph_identity(&link);
+    plan.graph_id = graph.graph_id;
+    plan.graph_link_hash = graph.link_hash;
+    Ok(plan)
+}
+
+fn build_unscoped_proxy_plan(
+    config: &Config,
+    group_name: String,
+    node_tag: String,
+    link: String,
+) -> Result<ResidentProxyPlan, String> {
     reject_requested_udp_passthrough(&link, &node_tag)?;
     if link.contains(" -> ") || link.contains("->") {
         return build_chained_proxy_plan(config, group_name, node_tag, link);

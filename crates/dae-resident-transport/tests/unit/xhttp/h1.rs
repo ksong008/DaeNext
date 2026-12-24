@@ -98,6 +98,7 @@ async fn h1_pool_rejects_unframed_close_ambiguous_or_excessive_responses() {
 
 fn packet_up_endpoint() -> ResidentXhttpEndpointPlan {
     ResidentXhttpEndpointPlan {
+        node_dns: None,
         server_host: "xhttp.test".to_owned(),
         server_port: 443,
         server_name: "xhttp.test".to_owned(),

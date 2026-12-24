@@ -32,6 +32,7 @@ pub(crate) fn build_shadowsocksr_proxy_plan(
     };
     let graph = resident_graph_identity(&link);
     Ok(ResidentProxyPlan {
+        node_dns: None,
         graph_id: graph.graph_id,
         graph_link_hash: graph.link_hash,
         redacted_link_source: graph.redacted_link_source,

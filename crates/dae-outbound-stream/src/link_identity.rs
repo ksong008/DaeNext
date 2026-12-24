@@ -1,6 +1,25 @@
 use crate::{VLESSLink, VMessLink};
 use dae_outbound_core::{Hysteria2Link, JuicityLink, ShadowsocksLink, TrojanLink, TuicLink};
 
+/// Internal identity for the link-keyed probe protocol and runtime. The
+/// separator cannot occur in an admitted URL. Never persist this as a URL.
+/// Links without an override keep their existing hashes byte for byte.
+pub fn node_execution_key(link: String, dns: Option<std::net::SocketAddr>) -> String {
+    match dns {
+        Some(dns) => format!("\0{dns}\0{link}"),
+        None => link,
+    }
+}
+
+pub fn split_node_execution_key(key: &str) -> (&str, Option<std::net::SocketAddr>) {
+    if let Some((address, link)) = key.strip_prefix('\0').and_then(|s| s.split_once('\0'))
+        && let Ok(dns) = address.parse()
+    {
+        return (link, Some(dns));
+    }
+    (key, None)
+}
+
 /// Return the execution-relevant form of a share link.
 ///
 /// Display names are deliberately excluded, while endpoint, authentication,
@@ -8,6 +27,11 @@ use dae_outbound_core::{Hysteria2Link, JuicityLink, ShadowsocksLink, TrojanLink,
 /// identity. Protocol parsers are used where a display name may live outside a
 /// conventional URL fragment (notably VMess JSON links).
 pub fn canonical_link_without_display_name(link: &str) -> String {
+    let (link, dns) = split_node_execution_key(link);
+    node_execution_key(canonical_base_link(link), dns)
+}
+
+fn canonical_base_link(link: &str) -> String {
     if let Ok(mut parsed) = VMessLink::parse(link) {
         parsed.ps.clear();
         return parsed.export_url();

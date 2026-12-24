@@ -2,6 +2,7 @@ use super::*;
 
 fn source() -> SubscriptionSourceIdentity {
     SubscriptionSourceIdentity {
+        fetch_dns: Some("192.0.2.53:53".parse().unwrap()),
         id: 41,
         link: "https://example.test/subscription".to_owned(),
         tag: Some("fixture".to_owned()),
@@ -56,4 +57,20 @@ fn helper_protocol_round_trips_safe_fetch_failure_codes() {
         panic!("expected failed helper result")
     };
     assert_eq!(decoded.response_value(), failure.response_value());
+}
+
+#[test]
+fn subscription_dns_helper_preserves_download_resolver() {
+    let request = SubscriptionHelperRequest {
+        state: "state".into(),
+        config_dir: "config".into(),
+        response: "response".into(),
+        persist_staging: "staging".into(),
+        source: source(),
+    };
+    let encoded = encode_subscription_helper_request(&request).unwrap();
+    assert_eq!(
+        decode_subscription_helper_request(&encoded).unwrap().source,
+        request.source
+    );
 }

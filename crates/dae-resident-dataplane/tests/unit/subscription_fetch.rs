@@ -140,3 +140,99 @@ async fn read_http_head(stream: &mut TcpStream) {
     }
     assert!(request.starts_with(b"GET /subscription HTTP/1.1\r\n"));
 }
+
+#[test]
+fn subscription_dns_probe_identity_follows_active_and_standalone_plans() {
+    use dae_outbound_stream::link_identity::node_execution_key;
+    let mut config = parse_proxy_fetch_config("127.0.0.1:1080".parse().unwrap());
+    let link = "socks5://proxy.invalid:1080";
+    config.node = vec![format!("proxy_node:{link}")];
+    let a = "127.0.0.1:5353".parse().unwrap();
+    let b = "127.0.0.2:5353".parse().unwrap();
+    config.link_dns.nodes.insert("proxy_node".into(), a);
+    let active = build_resident_dataplane_plan(&config)
+        .unwrap()
+        .default_proxy_binding()
+        .unwrap();
+    assert_eq!(active.plan().node_dns, Some(a));
+    let keys = [a, b].map(|dns| node_execution_key(link.to_owned(), Some(dns)));
+    let plans = plan::build_resident_manual_probe_plans_for_helper(&config, &keys);
+    let [first, second] = keys.each_ref().map(|key| plans[key].as_ref().unwrap());
+    assert_eq!(first.binding.plan().node_dns, Some(a));
+    assert_eq!(second.binding.plan().node_dns, Some(b));
+    assert_ne!(first.link_hash, second.link_hash);
+    assert_ne!(first.execution_identity, second.execution_identity);
+    assert_eq!(
+        first.binding.plan().graph_link_hash,
+        active.plan().graph_link_hash
+    );
+}
+
+#[tokio::test]
+async fn subscription_dns_proxy_uses_two_separate_resolvers_and_original_host() {
+    let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = upstream.local_addr().unwrap().port();
+    let socks = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy = socks.local_addr().unwrap();
+    let mut config = parse_proxy_fetch_config(proxy);
+    config.node = vec![format!(
+        "proxy_node:socks5://proxy.invalid:{}",
+        proxy.port()
+    )];
+    async fn dns(host: &'static str) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+        let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let addr = socket.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            for _ in 0..2 {
+                let mut packet = [0; 512];
+                let (n, peer) = socket.recv_from(&mut packet).await.unwrap();
+                assert_eq!(&packet[13..13 + host.len()], host.as_bytes());
+                let mut response = packet[..n].to_vec();
+                response[2..4].copy_from_slice(&[0x81, 0x80]);
+                if packet[n - 3] == 1 {
+                    response[7] = 1;
+                    response.extend([192, 12, 0, 1, 0, 1, 0, 0, 0, 1, 0, 4, 127, 0, 0, 1]);
+                }
+                socket.send_to(&response, peer).await.unwrap();
+            }
+        });
+        (addr, task)
+    }
+    let (node, nt) = dns("proxy").await;
+    let (fetch, ft) = dns("feed").await;
+    config.link_dns.nodes.insert("proxy_node".into(), node);
+    let st = tokio::spawn(serve_socks_connect(socks));
+    let ht = tokio::spawn(async move {
+        let (mut stream, _) = upstream.accept().await.unwrap();
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            request.push(stream.read_u8().await.unwrap());
+        }
+        assert!(
+            String::from_utf8(request)
+                .unwrap()
+                .contains("Host: feed.invalid")
+        );
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .await
+            .unwrap();
+        stream.shutdown().await.unwrap();
+    });
+    let url = url::Url::parse(&format!("http://feed.invalid:{port}/subscription")).unwrap();
+    let response = fetch_http_url_via_default_proxy_with_dns_async(
+        &config,
+        &url,
+        false,
+        Some(fetch),
+        b"GET /subscription HTTP/1.1\r\nHost: feed.invalid\r\nConnection: close\r\n\r\n",
+        4096,
+        std::future::pending(),
+    )
+    .await
+    .unwrap();
+    assert!(response.ends_with(b"ok"));
+    for task in [nt, ft, st, ht] {
+        task.await.unwrap();
+    }
+}

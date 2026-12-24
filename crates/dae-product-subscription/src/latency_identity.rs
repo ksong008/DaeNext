@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 pub fn node_name_from_link(link: &str) -> String {
-    url::Url::parse(link)
+    url::Url::parse(dae_outbound_stream::link_identity::split_node_execution_key(link).0)
         .ok()
         .and_then(|url| url.fragment().map(str::to_owned))
         .filter(|fragment| !fragment.is_empty())
@@ -33,7 +33,9 @@ pub fn runtime_execution_identity(link: &str) -> String {
 }
 
 pub fn runtime_redacted_link_source(link: &str) -> String {
-    let Ok(url) = url::Url::parse(link) else {
+    let Ok(url) =
+        url::Url::parse(dae_outbound_stream::link_identity::split_node_execution_key(link).0)
+    else {
         return "link:<redacted>".to_owned();
     };
     let mut value = format!("{}:<redacted>", url.scheme());

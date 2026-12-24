@@ -23,13 +23,18 @@ fn sections(content: &str, header_len: usize, resources: RuntimeResources) -> Op
         longest = longest.max(value.len());
         !value.contains(['\'', '\\'])
     };
+    let mut overrides = 0;
     for node in &resources.nodes {
+        if node.node_dns.is_some() {
+            overrides += 1;
+        }
         if !literal(&node.link) || !literal(&node.runtime_tag) {
             return None;
         }
     }
     // Two section headers/braces, then key : literal for each node.
-    let mut tokens = 6 + 3 * resources.nodes.len();
+    // Each optional [node_dns: 'IP:port'] consumes five more tokens.
+    let mut tokens = 6 + 3 * resources.nodes.len() + 5 * overrides;
     let mut items = 2 + resources.nodes.len();
     for group in &resources.groups {
         if !literal(&group.name) || group.name.trim().is_empty() {
@@ -39,6 +44,9 @@ fn sections(content: &str, header_len: usize, resources: RuntimeResources) -> Op
         // token per policy byte as an upper bound, including parameters.
         tokens += 10 + 2 * resources.node_tags(group).iter().len() + group.policy.len();
         items += 4;
+    }
+    if overrides > 0 {
+        longest = longest.max("[ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff]:65535".len());
     }
     let mut sections = parse_generated_prefix(content, header_len, tokens, items, longest)?;
     let mut groups = Vec::with_capacity(resources.groups.len());
@@ -82,6 +90,15 @@ fn sections(content: &str, header_len: usize, resources: RuntimeResources) -> Op
             Item::Param(Param {
                 key: node.runtime_tag,
                 val: node.link,
+                annotation: node
+                    .node_dns
+                    .into_iter()
+                    .map(|dns| Param {
+                        key: "node_dns".into(),
+                        val: dns.to_string(),
+                        ..Param::default()
+                    })
+                    .collect(),
                 ..Param::default()
             })
         })

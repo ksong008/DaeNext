@@ -139,7 +139,8 @@ pub use resolver::{
     ResolvedHostAddrs, SocketAddressResolutionError, SocketCandidateAttemptError,
     SocketCandidateFailure, TcpCandidateRacePolicy, authority_from_host_port,
     resolve_host_addrs_with_bootstrap_dns_ttl, resolve_host_addrs_with_configured_fallback_dns_ttl,
-    resolve_socket_addr_candidates, try_socket_addr_candidates, try_tcp_socket_addr_candidates,
+    resolve_node_candidates, resolve_socket_addr_candidates, try_socket_addr_candidates,
+    try_tcp_socket_addr_candidates,
 };
 pub use stream_io::{
     AsyncPrefixedStream, CursorBytes, HttpHeadRead, HttpHeadReadError, HttpHeadReadOptions,

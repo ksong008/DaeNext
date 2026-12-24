@@ -243,3 +243,58 @@ async fn bootstrap_dns_address_list_keeps_a_before_aaaa() {
     assert!(seen.contains(&DNS_QTYPE_A));
     assert!(seen.contains(&DNS_QTYPE_AAAA));
 }
+
+#[tokio::test]
+async fn node_dns_isolated_cached_and_never_falls_back_to_localhost() {
+    async fn resolver(
+        ip: Option<u8>,
+        ttl: u8,
+        rounds: usize,
+    ) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let addr = socket.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            for _ in 0..rounds * 2 {
+                let mut packet = [0; 512];
+                let (n, peer) = socket.recv_from(&mut packet).await.unwrap();
+                let mut response = packet[..n].to_vec();
+                response[2..4].copy_from_slice(&[0x81, 0x80]);
+                if packet[n - 3] == 1
+                    && let Some(ip) = ip
+                {
+                    response[7] = 1;
+                    response.extend([192, 12, 0, 1, 0, 1, 0, 0, 0, ttl, 0, 4, 192, 0, 2, ip]);
+                }
+                socket.send_to(&response, peer).await.unwrap();
+            }
+        });
+        (addr, task)
+    }
+    let (a, ta) = resolver(Some(1), 60, 1).await;
+    let (b, tb) = resolver(Some(2), 0, 2).await;
+    let (c, tc) = resolver(None, 0, 1).await;
+    let resolve =
+        |dns| resolve_node_candidates("localhost:443", Some(dns), Duration::from_secs(2), "test");
+    let (first, second) = tokio::join!(resolve(a), resolve(a));
+    assert_eq!(
+        first.as_ref().unwrap(),
+        &["192.0.2.1:443".parse::<SocketAddr>().unwrap()]
+    );
+    assert_eq!(first, second);
+    assert_eq!(resolve(b).await.unwrap()[0].to_string(), "192.0.2.2:443");
+    assert_eq!(resolve(b).await.unwrap()[0].to_string(), "192.0.2.2:443");
+    assert!(resolve(c).await.unwrap_err().contains("node_dns"));
+    assert_eq!(
+        resolve_node_candidates("[::1]:443", Some(c), Duration::from_secs(1), "test")
+            .await
+            .unwrap()[0]
+            .to_string(),
+        "[::1]:443"
+    );
+    for task in [ta, tb, tc] {
+        time::timeout(Duration::from_secs(1), task)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+}

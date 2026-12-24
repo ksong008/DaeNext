@@ -44,15 +44,16 @@ fn build_config_inputs<'a, M: InputMode>(
         }
     };
 
+    let mut link_dns = LinkDns::default();
     let subscription = match subscription_section {
-        Some(section) => parse_string_section::<M>(section).map_err(|err| {
+        Some(section) => parse_link_section::<M>(section, &mut link_dns).map_err(|err| {
             ConfigError::Build(format!("failed to parse \"subscription\": {err}"))
         })?,
         None => Vec::new(),
     };
 
     let node = match node_section {
-        Some(section) => parse_string_section::<M>(section)
+        Some(section) => parse_link_section::<M>(section, &mut link_dns)
             .map_err(|err| ConfigError::Build(format!("failed to parse \"node\": {err}")))?,
         None => Vec::new(),
     };
@@ -86,6 +87,7 @@ fn build_config_inputs<'a, M: InputMode>(
     let mut config = Config {
         global,
         subscription,
+        link_dns,
         node,
         group,
         routing,

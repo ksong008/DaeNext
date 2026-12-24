@@ -43,6 +43,7 @@ pub fn encode_subscription_helper_request(
             "link": request.source.link,
             "tag": request.source.tag,
             "useProxy": request.source.use_proxy,
+            "fetchDns": request.source.fetch_dns,
         },
     }))
     .map_err(|error| io::Error::other(format!("encode subscription helper request: {error}")))
@@ -80,6 +81,7 @@ pub fn decode_subscription_helper_request(input: &[u8]) -> io::Result<Subscripti
             link: required_string(source, "link")?.to_owned(),
             tag: optional_string(source, "tag")?.map(str::to_owned),
             use_proxy: required_bool(source, "useProxy")?,
+            fetch_dns: crate::SubscriptionDnsUpdate::parse(source)?.fetch.flatten(),
         },
     })
 }

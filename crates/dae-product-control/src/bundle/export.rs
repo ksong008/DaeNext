@@ -65,7 +65,7 @@ fn bundle_sections(conn: &Connection, kind: SectionKind) -> io::Result<Vec<Value
 fn bundle_subscriptions(conn: &Connection) -> io::Result<Vec<Value>> {
     let mut stmt = conn
         .prepare(
-            "SELECT id, updated_at, link, cron_exp, cron_enable, status, info, tag, use_proxy FROM subscriptions ORDER BY id",
+            "SELECT id, updated_at, link, cron_exp, cron_enable, status, info, tag, use_proxy, fetch_dns, node_dns FROM subscriptions ORDER BY id",
         )
         .map_err(sqlite_io_error)?;
     let rows = stmt

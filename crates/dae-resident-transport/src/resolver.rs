@@ -10,6 +10,8 @@ use crate::encode_dns_qname;
 
 mod candidate_error;
 mod candidates;
+mod node;
+pub use node::resolve_node_candidates;
 mod tcp_candidates;
 pub use candidate_error::{
     SocketAddressResolutionError, SocketCandidateAttemptError, SocketCandidateFailure,
@@ -269,18 +271,20 @@ async fn send_fallback_dns_query(
         .map_err(|err| format!("set fallback resolver UDP nonblocking: {err}"))?;
     let socket = tokio::net::UdpSocket::from_std(socket)
         .map_err(|err| format!("adopt fallback resolver UDP socket: {err}"))?;
+    // A dedicated resolver must only accept datagrams from that endpoint.
     socket
-        .send_to(request, fallback_resolver)
+        .connect(fallback_resolver)
+        .await
+        .map_err(|err| format!("connect resolver {fallback_resolver}: {err}"))?;
+    socket
+        .send(request)
         .await
         .map_err(|err| format!("send fallback resolver query to {fallback_resolver}: {err}"))?;
     let mut response = vec![0_u8; DNS_BOOTSTRAP_RESPONSE_READ_LIMIT];
-    let (read, _) = time::timeout(
-        RESIDENT_UDP_RESPONSE_TIMEOUT,
-        socket.recv_from(&mut response),
-    )
-    .await
-    .map_err(|_| format!("fallback resolver {fallback_resolver} response timeout"))?
-    .map_err(|err| format!("receive fallback resolver response: {err}"))?;
+    let read = time::timeout(RESIDENT_UDP_RESPONSE_TIMEOUT, socket.recv(&mut response))
+        .await
+        .map_err(|_| format!("fallback resolver {fallback_resolver} response timeout"))?
+        .map_err(|err| format!("receive fallback resolver response: {err}"))?;
     response.truncate(read);
     Ok(response)
 }

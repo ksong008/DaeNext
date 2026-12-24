@@ -11,15 +11,16 @@ pub(super) fn fetch_subscription_content_with_proxy_config(
     config_dir: &Path,
     tag: Option<&str>,
     link: &str,
+    fetch_dns: Option<SocketAddr>,
     proxy_config: Option<&Config>,
 ) -> io::Result<FetchedSubscriptionContent> {
     let url = url::Url::parse(link)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err.to_string()))?;
     match url.scheme() {
-        "http" => fetch_http_url_with_proxy_config(control_runtime, &url, false, proxy_config)
-            .map(FetchedSubscriptionContent::without_persist),
-        "https" => fetch_http_url_with_proxy_config(control_runtime, &url, true, proxy_config)
-            .map(FetchedSubscriptionContent::without_persist),
+        "http" | "https" => {
+            fetch_http_url_with_proxy_config(control_runtime, &url, fetch_dns, proxy_config)
+                .map(FetchedSubscriptionContent::without_persist)
+        }
         "file" => read_subscription_file(&subscription_file_path(config_dir, &url)?)
             .map(FetchedSubscriptionContent::without_persist),
         "http-file" | "https-file" => {
@@ -27,16 +28,10 @@ pub(super) fn fetch_subscription_content_with_proxy_config(
             let fetch_url =
                 subscription_url_with_scheme(&url, url.scheme().trim_end_matches("-file"))?;
             let fetched = match fetch_url.scheme() {
-                "http" => fetch_http_url_with_proxy_config(
+                "http" | "https" => fetch_http_url_with_proxy_config(
                     control_runtime,
                     &fetch_url,
-                    false,
-                    proxy_config,
-                ),
-                "https" => fetch_http_url_with_proxy_config(
-                    control_runtime,
-                    &fetch_url,
-                    true,
+                    fetch_dns,
                     proxy_config,
                 ),
                 scheme => Err(io::Error::new(
