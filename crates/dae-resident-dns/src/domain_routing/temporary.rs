@@ -92,6 +92,29 @@ impl Delta {
     }
 }
 impl Index {
+    // A formal answer may shorten a target's hints or remove leases of
+    // its own name. Unrelated leases need not prevent an inline commit.
+    pub(super) fn related(&self, key: &DnsCacheKey) -> bool {
+        if self.leases.is_empty() {
+            return false;
+        }
+        self.targets.contains_key(key)
+            || [1, 28, 64, 65].into_iter().any(|qtype| {
+                let base = DnsCacheKey {
+                    qtype,
+                    ..key.clone()
+                };
+                let first = (
+                    base.clone(),
+                    Address::Client(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED)),
+                    String::new(),
+                );
+                self.leases
+                    .range(first..)
+                    .next()
+                    .is_some_and(|((k, _, _), _)| *k == base)
+            })
+    }
     pub fn next(&self) -> Option<i64> {
         self.deadlines.first().map(|x| x.0)
     }

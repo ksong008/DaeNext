@@ -67,7 +67,7 @@ async fn tcp_dns_leader_rst_does_not_cancel_live_udp_follower() {
         Arc::clone(&udp),
         local_addr,
         events.clone(),
-        event_lock,
+        Arc::clone(&event_lock),
         1,
         4,
     );
@@ -83,21 +83,29 @@ async fn tcp_dns_leader_rst_does_not_cancel_live_udp_follower() {
     // Retire the generation while the UDP follower is the last forwarder user.
     let (dns_resources, owner) = dns.resource_owner(ResidentStopSignal::shared()).unwrap();
     let owner = tokio::spawn(owner);
-    assert!(
-        dispatcher
-            .try_dispatch(ResidentDnsUdpBindJob {
-                peer,
-                dns: Arc::new(crate::generation::BoundDns {
-                    plan: dns.clone(),
-                    lease: dns_resources
-                }),
-                metrics,
-                request: buf[..length].to_vec(),
-                flow_stop: Arc::clone(&stop),
-                permit: Arc::new(Semaphore::new(1)).acquire_owned().await.unwrap(),
-            })
-            .is_ok()
-    );
+    let job = ResidentDnsUdpBindJob {
+        peer,
+        dns: Arc::new(crate::generation::BoundDns {
+            plan: dns.clone(),
+            lease: dns_resources,
+        }),
+        metrics,
+        request: buf[..length].to_vec(),
+        flow_stop: Arc::clone(&stop),
+        permit: Arc::new(Semaphore::new(1)).acquire_owned().await.unwrap(),
+    };
+    // This future lives once per pending packet. A diagnostic or cold
+    // branch inlined across an await used to grow it beyond 15 KiB.
+    let bytes = std::mem::size_of_val(&handle_resident_dns_udp_bind_packet_async(
+        &udp,
+        &local_addr,
+        &job,
+        &events,
+        &event_lock,
+    ));
+    let limit = if cfg!(debug_assertions) { 2048 } else { 1024 };
+    assert!(bytes <= limit, "UDP packet future grew to {bytes} bytes");
+    assert!(dispatcher.try_dispatch(job).is_ok());
     time::timeout(Duration::from_secs(1), async {
         while dns.cache.flight_follower_count() != 1 {
             tokio::task::yield_now().await;

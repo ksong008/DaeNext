@@ -575,3 +575,85 @@ async fn burst_beyond_queue_capacity_releases_abandoned_jobs_and_restarts() {
             .unwrap()
     );
 }
+
+fn address_change(plan: &DnsResponseCachePlan) -> Change {
+    let cache = crate::ResidentDnsPlan::asis(0).cache;
+    Change {
+        version: cache.start(&plan.key),
+        cache,
+        whole: false,
+        source: None,
+        negative: false,
+        nx: false,
+        refresh: None,
+    }
+}
+
+#[tokio::test]
+async fn simple_addresses_finish_inline_and_publish_only_after_projection() {
+    let routing = Arc::new(matching_domain_routing());
+    for (name, matched) in [
+        ("unmatched.other.test", false),
+        ("matched.example.test", true),
+        ("victim.example.test", true),
+    ] {
+        // An unrouted publication may proceed even with FIFO admission
+        // unavailable. It must still exclude concurrent owner mutations.
+        let _busy = (!matched).then(|| routing.dispatch.try_lock().unwrap());
+        let plan = response_plan(name, "203.0.113.1", unix_now() + 300);
+        let change = address_change(&plan);
+        let inspect = routing.clone();
+        let published = Arc::new(AtomicBool::new(false));
+        let flag = published.clone();
+        let commit =
+            routing.record_accepted_response_async(plan, context(), Some(change), move |answer| {
+                assert_eq!(
+                    inspect.lock_state()?.cache.contains_key(&answer.key),
+                    matched
+                );
+                assert!(inspect.mutation.try_write().is_err());
+                assert_eq!(inspect.mutation.try_read().is_ok(), !matched);
+                flag.store(true, Ordering::Release);
+                Ok(())
+            });
+        assert!(matches!(
+            futures_util::poll!(Box::pin(commit)),
+            std::task::Poll::Ready(Ok(true))
+        ));
+        assert!(published.load(Ordering::Acquire));
+    }
+}
+
+#[tokio::test]
+async fn simple_address_respects_expiry_and_cancelled_fallback() {
+    let routing = Arc::new(matching_domain_routing());
+    let plan = || response_plan("no-write.example.test", "203.0.113.2", unix_now() + 300);
+    let change = address_change(&plan());
+    assert!(
+        routing
+            .record_accepted_response_async(
+                plan(),
+                ProxyDnsRequestContext::from_timeout(Duration::ZERO),
+                Some(change),
+                |_| panic!("expired publication")
+            )
+            .await
+            .is_err()
+    );
+    let gate = routing.dispatch.lock().await;
+    let change = address_change(&plan());
+    let mut pending = Box::pin(routing.record_accepted_response_async(
+        plan(),
+        context(),
+        Some(change),
+        |_| panic!("cancelled publication"),
+    ));
+    assert!(futures_util::poll!(&mut pending).is_pending());
+    drop(pending);
+    drop(gate);
+    routing
+        .record_accepted_response_async(plan(), context(), None, |_| Ok(()))
+        .await
+        .unwrap();
+    assert_eq!(routing.cache_entry_count().unwrap(), 1);
+}

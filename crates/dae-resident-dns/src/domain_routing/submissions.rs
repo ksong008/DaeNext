@@ -37,6 +37,10 @@ impl Default for Queue {
 }
 
 impl Queue {
+    pub(super) fn idle(&self) -> bool {
+        self.jobs.try_lock().is_ok_and(|jobs| !jobs.running)
+    }
+
     pub(super) async fn reserve(&self) -> Result<OwnedSemaphorePermit, AcquireError> {
         self.slots.clone().acquire_owned().await
     }

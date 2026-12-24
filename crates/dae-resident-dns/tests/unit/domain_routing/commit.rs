@@ -232,7 +232,7 @@ fn response_and_removal_callbacks_run_inside_mutation_after_owner_is_restored() 
     let response = response_plan("publish.example.test", "192.0.2.1", unix_now() + 300);
     routing
         .record_accepted_response_with(&response, || {
-            assert!(routing.mutation.try_lock().is_err());
+            assert!(routing.mutation.try_write().is_err());
             let state = routing.state.lock().unwrap();
             assert!(!state.owner_checked_out);
             assert!(state.cache.contains_key(&response.key));
@@ -242,7 +242,7 @@ fn response_and_removal_callbacks_run_inside_mutation_after_owner_is_restored() 
     let payload = query(&response.key.qname);
     routing
         .remove_request_with(&DnsPacketView::parse(&payload).unwrap(), || {
-            assert!(routing.mutation.try_lock().is_err());
+            assert!(routing.mutation.try_write().is_err());
             let state = routing.state.lock().unwrap();
             assert!(!state.owner_checked_out);
             assert!(state.cache.is_empty());
