@@ -16,10 +16,6 @@ impl ResidentDnsResolvedTargetSnapshot {
             stale: true,
         }
     }
-
-    pub fn as_slice(&self) -> &[SocketAddr] {
-        &self.addrs
-    }
 }
 
 impl ResidentDnsResolvedTargetCache {

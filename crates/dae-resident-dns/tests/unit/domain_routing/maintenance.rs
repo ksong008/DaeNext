@@ -188,3 +188,16 @@ fn idle_trim_rechecks_writers_and_preserves_live_routes() {
     apply(DomainRoutingDnsEvent::remove("keep"));
     assert_eq!(routing.state.lock().unwrap().owner.tracker().ip_count(), 0);
 }
+
+#[test]
+fn coalesced_deadlines_still_restart_the_idle_period() {
+    let signal = ResidentDnsDomainRoutingMaintenanceSignal::default();
+    signal.record_change(true);
+    let observed = signal.generation().unwrap();
+    signal.record_change(false);
+    assert!(!signal.begin_trim(observed));
+    assert!(signal.begin_trim(signal.generation().unwrap()));
+    assert!(!signal.shared.0.lock().unwrap().trim_pending);
+    signal.record_change(false);
+    assert!(signal.shared.0.lock().unwrap().trim_pending);
+}

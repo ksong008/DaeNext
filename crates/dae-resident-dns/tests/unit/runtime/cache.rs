@@ -669,7 +669,7 @@ async fn truncated_udp_uses_stale_when_tcp_connect_or_read_fails() {
                 key: &key,
                 context,
             }
-            .resolve(ResidentDnsRequestAction::Upstream(upstream), None, None)
+            .resolve(&ResidentDnsRequestAction::Upstream(upstream), None, None)
             .await
             .map(|v| v.wire)
         })

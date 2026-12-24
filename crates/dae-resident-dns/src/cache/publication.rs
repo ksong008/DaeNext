@@ -85,6 +85,9 @@ struct ActiveName {
 #[derive(Default, Debug)]
 struct Versions {
     denied: u64,
+    // Most names only have one active question type. Keep that version
+    // inline and allocate a tree only for overlapping address families.
+    first: Option<(u16, u64)>,
     types: BTreeMap<u16, u64>,
 }
 
@@ -171,6 +174,9 @@ impl Publication {
             .lock()
             .map_err(|_| Kind::Internal.error("DNS publication lock poisoned"))?;
         if versions.denied > self.sequence
+            || versions
+                .first
+                .is_some_and(|(kind, n)| (whole_name || kind == self.kind) && n > self.sequence)
             || if whole_name {
                 versions.types.values().any(|&n| n > self.sequence)
             } else {
@@ -186,7 +192,11 @@ impl Publication {
         if whole_name {
             versions.denied = self.sequence;
         }
-        versions.types.insert(self.kind, self.sequence);
+        if versions.first.is_none_or(|(kind, _)| kind == self.kind) {
+            versions.first = Some((self.kind, self.sequence));
+        } else {
+            versions.types.insert(self.kind, self.sequence);
+        }
         Ok(result)
     }
 }

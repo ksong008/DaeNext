@@ -111,6 +111,13 @@ impl Default for ResidentDnsRuntimeCache {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StoreMode {
+    Insert,
+    Publish,
+    Restore,
+}
+
 #[derive(Debug, Default)]
 struct ResidentDnsRuntimeCacheState {
     entries: BTreeMap<Arc<ResidentDnsResponseCacheKey>, ResidentDnsStoredCacheEntry>,
@@ -645,19 +652,23 @@ impl ResidentDnsRuntimeCache {
             out.clear();
             return Ok(None);
         }
-        if udp_limit {
-            let response = std::mem::take(out);
-            *out = crate::udp_response::fit_udp_response(request, response)
-                .map_err(|error| format!("fit cached DNS response to request: {error}"))?;
+        // Restoration patches fixed offsets only. The size check above
+        // already truncated oversized UDP templates. Still reject malformed
+        // OPTs on small packets passed via the standalone cache API.
+        if udp_limit && out.len() <= 512 && request.packet()[10..12] != [0, 0] {
+            crate::edns::inspect(request)?;
         }
         Ok(Some(hit))
     }
 
-    pub(crate) fn discard_conflicting_answers(&self, key: &DnsCacheKey, entry: &DnsCacheEntry) {
+    fn discard_conflicting_answers(
+        state: &mut ResidentDnsRuntimeCacheState,
+        key: &DnsCacheKey,
+        entry: &DnsCacheEntry,
+    ) {
         // The kernel owner is keyed by the question, while the answer cache
         // can have several upstream/EDNS views. Once an owner is superseded,
         // older views must not revive it after a later capacity eviction.
-        let mut state = lock_cache_shard(self.shard(key));
         let conflicts = state
             .entries
             .range::<ResidentDnsResponseCacheKey, _>(
@@ -668,7 +679,7 @@ impl ResidentDnsRuntimeCache {
             .map(|(candidate, _)| Arc::clone(candidate))
             .collect::<Vec<_>>();
         for candidate in conflicts {
-            remove_cache_entry_shared(&mut state, &candidate);
+            remove_cache_entry_shared(state, &candidate);
             state.stats.remove_callback_total += 1;
         }
     }
@@ -741,9 +752,35 @@ impl ResidentDnsRuntimeCache {
         &self,
         now_unix: i64,
         key: ResidentDnsResponseCacheKey,
+        entry: DnsCacheEntry,
+    ) -> Result<(), String> {
+        self.insert(now_unix, key, entry, StoreMode::Insert)
+    }
+
+    pub(crate) fn publish_response(
+        &self,
+        now_unix: i64,
+        key: ResidentDnsResponseCacheKey,
+        entry: DnsCacheEntry,
+    ) -> Result<(), String> {
+        self.insert(now_unix, key, entry, StoreMode::Publish)
+    }
+
+    fn insert(
+        &self,
+        now_unix: i64,
+        key: ResidentDnsResponseCacheKey,
         mut entry: DnsCacheEntry,
+        mode: StoreMode,
     ) -> Result<(), String> {
         if key.reuse.is_none() {
+            if mode == StoreMode::Publish {
+                Self::discard_conflicting_answers(
+                    &mut lock_cache_shard(self.shard(&key.base)),
+                    &key.base,
+                    &entry,
+                );
+            }
             return Ok(());
         }
         if entry.packed_response.len() > DNS_RUNTIME_CACHE_MAX_PACKED_RESPONSE_BYTES {
@@ -780,7 +817,7 @@ impl ResidentDnsRuntimeCache {
             Arc::new(entry),
             stale_until,
             metadata,
-            false,
+            mode,
         );
         Ok(())
     }
@@ -792,8 +829,9 @@ impl ResidentDnsRuntimeCache {
         entry: Arc<DnsCacheEntry>,
         stale_until: Option<i64>,
         metadata: EntryMetadata,
-        restore: bool,
+        mode: StoreMode,
     ) -> bool {
+        let restore = mode == StoreMode::Restore;
         if entry.packed_response.len() > DNS_RUNTIME_CACHE_MAX_PACKED_RESPONSE_BYTES {
             return false;
         }
@@ -805,6 +843,13 @@ impl ResidentDnsRuntimeCache {
             bytes += size_of::<(i64, Arc<ResidentDnsResponseCacheKey>)>();
         }
         if bytes > byte_limit {
+            if mode == StoreMode::Publish {
+                Self::discard_conflicting_answers(
+                    &mut lock_cache_shard(self.shard(&key.base)),
+                    &key.base,
+                    &entry,
+                );
+            }
             return false;
         }
         let active = self.maintenance_running.load(Ordering::Relaxed);
@@ -812,6 +857,9 @@ impl ResidentDnsRuntimeCache {
             self.sweep_all_if_due(now_unix);
         }
         let mut state = lock_cache_shard(self.shard(&key.base));
+        if mode == StoreMode::Publish {
+            Self::discard_conflicting_answers(&mut state, &key.base, &entry);
+        }
         if restore && state.entries.contains_key(&key) {
             return false;
         }

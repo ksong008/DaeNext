@@ -491,15 +491,15 @@ pub fn select_request_action(
     plan: &ResidentDnsPlan,
     request: &DnsPacketView<'_>,
 ) -> Result<ResidentDnsRequestAction, String> {
-    request_action(plan, &response_cache::dns_cache_key_for_request(request)?)
+    request_action(plan, &response_cache::dns_cache_key_for_request(request)?).cloned()
 }
 
-pub(super) fn request_action(
-    plan: &ResidentDnsPlan,
+pub(super) fn request_action<'a>(
+    plan: &'a ResidentDnsPlan,
     key: &DnsCacheKey,
-) -> Result<ResidentDnsRequestAction, String> {
+) -> Result<&'a ResidentDnsRequestAction, String> {
     let Some(matcher) = &plan.request_matcher else {
-        return Ok(plan.request_default_action.clone());
+        return Ok(&plan.request_default_action);
     };
     let outbound = DNS_ROUTING_BITMAP_SCRATCH.with(|scratch| {
         matcher
@@ -537,16 +537,17 @@ pub fn select_response_action_for_upstream(
         response_payload,
         upstream,
     )
+    .cloned()
 }
 
-pub(super) fn response_action(
-    plan: &ResidentDnsPlan,
+pub(super) fn response_action<'a>(
+    plan: &'a ResidentDnsPlan,
     key: &DnsCacheKey,
     response_payload: &[u8],
     upstream: DnsRequestOutboundIndex,
-) -> Result<ResidentDnsResponseAction, String> {
+) -> Result<&'a ResidentDnsResponseAction, String> {
     let Some(matcher) = &plan.response_matcher else {
-        return Ok(plan.response_default_action.clone());
+        return Ok(&plan.response_default_action);
     };
     let response = DnsPacketView::parse(response_payload)
         .map_err(|err| format!("parse DNS response: {err}"))?;

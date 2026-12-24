@@ -208,8 +208,23 @@ struct PendingUdpRequest {
     original_id: u16,
     generation: u64,
     deadline: time::Instant,
-    questions: Vec<PendingDnsQuestion>,
+    questions: PendingQuestions,
     response: tokio::sync::oneshot::Sender<Result<Vec<u8>, ResidentDnsTransportError>>,
+}
+
+// A short single question needs neither a heap vector of questions nor
+// a separate allocation for the name. Preserve every wire byte and use the
+// general representation for long names and multi-question ASIS traffic.
+const INLINE_NAME_BYTES: usize = 40;
+
+enum PendingQuestions {
+    One {
+        name: [u8; INLINE_NAME_BYTES],
+        len: u8,
+        qtype: u16,
+        qclass: u16,
+    },
+    Other(Vec<PendingDnsQuestion>),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -367,15 +382,32 @@ fn dns_packet_id(payload: &[u8]) -> Result<u16, String> {
     Ok(u16::from_be_bytes([id[0], id[1]]))
 }
 
-fn pending_dns_questions(request: &DnsPacketView<'_>) -> Vec<PendingDnsQuestion> {
-    request
-        .questions()
-        .map(|question| PendingDnsQuestion {
-            qname_wire: question.qname_wire().to_vec(),
-            qtype: question.qtype(),
-            qclass: question.qclass(),
-        })
-        .collect()
+fn pending_dns_questions(request: &DnsPacketView<'_>) -> PendingQuestions {
+    if request.question_count() == 1
+        && let Some(question) = request.questions().next()
+    {
+        let wire = question.qname_wire();
+        if wire.len() <= INLINE_NAME_BYTES {
+            let mut name = [0; INLINE_NAME_BYTES];
+            name[..wire.len()].copy_from_slice(wire);
+            return PendingQuestions::One {
+                name,
+                len: wire.len() as u8,
+                qtype: question.qtype(),
+                qclass: question.qclass(),
+            };
+        }
+    }
+    PendingQuestions::Other(
+        request
+            .questions()
+            .map(|question| PendingDnsQuestion {
+                qname_wire: question.qname_wire().to_vec(),
+                qtype: question.qtype(),
+                qclass: question.qclass(),
+            })
+            .collect(),
+    )
 }
 
 fn rewrite_dns_packet_id_in_place(payload: &mut [u8], id: u16) {

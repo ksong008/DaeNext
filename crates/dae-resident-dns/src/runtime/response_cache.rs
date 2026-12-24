@@ -1,5 +1,6 @@
 use super::*;
 use crate::cache::DNS_RUNTIME_CACHE_MAX_PACKED_RESPONSE_BYTES as WIRE_LIMIT;
+use crate::domain_routing::timings::Stage;
 use crate::outcome::{self, Kind};
 use std::sync::atomic::Ordering;
 
@@ -29,6 +30,7 @@ pub(super) async fn record_accepted_dns_response_async(
     version: crate::cache::Publication,
 ) -> outcome::Result<Option<Kind>> {
     use dae_dns::hot_path::RouteDisposition;
+    let analyzing = Instant::now();
     let now = unix_now();
     let mut action = RouteDisposition::Keep;
     let fixed = fixed_domain_ttl_for_response(plan, response)?;
@@ -41,6 +43,7 @@ pub(super) async fn record_accepted_dns_response_async(
         &mut action,
     )
     .map_err(|e| Kind::Protocol.error(format!("analyze DNS response: {e}")))?;
+    Stage::Analyze.record(analyzing);
     let mut parsed = parsed;
     if plan.max_ttl != 0
         && let Some(p) = &mut parsed
@@ -114,8 +117,7 @@ pub(super) async fn record_accepted_dns_response_async(
             cache.discard_base_key(&p.key)?;
             return Ok(());
         }
-        cache.discard_conflicting_answers(&p.key, &p.entry);
-        cache.insert_response(now, key, p.entry)
+        cache.publish_response(now, key, p.entry)
     };
     if let Some(routing) = &plan.domain_routing {
         let background = refresh.is_some();

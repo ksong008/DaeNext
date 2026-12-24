@@ -108,7 +108,6 @@ impl ResidentDnsDomainRouting {
                     .commit_live(&cache_plan, change.as_ref(), mutation)
                     .map_err(|e| Kind::Projection.error(e))?;
                 revision.committed()?;
-                routing.maintenance.notify_deadline_changed();
                 if !ok {
                     if let Some(change) = &change {
                         change.cache.discard_base_key(&cache_plan.key)?;
@@ -119,7 +118,7 @@ impl ResidentDnsDomainRouting {
                 } else {
                     let start = std::time::Instant::now();
                     publish(cache_plan)?;
-                    timings::record(6, start);
+                    timings::Stage::Publish.record(start);
                 }
                 Ok(ok)
             };
@@ -216,7 +215,7 @@ impl ResidentDnsDomainRouting {
             self,
             Box::new(move |routing| {
                 let _slot = slot;
-                super::timings::record(0, started);
+                super::timings::Stage::Admission.record(started);
                 let result = routing
                     .lock_mutation()
                     .map_err(outcome::Failure::from)
@@ -231,7 +230,7 @@ impl ResidentDnsDomainRouting {
                         // and publication, even if the receiver subsequently leaves.
                         let start = std::time::Instant::now();
                         let result = operation(routing, &mutation);
-                        super::timings::record(3, start);
+                        super::timings::Stage::Commit.record(start);
                         result
                     });
                 let _ = send.send(result);

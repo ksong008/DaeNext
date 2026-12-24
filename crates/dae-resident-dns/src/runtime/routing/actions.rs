@@ -3,12 +3,12 @@ use super::*;
 pub fn request_action_from_index(
     plan: &ResidentDnsPlan,
     outbound: DnsRequestOutboundIndex,
-) -> Result<ResidentDnsRequestAction, String> {
+) -> Result<&ResidentDnsRequestAction, String> {
     if outbound == DnsRequestOutboundIndex::ASIS {
-        return Ok(ResidentDnsRequestAction::AsIs);
+        return Ok(&ResidentDnsRequestAction::AsIs);
     }
     if outbound == DnsRequestOutboundIndex::REJECT {
-        return Ok(ResidentDnsRequestAction::Reject);
+        return Ok(&ResidentDnsRequestAction::Reject);
     }
     if outbound == DnsRequestOutboundIndex::LOGICAL_OR
         || outbound == DnsRequestOutboundIndex::LOGICAL_AND
@@ -19,7 +19,6 @@ pub fn request_action_from_index(
     }
     plan.request_actions
         .get(outbound.value() as usize)
-        .cloned()
         .ok_or_else(|| {
             format!(
                 "dns.routing.request selected unknown upstream index {}",
@@ -198,12 +197,12 @@ pub fn parse_response_action_function(
 pub fn response_action_from_index(
     plan: &ResidentDnsPlan,
     outbound: DnsResponseOutboundIndex,
-) -> Result<ResidentDnsResponseAction, String> {
+) -> Result<&ResidentDnsResponseAction, String> {
     if outbound == DnsResponseOutboundIndex::ACCEPT {
-        return Ok(ResidentDnsResponseAction::Accept);
+        return Ok(&ResidentDnsResponseAction::Accept);
     }
     if outbound == DnsResponseOutboundIndex::REJECT {
-        return Ok(ResidentDnsResponseAction::Reject);
+        return Ok(&ResidentDnsResponseAction::Reject);
     }
     if outbound == DnsResponseOutboundIndex::LOGICAL_OR
         || outbound == DnsResponseOutboundIndex::LOGICAL_AND
@@ -214,7 +213,6 @@ pub fn response_action_from_index(
     }
     plan.response_actions
         .get(outbound.value() as usize)
-        .cloned()
         .ok_or_else(|| {
             format!(
                 "dns.routing.response selected unknown upstream index {}",

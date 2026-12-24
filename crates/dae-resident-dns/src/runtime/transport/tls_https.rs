@@ -54,7 +54,7 @@ pub async fn forward_dns_tls_async(
         .await
         .map_err(ResidentDnsTransportError::message)?;
     let (targets, failures) =
-        select_dns_upstream_targets(plan, upstream, resolved.to_vec(), L4Proto::Tcp)
+        select_dns_upstream_targets(plan, upstream, resolved.as_slice(), L4Proto::Tcp)
             .map_err(ResidentDnsTransportError::message)?;
     race_dns_upstream_targets_with_refresh(
         upstream,
@@ -207,7 +207,7 @@ pub async fn forward_dns_https_async(
         .await
         .map_err(ResidentDnsTransportError::message)?;
     let (targets, failures) =
-        select_dns_upstream_targets(plan, upstream, resolved.to_vec(), L4Proto::Tcp)
+        select_dns_upstream_targets(plan, upstream, resolved.as_slice(), L4Proto::Tcp)
             .map_err(ResidentDnsTransportError::message)?;
     race_dns_upstream_targets_with_refresh(
         upstream,

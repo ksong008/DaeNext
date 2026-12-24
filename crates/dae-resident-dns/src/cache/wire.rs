@@ -5,6 +5,9 @@ use super::*;
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct WireLayout {
     question_end: u16,
+    // Most packets have at most one non-zero TTL. Keep that offset
+    // in the padding beside question_end instead of allocating a slice.
+    first_ttl: u16,
     ttl: Option<Arc<[u16]>>,
 }
 
@@ -22,17 +25,24 @@ impl WireLayout {
         let count = view.answer_count()
             + usize::from(u16::from_be_bytes([packet[8], packet[9]]))
             + usize::from(u16::from_be_bytes([packet[10], packet[11]]));
+        let mut first_ttl = 0;
         let mut ttl = Vec::new();
         for _ in 0..count {
             let fixed = dae_dns::scan_dns_name(packet, offset, packet.len(), true).ok()?;
             let rr = packet.get(fixed..fixed + 10)?;
             if rr[..2] != [0, 41] && rr[4..8] != [0; 4] {
-                ttl.push(u16::try_from(fixed + 4).ok()?);
+                let field = u16::try_from(fixed + 4).ok()?;
+                if first_ttl == 0 {
+                    first_ttl = field;
+                } else {
+                    ttl.push(field);
+                }
             }
             offset = fixed + 10 + usize::from(u16::from_be_bytes([rr[8], rr[9]]));
         }
         (offset == packet.len()).then(|| Self {
             question_end,
+            first_ttl,
             ttl: (!ttl.is_empty()).then(|| ttl.into()),
         })
     }
@@ -65,7 +75,12 @@ impl WireLayout {
         out[12..end].copy_from_slice(&query[12..end]);
         out[2] = (out[2] & !1) | (query[2] & 1);
         out[3] = (out[3] & !16) | (query[3] & 16);
-        for &offset in self.ttl.as_deref().unwrap_or_default() {
+        if self.first_ttl == 0 {
+            return true;
+        }
+        for &offset in
+            std::iter::once(&self.first_ttl).chain(self.ttl.as_deref().unwrap_or_default())
+        {
             let start = usize::from(offset);
             let field = &mut out[start..start + 4];
             let ttl = u32::from_be_bytes([field[0], field[1], field[2], field[3]]);

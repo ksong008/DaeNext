@@ -97,7 +97,7 @@ impl ResidentDnsDomainRouting {
         }
         let start = Instant::now();
         let result = self.writer.apply(id, updates, deletes);
-        super::timings::record(2, start);
+        super::timings::Stage::KernelTransaction.record(start);
         result
     }
 
@@ -108,7 +108,13 @@ impl ResidentDnsDomainRouting {
         mutation: &std::sync::MutexGuard<'_, ()>,
     ) -> Result<bool, String> {
         let started = Instant::now();
-        let prepared = self.prepare_response(answer)?;
+        let mut state = self.lock_state()?;
+        let previous = state.earliest();
+        let prepared = build_resident_dns_domain_routing_update_plan(
+            &self.routing_matcher,
+            &mut state.domain_bitmap,
+            answer,
+        )?;
         let transient = answer.min_ttl == 0 || matches!(answer.key.qtype, 64 | 65);
         let update = prepared.as_ref().filter(|_| !transient);
         if update
@@ -117,7 +123,6 @@ impl ResidentDnsDomainRouting {
         {
             return Err("DNS owner expired before admission".into());
         }
-        let mut state = self.lock_state()?;
         let mut denied = Vec::new();
         if change.map_or(answer.entry.ips.is_empty(), |c| c.negative) {
             denied.push(answer.key.clone());
@@ -152,8 +157,13 @@ impl ResidentDnsDomainRouting {
             invalidated.sort_unstable();
             invalidated.dedup();
         }
+        let replaces = state.cache.contains_key(&answer.key);
         if update.is_none() {
-            keys.push(answer.key.clone());
+            // Even unmatched answers must invalidate an outstanding revision.
+            // Avoid manufacturing empty work when no owner is installed.
+            if replaces || !denied.is_empty() {
+                keys.push(answer.key.clone());
+            }
         } else if let Some(evicted) = state.cache.capacity_eviction_key_for_insert(&answer.key) {
             keys.push(evicted);
         }
@@ -164,9 +174,13 @@ impl ResidentDnsDomainRouting {
                 removed.push(entry);
             }
         }
-        let changed = !delta.deleted.is_empty()
-            || !removed.is_empty()
-            || state.cache.contains_key(&answer.key);
+        let changed = !delta.deleted.is_empty() || !removed.is_empty() || replaces;
+        if update.is_none() && denied.is_empty() && !replaces && delta.is_empty() {
+            timings::Stage::Prepare.record(started);
+            drop(state);
+            self.response_revisions.invalidate(&answer.key)?;
+            return Ok(true);
+        }
         let mut owner = state.take_owner(mutation);
         drop(state);
         let mut synced = true;
@@ -187,7 +201,7 @@ impl ResidentDnsDomainRouting {
                 .map(|(_, l)| DomainRoutingDnsEvent::remove(&l.owner));
             let inserts = delta.inserts();
             let mut events = Some(deletes.chain(removals).chain(additions).chain(inserts));
-            timings::record(5, started);
+            timings::Stage::Prepare.record(started);
             let merging = Instant::now();
             let result = self
                 .fence
@@ -228,7 +242,7 @@ impl ResidentDnsDomainRouting {
                     }
                     Ok(())
                 });
-            timings::record(4, merging);
+            timings::Stage::OwnerMerge.record(merging);
             result
         };
         let mut state = self.lock_state()?;
@@ -245,7 +259,14 @@ impl ResidentDnsDomainRouting {
         if let Some(change) = change {
             change.version.deny(&denied, state.cache.capacity().max(1));
         }
+        // A stale earlier alarm is harmless. Moving the first deadline
+        // forward or arming a repair must wake the sleeping worker.
+        let wake = !synced
+            || state
+                .earliest()
+                .is_some_and(|next| previous.is_none_or(|old| next < old));
         drop(state);
+        self.maintenance.record_change(wake);
         if let Some(change) = change {
             for key in invalidated {
                 if key != answer.key {

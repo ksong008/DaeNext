@@ -286,3 +286,96 @@ fn dns_upstream_targets_prefer_configured_family_without_dropping_fallback() {
         vec![v6, v4]
     );
 }
+
+#[test]
+fn literal_routes_isolate_protocol_target_host_and_generation() {
+    let config = dns_upstream_routing_config(&format!(
+        "domain(full: {TEST_DNS_UPSTREAM_HOST}) && l4proto(udp) && dport(53) -> direct(mark: 17)\n fallback: block"
+    ));
+    let (router, mut upstream, _) = dns_upstream_router_for_config(&config);
+    let mut addr = test_dns_upstream_target_v4();
+    addr.set_port(53);
+    upstream.target.literal_addr = Some(addr);
+    let select =
+        |router: &ResidentDnsUpstreamRouter, upstream: &ResidentDnsUpstream, addr, proto| {
+            router.select_candidate(upstream, addr, proto, NetworkType::DNS_UDP4)
+        };
+    for _ in 0..2 {
+        assert!(matches!(
+            select(&router, &upstream, addr, L4Proto::Udp)
+                .unwrap()
+                .selection,
+            ResidentDnsUpstreamSelection::Direct { mark: 17 }
+        ));
+    }
+    assert!(select(&router, &upstream, addr, L4Proto::Tcp).is_err());
+    let (next, _, _) =
+        dns_upstream_router_for_config(&dns_upstream_routing_config("fallback: block"));
+    assert!(select(&next, &upstream, addr, L4Proto::Udp).is_err());
+    let mut changed = addr;
+    changed.set_port(5353);
+    upstream.target.literal_addr = Some(changed);
+    assert!(select(&router, &upstream, changed, L4Proto::Udp).is_err());
+    upstream.target.literal_addr = Some(addr);
+    upstream.target.host = TEST_UNMATCHED_DNS_HOST.to_owned();
+    assert!(select(&router, &upstream, addr, L4Proto::Udp).is_err());
+}
+
+#[test]
+fn literal_route_reselects_proxy_after_health_changes() {
+    let config = dns_upstream_routing_config_with_group(
+        "fallback: proxy(mark: 12)",
+        "filter: name(node_a, node_b)\n policy: min",
+    );
+    let (router, mut upstream, groups) = dns_upstream_router_for_config(&config);
+    let target = test_dns_upstream_target_v4();
+    upstream.target.literal_addr = Some(target);
+    let group = groups.values().next().unwrap();
+    for (step, expected) in ["node_a", "node_b"].into_iter().enumerate() {
+        for node in ["node_a", "node_b"] {
+            group
+                .record_check_result(
+                    node,
+                    NetworkType::DNS_UDP4,
+                    (node == expected).then_some(50),
+                    step as i64 + 1,
+                )
+                .unwrap();
+        }
+        let selected = router
+            .select_candidate(&upstream, target, L4Proto::Udp, NetworkType::DNS_UDP4)
+            .unwrap();
+        let ResidentDnsUpstreamSelection::Proxy { binding } = selected.selection else {
+            panic!("expected proxy")
+        };
+        assert_eq!(binding.plan().node_tag, expected);
+        assert_eq!(binding.effective_socket_mark(), 12);
+    }
+}
+
+#[test]
+fn client_rules_disable_destination_reuse_and_hostname_routes_follow_each_ip() {
+    let config = dns_upstream_routing_config("sip(192.0.2.9) -> block\nfallback: direct");
+    let matcher =
+        build_resident_userspace_routing_matcher_with_geodata(&config, &test_geodata()).unwrap();
+    assert!(!matcher.matches_destination_only());
+    let config = dns_upstream_routing_config("dip(192.0.2.9) -> block\nfallback: direct");
+    let matcher =
+        build_resident_userspace_routing_matcher_with_geodata(&config, &test_geodata()).unwrap();
+    assert!(matcher.matches_destination_only());
+    let (router, mut upstream, _) = dns_upstream_router_for_config(&config);
+    upstream.target.literal_addr = None;
+    for (addr, blocked) in [
+        ("192.0.2.8:53", false),
+        ("192.0.2.9:53", true),
+        ("192.0.2.8:53", false),
+    ] {
+        let selected = router.select_candidate(
+            &upstream,
+            addr.parse().unwrap(),
+            L4Proto::Udp,
+            NetworkType::DNS_UDP4,
+        );
+        assert_eq!(selected.is_err(), blocked);
+    }
+}

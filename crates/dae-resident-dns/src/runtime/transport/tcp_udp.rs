@@ -24,9 +24,9 @@ pub async fn forward_dns_tcp_udp_async(
         .await
         .map_err(ResidentDnsTransportError::message)?;
     let udp_selection =
-        select_dns_upstream_targets(plan, upstream, resolved.to_vec(), L4Proto::Udp);
+        select_dns_upstream_targets(plan, upstream, resolved.as_slice(), L4Proto::Udp);
     let select_tcp_targets =
-        || select_dns_upstream_targets(plan, upstream, resolved.to_vec(), L4Proto::Tcp);
+        || select_dns_upstream_targets(plan, upstream, resolved.as_slice(), L4Proto::Tcp);
 
     let hedge_profile = forwarders.resources.tcp_udp_hedge();
     let hedge_delay = forwarders

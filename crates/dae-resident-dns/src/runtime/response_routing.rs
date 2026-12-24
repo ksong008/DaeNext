@@ -1,4 +1,5 @@
 use super::*;
+use crate::domain_routing::timings::Stage;
 mod group;
 
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -69,7 +70,7 @@ type Candidate = Result<Answer, Failure>;
 impl Query<'_> {
     pub(super) async fn resolve(
         &self,
-        action: ResidentDnsRequestAction,
+        action: &ResidentDnsRequestAction,
         mut trace: Option<&mut ResidentDnsTraceSummary>,
         refresh: Option<RefreshGuard>,
     ) -> outcome::Result<Resolution> {
@@ -91,17 +92,17 @@ impl Query<'_> {
                 kind: Kind::Suppressed,
             });
         }
+        let admitting = Instant::now();
         let admission = budget::Request::new(
             self.plan.forwarders.resources,
             self.request.packet().len(),
             refresh.is_some(),
         );
-        let first = admission
-            .first(self.context.deadline())
-            .await
-            .map_err(|e| Kind::Capacity.error(e))?;
-        let result = exchanges::scope(&action, async {
-            Ok::<_, Failure>(match &action {
+        let first = admission.first(self.context.deadline()).await;
+        Stage::LeaderAdmission.record(admitting);
+        let first = first.map_err(|e| Kind::Capacity.error(e))?;
+        let result = exchanges::scope(action, async {
+            Ok::<_, Failure>(match action {
                 ResidentDnsRequestAction::Group(group) => {
                     self.group(group, trace.as_deref_mut(), admission, first)
                         .await
@@ -109,7 +110,7 @@ impl Query<'_> {
                 ResidentDnsRequestAction::Upstream(upstream) => {
                     budget::scoped(
                         Some(first),
-                        self.candidate(Some(upstream.clone()), trace.as_deref_mut()),
+                        self.candidate(Some(upstream), trace.as_deref_mut()),
                     )
                     .await
                 }
@@ -253,9 +254,9 @@ impl Query<'_> {
         Ok(Some(wire))
     }
 
-    async fn candidate(
-        &self,
-        mut upstream: Option<ResidentDnsUpstream>,
+    async fn candidate<'q>(
+        &'q self,
+        mut upstream: Option<&'q ResidentDnsUpstream>,
         mut trace: Option<&mut ResidentDnsTraceSummary>,
     ) -> Candidate {
         let mut remaining = DNS_RESPONSE_REROUTE_LIMIT;
@@ -272,7 +273,7 @@ impl Query<'_> {
             } else {
                 None
             };
-            let (mut wire, index, match_id) = if let Some(current) = &upstream {
+            let (mut wire, index, match_id) = if let Some(current) = upstream {
                 if remaining == 0 {
                     return Err(Kind::Policy.error(format!("dns.routing.response exceeded reroute limit of {DNS_RESPONSE_REROUTE_LIMIT}")));
                 }
@@ -286,6 +287,7 @@ impl Query<'_> {
                     .map(|prefix| crate::edns::ecs_query(self.request, prefix))
                     .transpose()
                     .map_err(|e| Kind::Protocol.error(e))?;
+                let exchange = Instant::now();
                 let wire = forward_dns_to_upstream_async(
                     current,
                     patched.as_deref().unwrap_or(self.request.packet()),
@@ -293,7 +295,9 @@ impl Query<'_> {
                     &self.plan.forwarders,
                     self.context,
                 )
-                .await?;
+                .await;
+                Stage::Exchange.record(exchange);
+                let wire = wire?;
                 (
                     wire,
                     DnsRequestOutboundIndex(current.index),
@@ -308,6 +312,7 @@ impl Query<'_> {
                 })?;
                 self.plan.cache.record_upstream_exchange();
                 exchanges::charge(Some(255), false)?;
+                let exchange = Instant::now();
                 let wire = request::forward_dns_asis_async(
                     self.original_dst,
                     self.request.packet(),
@@ -316,9 +321,12 @@ impl Query<'_> {
                     &self.plan.forwarders,
                     self.context,
                 )
-                .await?;
+                .await;
+                Stage::Exchange.record(exchange);
+                let wire = wire?;
                 (wire, DnsRequestOutboundIndex::ASIS, true)
             };
+            let validating = Instant::now();
             validate_dns_response_for_request(self.request, &wire, match_id)
                 .map_err(|e| Kind::Protocol.error(e))?;
             if let Some(prefix) = self.plan.views.ecs(self.key.base.view_id) {
@@ -338,11 +346,13 @@ impl Query<'_> {
             {
                 return Err(Kind::Protocol.error("DNS upstream returned extended error"));
             }
+            Stage::Validation.record(validating);
             let started = Instant::now();
             let action = routing::response_action(self.plan, &self.key.base, &wire, index)
                 .map_err(|e| Kind::Policy.error(e))?;
+            Stage::ResponsePolicy.record(started);
             if let Some(t) = trace.as_deref_mut() {
-                t.set_response_action(&action);
+                t.set_response_action(action);
                 t.add_routing_elapsed(started);
             }
             if let ResidentDnsResponseAction::Upstream(next) = action {

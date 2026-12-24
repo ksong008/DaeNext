@@ -127,6 +127,22 @@ impl RoutingMatcher {
             .map(|outcome| outcome.outbound)
     }
 
+    /// Can a fixed destination, host and transport determine every rule?
+    /// New match types must opt in before a caller can memoize the result.
+    pub fn matches_destination_only(&self) -> bool {
+        self.matches.iter().all(|rule| {
+            matches!(
+                rule.match_type,
+                MatchType::DomainSet
+                    | MatchType::IpSet
+                    | MatchType::Port
+                    | MatchType::L4Proto
+                    | MatchType::IpVersion
+                    | MatchType::Fallback
+            )
+        })
+    }
+
     pub fn match_query_detail(&self, query: &Query) -> Result<MatchOutcome, RoutingError> {
         let mut domain_bitmap = Vec::new();
         self.match_query_detail_into(query, &mut domain_bitmap)

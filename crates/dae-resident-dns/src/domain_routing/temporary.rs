@@ -73,6 +73,10 @@ pub(super) struct Delta {
 }
 
 impl Delta {
+    pub(super) fn is_empty(&self) -> bool {
+        self.deleted.is_empty() && self.added.is_empty() && self.shorter.is_empty()
+    }
+
     pub fn inserts(&self) -> impl Iterator<Item = DomainRoutingDnsEvent<'_>> {
         self.added.iter().filter_map(|(id, lease)| {
             let ips = match &id.1 {
