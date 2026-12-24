@@ -54,7 +54,10 @@ impl ResidentDnsTcpUdpHedgeRegistry {
         self.entries[usize::from(upstream_index)].record_udp_success(elapsed, profile);
     }
 
-    pub fn record_udp_failure(&self, upstream_index: u8) {
+    pub fn record_udp_error(&self, upstream_index: u8, error: &super::ResidentDnsTransportError) {
+        if error.is_udp_truncated() {
+            return;
+        }
         self.entries[usize::from(upstream_index)].record_udp_failure();
     }
 }

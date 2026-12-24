@@ -44,3 +44,21 @@ fn tcp_udp_hedge_does_not_train_on_retry_scale_successes() {
     assert_eq!(registry.delay(19, profile), profile.minimum_delay());
     assert!(registry.delay(19, profile) >= Duration::from_millis(350));
 }
+
+#[test]
+fn protocol_truncation_does_not_accelerate_later_tcp_hedges() {
+    let registry = ResidentDnsTcpUdpHedgeRegistry::default();
+    let profile = balanced_profile();
+    let initial = registry.delay(1, profile);
+    let tc =
+        super::super::ResidentDnsTransportError::udp_truncated("127.0.0.1:53".parse().unwrap());
+    for _ in 0..5 {
+        registry.record_udp_error(1, &tc);
+    }
+    assert_eq!(registry.delay(1, profile), initial);
+    registry.record_udp_error(
+        1,
+        &super::super::ResidentDnsTransportError::response_timeout("timeout"),
+    );
+    assert_eq!(registry.delay(1, profile), profile.minimum_delay());
+}

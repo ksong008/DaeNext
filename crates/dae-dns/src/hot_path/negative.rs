@@ -1,9 +1,47 @@
 use super::*;
 
+/// Wire facts only. In particular, a missing SOA does not turn a
+/// referral or a partially resolved alias into a confirmed negative.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub(super) enum AnswerKind {
+    Positive,
+    NxDomain,
+    NoData,
+    Referral,
+    UnresolvedAlias,
+    Invalid,
+}
+
+#[derive(Default)]
+pub(super) struct Authority {
+    pub negative_ttl: Option<u32>,
+    pub extended_error: bool,
+    nameservers: bool,
+    unrelated_soa: bool,
+}
+
+impl Authority {
+    pub(super) fn classify(&self, nx: bool, terminal_answer: bool, alias: bool) -> AnswerKind {
+        if self.extended_error || self.unrelated_soa {
+            AnswerKind::Invalid
+        } else if nx {
+            AnswerKind::NxDomain
+        } else if terminal_answer {
+            AnswerKind::Positive
+        } else if self.negative_ttl.is_none() && self.nameservers {
+            AnswerKind::Referral
+        } else if self.negative_ttl.is_none() && alias {
+            AnswerKind::UnresolvedAlias
+        } else {
+            AnswerKind::NoData
+        }
+    }
+}
+
 pub(super) fn section_cache_metadata(
     response: &DnsPacketView<'_>,
     terminal: &str,
-) -> Result<(Option<u32>, bool), DnsError> {
+) -> Result<Authority, DnsError> {
     let packet = response.packet();
     let counts = [
         response.answer_count(),
@@ -16,8 +54,7 @@ pub(super) fn section_cache_metadata(
         .ok_or(DnsError::InvalidDnsName)?
         .qclass();
     let mut offset = response.answer_offset();
-    let mut negative_ttl: Option<u32> = None;
-    let mut extended_error = false;
+    let mut authority = Authority::default();
     for (section, count) in counts.into_iter().enumerate() {
         for _ in 0..count {
             let owner_offset = offset;
@@ -31,7 +68,10 @@ pub(super) fn section_cache_metadata(
                 return Err(DnsError::UnexpectedEof);
             }
             if section == 2 && kind == 41 && ttl >> 24 != 0 {
-                extended_error = true;
+                authority.extended_error = true;
+            }
+            if section == 1 && kind == 2 && class == qclass {
+                authority.nameservers = true;
             }
             if section == 1 && kind == 6 && class == qclass {
                 let mut owner = String::new();
@@ -55,7 +95,10 @@ pub(super) fn section_cache_metadata(
                 }
                 if in_zone {
                     let value = ttl.min(read_u32(packet, rname_end + 16)?);
-                    negative_ttl = Some(negative_ttl.map_or(value, |old| old.min(value)));
+                    authority.negative_ttl =
+                        Some(authority.negative_ttl.map_or(value, |old| old.min(value)));
+                } else {
+                    authority.unrelated_soa = true;
                 }
             }
             offset = end;
@@ -64,7 +107,7 @@ pub(super) fn section_cache_metadata(
     if offset != packet.len() {
         return Err(DnsError::InvalidDnsName);
     }
-    Ok((negative_ttl, extended_error))
+    Ok(authority)
 }
 
 pub(super) fn terminal_name(

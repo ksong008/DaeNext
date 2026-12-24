@@ -100,3 +100,45 @@ fn padded_response(query: &[u8], len: usize, flags: u16, answers: u16) -> Vec<u8
         .copy_from_slice(&query[DNS_HEADER_LEN..view.answer_offset()]);
     response
 }
+
+#[test]
+fn max_question_and_empty_opt_always_fit_even_with_a_sub_512_offer() {
+    for size in [0, 511, 512, 1232, 4096] {
+        let offer = edns_query(size);
+        let mut query = offer[..12].to_vec();
+        for len in [63, 63, 63, 61] {
+            query.push(len);
+            query.extend(std::iter::repeat_n(b'a', usize::from(len)));
+        }
+        query.extend_from_slice(&offer[QUERY.len() - 5..]);
+        let end = query.len() - 11;
+        query[end + 7] = 0x80;
+        let full = padded_response(&query, 512, 0x8180, 1);
+        assert_eq!(
+            fit_dns_response_to_udp_request(&query, full.clone()).unwrap(),
+            full
+        );
+        let tc = fit_dns_response_to_udp_request(&query, padded_response(&query, 1500, 0x8183, 1))
+            .unwrap();
+        assert_eq!(tc.len(), 282);
+        assert_eq!(field(&tc, 2), 0x8383);
+        assert_eq!(&tc[4..12], &[0, 1, 0, 0, 0, 0, 0, 1]);
+        assert_eq!(&tc[12..end], &query[12..end]);
+        assert_eq!(&tc[end..], &[0, 0, 41, 4, 208, 0, 0, 128, 0, 0, 0]);
+    }
+}
+
+#[test]
+fn local_tc_keeps_extended_rcode_without_replaying_edns_options() {
+    let query = edns_query(512);
+    let mut reply = query.clone();
+    reply[2..4].copy_from_slice(&0x8180u16.to_be_bytes());
+    let end = QUERY.len();
+    reply[end + 5] = 1;
+    reply[end + 9..].copy_from_slice(&504u16.to_be_bytes());
+    reply.extend([0, 12, 1, 244]);
+    reply.extend([0; 500]);
+    let tc = fit_dns_response_to_udp_request(&query, reply).unwrap();
+    assert_eq!(field(&tc, 2), 0x8380);
+    assert_eq!(&tc[end..], &[0, 0, 41, 4, 208, 1, 0, 0, 0, 0, 0]);
+}

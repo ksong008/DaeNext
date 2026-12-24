@@ -329,3 +329,17 @@ fn dns_a_response_for_test(query: &[u8], address: [u8; 4]) -> Vec<u8> {
     response.extend_from_slice(&address);
     response
 }
+
+#[tokio::test]
+async fn udp_protocol_reply_budget_is_bounded_and_refills_per_listener() {
+    let a = BindUdpSocket::new(TokioUdpSocket::bind("127.0.0.1:0").await.unwrap());
+    let b = BindUdpSocket::new(TokioUdpSocket::bind("127.0.0.1:0").await.unwrap());
+    let start = time::Instant::now();
+    for _ in 0..64 {
+        assert!(a.allow_error(start));
+    }
+    assert!(!a.allow_error(start));
+    assert!(b.allow_error(start));
+    assert!(a.allow_error(start + std::time::Duration::from_millis(4)));
+    assert!(!a.allow_error(start + std::time::Duration::from_millis(4)));
+}

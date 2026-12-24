@@ -303,14 +303,12 @@ where
     let mut current_targets = targets;
     let mut current_failures = failures;
     for pass in 0..=1 {
-        let preserve_single_truncated_error =
-            current_targets.len() == 1 && current_failures.is_empty();
         let mut remaining = current_targets.into_iter();
         let mut attempts = FuturesUnordered::new();
         let mut attempted = 0_usize;
         let mut every_attempt_invalidates_stale = true;
         let mut every_attempt_allows_stale_response = true;
-        let mut single_truncated_error = None;
+        let mut truncated_error = None;
         for _ in 0..width.max(1) {
             if remaining.len() == 0 {
                 break;
@@ -335,8 +333,8 @@ where
                     attempted += 1;
                     every_attempt_invalidates_stale &= error.invalidates_stale_target();
                     every_attempt_allows_stale_response &= error.allows_stale_response();
-                    if preserve_single_truncated_error && error.is_udp_truncated() {
-                        single_truncated_error = Some(error);
+                    if error.is_udp_truncated() {
+                        truncated_error = Some(error);
                     } else {
                         current_failures.push(error.to_string());
                     }
@@ -394,7 +392,7 @@ where
                 }
             }
         }
-        if let Some(error) = single_truncated_error {
+        if let Some(error) = truncated_error {
             return Err(error);
         }
         let detail = dns_upstream_targets_failed(upstream, operation, current_failures);

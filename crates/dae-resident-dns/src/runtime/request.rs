@@ -52,7 +52,11 @@ async fn handle_resident_dns_bind_trace_async(
     payload: &[u8],
     udp: bool,
 ) -> Result<ResidentDnsQueryResult, String> {
-    let request = parse_request(payload)?;
+    use crate::error_response::{CheckedQuery, check_query};
+    let (request, opt) = match check_query(payload)? {
+        CheckedQuery::Reply(wire) => return Ok(ResidentDnsTraceSummary::local_reply(plan, wire)),
+        CheckedQuery::Query(request, opt) => (request, opt),
+    };
     let trace = ResidentDnsTraceSummary::from_request(plan, &request)?;
     let (result, transport_attempts) =
         capture_dns_transport_trace_async(handle_resident_dns_request_without_preference_trace(
@@ -65,7 +69,7 @@ async fn handle_resident_dns_bind_trace_async(
         .await;
     let mut result = result?;
     if udp {
-        result.response = crate::udp_response::fit_udp_response(&request, result.response)?;
+        result.response = crate::udp_response::fit_with_edns(&request, opt, result.response)?;
     }
     result.trace.transport_attempts = transport_attempts;
     Ok(result)
@@ -140,6 +144,15 @@ async fn resolve(
     if let Some(t) = trace.as_deref_mut() {
         t.set_request_action(&action);
         t.add_routing_elapsed(started);
+    }
+    if asis_transport.is_some() && !matches!(action, ResidentDnsRequestAction::AsIs) {
+        use crate::error_response::{CheckedQuery, check_sections, header_reply};
+        if let Some(reply) = header_reply(request.packet()) {
+            return Ok((reply, "local DNS header error"));
+        }
+        if let CheckedQuery::Reply(reply) = check_sections(*request) {
+            return Ok((reply, "local DNS protocol response"));
+        }
     }
     let context = ProxyDnsRequestContext::from_timeout(RESIDENT_UDP_RESPONSE_TIMEOUT);
     if matches!(action, ResidentDnsRequestAction::Reject) {

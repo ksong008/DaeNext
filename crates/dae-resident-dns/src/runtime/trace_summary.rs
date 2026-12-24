@@ -44,10 +44,20 @@ impl ResidentDnsTraceSummary {
         let qname = question
             .qname_to_canonical_string()
             .map_err(|err| format!("read DNS request qname for trace: {err}"))?;
-        Ok(Self {
+        Ok(Self::new(plan, qname, question.qtype(), question.qclass()))
+    }
+
+    pub(super) fn local_reply(plan: &ResidentDnsPlan, wire: Vec<u8>) -> ResidentDnsQueryResult {
+        let mut trace = Self::new(plan, String::new(), 0, 0);
+        trace.cache = DNS_TRACE_CACHE_BYPASS.into();
+        trace.finish(wire, "local DNS protocol response")
+    }
+
+    fn new(plan: &ResidentDnsPlan, qname: String, qtype: u16, qclass: u16) -> Self {
+        Self {
             qname,
-            qtype: question.qtype(),
-            qclass: question.qclass(),
+            qtype,
+            qclass,
             cache: DNS_TRACE_CACHE_UNRESOLVED.to_owned(),
             request_routing: DNS_TRACE_ROUTING_UNRESOLVED.to_owned(),
             response_routing: DNS_TRACE_ROUTING_UNRESOLVED.to_owned(),
@@ -65,7 +75,7 @@ impl ResidentDnsTraceSummary {
             transport_attempts: Vec::new(),
             started_at: Instant::now(),
             upstream_started_at: None,
-        })
+        }
     }
 
     pub fn set_request_action(&mut self, action: &ResidentDnsRequestAction) {

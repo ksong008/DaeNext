@@ -85,7 +85,9 @@ pub async fn forward_dns_tcp_udp_async(
         (udp_lead_error, None)
     };
     if let Some(udp_error) = udp_lead_error {
-        forwarders.tcp_udp_hedges.record_udp_failure(upstream.index);
+        forwarders
+            .tcp_udp_hedges
+            .record_udp_error(upstream.index, &udp_error);
         return match forward_dns_tcp_branch_async(
             upstream,
             &resolved,
@@ -125,7 +127,7 @@ pub async fn forward_dns_tcp_udp_async(
                 Ok(response)
             }
             Err(udp_error) => {
-                forwarders.tcp_udp_hedges.record_udp_failure(upstream.index);
+                forwarders.tcp_udp_hedges.record_udp_error(upstream.index,&udp_error);
                 match tcp.await {
                     Ok(response) => Ok(response),
                     Err(tcp_error) => Err(combined_tcp_udp_error(upstream, udp_error, tcp_error)),
@@ -144,7 +146,7 @@ pub async fn forward_dns_tcp_udp_async(
                     Ok(response)
                 }
                 Err(udp_error) => {
-                    forwarders.tcp_udp_hedges.record_udp_failure(upstream.index);
+                    forwarders.tcp_udp_hedges.record_udp_error(upstream.index,&udp_error);
                     Err(combined_tcp_udp_error(upstream, udp_error, tcp_error))
                 }
             },
@@ -189,6 +191,13 @@ async fn forward_dns_udp_branch_async(
             )
             .await?;
             if dns_response_truncated(&response) {
+                // Validate the UDP transaction before switching transports, even
+                // when the datagram arrived through a proxy rather than our mux.
+                dae_dns::validate_dns_packet_response_for_request(payload, Some(&response), true)
+                    .map_err(|err| {
+                    ResidentDnsTransportError::protocol(format!("invalid UDP TC response: {err}"))
+                })?;
+                response_routing::record_truncation(plan);
                 Err(ResidentDnsTransportError::udp_truncated(remote))
             } else {
                 Ok(response)

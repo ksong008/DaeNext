@@ -426,3 +426,29 @@ async fn mixed_target_failures_do_not_evict_or_refresh() {
     assert!(error.to_string().contains("mixed-error fixture"));
     assert_eq!(refreshes.load(Ordering::Relaxed), 0);
 }
+
+#[tokio::test]
+async fn truncation_survives_multiple_udp_targets() {
+    let upstream = test_upstream();
+    let targets = [dns_upstream_target_v4(), dns_upstream_target_v6()];
+    let error = race_dns_upstream_targets_with_refresh(
+        &upstream,
+        &ResidentDnsResolvedTargetSnapshot::literal(targets[0]),
+        "multiple TC",
+        targets
+            .into_iter()
+            .map(|target| ResidentDnsUpstreamRoutedTarget {
+                target,
+                selection: ResidentDnsUpstreamSelection::Direct { mark: 0 },
+            })
+            .collect(),
+        Vec::new(),
+        2,
+        ProxyDnsRequestContext::from_timeout(Duration::from_secs(1)),
+        || async { panic!("TC is not stale") },
+        |target| async move { Err(ResidentDnsTransportError::udp_truncated(target.target)) },
+    )
+    .await
+    .unwrap_err();
+    assert!(error.is_udp_truncated());
+}

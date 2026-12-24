@@ -1,6 +1,7 @@
 mod cache;
 mod clock;
 mod domain_routing;
+mod edns;
 mod error_response;
 mod geodata;
 mod proxy_probe;
