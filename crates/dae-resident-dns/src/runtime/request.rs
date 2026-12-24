@@ -224,6 +224,13 @@ async fn resolve(
         None => request,
     };
     let key = response_cache::scoped_key(base, request, &action, original_dst);
+    // Only local cache probes can read a recursive template with RD clear.
+    // Rendering still uses the original flags and a miss never enters a flight.
+    let key = if terminating && !recursive {
+        key.recursive_answer()
+    } else {
+        key
+    };
     let started = Instant::now();
     let udp = listener::udp() || matches!(asis_transport, Some(ResidentDnsAsisTransport::Udp));
     if let Some((wire, hit)) = lookup_inner(plan, &key, downstream, context, udp).await? {
