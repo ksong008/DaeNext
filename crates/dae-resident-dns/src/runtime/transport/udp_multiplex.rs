@@ -3,7 +3,7 @@ use std::collections::{HashMap, VecDeque};
 use std::os::fd::AsRawFd;
 use std::sync::{
     Weak,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 };
 use std::time::Duration;
 
@@ -16,9 +16,11 @@ use dae_resident_core::{
 use super::super::*;
 
 pub const DNS_UDP_REQUEST_ID_SPACE: usize = (u16::MAX as usize) + 1;
+pub(super) const ID_LOW_WATERMARK: usize = DNS_UDP_REQUEST_ID_SPACE / 4;
 mod actor;
 mod executor;
 mod id_allocator;
+mod id_pool;
 use self::actor::run_udp_multiplex_actor;
 #[cfg(all(test, feature = "dns-runtime-tests"))]
 use self::actor::{
@@ -31,6 +33,7 @@ pub use self::id_allocator::DnsRequestIdAllocator;
 #[derive(Clone)]
 pub struct ResidentDnsUdpMultiplexHandle {
     sender: tokio::sync::mpsc::Sender<UdpMultiplexRequest>,
+    remaining_ids: Arc<AtomicUsize>,
     cancellations: Arc<UdpCancellations>,
     metrics: Arc<ResidentDataplaneMetrics>,
     payload_admission: ResidentUdpPayloadAdmission,
@@ -127,6 +130,7 @@ pub struct ResidentDnsUdpActorRegistration<T> {
 
 #[derive(Clone)]
 struct UdpMultiplexActorConfig {
+    remaining_ids: Arc<AtomicUsize>,
     queue_capacity: usize,
     pending_capacity: usize,
     inflight_window: usize,
@@ -140,6 +144,7 @@ impl UdpMultiplexActorConfig {
     fn new(runtime: &ResidentDnsUdpRuntimeConfig, metrics: Arc<ResidentDataplaneMetrics>) -> Self {
         let pending_capacity = runtime.pending_limit.clamp(1, DNS_UDP_REQUEST_ID_SPACE);
         Self {
+            remaining_ids: Arc::new(AtomicUsize::new(DNS_UDP_REQUEST_ID_SPACE)),
             queue_capacity: runtime.queue_depth.max(1),
             pending_capacity,
             inflight_window: runtime.inflight_window.clamp(1, pending_capacity),
@@ -256,6 +261,7 @@ fn start_udp_multiplex_actor(
     metrics: Arc<ResidentDataplaneMetrics>,
 ) -> ResidentDnsUdpActorRegistration<ResidentDnsUdpMultiplexHandle> {
     let config = UdpMultiplexActorConfig::new(runtime, Arc::clone(&metrics));
+    let remaining_ids = Arc::clone(&config.remaining_ids);
     let (sender, receiver) = tokio::sync::mpsc::channel(config.queue_capacity);
     let cancellations = Arc::new(UdpCancellations {
         notify: tokio::sync::Notify::new(),
@@ -287,6 +293,7 @@ fn start_udp_multiplex_actor(
     ResidentDnsUdpActorRegistration {
         handle: ResidentDnsUdpMultiplexHandle {
             sender,
+            remaining_ids,
             cancellations,
             metrics,
             payload_admission: runtime.payload_admission.clone(),
@@ -304,6 +311,10 @@ fn start_udp_multiplex_actor(
 impl ResidentDnsUdpMultiplexHandle {
     pub fn is_closed(&self) -> bool {
         self.sender.is_closed()
+    }
+
+    pub(super) fn remaining_ids(&self) -> usize {
+        self.remaining_ids.load(Ordering::Relaxed)
     }
 
     pub fn record_retry(&self) {

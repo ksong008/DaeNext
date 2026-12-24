@@ -109,6 +109,10 @@ impl ResidentDnsUdpActorExecutor {
         }
     }
 
+    pub(in crate::runtime::transport) fn record_id_exhausted(&self) {
+        self.metrics.dns_udp_id_exhausted();
+    }
+
     pub async fn open_handle_with_config(
         &self,
         target: std::net::SocketAddr,

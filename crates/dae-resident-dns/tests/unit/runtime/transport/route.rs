@@ -452,3 +452,27 @@ async fn truncation_survives_multiple_udp_targets() {
     .unwrap_err();
     assert!(error.is_udp_truncated());
 }
+
+#[tokio::test]
+async fn exhausted_udp_ids_stay_a_local_capacity_failure_after_target_selection() {
+    let target = dns_upstream_target_v4();
+    let error = race_dns_upstream_targets_with_refresh(
+        &test_upstream(),
+        &ResidentDnsResolvedTargetSnapshot::literal(target),
+        "UDP capacity fixture",
+        vec![ResidentDnsUpstreamRoutedTarget {
+            target,
+            selection: ResidentDnsUpstreamSelection::Direct { mark: 0 },
+        }],
+        Vec::new(),
+        1,
+        ProxyDnsRequestContext::from_timeout(Duration::from_secs(1)),
+        || async { panic!("local capacity must not refresh a target") },
+        |_| async { Err(ResidentDnsTransportError::UdpIdExhausted) },
+    )
+    .await
+    .unwrap_err();
+    let failure = crate::outcome::Failure::from(error);
+    assert_eq!(failure.kind, crate::outcome::Kind::Capacity);
+    assert!(!failure.stale);
+}

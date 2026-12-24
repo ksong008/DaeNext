@@ -12,6 +12,7 @@ pub(crate) struct ResidentUdpRuntimeConfig {
     pub(crate) session_idle_timeout: Duration,
     pub(crate) proxy_session_idle_timeout: Duration,
     pub(crate) runtime_shards: usize,
+    pub(crate) dns_direct_socket_limit: usize,
     pub(crate) runtime_worker_threads: usize,
     pub(crate) worker_stack_bytes: usize,
     pub(crate) socket_buffer_bytes: usize,
@@ -65,6 +66,13 @@ impl ResidentUdpRuntimeConfig {
             session_idle_timeout: runtime_profile.udp_session_idle_timeout(),
             proxy_session_idle_timeout: runtime_profile.udp_proxy_session_idle_timeout(),
             runtime_shards,
+            // Socket capacity is separate from the CPU-bound executor.
+            // Keep explicit shard overrides and existing larger profiles.
+            dns_direct_socket_limit: if resources.udp_runtime_shards.explicit_value().is_some() {
+                runtime_shards
+            } else {
+                runtime_shards.max(6)
+            },
             runtime_worker_threads,
             worker_stack_bytes: resources.tcp_flow_stack_bytes.value(),
             socket_buffer_bytes: resources.udp_socket_buffer_bytes.value(),
@@ -138,7 +146,8 @@ impl ResidentUdpRuntimeConfig {
 
     pub(crate) fn dns_udp_runtime_config(&self) -> ResidentDnsUdpRuntimeConfig {
         let direct_shards = self
-            .runtime_shards
+            .dns_direct_socket_limit
+            .min(self.dns_udp_forwarder_inflight_window)
             .min(self.dns_udp_forwarder_queue_depth)
             .min(self.dns_udp_forwarder_pending_limit)
             .max(1);

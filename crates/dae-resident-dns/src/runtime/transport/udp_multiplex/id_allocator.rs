@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
+use super::id_pool::IdPool;
 use super::*;
 
 const DNS_REQUEST_ID_BITMAP_WORD_BITS: usize = u64::BITS as usize;
@@ -16,6 +17,8 @@ pub struct DnsRequestIdAllocator {
     pub next_test_id: Option<u16>,
     in_use: usize,
     quarantine_duration: Duration,
+    direct_udp: bool,
+    pool: Option<IdPool>,
 }
 
 impl Default for DnsRequestIdAllocator {
@@ -35,7 +38,26 @@ impl DnsRequestIdAllocator {
             next_test_id: None,
             in_use: 0,
             quarantine_duration,
+            direct_udp: false,
+            pool: None,
         }
+    }
+
+    pub(super) fn direct_udp(duration: Duration) -> Self {
+        let mut ids = Self::new(duration);
+        ids.direct_udp = true;
+        ids
+    }
+
+    pub(super) fn available(&self) -> usize {
+        self.pool.as_ref().map_or_else(
+            || DNS_UDP_REQUEST_ID_SPACE - self.in_use - self.quarantine_deadlines.len(),
+            IdPool::available,
+        )
+    }
+
+    pub(super) fn next_release(&self) -> Option<time::Instant> {
+        self.pool.as_ref().and_then(IdPool::next_release)
     }
 
     pub fn allocate(&mut self, capacity: usize) -> Result<u16, String> {
@@ -48,7 +70,26 @@ impl DnsRequestIdAllocator {
         if self.in_use >= capacity {
             return Err("DNS multiplex pending request limit is reached".to_owned());
         }
-        if self.in_use.saturating_add(self.quarantine_deadlines.len()) >= DNS_UDP_REQUEST_ID_SPACE {
+        // Keep sparse actors cheap. Only a busy direct UDP socket needs
+        // the 128 KiB ID ring. Preserve every pending and quarantined ID
+        // when switching. TCP and proxy allocators keep exact deadlines.
+        if self.direct_udp
+            && self.pool.is_none()
+            && self.in_use + self.quarantine_deadlines.len() >= 4096
+        {
+            let mut pool = IdPool::from_bitmaps(&self.occupied, &self.quarantined);
+            for (id, deadline) in std::mem::take(&mut self.quarantine_deadlines) {
+                pool.release(id, deadline);
+            }
+            self.pool = Some(pool);
+        }
+        if let Some(pool) = self.pool.as_mut() {
+            let id = pool.take(&mut self.random)?;
+            self.set_occupied(id, true);
+            self.in_use += 1;
+            return Ok(id);
+        }
+        if self.available() == 0 {
             return Err("DNS multiplex request id space is quarantined".to_owned());
         }
         // Try independent cryptographic candidates first. At high occupancy a
@@ -90,8 +131,12 @@ impl DnsRequestIdAllocator {
         self.set_occupied(id, false);
         self.in_use = self.in_use.saturating_sub(1);
         self.set_quarantined(id, true);
-        self.quarantine_deadlines
-            .push_back((id, now + self.quarantine_duration));
+        let deadline = now + self.quarantine_duration;
+        if let Some(pool) = self.pool.as_mut() {
+            pool.release(id, deadline);
+        } else {
+            self.quarantine_deadlines.push_back((id, deadline));
+        }
     }
 
     pub fn is_occupied(&self, id: u16) -> bool {
@@ -129,6 +174,10 @@ impl DnsRequestIdAllocator {
     }
 
     pub fn reap_quarantine(&mut self, now: time::Instant) {
+        if let Some(pool) = self.pool.as_mut() {
+            pool.reap(now, &mut self.quarantined);
+            return;
+        }
         while self
             .quarantine_deadlines
             .front()
@@ -149,3 +198,7 @@ fn dns_request_id_bitmap_slot(id: u16) -> (usize, usize) {
         index % DNS_REQUEST_ID_BITMAP_WORD_BITS,
     )
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/runtime/transport/udp_multiplex/id_allocator.rs"]
+mod tests;

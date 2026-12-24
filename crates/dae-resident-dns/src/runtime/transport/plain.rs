@@ -9,6 +9,7 @@ use super::wire::{forward_dns_framed_stream_async, open_dns_tcp_stream_async};
 #[cfg(feature = "test-support")]
 use std::os::fd::AsRawFd;
 
+mod shards;
 mod tcp;
 
 pub async fn forward_dns_udp_upstream_async(
@@ -163,22 +164,39 @@ impl ResidentDnsUdpForwarder {
         payload: &[u8],
         context: ProxyDnsRequestContext,
     ) -> Result<Vec<u8>, ResidentDnsTransportError> {
-        let (shard_index, _shard_lease) = self.acquire_shard();
+        let mut rejected = Vec::new();
         let mut failures = Vec::new();
         let mut upstream_failed = false;
-        for attempt in 0..self.runtime_config.attempts {
+        let mut attempt = 0;
+        let mut charged = 0;
+        while attempt < self.runtime_config.attempts {
             if let Err(error) = context.ensure(ProxyDnsRequestStage::Pending) {
                 if upstream_failed {
                     break;
                 }
                 return Err(ResidentDnsTransportError::proxy(error));
             }
+            let Some((shard_index, _lease)) = self.acquire_shard(&rejected) else {
+                if rejected.is_empty() {
+                    self.executor.record_id_exhausted();
+                }
+                return Err(ResidentDnsTransportError::UdpIdExhausted);
+            };
             let handle = self
                 .handle(shard_index)
                 .await
                 .map_err(ResidentDnsTransportError::message)?;
-            if attempt > 0 {
+            // Capacity can change between selection and enqueue. A full
+            // actor has not sent a datagram. Reselect at most once per
+            // shard, under the original request deadline.
+            if handle.remaining_ids() == 0 {
+                self.executor.record_id_exhausted();
+                rejected.push(shard_index);
+                continue;
+            }
+            if attempt > charged {
                 exchanges::charge(None, false)?;
+                charged = attempt;
                 handle.record_retry();
             }
             match handle
@@ -186,7 +204,12 @@ impl ResidentDnsUdpForwarder {
                 .await
             {
                 Ok(response) => return Ok(response),
+                Err(ResidentDnsTransportError::UdpIdExhausted) => {
+                    rejected.push(shard_index);
+                    continue;
+                }
                 Err(error) => {
+                    attempt += 1;
                     upstream_failed |= error.allows_stale_response();
                     failures.push(error.to_string());
                     if handle.is_closed() {
@@ -204,74 +227,6 @@ impl ResidentDnsUdpForwarder {
             Err(ResidentDnsTransportError::response_timeout(detail))
         } else {
             Err(ResidentDnsTransportError::message(detail))
-        }
-    }
-
-    fn acquire_shard(&self) -> (usize, ResidentDnsUdpShardLease<'_>) {
-        self.refresh_closed_shards();
-        let shard_count = self.shards.len().max(1);
-        let start = self
-            .next_shard
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            % shard_count;
-        loop {
-            let mut least_loaded = None::<(usize, usize)>;
-            let mut unopened = None;
-            for offset in 0..shard_count {
-                let index = (start + offset) % shard_count;
-                let shard = &self.shards[index];
-                if shard.opened.load(std::sync::atomic::Ordering::Acquire) {
-                    let inflight = shard.inflight.load(std::sync::atomic::Ordering::Acquire);
-                    if least_loaded.is_none_or(|(_, load)| inflight < load) {
-                        least_loaded = Some((index, inflight));
-                    }
-                } else if unopened.is_none() {
-                    unopened = Some(index);
-                }
-            }
-
-            let index = match least_loaded {
-                Some((index, 0)) => index,
-                Some((index, _)) => match unopened {
-                    Some(unopened_index) => {
-                        let shard = &self.shards[unopened_index];
-                        if shard
-                            .opened
-                            .compare_exchange(
-                                false,
-                                true,
-                                std::sync::atomic::Ordering::AcqRel,
-                                std::sync::atomic::Ordering::Acquire,
-                            )
-                            .is_ok()
-                        {
-                            unopened_index
-                        } else {
-                            continue;
-                        }
-                    }
-                    None => index,
-                },
-                None => {
-                    let index = unopened.unwrap_or(0);
-                    let shard = &self.shards[index];
-                    if shard
-                        .opened
-                        .compare_exchange(
-                            false,
-                            true,
-                            std::sync::atomic::Ordering::AcqRel,
-                            std::sync::atomic::Ordering::Acquire,
-                        )
-                        .is_err()
-                    {
-                        continue;
-                    }
-                    index
-                }
-            };
-            let shard = &self.shards[index];
-            return (index, ResidentDnsUdpShardLease::new(shard));
         }
     }
 
