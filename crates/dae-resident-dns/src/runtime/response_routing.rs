@@ -246,9 +246,13 @@ impl Query<'_> {
                     t.push_upstream_attempt(current);
                 }
                 self.plan.cache.record_upstream_exchange();
+                let ecs = self.plan.views.ecs(self.key.base.view_id);
+                let patched = ecs
+                    .map(|prefix| crate::edns::ecs_query(self.request, prefix))
+                    .transpose()?;
                 let wire = forward_dns_to_upstream_async(
                     current,
-                    self.request.packet(),
+                    patched.as_deref().unwrap_or(self.request.packet()),
                     self.plan,
                     &self.plan.forwarders,
                     self.context,
@@ -280,7 +284,9 @@ impl Query<'_> {
                 (wire, DnsRequestOutboundIndex::ASIS, true)
             };
             validate_dns_response_for_request(self.request, &wire, match_id)?;
-            if upstream.is_some() && wire[2] & 2 == 0 && self.request.packet()[11] != 0 {
+            if let Some(prefix) = self.plan.views.ecs(self.key.base.view_id) {
+                crate::edns::finish_ecs(self.request, &mut wire, prefix)?;
+            } else if upstream.is_some() && wire[2] & 2 == 0 && self.request.packet()[11] != 0 {
                 crate::edns::render_opt(self.request, &mut wire)?;
             }
             if wire[2] & 2 != 0 {

@@ -42,6 +42,7 @@ use crate::cache::RefreshGuard;
 mod listener;
 mod named;
 mod request;
+mod views;
 use self::request::handle_resident_dns_request_without_preference;
 pub use self::request::{
     handle_resident_dns_local_trace_async, handle_resident_dns_local_udp_trace_async,
@@ -195,6 +196,7 @@ pub struct ResidentDnsPolicy {
 pub struct ResidentDnsPlan {
     policy: Arc<ResidentDnsPolicy>,
     prefetch: Option<Arc<prefetch::Prefetch>>,
+    views: Arc<views::Views>,
     pub request_actions: Vec<ResidentDnsRequestAction>,
     pub request_default_action: ResidentDnsRequestAction,
     pub response_actions: Vec<ResidentDnsResponseAction>,
@@ -244,6 +246,17 @@ impl ResidentDnsResolver {
         self.plan.resolve_domain_has_ip_for_dial(domain, ip).await
     }
 
+    pub async fn query_tcp_from(
+        &self,
+        peer: SocketAddr,
+        original_dst: SocketAddr,
+        request: &[u8],
+    ) -> Result<Vec<u8>, String> {
+        views::CLIENT
+            .scope(peer.ip(), self.query_tcp(original_dst, request))
+            .await
+    }
+
     pub async fn query_tcp(
         &self,
         original_dst: SocketAddr,
@@ -280,6 +293,17 @@ impl ResidentDnsDispatcher {
         Self::new(Arc::new(ResidentDnsPlan::asis(mark)))
     }
 
+    pub async fn query_udp_from(
+        &self,
+        peer: SocketAddr,
+        original_dst: SocketAddr,
+        request: &[u8],
+    ) -> Result<Vec<u8>, String> {
+        views::CLIENT
+            .scope(peer.ip(), self.query_udp(original_dst, request))
+            .await
+    }
+
     pub async fn query_udp(
         &self,
         original_dst: SocketAddr,
@@ -314,6 +338,7 @@ impl ResidentDnsPlan {
     pub fn asis(mark: u32) -> Self {
         let mark = effective_so_mark_from_dae(mark);
         Self {
+            views: Arc::default(),
             prefetch: None,
             policy: Arc::new(ResidentDnsPolicy {
                 request_matcher: None,
@@ -495,6 +520,7 @@ pub fn build_resident_dns_plan_with_refresh_interval(
         parse_response_default_action(&config.dns.routing.response.fallback, &upstreams.by_tag)?;
     let response_matcher = build_response_matcher(config, &upstreams, geodata)?;
     Ok(ResidentDnsPlan {
+        views: Arc::new(views::Views::compile(config, &named, &upstreams)?),
         prefetch: config
             .dns
             .prefetch

@@ -137,7 +137,7 @@ async fn open_dns_tls_with_alpn(
     context: ProxyDnsRequestContext,
 ) -> Result<ResidentDnsTlsStream, String> {
     let context = budget::handshake(context);
-    let tls_context = resident_dns_tls_config(alpn)?;
+    let tls_context = tls_config_for_authority(alpn, &upstream.target.authority)?;
     let name = rustls::pki_types::ServerName::try_from(upstream.target.host.clone())
         .map_err(|err| format!("invalid DNS TLS server name: {err}"))?;
     let handshake = tokio_rustls::TlsConnector::from(tls_context).connect(name, stream);
@@ -150,14 +150,26 @@ async fn open_dns_tls_with_alpn(
                 upstream.tag, upstream.target.authority
             )
         })?;
+    crate::domain_routing::timings::handshake(
+        !alpn.is_empty(),
+        tls.get_ref().1.handshake_kind() == Some(rustls::HandshakeKind::Resumed),
+    );
     Ok(Box::new(tls))
 }
 
+#[cfg(test)]
 fn resident_dns_tls_config(alpn: &[&str]) -> Result<Arc<DnsTlsConfig>, String> {
+    tls_config_for_authority(alpn, "")
+}
+
+fn tls_config_for_authority(alpn: &[&str], authority: &str) -> Result<Arc<DnsTlsConfig>, String> {
     static CACHE: OnceLock<ResidentDnsTlsContextCache> = OnceLock::new();
     let snapshot =
         system_ca_snapshot().map_err(|err| format!("load DNS system CA bundle: {err}"))?;
-    let key = (snapshot.identity().clone(), alpn.join("\0"));
+    let key = (
+        snapshot.identity().clone(),
+        format!("{authority}\0{}", alpn.join("\0")),
+    );
     let cache = CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
     if let Some(context) = lock_tls_context_cache(cache).get(&key).cloned() {
         return Ok(context);
@@ -165,6 +177,9 @@ fn resident_dns_tls_config(alpn: &[&str]) -> Result<Arc<DnsTlsConfig>, String> {
     let context = build_dns_tls_config(&snapshot, alpn)?;
     let mut guard = lock_tls_context_cache(cache);
     guard.retain(|(identity, _), _| identity == &key.0);
+    if guard.len() >= 128 && !guard.contains_key(&key) {
+        guard.pop_first();
+    }
     Ok(guard.entry(key).or_insert(context).clone())
 }
 

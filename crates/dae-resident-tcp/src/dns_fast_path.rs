@@ -22,6 +22,7 @@ pub async fn handle_transparent_tcp_dns_fast_path_async(
     metrics: Arc<ResidentDataplaneMetrics>,
 ) -> Result<(), String> {
     let _tcp_guard = ResidentTcpConnectionGuard::new(Arc::clone(&metrics));
+    let peer = inbound.peer_addr().map_err(|e| e.to_string())?;
     let mut frame_reader = DnsTcpFrameReader::default();
     loop {
         if stop.load(Ordering::Relaxed) {
@@ -39,7 +40,7 @@ pub async fn handle_transparent_tcp_dns_fast_path_async(
         metrics.add_upload(request.len());
         let response = match time::timeout(
             RESIDENT_UDP_RESPONSE_TIMEOUT,
-            dns.query_tcp(original_dst, &request),
+            dns.query_tcp_from(peer, original_dst, &request),
         )
         .await
         {

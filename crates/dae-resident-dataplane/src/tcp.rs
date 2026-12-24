@@ -90,6 +90,15 @@ impl ResidentTcpDnsResolver for ResidentTcpDnsResolverPort {
         })
     }
 
+    fn query_tcp_from<'a>(
+        &'a self,
+        peer: SocketAddr,
+        original_dst: SocketAddr,
+        request: &'a [u8],
+    ) -> ResidentTcpDnsFuture<'a, Result<Vec<u8>, String>> {
+        Box::pin(self.resolver.query_tcp_from(peer, original_dst, request))
+    }
+
     fn query_tcp<'a>(
         &'a self,
         original_dst: SocketAddr,

@@ -16,7 +16,6 @@ use tokio::time;
 use super::dns::{
     DNS_MAX_UDP_MESSAGE_SIZE, ResidentDnsPlan, ResidentDnsQueryResult, ResidentDnsTraceSummary,
     ResidentDnsTransportTrace, build_dns_server_failure_response,
-    handle_resident_dns_local_trace_async,
 };
 #[cfg(test)]
 use super::dns::{

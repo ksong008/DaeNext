@@ -67,7 +67,7 @@ impl ResidentDnsDomainRouting {
             .lock()
             .map_err(|_| "resident DNS domain routing state lock poisoned".to_owned())?;
         let mut accepted_responses = state.cache.snapshot_live_entries_shared(now_unix);
-        accepted_responses.retain(|(_, entry)| entry.original_deadline_unix != 0);
+        accepted_responses.retain(|(k, entry)| k.view_id == 0 && entry.original_deadline_unix != 0);
         Ok(ResidentDnsDomainRoutingReloadSnapshot {
             accepted_responses,
             epoch: Some(crate::clock::cache_epoch()),

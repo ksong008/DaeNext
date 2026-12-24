@@ -49,7 +49,9 @@ impl ResidentDnsRuntimeCache {
                     .entries
                     .iter()
                     .filter(|(_, stored)| {
-                        if stored.entry.hint_targets.is_some() {
+                        if stored.deadline.key.base.view_id != 0
+                            || stored.entry.hint_targets.is_some()
+                        {
                             return false;
                         }
                         let expires = if self.stale_enabled() {

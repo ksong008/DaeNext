@@ -338,6 +338,8 @@ pub(crate) fn parse_dns<'a, M: InputMode>(section: M::Value<'a, Section>) -> Res
                 }
             }
             ItemInput::Section(child) => match child.get().name.as_str() {
+                "hosts" => dns.hosts = parse_string_section::<M>(child)?,
+                "views" => dns.views = parse_string_section::<M>(child)?,
                 "resolver" => dns.resolver = parse_string_section::<M>(child)?,
                 "fixed_domain_ttl" => dns.fixed_domain_ttl = parse_string_section::<M>(child)?,
                 "upstream" => dns.upstream = parse_string_section::<M>(child)?,

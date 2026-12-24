@@ -122,6 +122,7 @@ pub(super) fn dns_tproxy_cache_probe(
                 }
             };
             let key = DnsCacheKey {
+                view_id: 0,
                 qname,
                 qtype: question.qtype(),
                 qclass: question.qclass(),

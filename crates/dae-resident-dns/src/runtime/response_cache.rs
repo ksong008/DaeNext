@@ -78,6 +78,10 @@ pub(super) async fn record_accepted_dns_response_async(
         ip_count: 0,
         client_ttl_zeroed: false,
     });
+    if cache_key.base.view_id != 0 {
+        accepted.key.view_id = cache_key.base.view_id;
+        accepted.entry.route_owner_key = accepted.key.to_string();
+    }
     if accepted.min_ttl == 0 {
         accepted.entry.original_deadline_unix = now;
     }
@@ -182,6 +186,7 @@ pub fn dns_cache_key_for_request(request: &DnsPacketView<'_>) -> Result<DnsCache
         .map_err(|err| format!("read DNS request qname for cache key: {err}"))?;
     // The packet reader already returned a canonical name; retain its allocation.
     Ok(DnsCacheKey {
+        view_id: 0,
         qname,
         qtype: question.qtype(),
         qclass: question.qclass(),

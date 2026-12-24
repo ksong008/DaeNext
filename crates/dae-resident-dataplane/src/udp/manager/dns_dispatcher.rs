@@ -229,7 +229,11 @@ async fn run_resident_dns_fast_path_request(
     let mut failed = false;
     let response = match time::timeout(
         RESIDENT_UDP_RESPONSE_TIMEOUT,
-        dns.query_udp(request.original_dst, &request.packet.payload),
+        dns.query_udp_from(
+            request.packet.peer,
+            request.original_dst,
+            &request.packet.payload,
+        ),
     )
     .await
     {

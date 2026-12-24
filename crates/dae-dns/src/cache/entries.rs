@@ -369,7 +369,7 @@ fn packet_question_matches_key(
     question: &DnsPacketQuestionView<'_>,
     key: &DnsCacheKey,
 ) -> Result<bool, DnsError> {
-    if question.qtype() != key.qtype || question.qclass() != key.qclass {
+    if key.view_id != 0 || question.qtype() != key.qtype || question.qclass() != key.qclass {
         return Ok(false);
     }
     question.qname_canonical_eq_ignore_ascii_case(&key.qname)

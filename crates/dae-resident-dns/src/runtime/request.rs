@@ -115,6 +115,7 @@ pub(super) async fn handle_resident_dns_request_without_preference_trace(
     mut trace: ResidentDnsTraceSummary,
 ) -> Result<ResidentDnsQueryResult, String> {
     let base = DnsCacheKey {
+        view_id: 0,
         qname: trace.qname.clone(),
         qtype: trace.qtype,
         qclass: trace.qclass,
@@ -140,7 +141,16 @@ async fn resolve(
     mut trace: Option<&mut ResidentDnsTraceSummary>,
 ) -> Result<(Vec<u8>, &'static str), String> {
     let started = Instant::now();
-    let action = routing::request_action(plan, &base)?;
+    let mut base = base;
+    let rule = plan.views.select(&base, asis_transport.is_none());
+    if let Some(rule) = rule {
+        base.view_id = rule.id;
+    }
+    let action = match rule.map(|r| &r.action) {
+        Some(views::Action::Resolve(action)) => action.clone(),
+        Some(_) => ResidentDnsRequestAction::Reject,
+        None => routing::request_action(plan, &base)?,
+    };
     if let Some(t) = trace.as_deref_mut() {
         t.set_request_action(&action);
         t.add_routing_elapsed(started);
@@ -155,6 +165,39 @@ async fn resolve(
         }
     }
     let context = ProxyDnsRequestContext::from_timeout(RESIDENT_UDP_RESPONSE_TIMEOUT);
+    if let Some(rule) = rule
+        && !matches!(&rule.action, views::Action::Resolve(_))
+    {
+        let ips = match &rule.action {
+            views::Action::Static(ips) => ips.as_slice(),
+            _ => &[],
+        };
+        let ttl = if plan.max_ttl == 0 {
+            60
+        } else {
+            plan.max_ttl.min(60)
+        };
+        let answer = views::synthesize(request, base.qtype, ips, ttl)?;
+        if answer[6..8] != [0, 0] {
+            let key = response_cache::scoped_key(base, request, &action, original_dst);
+            if let Some((hit, _)) = lookup(plan, &key, request, context).await? {
+                return Ok((hit, "DNS hosts hit"));
+            }
+            record_accepted_dns_response_async(
+                plan,
+                &key,
+                &answer,
+                context,
+                None,
+                plan.cache.start(&key.base),
+            )
+            .await?;
+        }
+        if let Some(t) = trace {
+            t.request_routing = "local".into();
+        }
+        return Ok((answer, "DNS local policy"));
+    }
     if matches!(action, ResidentDnsRequestAction::Reject) {
         remove_dns_response_cache_for_request(plan, base, context).await?;
         if let Some(t) = trace {
@@ -171,6 +214,7 @@ async fn resolve(
     }
     let terminating = !matches!(action, ResidentDnsRequestAction::AsIs);
     let recursive = request.packet()[2] & 1 != 0;
+    let downstream = request;
     let normalized = terminating
         .then(|| crate::edns::upstream_query(request, complete(&action)))
         .transpose()?
@@ -181,8 +225,10 @@ async fn resolve(
     };
     let key = response_cache::scoped_key(base, request, &action, original_dst);
     let started = Instant::now();
-    if let Some((wire, hit)) = lookup(plan, &key, request, context).await? {
+    let udp = listener::udp() || matches!(asis_transport, Some(ResidentDnsAsisTransport::Udp));
+    if let Some((wire, hit)) = lookup_inner(plan, &key, downstream, context, udp).await? {
         if recursive
+            && key.base.view_id == 0
             && hit.refresh
             && let Some(queue) = &plan.prefetch
         {
@@ -283,10 +329,20 @@ pub(super) async fn lookup(
     request: &DnsPacketView<'_>,
     context: ProxyDnsRequestContext,
 ) -> Result<Option<(Vec<u8>, crate::cache::CacheHit)>, String> {
+    lookup_inner(plan, key, request, context, false).await
+}
+
+async fn lookup_inner(
+    plan: &ResidentDnsPlan,
+    key: &ResidentDnsResponseCacheKey,
+    request: &DnsPacketView<'_>,
+    context: ProxyDnsRequestContext,
+    udp: bool,
+) -> Result<Option<(Vec<u8>, crate::cache::CacheHit)>, String> {
     let mut wire = listener::buffer();
     let Some(hit) = plan
         .cache
-        .lookup_for_current_request(key, request, false, false, &mut wire)?
+        .lookup_for_current_request(key, request, false, udp, &mut wire)?
     else {
         plan.recycle_udp_response(wire);
         return Ok(None);

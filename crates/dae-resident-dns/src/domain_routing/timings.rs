@@ -1,6 +1,17 @@
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Instant;
 
+static HANDSHAKES: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+
+pub(crate) fn handshake(https: bool, resumed: bool) {
+    HANDSHAKES[2 * usize::from(https) + usize::from(resumed)].fetch_add(1, Relaxed);
+}
+
+pub(crate) fn tls_metrics() -> serde_json::Value {
+    let [dot, dot_resumed, doh, doh_resumed] = HANDSHAKES.each_ref().map(|n| n.load(Relaxed));
+    serde_json::json!({"dotFull":dot,"dotResumed":dot_resumed,"dohFull":doh,"dohResumed":doh_resumed})
+}
+
 static BUCKETS: [[AtomicU64; 24]; 4] = [const { [const { AtomicU64::new(0) }; 24] }; 4];
 
 pub(super) fn record(stage: usize, start: Instant) {
