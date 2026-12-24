@@ -40,6 +40,8 @@ fn full_direct_pool_recovers_without_early_reuse_over_multiple_wraps() {
             ids.release_at(id, now);
         }
         assert_eq!(ids.available(), 0);
+        assert!(ids.is_quarantined(0));
+        assert!(ids.is_quarantined(u16::MAX));
         let until = ids.next_release().unwrap();
         assert!(until >= now + delay && until <= now + delay + Duration::from_millis(5));
         assert!(
@@ -49,7 +51,8 @@ fn full_direct_pool_recovers_without_early_reuse_over_multiple_wraps() {
         now = until;
         ids.reap_quarantine(now);
         assert_eq!(ids.available(), DNS_UDP_REQUEST_ID_SPACE);
-        assert!(ids.quarantined.iter().all(|&v| v == 0));
+        assert!(!ids.is_quarantined(0));
+        assert!(!ids.is_quarantined(u16::MAX));
     }
 }
 
@@ -78,4 +81,27 @@ fn release_buckets_never_reuse_later_members_before_their_deadline() {
     assert_eq!(ids.available(), DNS_UDP_REQUEST_ID_SPACE - 1);
     ids.reap_quarantine(now + delay + Duration::from_millis(11));
     assert_eq!(ids.available(), DNS_UDP_REQUEST_ID_SPACE);
+}
+
+#[test]
+fn slow_response_starts_a_full_hold_and_promotion_is_sticky() {
+    let begin = time::Instant::now();
+    let ttl = Duration::from_millis(2666);
+    let mut ids = DnsRequestIdAllocator::direct_udp(ttl);
+    let first = ids.allocate_at(1, begin).unwrap();
+    ids.release_at(first, begin + ttl);
+    assert_eq!(ids.last_release(), Some(begin + ttl * 2));
+    ids.reap_quarantine(begin + ttl + Duration::from_millis(1));
+    assert!(ids.is_quarantined(first));
+    for _ in 0..4096 {
+        let id = ids
+            .allocate_at(1, begin + ttl + Duration::from_millis(2))
+            .unwrap();
+        ids.release_at(id, begin + ttl + Duration::from_millis(2));
+    }
+    let end = ids.last_release().unwrap();
+    assert!(end >= begin + ttl * 2 + Duration::from_millis(2));
+    ids.reap_quarantine(end);
+    assert_eq!(ids.available(), DNS_UDP_REQUEST_ID_SPACE);
+    assert!(ids.pool.is_some());
 }

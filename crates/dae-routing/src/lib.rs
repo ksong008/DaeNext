@@ -1,6 +1,8 @@
 pub mod domain;
 pub mod error;
 pub mod prefix;
+mod route_index;
+pub use route_index::RouteIndex;
 pub mod trie;
 pub mod userspace;
 

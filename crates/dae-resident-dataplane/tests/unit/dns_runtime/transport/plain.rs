@@ -263,6 +263,8 @@ async fn direct_dns_udp_shards_expand_under_concurrency_and_release_idle_excess(
     runtime.direct_shards = 2;
     runtime.attempts = 1;
     runtime.shard_idle_timeout = Duration::from_millis(20);
+    // Retiring a shard also waits for the last wire ID's quarantine.
+    runtime.attempt_timeout = Duration::from_millis(100);
     let metrics = Arc::new(ResidentDataplaneMetrics::default());
     let executor = Arc::new(ResidentDnsUdpActorExecutor::new(
         runtime.clone(),
@@ -304,7 +306,7 @@ async fn direct_dns_udp_shards_expand_under_concurrency_and_release_idle_excess(
     );
     assert_eq!(metrics.snapshot()["dnsUdpActorsOpened"], 2);
 
-    time::timeout(Duration::from_millis(200), async {
+    time::timeout(Duration::from_secs(1), async {
         while metrics.snapshot()["dnsUdpActorsClosed"] == 0 {
             tokio::task::yield_now().await;
         }

@@ -527,3 +527,89 @@ async fn direct_udp_expands_on_id_pressure_and_never_retries_an_exhausted_set() 
         "pass"
     );
 }
+
+#[tokio::test]
+async fn idle_shard_keeps_its_source_port_until_the_last_quarantine_expires() {
+    let (upstream, target) = test_udp_upstream().await;
+    let mut runtime = ResidentDnsUdpRuntimeConfig::standalone();
+    runtime.actor_idle_timeout = Some(Duration::from_millis(10));
+    runtime.attempt_timeout = Duration::from_millis(200);
+    let socket = open_connected_dns_udp_socket(target, 0, runtime.socket_buffer_bytes)
+        .await
+        .unwrap();
+    let local = socket.local_addr().unwrap();
+    let actor = start_udp_multiplex_actor(target, socket, &runtime, test_metrics());
+    let query = build_dns_query_packet(42, "drain.example", DNS_QTYPE_A).unwrap();
+    let handle = actor.handle.clone();
+    let task = tokio::spawn(async move {
+        handle
+            .exchange_once_until(&query, time::Instant::now() + Duration::from_secs(1))
+            .await
+    });
+    let mut packet = [0; 512];
+    let (len, peer) = time::timeout(Duration::from_secs(1), upstream.recv_from(&mut packet))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(peer, local);
+    // The idle timer expires while a real datagram is outstanding.
+    time::sleep(Duration::from_millis(30)).await;
+    assert!(!actor.handle.is_closed());
+    let sent = time::Instant::now();
+    upstream
+        .send_to(&a_response_for_query(&packet[..len], [192, 0, 2, 9]), peer)
+        .await
+        .unwrap();
+    task.await.unwrap().unwrap();
+    time::sleep(Duration::from_millis(40)).await;
+    assert_eq!(
+        std::net::UdpSocket::bind(local).unwrap_err().kind(),
+        std::io::ErrorKind::AddrInUse
+    );
+    assert!(
+        !time::timeout(Duration::from_secs(1), actor.task)
+            .await
+            .unwrap()
+            .unwrap()
+    );
+    assert!(sent.elapsed() >= runtime.attempt_timeout);
+    assert!(actor.handle.is_closed());
+    assert!(std::net::UdpSocket::bind(local).is_ok());
+}
+
+#[tokio::test]
+async fn an_upstream_timeout_survives_exhaustion_on_retry() {
+    let (_upstream, target) = test_udp_upstream().await;
+    let mut cache = ResidentDnsForwarderCache::default();
+    cache.udp_runtime.direct_shards = 1;
+    cache.udp_runtime.attempts = 2;
+    let forwarder = cache.asis_udp_forwarder(target, 0).unwrap();
+    let mut handle = forwarder.handle(0).await.unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    handle.sender = tx;
+    *forwarder.shards[0].handle.lock().await = Some(handle.clone());
+    let query = build_dns_query_packet(42, "retry.example", DNS_QTYPE_A).unwrap();
+    let ctx = ProxyDnsRequestContext::from_timeout(Duration::from_secs(1));
+    let (result, ()) = tokio::join!(forwarder.exchange(&query, ctx), async {
+        let req = rx.recv().await.unwrap();
+        handle.remaining_ids.store(0, Ordering::Relaxed);
+        req.response
+            .send(Err(ResidentDnsTransportError::response_timeout("sent")))
+            .unwrap();
+    });
+    let error = result.unwrap_err();
+    assert!(matches!(
+        error,
+        ResidentDnsTransportError::ResponseTimeout(_)
+    ));
+    assert!(error.to_string().contains("after 1 attempt:"));
+    assert_eq!(cache.metrics.snapshot()["dnsUdpRetries"], 0);
+    assert!(rx.try_recv().is_err());
+    assert_eq!(
+        cache
+            .udp_executor
+            .shutdown(time::Instant::now() + RESIDENT_RUNTIME_RESOURCE_DRAIN_GRACE)
+            .await["status"],
+        "pass"
+    );
+}

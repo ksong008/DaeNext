@@ -15,6 +15,7 @@ pub async fn run_udp_multiplex_actor(
     let mut cancelled = Vec::new();
     let mut buf = vec![0_u8; DNS_RESPONSE_READ_LIMIT];
     let mut fatal = false;
+    let mut input_drained = false;
     let mut idle_deadline = config
         .idle_timeout
         .map(|timeout| time::Instant::now() + timeout);
@@ -25,7 +26,17 @@ pub async fn run_udp_multiplex_actor(
             &mut id_allocator,
             &config.metrics,
         );
-        if receiver.is_closed() && pending.is_empty() {
+        if input_drained && pending.is_empty() {
+            // A sender with a permit can race receiver.close(). Keep the
+            // connected port bound until its final datagram ages out too.
+            if let Some(at) = id_allocator.last_release()
+                && at > time::Instant::now()
+            {
+                tokio::select! {
+                    _ = &mut stop => {}
+                    _ = time::sleep_until(at) => {}
+                }
+            }
             break;
         }
         let mut cleanup_deadline = next_udp_multiplex_deadline(&mut deadlines, &pending);
@@ -90,11 +101,9 @@ pub async fn run_udp_multiplex_actor(
                 }
             }
 
-            maybe_request = receiver.recv(), if pending.len() < config.inflight_window => {
+            maybe_request = receiver.recv(), if !input_drained && pending.len() < config.inflight_window => {
                 let Some(request) = maybe_request else {
-                    if pending.is_empty() {
-                        break;
-                    }
+                    input_drained = true;
                     continue;
                 };
                 handle_udp_multiplex_requests(
@@ -138,7 +147,15 @@ pub async fn run_udp_multiplex_actor(
             _ = wait_for_udp_multiplex_deadline(idle_deadline),
                 if idle_deadline.is_some() && pending.is_empty() && receiver.is_empty() =>
             {
-                break;
+                // An expiry releases its ID *after* the request timeout.
+                // Defer retirement until even the last quarantine expires,
+                // so a replacement cannot reuse this port too early. A new
+                // request during this grace period can reuse the live actor.
+                let now = time::Instant::now();
+                idle_deadline = id_allocator.last_release().filter(|at| *at > now);
+                if idle_deadline.is_none() {
+                    receiver.close();
+                }
             }
         }
     }

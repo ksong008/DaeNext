@@ -45,3 +45,31 @@ fn presentation_names_preserve_labels_octets_and_hash_identity() {
         }));
     }
 }
+
+#[test]
+fn equivalent_labels_make_the_same_hasher_calls_for_packet_and_text() {
+    // DefaultHasher is streaming and can hide differences between a whole
+    // label and several byte writes. Check a non-streaming hasher as well.
+    use std::hash::BuildHasher;
+    let builder = hashbrown::DefaultHashBuilder::default();
+    for wire in [
+        vec![0],
+        b"\x03AbC\x04TeST\0".to_vec(),
+        [vec![63], vec![b'X'; 63], vec![0]].concat(),
+        [vec![63], vec![b'.'; 63], vec![0]].concat(),
+        b"\x04A\0.\\\x02BC\0".to_vec(),
+    ] {
+        let text = crate::name::canonical_wire_name(&wire).unwrap();
+        let key = DnsCacheKey::new(&text, 28, 1);
+        let mut packet = builder.build_hasher();
+        hash_dns_cache_key_wire_parts(&wire, 28, 1, &mut packet);
+        assert_eq!(builder.hash_one(&key), packet.finish());
+        let upper = text.to_ascii_uppercase();
+        let view = DnsCacheKeyView {
+            qname: &upper,
+            qtype: 28,
+            qclass: 1,
+        };
+        assert_eq!(builder.hash_one(view), packet.finish());
+    }
+}

@@ -237,9 +237,13 @@ impl ResidentDnsDomainRouting {
                         return Ok::<_, io::Error>(());
                     }
                     if let Some(routes) = reserve {
-                        let _ = state
-                            .published
-                            .try_reserve(routes.saturating_sub(state.published.len()));
+                        // A replacement acknowledges the new address before
+                        // unlinking its victim. Leave room for that overlap.
+                        let _ = state.published.try_reserve(
+                            routes
+                                .saturating_add(1)
+                                .saturating_sub(state.published.len()),
+                        );
                     }
                     let batch = events
                         .take()

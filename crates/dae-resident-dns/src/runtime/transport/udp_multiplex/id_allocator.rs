@@ -60,6 +60,13 @@ impl DnsRequestIdAllocator {
         self.pool.as_ref().and_then(IdPool::next_release)
     }
 
+    pub(super) fn last_release(&self) -> Option<time::Instant> {
+        match &self.pool {
+            Some(pool) => pool.last_release(),
+            None => self.quarantine_deadlines.back().map(|&(_, at)| at),
+        }
+    }
+
     pub fn allocate(&mut self, capacity: usize) -> Result<u16, String> {
         self.allocate_at(capacity, time::Instant::now())
     }
@@ -81,6 +88,9 @@ impl DnsRequestIdAllocator {
             for (id, deadline) in std::mem::take(&mut self.quarantine_deadlines) {
                 pool.release(id, deadline);
             }
+            // Promotion lasts for the lifetime of this socket. The old
+            // quarantine bitmap is no longer consulted or maintained.
+            self.quarantined.fill(0);
             self.pool = Some(pool);
         }
         if let Some(pool) = self.pool.as_mut() {
@@ -130,11 +140,11 @@ impl DnsRequestIdAllocator {
         }
         self.set_occupied(id, false);
         self.in_use = self.in_use.saturating_sub(1);
-        self.set_quarantined(id, true);
         let deadline = now + self.quarantine_duration;
         if let Some(pool) = self.pool.as_mut() {
             pool.release(id, deadline);
         } else {
+            self.set_quarantined(id, true);
             self.quarantine_deadlines.push_back((id, deadline));
         }
     }
@@ -159,6 +169,9 @@ impl DnsRequestIdAllocator {
     }
 
     pub fn is_quarantined(&self, id: u16) -> bool {
+        if let Some(pool) = &self.pool {
+            return pool.is_quarantined(id);
+        }
         let (word, bit) = dns_request_id_bitmap_slot(id);
         self.quarantined[word] & (1_u64 << bit) != 0
     }
@@ -175,7 +188,7 @@ impl DnsRequestIdAllocator {
 
     pub fn reap_quarantine(&mut self, now: time::Instant) {
         if let Some(pool) = self.pool.as_mut() {
-            pool.reap(now, &mut self.quarantined);
+            pool.reap(now);
             return;
         }
         while self
