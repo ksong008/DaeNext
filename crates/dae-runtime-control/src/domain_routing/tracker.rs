@@ -41,20 +41,22 @@ impl DomainRoutingTracker {
 
         let mut updates = Vec::new();
         let mut deletes = Vec::new();
-        // DNS normally supplies only a few addresses. Large public snapshots
-        // may be unordered, so sort once instead of scanning them for every IP.
-        let sorted_ips = (snapshot.ips.len() > 16).then(|| {
-            let mut ips = snapshot.ips.clone();
-            ips.sort_unstable();
-            ips
-        });
+        let old_ips = old_snapshot.map(DomainRoutingOwnerSnapshot::distinct_ips);
+        let new_ips = snapshot.distinct_ips();
         for ip in affected {
-            let contains = sorted_ips.as_ref().map_or_else(
-                || snapshot.ips.contains(&ip),
-                |ips| ips.binary_search(&ip).is_ok(),
-            );
-            let (bitmap, present) = self.desired_bitmap_for_key(&ip, owner_key, snapshot, contains);
             let current = self.ips.get(&ip);
+            let removed = old_snapshot.filter(|_| {
+                old_ips
+                    .as_deref()
+                    .is_some_and(|ips| ips.binary_search(&ip).is_ok())
+            });
+            let (mut bitmap, mut present) = current.map_or(([0; 32], false), |row| {
+                row.without(removed.map(|old| &old.bitmap).into_iter())
+            });
+            if !snapshot.is_empty() && new_ips.binary_search(&ip).is_ok() {
+                or_bitmap(&mut bitmap, &snapshot.bitmap);
+                present = true;
+            }
             match (present, current) {
                 (false, Some(_)) => deletes.push(ip),
                 (true, None) => updates.push(DomainRoutingStateEntry { key: ip, bitmap }),
@@ -160,30 +162,6 @@ impl DomainRoutingTracker {
         self.ips.len()
     }
 
-    pub(super) fn desired_bitmap_for_key(
-        &self,
-        key: &DomainRoutingIpKey,
-        owner_key: &str,
-        snapshot: &DomainRoutingOwnerSnapshot,
-        contains: bool,
-    ) -> ([u32; 32], bool) {
-        let mut bitmap = [0; 32];
-        let mut present = false;
-        if let Some(state) = self.ips.get(key) {
-            let removed = self
-                .owners
-                .get(owner_key)
-                .filter(|_| state.owners.contains(owner_key))
-                .map(|old| &old.bitmap);
-            (bitmap, present) = state.without(removed.into_iter());
-        }
-        if !snapshot.is_empty() && contains {
-            or_bitmap(&mut bitmap, &snapshot.bitmap);
-            present = true;
-        }
-        (bitmap, present)
-    }
-
     pub(super) fn apply_owner_snapshot_ref(
         &mut self,
         owner_key: &str,
@@ -203,7 +181,7 @@ impl DomainRoutingTracker {
         }
 
         self.owners.insert(owner_key.to_owned(), snapshot.clone());
-        self.apply_owner_ip_state(owner_key, &snapshot.ips, snapshot.bitmap);
+        self.add_contributions(snapshot);
     }
 
     pub(super) fn apply_owner_snapshot_owned(
@@ -220,46 +198,45 @@ impl DomainRoutingTracker {
             return;
         }
 
-        self.apply_owner_ip_state(owner_key, &snapshot.ips, snapshot.bitmap);
+        self.add_contributions(&snapshot);
         self.owners.insert(owner_key.to_owned(), snapshot);
     }
 
     pub(super) fn remove_owner(&mut self, owner_key: &str) {
         if let Some(old) = self.owners.remove(owner_key) {
-            for ip in old.ips {
-                let Some(state) = self.ips.get_mut(&ip) else {
-                    continue;
-                };
-                state.remove(owner_key, &old.bitmap);
-                if state.owners.is_empty() {
-                    self.ips.remove(&ip);
+            for ip in old.distinct_ips().iter() {
+                if let Some(state) = self.ips.get_mut(ip) {
+                    state.remove(&old.bitmap);
+                    if state.owner_count == 0 {
+                        self.ips.remove(ip);
+                    }
                 }
             }
         }
     }
 
-    pub(super) fn apply_owner_ip_state(
-        &mut self,
-        owner_key: &str,
-        ips: &[DomainRoutingIpKey],
-        bitmap: [u32; 32],
-    ) {
-        for ip in ips {
-            let ip = *ip;
-            let state = self.ips.entry(ip).or_default();
-            state.add(owner_key, bitmap);
+    pub(super) fn add_contributions(&mut self, snapshot: &DomainRoutingOwnerSnapshot) {
+        for &ip in snapshot.distinct_ips().iter() {
+            self.ips.entry(ip).or_default().add(snapshot.bitmap);
         }
     }
 
     pub fn view(&self, step: impl Into<String>) -> DomainRoutingView {
         let mut owners = self.owners.keys().cloned().collect::<Vec<_>>();
         owners.sort();
+        // Construct the reverse name lists only for a diagnostic view.
+        let mut by_ip = HashMap::<_, Vec<String>>::with_capacity(self.ips.len());
+        for name in &owners {
+            for &ip in self.owners[name].distinct_ips().iter() {
+                by_ip.entry(ip).or_default().push(name.clone());
+            }
+        }
         let mut ips = self
             .ips
             .iter()
             .map(|(key, state)| {
-                let mut owners = state.owners.iter().cloned().collect::<Vec<_>>();
-                owners.sort();
+                let owners = by_ip.remove(key).unwrap_or_default();
+                debug_assert_eq!(owners.len(), state.owner_count);
                 IpRoutingView {
                     ip: format_ip_key(key),
                     owners,

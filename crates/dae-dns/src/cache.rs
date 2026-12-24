@@ -348,7 +348,7 @@ impl DnsCacheStore {
     }
 
     pub fn capacity_eviction_key_for_insert(&mut self, key: &DnsCacheKey) -> Option<DnsCacheKey> {
-        if self.entries.contains_key(key) || self.entries.len() < self.capacity {
+        if self.entries.len() < self.capacity || self.entries.contains_key(key) {
             return None;
         }
         self.entries.oldest_key()

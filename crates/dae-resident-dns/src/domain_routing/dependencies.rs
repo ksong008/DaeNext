@@ -45,7 +45,9 @@ impl Index {
 
 impl ResidentDnsDomainRoutingState {
     pub(super) fn discard_owner(&mut self, key: &DnsCacheKey) {
-        if let Some(entry) = self.cache.shared_entry(key) {
+        if !self.dependencies.sources.is_empty()
+            && let Some(entry) = self.cache.shared_entry(key)
+        {
             self.dependencies.unlink(key, &entry);
         }
         self.cache.discard(key);
@@ -56,17 +58,18 @@ impl ResidentDnsDomainRoutingState {
         key: DnsCacheKey,
         entry: DnsCacheEntry,
     ) -> Result<(), String> {
-        if let Some(old) = self.cache.shared_entry(&key) {
+        if !self.dependencies.sources.is_empty()
+            && let Some(old) = self.cache.shared_entry(&key)
+        {
             self.dependencies.unlink(&key, &old);
         }
-        if let Some(evicted) = self.cache.capacity_eviction_key_for_insert(&key)
-            && let Some(old) = self.cache.shared_entry(&evicted)
-        {
-            self.dependencies.unlink(&evicted, &old);
-        }
         self.dependencies.link(&key, &entry);
-        self.cache
-            .insert_with_eviction(key, entry, |_, _| Ok::<_, String>(()))?;
+        self.cache.insert_with_eviction(key, entry, |evicted, _| {
+            for (victim, old) in evicted {
+                self.dependencies.unlink(victim, old);
+            }
+            Ok::<_, String>(())
+        })?;
         Ok(())
     }
 }

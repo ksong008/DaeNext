@@ -16,7 +16,9 @@ pub struct DomainRoutingDnsEvent<'a> {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct IpState {
-    pub(super) owners: std::collections::HashSet<String>,
+    // Names live in DomainRoutingTracker::owners. Membership is deduplicated
+    // at the snapshot boundary, including unordered public snapshots.
+    pub(super) owner_count: usize,
     // Most addresses have just one distinct policy, even with many owners.
     #[expect(
         clippy::box_collection,

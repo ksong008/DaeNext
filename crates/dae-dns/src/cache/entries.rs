@@ -167,11 +167,16 @@ impl DnsCacheEntries {
                 entries.push((key, Arc::new(entry)));
             }
             Self::Map { entries, deadlines } => {
-                if let Some(old) = entries.get(&key) {
-                    deadlines.remove(&(old.cache_expires_at(), key.clone()));
+                let expiry = entry.cache_expires_at();
+                let slot = entries.entry(key);
+                if let hashbrown::hash_map::Entry::Occupied(old) = &slot {
+                    let previous = old.get().cache_expires_at();
+                    if previous != expiry {
+                        deadlines.remove(&(previous, old.key().clone()));
+                    }
                 }
-                deadlines.insert((entry.cache_expires_at(), key.clone()));
-                entries.insert(key, Arc::new(entry));
+                deadlines.insert((expiry, slot.key().clone()));
+                slot.insert(Arc::new(entry));
             }
         }
     }

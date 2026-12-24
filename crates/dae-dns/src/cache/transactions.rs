@@ -15,7 +15,7 @@ impl DnsCacheStore {
             return Ok(false);
         }
         let mut evicted = Vec::new();
-        if !self.entries.contains_key(&key) {
+        if self.entries.len() >= self.capacity && !self.entries.contains_key(&key) {
             while self.entries.len() >= self.capacity {
                 let Some(victim) = self.entries.oldest_key() else {
                     break;

@@ -225,7 +225,12 @@ fn route_reservation_follows_the_profile_and_rearms_after_quiet_trim() {
                 unix_now() + 60,
             );
             route
-                .commit_live(&plan, None, &route.lock_mutation().unwrap())
+                .commit_live(
+                    &plan,
+                    route.prepare_response(&plan).unwrap(),
+                    None,
+                    &route.lock_mutation().unwrap(),
+                )
                 .unwrap()
         };
         assert_eq!(capacity(), 0);

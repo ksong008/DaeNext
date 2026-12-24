@@ -51,6 +51,7 @@ pub struct ResidentDnsDomainRouting {
     // Only single-address commits take this lock. Never wait here on
     // maintenance, the blocking drain or a generation handoff.
     single_address: Mutex<()>,
+    parallel_address_writers: bool,
     // FIFO admission bounds blocking submissions to one per generation and
     // gives foreground commits a turn between maintenance batches.
     dispatch: Arc<tokio::sync::Mutex<()>>,
@@ -201,6 +202,8 @@ impl ResidentDnsDomainRouting {
             routing_matcher,
             mutation: std::sync::RwLock::new(()),
             single_address: Mutex::new(()),
+            parallel_address_writers: std::thread::available_parallelism()
+                .is_ok_and(|n| n.get() > 1),
             dispatch: Arc::new(tokio::sync::Mutex::new(())),
             submissions: Default::default(),
             response_revisions: Arc::new(revision::ResponseRevisions::default()),

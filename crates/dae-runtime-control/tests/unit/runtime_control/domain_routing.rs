@@ -784,3 +784,107 @@ fn independent_owner_eviction_is_atomic_and_falls_back_for_shared_addresses() {
         .unwrap();
     assert_eq!((report.ip_count, report.owner_count), (2, 2));
 }
+
+#[test]
+fn same_ip_rotation_and_delete_only_failure_preserve_exact_membership() {
+    let mut owner = DomainRoutingOwner::default();
+    owner.install_map(7);
+    let ip = parse_ip_key("192.0.2.1").unwrap();
+    let other = parse_ip_key("192.0.2.2").unwrap();
+    let add = |key, addr| DomainRoutingDnsEvent::from_keys(key, &[1], [addr]);
+    let remove = DomainRoutingDnsEvent::remove;
+    owner
+        .apply_dns_events_with(7, [add("a", ip), add("old", other)], |_, _, _| Ok(()))
+        .unwrap();
+    let report = owner
+        .apply_dns_events_with(7, [remove("a"), add("b", ip)], |_, _, _| {
+            panic!("same policy")
+        })
+        .unwrap();
+    assert!(report.skipped && report.owner_snapshot_changed);
+    assert_eq!(report.affected_keys, 1);
+    let before = owner.clone();
+    let move_owner = [remove("old"), add("c", ip)];
+    owner
+        .apply_dns_events_with(7, move_owner.clone(), |_, u, d| {
+            assert!(u.is_empty());
+            assert_eq!(d, &[other]);
+            Err(std::io::Error::other("injected delete failure"))
+        })
+        .unwrap_err();
+    assert_eq!(owner, before);
+    let report = owner
+        .apply_dns_events_with(7, move_owner, |_, _, _| Ok(()))
+        .unwrap();
+    assert_eq!((report.entries_updated, report.entries_deleted), (0, 1));
+    assert_eq!(owner.tracker().view("joined").ips[0].owners, ["b", "c"]);
+    owner
+        .apply_dns_events_with(7, [remove("c"), add("d", ip)], |_, _, _| {
+            panic!("shared rotation")
+        })
+        .unwrap();
+    owner
+        .apply_dns_events_with(7, [remove("b")], |_, _, _| panic!("d remains"))
+        .unwrap();
+    assert_eq!(owner.tracker().view("last").ips[0].owners, ["d"]);
+    let report = owner
+        .apply_dns_events_with(7, [remove("d")], |_, u, d| {
+            assert!(u.is_empty());
+            assert_eq!(d, &[ip]);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!((report.ip_count, report.owner_count), (0, 0));
+}
+
+#[test]
+fn repeated_addresses_contribute_once_across_snapshot_and_batch_updates() {
+    let mut owner = DomainRoutingOwner::default();
+    owner.install_map(3);
+    let a = parse_ip_key("192.0.2.1").unwrap();
+    let b = parse_ip_key("192.0.2.2").unwrap();
+    let shared = DomainRoutingOwnerSnapshot {
+        bitmap: bitmap([1]),
+        ips: vec![b, a, b, a],
+    };
+    owner.apply_owner_snapshot_ref("permanent", &shared);
+    let mixed = DomainRoutingDnsEvent {
+        owner_key: "mixed",
+        bitmap: bitmap([2]),
+        ips: vec![b, b, a, b],
+    };
+    owner
+        .apply_dns_events_with(3, [mixed], |_, u, _| {
+            assert_eq!(u.len(), 2);
+            assert!(u.iter().all(|row| row.bitmap[0] == 3));
+            Ok(())
+        })
+        .unwrap();
+    for row in owner.tracker().view("mixed").ips {
+        assert_eq!(row.owners, ["mixed", "permanent"]);
+    }
+    let next = DomainRoutingDnsEvent::from_keys("new", &[3], [a]);
+    owner
+        .apply_dns_events_with(
+            3,
+            [DomainRoutingDnsEvent::remove("mixed"), next],
+            |_, u, d| {
+                assert_eq!(u.len(), 1);
+                assert_eq!(u[0].key, b);
+                assert_eq!(u[0].bitmap[0], 1);
+                assert!(d.is_empty());
+                Ok(())
+            },
+        )
+        .unwrap();
+    owner.apply_owner_snapshot("permanent", DomainRoutingOwnerSnapshot::default());
+    assert_eq!(owner.tracker().ip_count(), 1);
+    assert_eq!(owner.tracker().view("remaining").ips[0].owners, ["new"]);
+    owner
+        .apply_dns_events_with(3, [DomainRoutingDnsEvent::remove("new")], |_, _, d| {
+            assert_eq!(d, &[a]);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(owner.tracker().ip_count(), 0);
+}
