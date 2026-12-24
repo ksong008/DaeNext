@@ -499,14 +499,14 @@ async fn run_resident_dns_udp_bind_listener_async(
 }
 
 async fn handle_resident_dns_udp_bind_packet_async(
-    socket: Arc<BindUdpSocket>,
+    socket: &BindUdpSocket,
     local_addr: SocketAddr,
     peer: SocketAddr,
     dns: &ResidentDnsPlan,
     metrics: Arc<ResidentDataplaneMetrics>,
     request: Vec<u8>,
-    event_file: PathBuf,
-    event_lock: Arc<Mutex<()>>,
+    event_file: &std::path::Path,
+    event_lock: &Mutex<()>,
     _permit: tokio::sync::OwnedSemaphorePermit,
 ) {
     let _udp_guard = ResidentUdpActivityGuard::new(Arc::clone(&metrics));
@@ -527,8 +527,8 @@ async fn handle_resident_dns_udp_bind_packet_async(
                     metrics.add_download(sent);
                     if let (Some(admission), Some(trace)) = (admission, trace.as_ref()) {
                         append_admitted_event(
-                            &event_file,
-                            &event_lock,
+                            event_file,
+                            event_lock,
                             admission,
                             dns_path_chosen_event(DnsPathChosenEventInput {
                                 local_addr,
@@ -544,8 +544,8 @@ async fn handle_resident_dns_udp_bind_packet_async(
                         );
                     }
                     append_event_with_metadata(
-                        &event_file,
-                        &event_lock,
+                        event_file,
+                        event_lock,
                         ResidentEventMetadata::new(ResidentEventKind::DnsBindQueryFinished),
                         || {
                             json!({
@@ -565,8 +565,8 @@ async fn handle_resident_dns_udp_bind_packet_async(
                     let err = err.to_string();
                     if let (Some(admission), Some(trace)) = (admission, trace.as_ref()) {
                         append_admitted_event(
-                            &event_file,
-                            &event_lock,
+                            event_file,
+                            event_lock,
                             admission,
                             dns_path_chosen_event(DnsPathChosenEventInput {
                                 local_addr,
@@ -582,8 +582,8 @@ async fn handle_resident_dns_udp_bind_packet_async(
                         );
                     }
                     append_event(
-                        &event_file,
-                        &event_lock,
+                        event_file,
+                        event_lock,
                         json!({
                             "event": "dns_bind_response_send_failed",
                             "local_addr": local_addr.to_string(),
@@ -600,15 +600,15 @@ async fn handle_resident_dns_udp_bind_packet_async(
         }
         Err(err) => {
             let _ = send_resident_dns_udp_bind_failure_response(
-                &socket,
+                socket,
                 peer,
                 &request,
                 metrics.as_ref(),
             )
             .await;
             append_event(
-                &event_file,
-                &event_lock,
+                event_file,
+                event_lock,
                 json!({
                     "event": "dns_bind_query_failed",
                     "local_addr": local_addr.to_string(),

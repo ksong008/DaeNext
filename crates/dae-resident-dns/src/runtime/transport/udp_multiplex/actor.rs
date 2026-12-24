@@ -408,25 +408,39 @@ fn validate_dns_udp_multiplex_response_for_request(
             pending.upstream_id
         ));
     }
-    if pending.questions.is_empty() {
+    let questions = match &pending.questions {
+        PendingQuestions::One {
+            name,
+            len,
+            qtype,
+            qclass,
+        } => {
+            if response.question_count() == 1
+                && let Some(q) = response.questions().next()
+                && *qtype == q.qtype()
+                && *qclass == q.qclass()
+                && name[..usize::from(*len)].eq_ignore_ascii_case(q.qname_wire())
+            {
+                return Ok(());
+            }
+            return Err("validate DNS UDP multiplex response: question mismatch at index 0".into());
+        }
+        PendingQuestions::Other(questions) => questions,
+    };
+    if questions.is_empty() {
         return Ok(());
     }
     if response.question_count() == 0 {
         return Err("validate DNS UDP multiplex response: missing question".to_owned());
     }
-    if response.question_count() != pending.questions.len() {
+    if response.question_count() != questions.len() {
         return Err(format!(
             "validate DNS UDP multiplex response: question count mismatch got {} want {}",
             response.question_count(),
-            pending.questions.len()
+            questions.len()
         ));
     }
-    for (index, (want, got)) in pending
-        .questions
-        .iter()
-        .zip(response.questions())
-        .enumerate()
-    {
+    for (index, (want, got)) in questions.iter().zip(response.questions()).enumerate() {
         if want.matches(got.qname_wire(), got.qtype(), got.qclass()) {
             continue;
         }

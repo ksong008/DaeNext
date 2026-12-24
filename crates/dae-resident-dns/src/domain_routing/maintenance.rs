@@ -10,6 +10,7 @@ const DOMAIN_ROUTING_MAINTENANCE_RETRY_DELAY: Duration = Duration::from_secs(1);
 #[derive(Debug, Default)]
 struct ResidentDnsDomainRoutingMaintenanceState {
     generation: u64,
+    trim_pending: bool,
     started: bool,
     stopped: bool,
 }
@@ -26,12 +27,31 @@ pub struct ResidentDnsDomainRoutingMaintenanceHandle {
 
 impl ResidentDnsDomainRoutingMaintenanceSignal {
     pub(super) fn notify_deadline_changed(&self) {
+        self.record_change(true);
+    }
+
+    pub(super) fn record_change(&self, earlier_deadline: bool) {
         let (state, wake) = &*self.shared;
         let mut state = state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         state.generation = state.generation.wrapping_add(1);
-        wake.notify_one();
+        // Keep the idle generation accurate even when the existing timer
+        // already covers this deadline. Re-arm after a completed idle trim.
+        if earlier_deadline || !state.trim_pending {
+            wake.notify_one();
+        }
+        state.trim_pending = true;
+    }
+
+    fn begin_trim(&self, generation: u64) -> bool {
+        let (state, _) = &*self.shared;
+        let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
+        if state.stopped || state.generation != generation {
+            return false;
+        }
+        state.trim_pending = false;
+        true
     }
 
     fn begin(&self) -> Result<(), String> {
@@ -105,6 +125,16 @@ impl Drop for ResidentDnsDomainRoutingMaintenanceHandle {
     }
 }
 
+impl ResidentDnsDomainRoutingState {
+    pub(super) fn earliest(&self) -> Option<i64> {
+        self.cache
+            .next_expiry_unix()
+            .into_iter()
+            .chain(self.temporary.next())
+            .min()
+    }
+}
+
 impl ResidentDnsDomainRouting {
     pub fn start_maintenance(
         self: &Arc<Self>,
@@ -126,19 +156,14 @@ impl ResidentDnsDomainRouting {
             .state
             .lock()
             .map_err(|_| "resident DNS domain routing state lock poisoned".to_owned())?;
-        Ok(state
-            .cache
-            .next_expiry_unix()
-            .into_iter()
-            .chain(state.temporary.next())
-            .min())
+        Ok(state.earliest())
     }
 
     fn trim_sparse_tables(&self, observed_generation: u64) -> Result<(), String> {
         let _admission = self.dispatch.blocking_lock();
         let _mutation = self.lock_mutation()?;
         // A writer ahead of us in the queue can end the quiet period.
-        if self.maintenance.generation() != Some(observed_generation) {
+        if !self.maintenance.begin_trim(observed_generation) {
             return Ok(());
         }
         {

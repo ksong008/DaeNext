@@ -138,6 +138,9 @@ impl AnswerFacts {
             if let Some(ip) = rr.ip() {
                 facts.has_any_ip = true;
                 if !ip.is_unspecified() && (!addresses || matched) {
+                    if facts.ips.is_empty() {
+                        facts.ips.reserve_exact(1);
+                    }
                     facts.ips.push(ip);
                 }
             }
@@ -289,13 +292,18 @@ pub fn analyze_response(
         .or_else(|| (cache_ttl != 0 && min_ttl != 0).then_some(i64::from(cache_ttl)));
     let (deadline_unix, original_deadline_unix) =
         effective_deadline_from_ttl(now_unix, i64::from(min_ttl), positive_ttl);
-    let key = DnsCacheKey::new(&qname, question.qtype(), question.qclass());
+    let key = DnsCacheKey {
+        view_id: 0,
+        qname,
+        qtype: question.qtype(),
+        qclass: question.qclass(),
+    };
     let mut entry = DnsCacheEntry::new(deadline_unix, original_deadline_unix);
     entry.route_owner_key = key.to_string();
     entry.ips = ips;
     if matches!(question.qtype(), 64 | 65) && question.qclass() == 1 {
         let (hints, targets): (Vec<_>, Vec<_>) =
-            service::addresses(&response, terminal.unwrap_or(&qname), question.qtype())?
+            service::addresses(&response, terminal.unwrap_or(&key.qname), question.qtype())?
                 .into_iter()
                 .unzip();
         entry.ips = hints;

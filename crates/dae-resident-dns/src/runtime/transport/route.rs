@@ -33,8 +33,9 @@ pub async fn refresh_dns_upstream_targets(
     else {
         return Ok(None);
     };
-    let (targets, failures) = select_dns_upstream_targets(plan, upstream, fresh.to_vec(), l4proto)
-        .map_err(ResidentDnsTargetRefreshError::Resolver)?;
+    let (targets, failures) =
+        select_dns_upstream_targets(plan, upstream, fresh.as_slice(), l4proto)
+            .map_err(ResidentDnsTargetRefreshError::Resolver)?;
     Ok(Some((fresh, targets, failures)))
 }
 
@@ -100,10 +101,22 @@ pub fn dns_upstream_candidates_for_l4protos(
 pub fn select_dns_upstream_targets(
     plan: &ResidentDnsPlan,
     upstream: &ResidentDnsUpstream,
-    targets: Vec<SocketAddr>,
+    targets: impl AsRef<[SocketAddr]>,
     l4proto: L4Proto,
 ) -> Result<(Vec<ResidentDnsUpstreamRoutedTarget>, Vec<String>), String> {
-    let targets = order_dns_upstream_targets_by_preference(plan, targets);
+    let targets = targets.as_ref();
+    if let &[target] = targets {
+        return select_dns_upstream_route_candidate(plan, upstream, target, l4proto, 0)
+            .map(|candidate| (vec![candidate.into_routed_target()], Vec::new()))
+            .map_err(|err| {
+                dns_upstream_targets_failed(
+                    upstream,
+                    "select DNS upstream target for",
+                    vec![format!("{target} {}: {err}", l4proto.as_str())],
+                )
+            });
+    }
+    let targets = order_dns_upstream_targets_by_preference(plan, targets.to_vec());
     select_dns_upstream_candidates(
         plan,
         upstream,
@@ -309,26 +322,45 @@ where
     let mut current_failures = failures;
     for pass in 0..=1 {
         let mut remaining = current_targets.into_iter();
-        let mut attempts = FuturesUnordered::new();
+        // A single endpoint needs no ready queue or child task waker. Keep
+        // exchange accounting, stale refresh and error handling common.
+        let mut single = if remaining.len() == 1 {
+            remaining.next()
+        } else {
+            None
+        };
+        let mut attempts = (single.is_none()).then(FuturesUnordered::new);
         let mut attempted = 0_usize;
         let mut every_attempt_invalidates_stale = true;
         let mut every_attempt_allows_stale_response = true;
         let mut truncated_error = None;
-        for _ in 0..width.max(1) {
-            if remaining.len() == 0 {
-                break;
-            }
-            let lease = if attempts.is_empty() {
-                None
-            } else {
-                let Ok(extra) = budget::nested() else { break };
-                extra
-            };
-            if let Some(target) = remaining.next() {
-                attempts.push(budget::scoped(lease, submit(target)));
+        if let Some(attempts) = &mut attempts {
+            for _ in 0..width.max(1) {
+                if remaining.len() == 0 {
+                    break;
+                }
+                let lease = if attempts.is_empty() {
+                    None
+                } else {
+                    let Ok(extra) = budget::nested() else { break };
+                    extra
+                };
+                if let Some(target) = remaining.next() {
+                    attempts.push(budget::scoped(lease, submit(target)));
+                }
             }
         }
-        while let Some(result) = attempts.next().await {
+        loop {
+            let result = if let Some(target) = single.take() {
+                Box::pin(submit(target)).await
+            } else if let Some(attempts) = &mut attempts {
+                let Some(result) = attempts.next().await else {
+                    break;
+                };
+                result
+            } else {
+                break;
+            };
             match result {
                 Ok(response) => return Ok(response),
                 Err(error) => {
@@ -345,7 +377,9 @@ where
                     }
                 }
             }
-            if remaining.len() > 0 {
+            if remaining.len() > 0
+                && let Some(attempts) = &mut attempts
+            {
                 // The surviving address may own the extra permit. Transfer
                 // the base permit only after the last live attempt finishes.
                 let admission = if attempts.is_empty() {

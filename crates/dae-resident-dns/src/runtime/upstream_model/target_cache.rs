@@ -52,6 +52,10 @@ impl ResidentDnsResolvedTargetSnapshot {
         }
     }
 
+    pub fn as_slice(&self) -> &[SocketAddr] {
+        &self.addrs
+    }
+
     pub fn to_vec(&self) -> Vec<SocketAddr> {
         self.addrs.to_vec()
     }

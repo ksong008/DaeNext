@@ -116,7 +116,7 @@ impl ResidentDnsRuntimeCache {
                 Arc::clone(entry),
                 stale_until,
                 metadata,
-                true,
+                StoreMode::Restore,
             ));
         }
         Ok(restored)

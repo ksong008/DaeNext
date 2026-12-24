@@ -56,7 +56,7 @@ fn udp_deadline_cleanup_ignores_stale_generation_for_reused_id() {
             original_id: id,
             generation: 2,
             deadline: live_deadline,
-            questions: Vec::new(),
+            questions: PendingQuestions::Other(Vec::new()),
             response,
         },
     );
@@ -374,7 +374,7 @@ fn indexed_cancel_ignores_reused_ids_and_overflow_only_releases_closed_receivers
                 original_id: 1,
                 generation,
                 deadline: time::Instant::now() + test_attempt_timeout(),
-                questions: Vec::new(),
+                questions: PendingQuestions::Other(Vec::new()),
                 response,
             },
         );
@@ -447,4 +447,37 @@ async fn cancellation_behind_a_live_request_reopens_one_slot() {
     })
     .await
     .expect("indexed cancellation blocked behind the live head");
+}
+
+#[test]
+fn pending_question_storage_boundary_preserves_wire_identity() {
+    for size in [
+        INLINE_NAME_BYTES - 1,
+        INLINE_NAME_BYTES,
+        INLINE_NAME_BYTES + 1,
+        65,
+    ] {
+        let name = "a".repeat(size - 2);
+        let query = build_dns_query_packet(25, &name, DNS_QTYPE_A).unwrap();
+        let request = DnsPacketView::parse(&query).unwrap();
+        let questions = pending_dns_questions(&request);
+        assert_eq!(
+            matches!(&questions, PendingQuestions::One { .. }),
+            size <= INLINE_NAME_BYTES
+        );
+        let (response, _rx) = tokio::sync::oneshot::channel();
+        let pending = PendingUdpRequest {
+            upstream_id: 25,
+            original_id: 42,
+            generation: 1,
+            deadline: time::Instant::now() + test_attempt_timeout(),
+            questions,
+            response,
+        };
+        let mut reply = a_response_for_query(&query, [192, 0, 2, 2]);
+        let restored = validate_and_restore_udp_multiplex_response(&pending, &reply).unwrap();
+        assert_eq!(restored[..2], 42u16.to_be_bytes());
+        reply[13] = b'b';
+        assert!(validate_and_restore_udp_multiplex_response(&pending, &reply).is_err());
+    }
 }

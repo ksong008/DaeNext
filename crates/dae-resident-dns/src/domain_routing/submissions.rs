@@ -10,9 +10,13 @@ type Job = Box<dyn FnOnce(&ResidentDnsDomainRouting) + Send>;
 
 pub(super) struct Queue {
     slots: Arc<Semaphore>,
-    // None means no drain has been scheduled. All transitions to and
-    // from idle and all producer inserts occur under this one short lock.
-    jobs: Mutex<Option<VecDeque<Job>>>,
+    jobs: Mutex<Jobs>,
+}
+
+#[derive(Default)]
+struct Jobs {
+    running: bool,
+    pending: VecDeque<Job>,
 }
 
 impl std::fmt::Debug for Queue {
@@ -39,11 +43,13 @@ impl Queue {
 
     pub(super) fn push(&self, routing: &Arc<ResidentDnsDomainRouting>, job: Job) {
         let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(active) = jobs.as_mut() {
-            active.push_back(job);
+        // Keep the bounded ring allocated across bursts. The idle
+        // transition and inserting a job share the same short mutex.
+        jobs.pending.push_back(job);
+        if jobs.running {
             return;
         }
-        *jobs = Some(VecDeque::from([job]));
+        jobs.running = true;
         drop(jobs);
         let drain = Drain {
             routing: Arc::clone(routing),
@@ -51,7 +57,7 @@ impl Queue {
         };
         let start = std::time::Instant::now();
         tokio::task::spawn_blocking(move || {
-            super::timings::record(1, start);
+            super::timings::Stage::BlockingQueue.record(start);
             drain.run()
         });
     }
@@ -72,8 +78,8 @@ impl Drain {
                     .jobs
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
-                let Some(job) = queue.as_mut().and_then(VecDeque::pop_front) else {
-                    *queue = None;
+                let Some(job) = queue.pending.pop_front() else {
+                    queue.running = false;
                     self.active = false;
                     return;
                 };
@@ -92,13 +98,15 @@ impl Drop for Drain {
         if self.active {
             // Runtime teardown or panic. Drop senders and return slots
             // outside the lock so the next producer can start a fresh drain.
-            let abandoned = self
+            let mut jobs = self
                 .routing
                 .submissions
                 .jobs
                 .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .take();
+                .unwrap_or_else(|e| e.into_inner());
+            jobs.running = false;
+            let abandoned = std::mem::take(&mut jobs.pending);
+            drop(jobs);
             drop(abandoned);
         }
     }

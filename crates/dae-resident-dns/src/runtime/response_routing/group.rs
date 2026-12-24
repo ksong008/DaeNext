@@ -104,7 +104,7 @@ impl Query<'_> {
                     if secondary {
                         stats.secondary_started.fetch_add(1, Relaxed);
                     }
-                    let work = self.candidate(Some(upstream.clone()), summary.as_mut());
+                    let work = self.candidate(Some(upstream), summary.as_mut());
                     let result = tokio::select! {
                         biased;
                         result = budget::scoped(Some(Arc::clone(&slot)), work) => result,

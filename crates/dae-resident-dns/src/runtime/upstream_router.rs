@@ -1,9 +1,24 @@
 use super::*;
 use dae_resident_core::ResidentHealthResuscitation;
+use dae_routing::userspace::MatchOutcome;
+use std::sync::OnceLock;
+
+// A router belongs to one immutable routing generation. Only literal targets
+// have a stable match. Selection, socket marks and health still run per attempt.
+#[derive(Debug)]
+struct LiteralRoutes {
+    target: SocketAddr,
+    host: String,
+    udp: OnceLock<MatchOutcome>,
+    tcp: OnceLock<MatchOutcome>,
+}
+
+type LiteralTable = [OnceLock<Box<LiteralRoutes>>; 256];
 
 #[derive(Clone, Debug)]
 pub struct ResidentDnsUpstreamRouter {
-    pub routing_matcher: RoutingMatcher,
+    routing_matcher: RoutingMatcher,
+    literals: Option<Arc<LiteralTable>>,
     proxy_selector: Arc<dyn ResidentDnsProxySelector>,
     pub so_mark_from_dae: u32,
     health_resuscitation: Option<Arc<dyn ResidentHealthResuscitation>>,
@@ -30,6 +45,9 @@ impl ResidentDnsUpstreamRouter {
         health_resuscitation: Option<Arc<dyn ResidentHealthResuscitation>>,
     ) -> Self {
         Self {
+            literals: routing_matcher
+                .matches_destination_only()
+                .then(|| Arc::new(std::array::from_fn(|_| OnceLock::new()))),
             routing_matcher,
             proxy_selector,
             so_mark_from_dae: effective_so_mark_from_dae(so_mark_from_dae),
@@ -37,13 +55,36 @@ impl ResidentDnsUpstreamRouter {
         }
     }
 
-    pub fn select_candidate(
+    fn match_route(
         &self,
         upstream: &ResidentDnsUpstream,
         target: SocketAddr,
         route_l4proto: L4Proto,
-        proxy_network_type: NetworkType,
-    ) -> Result<ResidentDnsUpstreamSelectionCandidate, String> {
+    ) -> Result<MatchOutcome, String> {
+        let slot = if let Some(literals) = &self.literals
+            && upstream.target.literal_addr == Some(target)
+        {
+            let routes = literals[usize::from(upstream.index)].get_or_init(|| {
+                Box::new(LiteralRoutes {
+                    target,
+                    host: upstream.target.host.clone(),
+                    udp: OnceLock::new(),
+                    tcp: OnceLock::new(),
+                })
+            });
+            // An index reused in a different plan must not alias this entry.
+            (routes.target == target && routes.host == upstream.target.host).then_some(
+                match route_l4proto {
+                    L4Proto::Udp => &routes.udp,
+                    L4Proto::Tcp => &routes.tcp,
+                },
+            )
+        } else {
+            None
+        };
+        if let Some(outcome) = slot.and_then(OnceLock::get) {
+            return Ok(*outcome);
+        }
         let query = match route_l4proto {
             L4Proto::Tcp => Query::tcp(target.ip(), target.port(), upstream.target.host.clone()),
             L4Proto::Udp => Query::udp(target.ip(), target.port(), upstream.target.host.clone()),
@@ -57,6 +98,20 @@ impl ResidentDnsUpstreamRouter {
                     upstream.tag, upstream.target.authority, target,
                 )
             })?;
+        if let Some(slot) = slot {
+            let _ = slot.set(outcome);
+        }
+        Ok(outcome)
+    }
+
+    pub fn select_candidate(
+        &self,
+        upstream: &ResidentDnsUpstream,
+        target: SocketAddr,
+        route_l4proto: L4Proto,
+        proxy_network_type: NetworkType,
+    ) -> Result<ResidentDnsUpstreamSelectionCandidate, String> {
+        let outcome = self.match_route(upstream, target, route_l4proto)?;
         let mark = if outcome.mark == 0 {
             self.so_mark_from_dae
         } else {

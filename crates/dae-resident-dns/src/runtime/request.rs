@@ -1,4 +1,5 @@
 use super::*;
+use crate::domain_routing::timings::Stage;
 
 pub async fn handle_resident_dns_udp_async(
     plan: &ResidentDnsPlan,
@@ -147,12 +148,12 @@ async fn resolve(
         base.view_id = rule.id;
     }
     let action = match rule.map(|r| &r.action) {
-        Some(views::Action::Resolve(action)) => action.clone(),
-        Some(_) => ResidentDnsRequestAction::Reject,
+        Some(views::Action::Resolve(action)) => action,
+        Some(_) => &ResidentDnsRequestAction::Reject,
         None => routing::request_action(plan, &base)?,
     };
     if let Some(t) = trace.as_deref_mut() {
-        t.set_request_action(&action);
+        t.set_request_action(action);
         t.add_routing_elapsed(started);
     }
     if asis_transport.is_some() && !matches!(action, ResidentDnsRequestAction::AsIs) {
@@ -179,7 +180,7 @@ async fn resolve(
         };
         let answer = views::synthesize(request, base.qtype, ips, ttl)?;
         if answer[6..8] != [0, 0] {
-            let key = response_cache::scoped_key(base, request, &action, original_dst);
+            let key = response_cache::scoped_key(base, request, action, original_dst);
             if let Some((hit, _)) = lookup(plan, &key, request, context).await? {
                 return Ok((hit, "DNS hosts hit"));
             }
@@ -217,14 +218,14 @@ async fn resolve(
     let recursive = request.packet()[2] & 1 != 0;
     let downstream = request;
     let normalized = terminating
-        .then(|| crate::edns::upstream_query(request, complete(&action)))
+        .then(|| crate::edns::upstream_query(request, complete(action)))
         .transpose()?
         .flatten();
     let request = match normalized.as_deref() {
         Some(wire) => &DnsPacketView::parse(wire).map_err(|e| e.to_string())?,
         None => request,
     };
-    let key = response_cache::scoped_key(base, request, &action, original_dst);
+    let key = response_cache::scoped_key(base, request, action, original_dst);
     // Only local cache probes can read a recursive template with RD clear.
     // Rendering still uses the original flags and a miss never enters a flight.
     let key = if terminating && !recursive {
@@ -265,6 +266,7 @@ async fn resolve(
         .activity
         .misses
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let flight_start = Instant::now();
     let (mut flight, recovered) = match flight::acquire(plan, &key, request, context).await? {
         flight::Acquired::Response {
             response,
@@ -291,6 +293,7 @@ async fn resolve(
         }
         flight::Acquired::Leader { permit, recovered } => (permit, recovered),
     };
+    Stage::FlightAdmission.record(flight_start);
     if let Some(t) = trace.as_deref_mut() {
         t.add_cache_elapsed(started);
         t.cache = if recovered {
@@ -311,7 +314,9 @@ async fn resolve(
     // Keep transport futures out of the per-request hit path. Only a
     // singleflight leader needs to allocate space for an upstream exchange.
     let operation = crate::outcome::FOREGROUND.begin();
+    let resolving = Instant::now();
     let result = Box::pin(query.resolve(action, trace, None)).await;
+    Stage::Resolution.record(resolving);
     operation.finish(&result, |v| v.kind);
     let result = result.map(|r| (r.wire, r.reason)).map_err(|e| e.message);
     let _ = flight.publish(

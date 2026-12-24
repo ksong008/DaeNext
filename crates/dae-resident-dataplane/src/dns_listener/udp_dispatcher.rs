@@ -109,6 +109,11 @@ async fn run_resident_dns_udp_bind_worker_async(
     event_file: PathBuf,
     event_lock: Arc<Mutex<()>>,
 ) -> usize {
+    // The worker owns all in-flight futures and outlives them, including
+    // on shutdown. Share its immutable handles without cloning per packet.
+    let socket = socket.as_ref();
+    let event_file = event_file.as_path();
+    let event_lock = event_lock.as_ref();
     run_bounded_udp_bind_futures(receiver, concurrency, move |job| {
         let ResidentDnsUdpBindJob {
             peer,
@@ -118,9 +123,6 @@ async fn run_resident_dns_udp_bind_worker_async(
             flow_stop,
             permit,
         } = job;
-        let socket = Arc::clone(&socket);
-        let event_file = event_file.clone();
-        let event_lock = Arc::clone(&event_lock);
         async move {
             let _ = run_until_resident_stop(
                 &flow_stop,
