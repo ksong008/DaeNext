@@ -54,6 +54,15 @@ fn clock() -> &'static CacheClock<SystemClock> {
 pub(crate) fn cache_now() -> i64 {
     clock().now()
 }
+pub(crate) fn instant_for(deadline: i64) -> Instant {
+    let clock = clock();
+    clock
+        .epoch
+        .checked_add(std::time::Duration::from_secs(
+            deadline.saturating_sub(clock.epoch_unix).max(0) as u64,
+        ))
+        .unwrap_or(clock.epoch)
+}
 pub(crate) fn cache_epoch() -> Instant {
     clock().epoch
 }

@@ -48,6 +48,7 @@ pub(crate) struct CacheActivity {
     pub(crate) route_repairs: AtomicU64,
     pub(crate) route_write_failures: AtomicU64,
     pub(crate) oversized: AtomicU64,
+    pub(crate) refreshing: AtomicU64,
     pub(crate) prefetch_queued: AtomicU64,
     pub(crate) prefetch_success: AtomicU64,
     pub(crate) prefetch_skipped: AtomicU64,
@@ -135,7 +136,7 @@ struct EntryMetadata {
     layout: WireLayout,
     heat: u8,
     referenced: bool,
-    refresh_at: Option<i64>,
+    refresh_at: Option<std::time::Instant>,
 }
 
 pub(crate) struct RefreshGuard {
@@ -565,6 +566,21 @@ impl ResidentDnsRuntimeCache {
         }
     }
 
+    pub(crate) fn retry_prefetch(
+        &self,
+        key: &ResidentDnsResponseCacheKey,
+        entry: &Arc<DnsCacheEntry>,
+    ) {
+        let mut state = lock_cache_shard(self.shard(&key.base));
+        if let Some(stored) = state.entries.get_mut(key)
+            && Arc::ptr_eq(entry, &stored.entry)
+        {
+            stored.refresh_attempted = false;
+            stored.metadata.refresh_at =
+                Some(std::time::Instant::now() + std::time::Duration::from_millis(250));
+        }
+    }
+
     pub(crate) fn remember_owner(
         &self,
         key: &ResidentDnsResponseCacheKey,
@@ -635,11 +651,16 @@ impl ResidentDnsRuntimeCache {
         let positive = lifetime > 0 && is_positive_response(&key, &entry);
         let metadata = EntryMetadata {
             layout: WireLayout::index(&entry.packed_response).unwrap_or_default(),
-            refresh_at: (positive && lifetime >= 5)
-                .then(|| entry.deadline_unix - (lifetime / 5).min(30)),
+            refresh_at: (positive && lifetime >= 5).then(|| {
+                let permille =
+                    900 + self.shard_hasher.hash_one((&key.base, entry.deadline_unix)) % 201;
+                let advance = (lifetime as u64 * 200).min(30000) * permille / 1000;
+                crate::clock::instant_for(entry.deadline_unix)
+                    - std::time::Duration::from_millis(advance)
+            }),
             ..Default::default()
         };
-        let stale_until = (self.stale_enabled() && positive)
+        let stale_until = (self.stale_enabled() && positive && entry.hint_targets.is_none())
             .then(|| entry.deadline_unix.saturating_add(self.stale_retention));
         self.store_response(
             now_unix,
@@ -774,6 +795,7 @@ impl ResidentDnsRuntimeCache {
             "oversizedSkipped":self.activity.oversized.load(Ordering::Relaxed),
             "routeWriteFailures":self.activity.route_write_failures.load(Ordering::Relaxed),
             "routeRepairs": self.activity.route_repairs.load(Ordering::Relaxed),
+            "prefetchInFlight":self.activity.refreshing.load(Ordering::Relaxed),
             "prefetchQueued": self.activity.prefetch_queued.load(Ordering::Relaxed),
             "prefetchSuccess": self.activity.prefetch_success.load(Ordering::Relaxed),
             "prefetchSkipped": self.activity.prefetch_skipped.load(Ordering::Relaxed),

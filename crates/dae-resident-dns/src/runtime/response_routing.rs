@@ -159,6 +159,18 @@ impl Query<'_> {
     ) -> Candidate {
         let mut remaining = DNS_RESPONSE_REROUTE_LIMIT;
         loop {
+            let _refresh = if budget::background() {
+                let index = upstream.as_ref().map_or(u8::MAX, |u| u.index);
+                Some(
+                    self.plan
+                        .prefetch
+                        .as_ref()
+                        .and_then(|p| p.reserve(index, self.plan.forwarders.resources))
+                        .ok_or_else(|| "DNS refresh upstream busy".to_owned())?,
+                )
+            } else {
+                None
+            };
             let (wire, index, match_id) = if let Some(current) = &upstream {
                 if remaining == 0 {
                     return Err(format!("dns.routing.response exceeded reroute limit of {DNS_RESPONSE_REROUTE_LIMIT}").into());
