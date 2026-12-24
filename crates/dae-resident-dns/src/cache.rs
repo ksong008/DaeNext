@@ -61,6 +61,7 @@ pub(crate) struct CacheActivity {
 
 #[derive(Debug)]
 pub struct ResidentDnsRuntimeCache {
+    failures: Mutex<BTreeMap<ResidentDnsResponseCacheKey, std::time::Instant>>,
     publications: publication::Registry,
     shards: Vec<Mutex<ResidentDnsRuntimeCacheState>>,
     shard_hasher: RandomState,
@@ -84,6 +85,7 @@ impl Default for ResidentDnsRuntimeCache {
     fn default() -> Self {
         let resources = ResidentDnsResourceProfile::selected();
         Self {
+            failures: Default::default(),
             publications: Default::default(),
             shards: Self::new_shards(resources.dns_cache_entry_limit()),
             shard_hasher: RandomState::new(),
@@ -338,6 +340,39 @@ impl ResidentDnsRuntimeCache {
 
     pub(crate) fn record_upstream_exchange(&self) {
         self.upstream_exchanges.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn suppress(&self, key: &ResidentDnsResponseCacheKey) {
+        if key.reuse.is_none() {
+            return;
+        }
+        if let Ok(mut failures) = self.failures.lock() {
+            let now = std::time::Instant::now();
+            if failures.len() >= 512 {
+                failures.retain(|_, until| *until > now);
+            }
+            if failures.len() < 512 {
+                failures
+                    .entry(key.clone())
+                    .or_insert(now + std::time::Duration::from_secs(2));
+            }
+        }
+    }
+    pub(crate) fn clear_failure(&self, key: &ResidentDnsResponseCacheKey) {
+        if let Ok(mut failures) = self.failures.lock() {
+            failures.remove(key);
+        }
+    }
+    pub(crate) fn suppressed(&self, key: &ResidentDnsResponseCacheKey) -> bool {
+        if let Ok(mut failures) = self.failures.lock()
+            && let Some(&until) = failures.get(key)
+        {
+            if until > std::time::Instant::now() {
+                return true;
+            }
+            failures.remove(key);
+        }
+        false
     }
 
     pub(crate) fn stale_enabled(&self) -> bool {
@@ -790,6 +825,7 @@ impl ResidentDnsRuntimeCache {
         serde_json::json!({
             "misses": self.activity.misses.load(Ordering::Relaxed),
             "recheckHits": self.activity.recheck_hits.load(Ordering::Relaxed),
+            "exchangeBudget":crate::runtime::exchanges::metrics(),
             "routingTimings":crate::domain_routing::timings::metrics(),
             "upstreamBudget":crate::runtime::budget::metrics(),
             "byteBudgetEvictions":by_bytes,

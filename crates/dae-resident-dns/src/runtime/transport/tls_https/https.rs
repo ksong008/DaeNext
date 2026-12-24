@@ -11,6 +11,7 @@ impl ResidentDnsHttpsForwarder {
             match self.exchange_h2(payload, context).await {
                 Ok(response) => return Ok(response),
                 Err(err) => {
+                    exchanges::charge(None, false)?;
                     h2_error = Some(err);
                 }
             }
@@ -34,16 +35,18 @@ impl ResidentDnsHttpsForwarder {
     ) -> Result<Vec<u8>, ResidentDnsTransportError> {
         match self.exchange_http1_once(payload, true, context).await {
             Ok(response) => Ok(response),
-            Err(first_err) => self
-                .exchange_http1_once(payload, false, context)
-                .await
-                .map_err(|retry_err| {
-                    ResidentDnsTransportError::combined_attempts(
-                        "DNS HTTPS HTTP/1.1 pooled forwarder retry",
-                        first_err,
-                        retry_err,
-                    )
-                }),
+            Err(first_err) => {
+                exchanges::charge(None, false)?;
+                self.exchange_http1_once(payload, false, context)
+                    .await
+                    .map_err(|retry_err| {
+                        ResidentDnsTransportError::combined_attempts(
+                            "DNS HTTPS HTTP/1.1 pooled forwarder retry",
+                            first_err,
+                            retry_err,
+                        )
+                    })
+            }
         }
     }
 

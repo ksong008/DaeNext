@@ -74,33 +74,58 @@ impl Query<'_> {
     ) -> Result<(Vec<u8>, &'static str), String> {
         // flight::acquire rechecks the cache before entering this path.
         let version = self.plan.cache.start(&self.key.base);
+        if refresh.is_none() && self.plan.cache.suppressed(self.key) {
+            if let Some(response) = self.plan.cache.stale_response(self.key, self.request) {
+                return Ok((response, "DNS stale after SERVFAIL"));
+            }
+            return Ok((
+                crate::error_response::build_dns_server_failure_response(self.request.packet())?,
+                "DNS SERVFAIL suppressed",
+            ));
+        }
         let admission = budget::Request::new(
             self.plan.forwarders.resources,
             self.request.packet().len(),
             refresh.is_some(),
         );
         let first = admission.first(self.context.deadline()).await?;
-        let result = match action {
-            ResidentDnsRequestAction::Group(group) => {
-                self.group(&group, trace.as_deref_mut(), admission, first)
+        let result = exchanges::scope(&action, async {
+            Ok::<_, String>(match &action {
+                ResidentDnsRequestAction::Group(group) => {
+                    self.group(group, trace.as_deref_mut(), admission, first)
+                        .await
+                }
+                ResidentDnsRequestAction::Upstream(upstream) => {
+                    budget::scoped(
+                        Some(first),
+                        self.candidate(Some(upstream.clone()), trace.as_deref_mut()),
+                    )
                     .await
-            }
-            ResidentDnsRequestAction::Upstream(upstream) => {
-                budget::scoped(
-                    Some(first),
-                    self.candidate(Some(upstream), trace.as_deref_mut()),
-                )
-                .await
-            }
-            ResidentDnsRequestAction::AsIs => {
-                budget::scoped(Some(first), self.candidate(None, trace.as_deref_mut())).await
-            }
-            ResidentDnsRequestAction::Reject => {
-                return Err("rejected DNS request reached upstream selection".into());
-            }
-        };
+                }
+                ResidentDnsRequestAction::AsIs => {
+                    budget::scoped(Some(first), self.candidate(None, trace.as_deref_mut())).await
+                }
+                ResidentDnsRequestAction::Reject => {
+                    return Err("rejected DNS request reached upstream selection".into());
+                }
+            })
+        })
+        .await?;
         if refresh.is_some() && !result.as_ref().is_ok_and(Answer::eligible) {
             return Err("DNS prefetch received no usable answer".into());
+        }
+        if let Ok(answer) = &result
+            && !answer.rejected
+            && answer.wire[2] & 2 == 0
+        {
+            if answer.eligible() {
+                self.plan.cache.clear_failure(self.key);
+            } else if answer.wire[3] & 15 == 2
+                && !answer.asis
+                && dae_dns::hot_path::validate_candidate_sections(&answer.wire).unwrap_or(false)
+            {
+                self.plan.cache.suppress(self.key);
+            }
         }
         let stale_reason = match &result {
             Err(error) if error.stale => Some("DNS upstream transport failed"),
@@ -171,7 +196,7 @@ impl Query<'_> {
             } else {
                 None
             };
-            let (wire, index, match_id) = if let Some(current) = &upstream {
+            let (mut wire, index, match_id) = if let Some(current) = &upstream {
                 if remaining == 0 {
                     return Err(format!("dns.routing.response exceeded reroute limit of {DNS_RESPONSE_REROUTE_LIMIT}").into());
                 }
@@ -201,6 +226,7 @@ impl Query<'_> {
                     "asis DNS transport is unavailable for this request".to_owned()
                 })?;
                 self.plan.cache.record_upstream_exchange();
+                exchanges::charge(Some(255), false)?;
                 let wire = request::forward_dns_asis_async(
                     self.original_dst,
                     self.request.packet(),
@@ -213,6 +239,9 @@ impl Query<'_> {
                 (wire, DnsRequestOutboundIndex::ASIS, true)
             };
             validate_dns_response_for_request(self.request, &wire, match_id)?;
+            if upstream.is_some() && wire[2] & 2 == 0 && self.request.packet()[11] != 0 {
+                crate::edns::render_opt(self.request, &mut wire)?;
+            }
             if wire[2] & 2 != 0 {
                 record_truncation(self.plan);
             }

@@ -118,6 +118,7 @@ impl ResidentDnsTlsStream {
     }
 }
 
+pub(crate) mod exchanges;
 mod flight;
 mod resource_lifetime;
 pub use resource_lifetime::ResidentDnsResourceLease;

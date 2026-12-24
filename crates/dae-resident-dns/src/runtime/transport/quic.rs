@@ -146,6 +146,7 @@ async fn forward_dns_quic_cached(
                     )
                 })?;
             context.ensure(ProxyDnsRequestStage::Retry)?;
+            exchanges::retry()?;
             let (connection, upstream) = cached_dns_quic_connection(&forwarder, context)
                 .await
                 .map_err(|error| {
