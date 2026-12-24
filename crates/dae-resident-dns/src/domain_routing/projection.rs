@@ -117,17 +117,13 @@ impl ResidentDnsDomainRouting {
     pub(super) fn commit_live(
         &self,
         answer: &DnsResponseCachePlan,
+        prepared: Option<ResidentDnsDomainRoutingUpdatePlan>,
         change: Option<&Change>,
         mutation: &std::sync::RwLockWriteGuard<'_, ()>,
     ) -> Result<bool, String> {
         let started = Instant::now();
         let mut state = self.lock_state()?;
         let previous = state.earliest();
-        let prepared = build_resident_dns_domain_routing_update_plan(
-            &self.routing_matcher,
-            &mut state.domain_bitmap,
-            answer,
-        )?;
         let transient = answer.min_ttl == 0 || matches!(answer.key.qtype, 64 | 65);
         let update = prepared.as_ref().filter(|_| !transient);
         if update

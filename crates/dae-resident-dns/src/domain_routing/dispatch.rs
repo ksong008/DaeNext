@@ -100,16 +100,32 @@ impl ResidentDnsDomainRouting {
             });
         let operation = {
             let key = &cache_plan.key;
-            let read = if simple {
-                let start = std::time::Instant::now();
-                let read = self.try_unrouted(key)?;
-                timings::Stage::RouteCheck.record(start);
-                read
+            // Only the matcher and the validated answer determine the plan.
+            // Compute it once with this generation's scratch space. Mutable
+            // ownership, expiry and revision checks stay inside admission.
+            let start = std::time::Instant::now();
+            let mut state = self.lock_state()?;
+            let prepared = build_resident_dns_domain_routing_update_plan(
+                &self.routing_matcher,
+                &mut state.domain_bitmap,
+                &cache_plan,
+            )?;
+            // Hold the read fence through publication. Never wait here in
+            // reverse lock order. A concurrent mutation forces a recheck.
+            let read = if simple
+                && prepared.is_none()
+                && !state.cache.contains_key(key)
+                && !state.temporary.related(key)
+            {
+                self.mutation.try_read().ok()
             } else {
                 None
             };
+            drop(state);
+            timings::Stage::RouteCheck.record(start);
             let turn =
                 (simple && read.is_none() && self.submissions.idle()).then(|| self.address_turn());
+            let held = turn.as_ref().map(|_| std::time::Instant::now());
             let admission = turn.as_ref().and_then(|_| self.dispatch.try_lock().ok());
             let inline = admission
                 .as_ref()
@@ -138,7 +154,7 @@ impl ResidentDnsDomainRouting {
                         let whole = change.as_ref().is_some_and(|c| c.whole);
                         let ok = if let Some(mutation) = mutation {
                             routing
-                                .commit_live(&cache_plan, change.as_ref(), mutation)
+                                .commit_live(&cache_plan, prepared, change.as_ref(), mutation)
                                 .map_err(|e| Kind::Projection.error(e))?
                         } else {
                             // Shared readers can overlap. Recheck under the name's
@@ -178,6 +194,12 @@ impl ResidentDnsDomainRouting {
                 }
                 timings::Stage::InlineCommit.record(start);
                 timings::Stage::Commit.record(start);
+                drop(inline);
+                drop(admission);
+                drop(turn);
+                if let Some(t) = held {
+                    timings::Stage::AddressHold.record(t);
+                }
                 return result;
             }
             operation
@@ -188,34 +210,30 @@ impl ResidentDnsDomainRouting {
         .await
     }
 
-    // Hold the read fence through publication. A concurrent owner, lease or
-    // negative transition must not slip between the proof and the cache write.
-    fn try_unrouted(
-        &self,
-        key: &DnsCacheKey,
-    ) -> Result<Option<std::sync::RwLockReadGuard<'_, ()>>, String> {
-        let mut state = self.lock_state()?;
-        if state.cache.contains_key(key) || state.temporary.related(key) {
-            return Ok(None);
-        }
-        let bitmap = self
-            .routing_matcher
-            .domain_bitmap_for_domain_into(&key.qname, &mut state.domain_bitmap)
-            .map_err(|e| e.to_string())?;
-        if bitmap.iter().any(|w| *w != 0) {
-            return Ok(None);
-        }
-        // Never wait in reverse lock order. Only try a reader once we
-        // know there is no write. An in-progress writer forces a new
-        // check in commit_live, even if it has moved the owner out.
-        Ok(self.mutation.try_read().ok())
-    }
-
     fn address_turn(&self) -> std::sync::MutexGuard<'_, ()> {
         if let Ok(turn) = self.single_address.try_lock() {
             return turn;
         }
         let start = std::time::Instant::now();
+        // Avoid parking for a short handoff, but never spin on single-CPU
+        // runtimes or on the maintenance/queued mutation path.
+        const HANDOFF_BUDGET: std::time::Duration = std::time::Duration::from_micros(8);
+        if self.parallel_address_writers {
+            // Sample the clock in batches. The iteration cap also bounds
+            // retries if the clock is coarse or the lock stays poisoned.
+            for _ in 0..64 {
+                for _ in 0..8 {
+                    std::hint::spin_loop();
+                    if let Ok(turn) = self.single_address.try_lock() {
+                        timings::Stage::InlineWait.record(start);
+                        return turn;
+                    }
+                }
+                if start.elapsed() >= HANDOFF_BUDGET {
+                    break;
+                }
+            }
+        }
         let turn = self
             .single_address
             .lock()

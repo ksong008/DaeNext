@@ -13,7 +13,7 @@ impl types::IpState {
         removed: impl Iterator<Item = &'a [u32; 32]>,
     ) -> ([u32; 32], bool) {
         let Some(counts) = &self.counts else {
-            return if removed.count() >= self.owners.len() {
+            return if removed.count() >= self.owner_count {
                 ([0; 32], false)
             } else {
                 (self.merged, true)
@@ -37,11 +37,9 @@ impl types::IpState {
         (bitmap, present)
     }
 
-    pub(super) fn add(&mut self, name: &str, bits: [u32; 32]) {
-        let n = self.owners.len();
-        if !self.owners.insert(name.to_owned()) {
-            return;
-        }
+    pub(super) fn add(&mut self, bits: [u32; 32]) {
+        let n = self.owner_count;
+        self.owner_count += 1;
         if n == 0 {
             self.merged = bits;
         } else if bits != self.merged || self.counts.is_some() {
@@ -53,11 +51,9 @@ impl types::IpState {
         }
     }
 
-    pub(super) fn remove(&mut self, name: &str, bits: &[u32; 32]) {
-        if !self.owners.remove(name) {
-            return;
-        }
-        if self.owners.is_empty() {
+    pub(super) fn remove(&mut self, bits: &[u32; 32]) {
+        self.owner_count -= 1;
+        if self.owner_count == 0 {
             self.merged = [0; 32];
             self.counts = None;
             return;

@@ -486,11 +486,11 @@ impl ResidentDnsRuntimeCache {
         &self.shards[self.shard_index(key)]
     }
 
-    fn shard_limit(&self, key: &DnsCacheKey) -> usize {
+    fn shard_limit(&self, index: usize) -> usize {
         // Fixed shares bound per-shard memory and keep hits independent. A hot
         // working set can evict early; unused shares are not borrowed globally.
         self.cache_entry_limit / self.shards.len()
-            + usize::from(self.shard_index(key) < self.cache_entry_limit % self.shards.len())
+            + usize::from(index < self.cache_entry_limit % self.shards.len())
     }
 
     pub fn begin_flight(
@@ -661,27 +661,36 @@ impl ResidentDnsRuntimeCache {
         Ok(Some(hit))
     }
 
+    // Return whether the exact scoped entry still needs to be removed.
+    // The range scan already visits it if it exists, so a cold publication
+    // can skip a second search in the same tree.
     fn discard_conflicting_answers(
         state: &mut ResidentDnsRuntimeCacheState,
-        key: &DnsCacheKey,
+        key: &ResidentDnsResponseCacheKey,
         entry: &DnsCacheEntry,
-    ) {
+    ) -> bool {
         // The kernel owner is keyed by the question, while the answer cache
         // can have several upstream/EDNS views. Once an owner is superseded,
         // older views must not revive it after a later capacity eviction.
-        let conflicts = state
-            .entries
-            .range::<ResidentDnsResponseCacheKey, _>(
-                ResidentDnsResponseCacheKey::first_for_base(key)..,
-            )
-            .take_while(|(candidate, _)| &candidate.base == key)
-            .filter(|(_, stored)| stored.entry.ips != entry.ips)
-            .map(|(candidate, _)| Arc::clone(candidate))
-            .collect::<Vec<_>>();
+        let mut replace = false;
+        let mut conflicts = Vec::new();
+        for (candidate, stored) in state.entries.range::<ResidentDnsResponseCacheKey, _>(
+            ResidentDnsResponseCacheKey::first_for_base(&key.base)..,
+        ) {
+            if candidate.base != key.base {
+                break;
+            }
+            if stored.entry.ips != entry.ips {
+                conflicts.push(Arc::clone(candidate));
+            } else if candidate.as_ref() == key {
+                replace = true;
+            }
+        }
         for candidate in conflicts {
             remove_cache_entry_shared(state, &candidate);
             state.stats.remove_callback_total += 1;
         }
+        replace
     }
 
     pub(crate) fn retry_prefetch(
@@ -777,7 +786,7 @@ impl ResidentDnsRuntimeCache {
             if mode == StoreMode::Publish {
                 Self::discard_conflicting_answers(
                     &mut lock_cache_shard(self.shard(&key.base)),
-                    &key.base,
+                    &key,
                     &entry,
                 );
             }
@@ -835,7 +844,8 @@ impl ResidentDnsRuntimeCache {
         if entry.packed_response.len() > DNS_RUNTIME_CACHE_MAX_PACKED_RESPONSE_BYTES {
             return false;
         }
-        let limit = self.shard_limit(&key.base);
+        let index = self.shard_index(&key.base);
+        let limit = self.shard_limit(index);
         let byte_limit =
             (limit * DNS_RUNTIME_CACHE_BYTES_PER_SLOT).max(DNS_RUNTIME_CACHE_MIN_SHARD_BYTES);
         let mut bytes = cache_entry_bytes(&key, &entry) + metadata.layout.bytes();
@@ -845,8 +855,8 @@ impl ResidentDnsRuntimeCache {
         if bytes > byte_limit {
             if mode == StoreMode::Publish {
                 Self::discard_conflicting_answers(
-                    &mut lock_cache_shard(self.shard(&key.base)),
-                    &key.base,
+                    &mut lock_cache_shard(&self.shards[index]),
+                    &key,
                     &entry,
                 );
             }
@@ -856,10 +866,9 @@ impl ResidentDnsRuntimeCache {
         if !active && !restore {
             self.sweep_all_if_due(now_unix);
         }
-        let mut state = lock_cache_shard(self.shard(&key.base));
-        if mode == StoreMode::Publish {
-            Self::discard_conflicting_answers(&mut state, &key.base, &entry);
-        }
+        let mut state = lock_cache_shard(&self.shards[index]);
+        let replace = mode != StoreMode::Publish
+            || Self::discard_conflicting_answers(&mut state, &key, &entry);
         if restore && state.entries.contains_key(&key) {
             return false;
         }
@@ -875,7 +884,9 @@ impl ResidentDnsRuntimeCache {
             return false;
         }
         let previous_deadline = state.deadlines.next_expiry();
-        remove_cache_entry_shared(&mut state, &key);
+        if replace && !restore {
+            remove_cache_entry_shared(&mut state, &key);
+        }
         evict_entries(&mut state, now_unix, limit, byte_limit - bytes);
         insert_cache_entry(&mut state, key, entry, bytes, stale_until, metadata);
         let earlier = previous_deadline

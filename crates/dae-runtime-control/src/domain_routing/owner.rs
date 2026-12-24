@@ -122,9 +122,9 @@ impl DomainRoutingOwner {
         events: impl IntoIterator<Item = DomainRoutingDnsEvent<'event>>,
         apply: impl FnOnce(u32, &[DomainRoutingStateEntry], &[DomainRoutingIpKey]) -> io::Result<()>,
     ) -> io::Result<DomainRoutingOwnerApplyReport> {
-        // The common eviction is one exclusive old address followed by
-        // one fresh owner. A changed map, shared IP, unknown removal, or
-        // replacement of an existing name must use the full merge below.
+        // A fresh single-address contribution can either introduce a key or
+        // join an existing policy without changing the union. Retiring an
+        // owner on the same IP is safe only for a homogeneous policy.
         let mut rest = events.into_iter().fuse().peekable();
         let first = rest.next();
         let second = rest.next();
@@ -135,36 +135,44 @@ impl DomainRoutingOwner {
             && !new.owner_key.is_empty()
             && new.bitmap.iter().any(|&word| word != 0)
             && !self.tracker.owners.contains_key(new.owner_key)
-            && !self.tracker.ips.contains_key(ip)
         {
+            let existing = self.tracker.ips.get(ip);
             let retired = first.as_ref().filter(|_| second.is_some()).and_then(|old| {
                 if old.owner_key.is_empty() || !old.ips.is_empty() {
                     return None;
                 }
-                let [ip] = self.tracker.owners.get(old.owner_key)?.ips.as_slice() else {
+                let [old_ip] = self.tracker.owners.get(old.owner_key)?.ips.as_slice() else {
                     return None;
                 };
-                let row = self.tracker.ips.get(ip)?;
-                (row.owners.len() == 1 && row.owners.contains(old.owner_key))
-                    .then_some((old.owner_key, *ip))
+                let row = self.tracker.ips.get(old_ip)?;
+                (*old_ip == *ip || row.owner_count == 1).then_some((old.owner_key, *old_ip))
             });
-            if second.is_none() || retired.is_some() {
-                let entry = DomainRoutingStateEntry {
+            if (second.is_none() || retired.is_some())
+                && existing.is_none_or(|row| row.counts.is_none() && row.merged == new.bitmap)
+            {
+                let updates = existing.is_none().then_some(DomainRoutingStateEntry {
                     key: *ip,
                     bitmap: new.bitmap,
-                };
-                let deleted = retired.map(|(_, ip)| ip);
-                apply(map_id, &[entry], deleted.as_slice())?;
-                if let Some((key, ip)) = retired {
+                });
+                let deleted = retired
+                    .map(|(_, old_ip)| old_ip)
+                    .filter(|old_ip| old_ip != ip);
+                let skipped = updates.is_none() && deleted.is_none();
+                if !skipped {
+                    apply(map_id, updates.as_slice(), deleted.as_slice())?;
+                }
+                if let Some((key, _)) = retired {
                     self.tracker.owners.remove(key);
-                    self.tracker.ips.remove(&ip);
+                }
+                if let Some(old_ip) = deleted {
+                    self.tracker.ips.remove(&old_ip);
+                }
+                // Same IP and same policy with one replacement: even the
+                // contribution count is unchanged.
+                if retired.is_none() || deleted.is_some() {
+                    self.tracker.ips.entry(*ip).or_default().add(new.bitmap);
                 }
                 let key = new.owner_key;
-                self.tracker
-                    .ips
-                    .entry(*ip)
-                    .or_default()
-                    .add(key, new.bitmap);
                 if let Some(event) = second.or(first) {
                     self.tracker
                         .owners
@@ -173,10 +181,10 @@ impl DomainRoutingOwner {
                 return Ok(DomainRoutingOwnerApplyReport {
                     map_id,
                     map_id_changed: false,
-                    skipped: false,
+                    skipped,
                     owner_snapshot_changed: true,
                     affected_keys: 1 + deleted.as_slice().len(),
-                    entries_updated: 1,
+                    entries_updated: updates.as_slice().len(),
                     entries_deleted: deleted.as_slice().len(),
                     owner_count: self.tracker.owner_count(),
                     ip_count: self.tracker.ip_count(),
@@ -217,12 +225,8 @@ impl DomainRoutingOwner {
         let mut removed = HashMap::<DomainRoutingIpKey, Vec<&[u32; 32]>>::new();
         for key in replacements.keys() {
             if let Some(old) = self.tracker.owners.get(*key) {
-                // Public snapshots can be unordered and contain duplicate IPs.
-                let mut seen = std::collections::HashSet::new();
-                for &ip in &old.ips {
-                    if old.ips.len() == 1 || seen.insert(ip) {
-                        removed.entry(ip).or_default().push(&old.bitmap);
-                    }
+                for &ip in old.distinct_ips().iter() {
+                    removed.entry(ip).or_default().push(&old.bitmap);
                 }
             }
         }
@@ -282,21 +286,9 @@ impl DomainRoutingOwner {
             apply(map_id, &updates, &deletes)?;
         }
         for (key, snapshot) in replacements {
-            if let Some(old) = self.tracker.owners.remove(key) {
-                for ip in old.ips {
-                    if let Some(row) = self.tracker.ips.get_mut(&ip) {
-                        row.remove(key, &old.bitmap);
-                    }
-                }
-            }
+            self.tracker.remove_owner(key);
             if !snapshot.is_empty() {
-                for &ip in &snapshot.ips {
-                    self.tracker
-                        .ips
-                        .entry(ip)
-                        .or_default()
-                        .add(key, snapshot.bitmap);
-                }
+                self.tracker.add_contributions(&snapshot);
                 self.tracker.owners.insert(key.to_owned(), snapshot);
             }
         }

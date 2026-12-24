@@ -18,7 +18,15 @@ fn plan(name: &str, kind: u16, ip: Option<&str>) -> DnsResponseCachePlan {
 }
 
 fn apply(r: &ResidentDnsDomainRouting, p: &DnsResponseCachePlan) {
-    assert!(r.commit_live(p, None, &r.lock_mutation().unwrap()).unwrap());
+    assert!(
+        r.commit_live(
+            p,
+            r.prepare_response(p).unwrap(),
+            None,
+            &r.lock_mutation().unwrap()
+        )
+        .unwrap()
+    );
 }
 
 #[test]
@@ -106,8 +114,13 @@ fn earlier_alias_and_hint_are_fenced_by_later_target_denial() {
         nx: false,
         refresh: None,
     };
-    r.commit_live(&target, Some(&change), &r.lock_mutation().unwrap())
-        .unwrap();
+    r.commit_live(
+        &target,
+        r.prepare_response(&target).unwrap(),
+        Some(&change),
+        &r.lock_mutation().unwrap(),
+    )
+    .unwrap();
     assert!(earlier.superseded(&p.key, &p.entry));
     assert!(!cache.start(&p.key).superseded(&p.key, &p.entry));
     p.key.qtype = 1;
@@ -142,8 +155,13 @@ fn formal_first_requires_a_live_compatible_target_and_is_released_on_denial() {
         refresh: None,
     };
     assert!(
-        r.commit_live(&service, Some(&change), &r.lock_mutation().unwrap())
-            .unwrap()
+        r.commit_live(
+            &service,
+            r.prepare_response(&service).unwrap(),
+            Some(&change),
+            &r.lock_mutation().unwrap()
+        )
+        .unwrap()
     );
     let ip = ip_to_key("192.0.2.2".parse().unwrap());
     assert_eq!(

@@ -128,3 +128,40 @@ fn wire_offsets_cap_all_positive_ttls_and_preserve_zero_and_opt() {
     assert_eq!([wire[28], wire[44], wire[60]], [30, 30, 0]);
     assert_eq!(&wire[67..], &opt);
 }
+
+#[test]
+fn republishing_one_scope_replaces_its_deadline_and_bytes_only_once() {
+    let cache = ResidentDnsRuntimeCache::default();
+    let base = DnsCacheKey::new("one-address.test", 1, 1);
+    let key = ResidentDnsResponseCacheKey::new(base.clone(), ResidentDnsResponseCacheScope::Reject);
+    let other = ResidentDnsResponseCacheKey::new(
+        base.clone(),
+        ResidentDnsResponseCacheScope::AsIs {
+            original_dst: "192.0.2.1:53".parse().unwrap(),
+        },
+    );
+    let now = unix_now();
+    let mut entry = DnsCacheEntry::new(now + 120, now + 120);
+    entry.ips.push("192.0.2.2".parse().unwrap());
+    for k in [&key, &other] {
+        cache
+            .publish_response(now, k.clone(), entry.clone())
+            .unwrap();
+    }
+    for ttl in [30, 60, 60, 90] {
+        entry.deadline_unix = now + ttl;
+        entry.original_deadline_unix = now + ttl;
+        cache
+            .publish_response(now, key.clone(), entry.clone())
+            .unwrap();
+        let state = cache.shard(&base).lock().unwrap();
+        assert_eq!(state.entries.len(), 2);
+        assert_eq!(state.deadlines.len(), 2);
+        assert_eq!(state.deadlines.next_expiry(), Some(now + ttl));
+        assert_eq!(
+            state.retained_bytes,
+            state.entries.values().map(|v| v.bytes).sum::<usize>()
+        );
+        assert_eq!(state.entries[&other].entry.cache_expires_at(), now + 120);
+    }
+}

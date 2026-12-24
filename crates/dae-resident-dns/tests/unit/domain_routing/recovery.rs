@@ -58,14 +58,24 @@ fn retry_uses_latest_intent_and_cannot_cross_a_bank_switch() {
     let mut p = response_plan("retry.example.test", "203.0.113.4", unix_now() + 60);
     for _ in 0..3 {
         assert!(
-            !r.commit_live(&p, None, &r.lock_mutation().unwrap())
-                .unwrap()
+            !r.commit_live(
+                &p,
+                r.prepare_response(&p).unwrap(),
+                None,
+                &r.lock_mutation().unwrap()
+            )
+            .unwrap()
         );
     }
     p.entry.ips.clear();
     assert!(
-        !r.commit_live(&p, None, &r.lock_mutation().unwrap())
-            .unwrap()
+        !r.commit_live(
+            &p,
+            r.prepare_response(&p).unwrap(),
+            None,
+            &r.lock_mutation().unwrap()
+        )
+        .unwrap()
     );
     let newer = GenerationToken::new(PhysicalRuntimeId::new(0), LogicalGenerationId::new(1));
     r.fence
@@ -112,8 +122,13 @@ fn rotating_zero_ttl_owners_are_bounded_and_never_restored() {
     for i in 1..=12 {
         let mut p = response_plan("rotate.example.test", &format!("192.0.2.{i}"), now);
         p.min_ttl = 0;
-        r.commit_live(&p, None, &r.lock_mutation().unwrap())
-            .unwrap();
+        r.commit_live(
+            &p,
+            r.prepare_response(&p).unwrap(),
+            None,
+            &r.lock_mutation().unwrap(),
+        )
+        .unwrap();
     }
     assert_eq!(r.lock_state().unwrap().owner.tracker().ip_count(), 8);
     assert_eq!(r.snapshot_for_reload().unwrap().entry_count(), 0);
@@ -143,8 +158,13 @@ fn full_dirty_set_reconciles_latest_additions_and_deletions_in_bounded_batches()
             p.entry.ips.clear();
         }
         assert!(
-            !r.commit_live(&p, None, &r.lock_mutation().unwrap())
-                .unwrap()
+            !r.commit_live(
+                &p,
+                r.prepare_response(&p).unwrap(),
+                None,
+                &r.lock_mutation().unwrap()
+            )
+            .unwrap()
         );
         let mut batches = 0;
         while r.repair_wait().is_some() {
@@ -198,7 +218,12 @@ fn failed_replacement_and_failed_retry_keep_both_intents_until_convergence() {
             unix_now() + 60,
         );
         route
-            .commit_live(&plan, None, &route.lock_mutation().unwrap())
+            .commit_live(
+                &plan,
+                route.prepare_response(&plan).unwrap(),
+                None,
+                &route.lock_mutation().unwrap(),
+            )
             .unwrap()
     };
     assert!(submit(1));

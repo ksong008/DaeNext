@@ -54,3 +54,31 @@ fn owned_insert_and_shared_snapshot_leave_expiry_to_explicit_transaction() {
     assert_eq!(removed.len(), 1);
     assert_eq!(removed[0].0, expired);
 }
+
+#[test]
+fn map_replacement_at_capacity_keeps_the_exact_expiry_order() {
+    let mut cache = DnsCacheStore::new(17);
+    let key = |n| DnsCacheKey::new(format!("{n}.test"), 1, 1);
+    for i in 0..17 {
+        cache.insert(0, key(i), DnsCacheEntry::new(10 + i, 10 + i));
+    }
+    for deadline in [10, 50, 50, 5] {
+        cache
+            .insert_with_eviction(
+                key(0),
+                DnsCacheEntry::new(deadline, deadline),
+                |evicted, _| {
+                    assert!(evicted.is_empty());
+                    Ok::<_, ()>(())
+                },
+            )
+            .unwrap();
+        assert_eq!(cache.len(), 17);
+        assert_eq!(
+            cache.capacity_eviction_key_for_insert(&key(17)),
+            Some(key(if deadline == 50 { 1 } else { 0 }))
+        );
+    }
+    assert_eq!(cache.discard_expired_entries_limited(10, 17), 1);
+    assert_eq!(cache.len(), 16);
+}
