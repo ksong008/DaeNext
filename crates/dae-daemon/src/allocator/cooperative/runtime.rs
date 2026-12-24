@@ -46,7 +46,9 @@ impl AllocatorRuntimeReclaimHooks {
                     workers.push(Arc::downgrade(&worker));
                     *slot = Some(worker);
                 }
-                if let Some(worker) = slot.as_ref() {
+                if self.state.kind != AllocatorWorkerKind::ResidentData
+                    && let Some(worker) = slot.as_ref()
+                {
                     worker.parked_cache_empty.store(false, Ordering::Release);
                     PARKED_TCACHE_ENABLED.with(|enabled| {
                         if let Some(previous) = enabled.take()
@@ -75,7 +77,13 @@ impl AllocatorRuntimeReclaimHooks {
         if ATTACHED_RUNTIME.with(Cell::get) != self.state.id {
             return;
         }
-        // Scheduler workers can remain parked indefinitely: scheduling N probe
+        // Data workers also park while polling ready I/O. Keep their configured
+        // tcache warm and only acknowledge an epoch in the worker's own poll.
+        // In particular, a sleeping data thread never counts as cache-empty.
+        if self.state.kind == AllocatorWorkerKind::ResidentData {
+            return;
+        }
+        // Control workers can remain parked indefinitely: scheduling N probe
         // tasks cannot wake N distinct Tokio workers. Publish an empty cache
         // before parking, and invalidate it before the worker resumes tasks.
         // Disable tcache until unpark so scheduler maintenance cannot refill it.
@@ -234,19 +242,57 @@ fn flush_runtime_workers_blocking(
             .collect::<Vec<_>>()
     };
     if let Some(handle) = runtime.handle.lock().ok().and_then(|handle| handle.clone()) {
-        // These tasks only prompt scheduling/park hooks. Acknowledgments belong
-        // to registered OS threads, never to the number of tasks that ran.
-        for _ in 0..runtime.worker_threads {
-            let hooks = AllocatorRuntimeReclaimHooks {
-                state: Arc::clone(runtime),
-            };
-            handle.spawn(async move {
-                if Instant::now() < deadline {
+        // A single worker can drain the entire injection queue. Let the
+        // ordinary hooks run first. If data workers are still asleep, keep
+        // work on local queues long enough for peers to steal. Only the
+        // coordinator retries, with at most one batch outstanding.
+        let peers: Arc<[_]> = workers.clone().into();
+        for delay_ms in [2, 8, 32, 128, 256, 512] {
+            let now = Instant::now();
+            if now >= deadline || workers.iter().all(|w| w.acknowledged(epoch)) {
+                break;
+            }
+            if Arc::strong_count(&peers) == 1 {
+                let peers = Arc::clone(&peers);
+                let hooks = AllocatorRuntimeReclaimHooks {
+                    state: Arc::clone(runtime),
+                };
+                let fallback = delay_ms > 2 && runtime.worker_threads > 1;
+                handle.spawn(async move {
+                    if Instant::now() >= deadline {
+                        return;
+                    }
                     hooks.thread_poll();
-                    tokio::task::yield_now().await;
-                    hooks.thread_poll();
-                }
-            });
+                    if peers.iter().all(|w| w.acknowledged(epoch)) {
+                        return;
+                    }
+                    // A cooperative yield alone can send every task back
+                    // to the same OS thread. Only on a missed probe, briefly
+                    // yield the CPU to sleeping peers. The entire batch shares
+                    // one sub-millisecond cutoff and releases on the last ack.
+                    let until = deadline.min(Instant::now() + Duration::from_micros(750));
+                    for _ in 0..hooks.state.worker_threads * 2 {
+                        let peers = Arc::clone(&peers);
+                        let hooks = hooks.clone();
+                        tokio::spawn(async move {
+                            if Instant::now() < until {
+                                hooks.thread_poll();
+                                if fallback {
+                                    wait_for_direct_workers(worker_reclaim(), &peers, epoch, until);
+                                } else {
+                                    tokio::task::yield_now().await;
+                                    hooks.thread_poll();
+                                }
+                            }
+                        });
+                    }
+                });
+            }
+            if runtime.kind != AllocatorWorkerKind::ResidentData {
+                break;
+            }
+            let until = deadline.min(now + Duration::from_millis(delay_ms));
+            wait_for_direct_workers(reclaim, &workers, epoch, until);
         }
     }
     wait_for_direct_workers(reclaim, &workers, epoch, deadline);

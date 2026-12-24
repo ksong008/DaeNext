@@ -54,11 +54,13 @@ impl Allowance {
     }
 }
 
-pub(super) async fn scope<F: std::future::Future>(
+// Return the scoped future directly. An async wrapper would store both
+// the input and the scoped exchange in every cache miss.
+pub(super) fn scope<F: std::future::Future>(
     action: &ResidentDnsRequestAction,
     f: F,
-) -> F::Output {
-    ALLOWANCE.scope(Mutex::new(Allowance::new(action)), f).await
+) -> impl std::future::Future<Output = F::Output> {
+    ALLOWANCE.scope(Mutex::new(Allowance::new(action)), f)
 }
 
 pub(super) fn charge(id: Option<u8>, fallback: bool) -> Result<(), ResidentDnsTransportError> {

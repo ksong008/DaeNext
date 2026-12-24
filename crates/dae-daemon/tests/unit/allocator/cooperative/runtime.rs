@@ -37,7 +37,7 @@ fn parked_scheduler_cache_is_disabled_and_restores_the_previous_setting() {
     std::thread::spawn(|| {
         for kind in [
             AllocatorWorkerKind::ProductControl,
-            AllocatorWorkerKind::ResidentData,
+            AllocatorWorkerKind::ControlAux,
         ] {
             let hooks = AllocatorRuntimeReclaimHooks::new(kind, 1);
             hooks.thread_start();
@@ -62,7 +62,7 @@ fn parked_scheduler_cache_is_disabled_and_restores_the_previous_setting() {
 fn parked_scheduler_workers_satisfy_reclaim_without_each_running_a_probe_task() {
     for kind in [
         AllocatorWorkerKind::ProductControl,
-        AllocatorWorkerKind::ResidentData,
+        AllocatorWorkerKind::ControlAux,
     ] {
         let (hooks, runtime) = test_runtime_with_workers(kind, 4);
         let deadline = Instant::now() + Duration::from_secs(3);
@@ -240,6 +240,44 @@ fn coordinator_on_scheduler_releases_capacity_while_waiting_for_direct_worker() 
             .unwrap()
             >= 1
     );
+    hooks.deactivate();
+    runtime.shutdown_timeout(Duration::from_secs(1));
+}
+
+#[test]
+fn idle_data_workers_acknowledge_each_epoch_on_their_own_threads() {
+    if !crate::tests::in_isolated_process() {
+        return;
+    }
+    let (hooks, runtime) = test_runtime_with_workers(AllocatorWorkerKind::ResidentData, 4);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while hooks.state.registered_worker_count() < 4 {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    for _ in 0..8 {
+        let epoch = worker_reclaim()
+            .desired_epoch
+            .fetch_add(1, Ordering::AcqRel)
+            + 1;
+        let report =
+            flush_runtime_workers(&hooks.state, false, Instant::now() + Duration::from_secs(1));
+        assert_eq!(
+            (report.expected, report.acknowledged, report.failures),
+            (4, 4, 0)
+        );
+        assert!(
+            hooks
+                .state
+                .workers
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(Weak::upgrade)
+                .all(|w| w.acknowledged_epoch.load(Ordering::Acquire) >= epoch
+                    && !w.parked_cache_empty.load(Ordering::Acquire))
+        );
+    }
     hooks.deactivate();
     runtime.shutdown_timeout(Duration::from_secs(1));
 }

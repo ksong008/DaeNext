@@ -105,7 +105,7 @@ impl ResidentDnsDomainRouting {
         &self,
         answer: &DnsResponseCachePlan,
         change: Option<&Change>,
-        mutation: &std::sync::MutexGuard<'_, ()>,
+        mutation: &std::sync::RwLockWriteGuard<'_, ()>,
     ) -> Result<bool, String> {
         let started = Instant::now();
         let mut state = self.lock_state()?;

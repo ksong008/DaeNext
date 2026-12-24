@@ -500,29 +500,39 @@ async fn run_resident_dns_udp_bind_listener_async(
 
 async fn handle_resident_dns_udp_bind_packet_async(
     socket: &BindUdpSocket,
-    local_addr: SocketAddr,
-    peer: SocketAddr,
-    dns: &ResidentDnsPlan,
-    metrics: Arc<ResidentDataplaneMetrics>,
-    request: Vec<u8>,
+    local_addr: &SocketAddr,
+    job: &ResidentDnsUdpBindJob,
     event_file: &std::path::Path,
     event_lock: &Mutex<()>,
-    _permit: tokio::sync::OwnedSemaphorePermit,
 ) {
-    let _udp_guard = ResidentUdpActivityGuard::new(Arc::clone(&metrics));
+    let metrics = &job.metrics;
+
+    let dns = &job.dns.plan;
+    let request = job.request.as_slice();
+    let _udp_guard = ResidentUdpActivityGuard::new(Arc::clone(metrics));
     metrics.add_upload(request.len());
     use dae_resident_core::events::{admit_event, append_admitted_event};
     let admission = admit_event(ResidentEventMetadata::new(ResidentEventKind::DnsPathChosen));
+    // Keep diagnostics out of the state saved across socket backpressure.
     let result = dns
-        .local_udp(local_addr, peer, &request, admission.is_some())
-        .await;
+        .local_udp(*local_addr, job.peer, request, admission.is_some())
+        .await
+        .map(|(wire, trace, limited)| (wire, trace.map(Box::new), limited));
     match result {
         Ok((response, trace, limited)) => {
             let response_len = response.len();
             if limited && !socket.allow_error(time::Instant::now()) {
                 return;
             }
-            match socket.io.send_to(&response, peer).await {
+            // Multiple in-flight sends can wait on the same socket. Use
+            // Tokio's multi-waiter send path only on actual backpressure.
+            let sent = match socket.io.try_send_to(&response, job.peer) {
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                    Box::pin(socket.io.send_to(&response, job.peer)).await
+                }
+                result => result,
+            };
+            match sent {
                 Ok(sent) => {
                     metrics.add_download(sent);
                     if let (Some(admission), Some(trace)) = (admission, trace.as_ref()) {
@@ -531,8 +541,8 @@ async fn handle_resident_dns_udp_bind_packet_async(
                             event_lock,
                             admission,
                             dns_path_chosen_event(DnsPathChosenEventInput {
-                                local_addr,
-                                peer,
+                                local_addr: *local_addr,
+                                peer: job.peer,
                                 network: "udp",
                                 handler: "resident-dns-udp",
                                 request_bytes: request.len(),
@@ -551,7 +561,7 @@ async fn handle_resident_dns_udp_bind_packet_async(
                             json!({
                                 "event": "dns_bind_query_finished",
                                 "local_addr": local_addr.to_string(),
-                                "peer": peer.to_string(),
+                                "peer": job.peer.to_string(),
                                 "network": "udp",
                                 "request_bytes": request.len(),
                                 "response_bytes": response_len,
@@ -569,8 +579,8 @@ async fn handle_resident_dns_udp_bind_packet_async(
                             event_lock,
                             admission,
                             dns_path_chosen_event(DnsPathChosenEventInput {
-                                local_addr,
-                                peer,
+                                local_addr: *local_addr,
+                                peer: job.peer,
                                 network: "udp",
                                 handler: "resident-dns-udp",
                                 request_bytes: request.len(),
@@ -587,7 +597,7 @@ async fn handle_resident_dns_udp_bind_packet_async(
                         json!({
                             "event": "dns_bind_response_send_failed",
                             "local_addr": local_addr.to_string(),
-                            "peer": peer.to_string(),
+                            "peer": job.peer.to_string(),
                             "network": "udp",
                             "request_bytes": request.len(),
                             "response_bytes": response_len,
@@ -599,12 +609,12 @@ async fn handle_resident_dns_udp_bind_packet_async(
             dns.recycle_udp_response(response);
         }
         Err(err) => {
-            let _ = send_resident_dns_udp_bind_failure_response(
+            let _ = Box::pin(send_resident_dns_udp_bind_failure_response(
                 socket,
-                peer,
-                &request,
+                job.peer,
+                request,
                 metrics.as_ref(),
-            )
+            ))
             .await;
             append_event(
                 event_file,
@@ -612,7 +622,7 @@ async fn handle_resident_dns_udp_bind_packet_async(
                 json!({
                     "event": "dns_bind_query_failed",
                     "local_addr": local_addr.to_string(),
-                    "peer": peer.to_string(),
+                    "peer": job.peer.to_string(),
                     "network": "udp",
                     "request_bytes": request.len(),
                     "error": err,

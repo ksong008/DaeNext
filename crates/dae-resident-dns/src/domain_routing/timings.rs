@@ -17,6 +17,10 @@ pub(crate) fn tls_metrics() -> serde_json::Value {
 #[derive(Clone, Copy)]
 pub(crate) enum Stage {
     Admission,
+    RouteCheck,
+    Unrouted,
+    InlineWait,
+    InlineCommit,
     BlockingQueue,
     KernelTransaction,
     Commit,
@@ -33,6 +37,10 @@ pub(crate) enum Stage {
 }
 const STAGES: &[(Stage, &str)] = &[
     (Stage::Admission, "admission"),
+    (Stage::RouteCheck, "routeCheck"),
+    (Stage::Unrouted, "unrouted"),
+    (Stage::InlineWait, "inlineWait"),
+    (Stage::InlineCommit, "inlineCommit"),
     (Stage::BlockingQueue, "blockingQueue"),
     (Stage::KernelTransaction, "kernelTransaction"),
     (Stage::Commit, "commit"),

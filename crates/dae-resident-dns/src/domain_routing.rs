@@ -47,7 +47,10 @@ pub struct ResidentDnsDomainRouting {
     generation: GenerationToken,
     fence: Arc<ResidentDomainRoutingMapOwner>,
     routing_matcher: RoutingMatcher,
-    mutation: Mutex<()>,
+    mutation: std::sync::RwLock<()>,
+    // Only single-address commits take this lock. Never wait here on
+    // maintenance, the blocking drain or a generation handoff.
+    single_address: Mutex<()>,
     // FIFO admission bounds blocking submissions to one per generation and
     // gives foreground commits a turn between maintenance batches.
     dispatch: Arc<tokio::sync::Mutex<()>>,
@@ -120,7 +123,10 @@ struct ResidentDnsDomainRoutingState {
 }
 
 impl ResidentDnsDomainRoutingState {
-    fn take_owner(&mut self, _mutation: &std::sync::MutexGuard<'_, ()>) -> DomainRoutingOwner {
+    fn take_owner(
+        &mut self,
+        _mutation: &std::sync::RwLockWriteGuard<'_, ()>,
+    ) -> DomainRoutingOwner {
         debug_assert!(!self.owner_checked_out, "routing owner already checked out");
         self.owner_checked_out = true;
         std::mem::take(&mut self.owner)
@@ -129,7 +135,7 @@ impl ResidentDnsDomainRoutingState {
     fn restore_owner(
         &mut self,
         owner: DomainRoutingOwner,
-        _mutation: &std::sync::MutexGuard<'_, ()>,
+        _mutation: &std::sync::RwLockWriteGuard<'_, ()>,
     ) {
         debug_assert!(self.owner_checked_out, "routing owner was not checked out");
         self.owner = owner;
@@ -192,7 +198,8 @@ impl ResidentDnsDomainRouting {
             generation,
             fence,
             routing_matcher,
-            mutation: Mutex::new(()),
+            mutation: std::sync::RwLock::new(()),
+            single_address: Mutex::new(()),
             dispatch: Arc::new(tokio::sync::Mutex::new(())),
             submissions: Default::default(),
             response_revisions: Arc::new(revision::ResponseRevisions::default()),
@@ -252,9 +259,9 @@ impl ResidentDnsDomainRouting {
             .map_err(|_| "resident DNS domain routing state lock poisoned".to_owned())
     }
 
-    fn lock_mutation(&self) -> Result<std::sync::MutexGuard<'_, ()>, String> {
+    fn lock_mutation(&self) -> Result<std::sync::RwLockWriteGuard<'_, ()>, String> {
         self.mutation
-            .lock()
+            .write()
             .map_err(|_| "resident DNS domain routing mutation lock poisoned".to_owned())
     }
 
@@ -274,7 +281,7 @@ impl ResidentDnsDomainRouting {
         plan: Option<ResidentDnsDomainRoutingUpdatePlan>,
         revision: &revision::ResponseRevision,
         publish_response: impl FnOnce() -> Result<(), String>,
-        _mutation: &std::sync::MutexGuard<'_, ()>,
+        _mutation: &std::sync::RwLockWriteGuard<'_, ()>,
     ) -> Result<bool, CommitError> {
         // Serialize writers, but keep committed cache state available while BPF
         // executes. The generation fence still surrounds every map transaction.
@@ -385,7 +392,7 @@ impl ResidentDnsDomainRouting {
         &self,
         key: &DnsCacheKey,
         remove_response: impl FnOnce() -> Result<(), String>,
-        _mutation: &std::sync::MutexGuard<'_, ()>,
+        _mutation: &std::sync::RwLockWriteGuard<'_, ()>,
     ) -> Result<(), String> {
         let mut state = self.lock_state()?;
         let Some(entry) = state.cache.shared_entry(key) else {

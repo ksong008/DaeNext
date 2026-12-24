@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn production_resident_allocator_hooks_flush_on_park_and_restore_on_unpark() {
+fn production_resident_allocator_hooks_preserve_data_cache_across_park() {
     std::thread::spawn(|| {
         let hooks = DaemonResidentAllocatorHooks
             .runtime_hooks(ResidentAllocatorWorkerKind::ResidentData, 1);
@@ -13,7 +13,7 @@ fn production_resident_allocator_hooks_flush_on_park_and_restore_on_unpark() {
                 tikv_jemalloc_ctl::raw::write(b"thread.tcache.enabled\0", enabled).unwrap();
             }
             hooks.thread_park();
-            assert!(!unsafe {
+            assert_eq!(enabled, unsafe {
                 tikv_jemalloc_ctl::raw::read::<bool>(b"thread.tcache.enabled\0").unwrap()
             });
             hooks.thread_poll();

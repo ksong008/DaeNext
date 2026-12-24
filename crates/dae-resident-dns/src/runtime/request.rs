@@ -169,39 +169,44 @@ async fn resolve(
     if let Some(rule) = rule
         && !matches!(&rule.action, views::Action::Resolve(_))
     {
-        let ips = match &rule.action {
-            views::Action::Static(ips) => ips.as_slice(),
-            _ => &[],
-        };
-        let ttl = if plan.max_ttl == 0 {
-            60
-        } else {
-            plan.max_ttl.min(60)
-        };
-        let answer = views::synthesize(request, base.qtype, ips, ttl)?;
-        if answer[6..8] != [0, 0] {
-            let key = response_cache::scoped_key(base, request, action, original_dst);
-            if let Some((hit, _)) = lookup(plan, &key, request, context).await? {
-                return Ok((hit, "DNS hosts hit"));
+        // Local synthesis can itself publish a route. Do not carry that
+        // transaction in every forwarded request's state machine.
+        return Box::pin(async move {
+            let ips = match &rule.action {
+                views::Action::Static(ips) => ips.as_slice(),
+                _ => &[],
+            };
+            let ttl = if plan.max_ttl == 0 {
+                60
+            } else {
+                plan.max_ttl.min(60)
+            };
+            let answer = views::synthesize(request, base.qtype, ips, ttl)?;
+            if answer[6..8] != [0, 0] {
+                let key = response_cache::scoped_key(base, request, action, original_dst);
+                if let Some((hit, _)) = lookup(plan, &key, request, context).await? {
+                    return Ok((hit, "DNS hosts hit"));
+                }
+                record_accepted_dns_response_async(
+                    plan,
+                    &key,
+                    &answer,
+                    context,
+                    None,
+                    plan.cache.start(&key.base),
+                )
+                .await
+                .map_err(|e| e.message)?;
             }
-            record_accepted_dns_response_async(
-                plan,
-                &key,
-                &answer,
-                context,
-                None,
-                plan.cache.start(&key.base),
-            )
-            .await
-            .map_err(|e| e.message)?;
-        }
-        if let Some(t) = trace {
-            t.request_routing = "local".into();
-        }
-        return Ok((answer, "DNS local policy"));
+            if let Some(t) = trace {
+                t.request_routing = "local".into();
+            }
+            Ok((answer, "DNS local policy"))
+        })
+        .await;
     }
     if matches!(action, ResidentDnsRequestAction::Reject) {
-        remove_dns_response_cache_for_request(plan, base, context).await?;
+        Box::pin(remove_dns_response_cache_for_request(plan, base, context)).await?;
         if let Some(t) = trace {
             t.cache = DNS_TRACE_CACHE_BYPASS.into();
             t.response_routing = DNS_TRACE_ROUTING_REJECT.into();
@@ -262,70 +267,73 @@ async fn resolve(
         reply[3] = (reply[3] & 0xf0) | 5;
         return Ok((reply, "nonrecursive DNS cache miss"));
     }
-    plan.cache
-        .activity
-        .misses
-        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let flight_start = Instant::now();
-    let (mut flight, recovered) = match flight::acquire(plan, &key, request, context).await? {
-        flight::Acquired::Response {
-            response,
-            recovered,
-        } => {
-            if let Some(t) = trace {
-                t.add_cache_elapsed(started);
-                t.cache = if recovered {
-                    "cancel-recovered-shared"
-                } else {
-                    DNS_TRACE_CACHE_LOCKED_HIT
-                }
-                .into();
-                t.response_routing = DNS_TRACE_ROUTING_CACHE.into();
-            }
-            return Ok((
+    // Allocate once on a miss, including flight admission in the same
+    // allocation as the exchange. A hit never constructs either future.
+    Box::pin(async move {
+        plan.cache
+            .activity
+            .misses
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let flight_start = Instant::now();
+        let (mut flight, recovered) = match flight::acquire(plan, &key, request, context).await? {
+            flight::Acquired::Response {
                 response,
-                if recovered {
-                    "resident DNS shared response after leader cancellation recovery"
-                } else {
-                    DNS_TRACE_REASON_CACHE_LOCKED_HIT
-                },
-            ));
+                recovered,
+            } => {
+                if let Some(t) = trace {
+                    t.add_cache_elapsed(started);
+                    t.cache = if recovered {
+                        "cancel-recovered-shared"
+                    } else {
+                        DNS_TRACE_CACHE_LOCKED_HIT
+                    }
+                    .into();
+                    t.response_routing = DNS_TRACE_ROUTING_CACHE.into();
+                }
+                return Ok((
+                    response,
+                    if recovered {
+                        "resident DNS shared response after leader cancellation recovery"
+                    } else {
+                        DNS_TRACE_REASON_CACHE_LOCKED_HIT
+                    },
+                ));
+            }
+            flight::Acquired::Leader { permit, recovered } => (permit, recovered),
+        };
+        Stage::FlightAdmission.record(flight_start);
+        if let Some(t) = trace.as_deref_mut() {
+            t.add_cache_elapsed(started);
+            t.cache = if recovered {
+                "cancel-recovered-miss"
+            } else {
+                DNS_TRACE_CACHE_MISS
+            }
+            .into();
         }
-        flight::Acquired::Leader { permit, recovered } => (permit, recovered),
-    };
-    Stage::FlightAdmission.record(flight_start);
-    if let Some(t) = trace.as_deref_mut() {
-        t.add_cache_elapsed(started);
-        t.cache = if recovered {
-            "cancel-recovered-miss"
-        } else {
-            DNS_TRACE_CACHE_MISS
-        }
-        .into();
-    }
-    let query = response_routing::Query {
-        plan,
-        request,
-        key: &key,
-        original_dst,
-        asis_transport,
-        context,
-    };
-    // Keep transport futures out of the per-request hit path. Only a
-    // singleflight leader needs to allocate space for an upstream exchange.
-    let operation = crate::outcome::FOREGROUND.begin();
-    let resolving = Instant::now();
-    let result = Box::pin(query.resolve(action, trace, None)).await;
-    Stage::Resolution.record(resolving);
-    operation.finish(&result, |v| v.kind);
-    let result = result.map(|r| (r.wire, r.reason)).map_err(|e| e.message);
-    let _ = flight.publish(
+        let query = response_routing::Query {
+            plan,
+            request,
+            key: &key,
+            original_dst,
+            asis_transport,
+            context,
+        };
+        let operation = crate::outcome::FOREGROUND.begin();
+        let resolving = Instant::now();
+        let result = query.resolve(action, trace, None).await;
+        Stage::Resolution.record(resolving);
+        operation.finish(&result, |v| v.kind);
+        let result = result.map(|r| (r.wire, r.reason)).map_err(|e| e.message);
+        let _ = flight.publish(
+            result
+                .as_ref()
+                .map(|(wire, _)| wire.as_slice())
+                .map_err(String::as_str),
+        );
         result
-            .as_ref()
-            .map(|(wire, _)| wire.as_slice())
-            .map_err(String::as_str),
-    );
-    result
+    })
+    .await
 }
 
 fn complete(action: &ResidentDnsRequestAction) -> bool {
@@ -366,9 +374,7 @@ async fn lookup_inner(
     if let Some(routing) = &plan.domain_routing
         && !hit.entry.ips.is_empty()
         && hit.owner_epoch != routing.owner_epoch()
-        && !routing
-            .ensure_cached_route(&plan.cache, key, &hit.entry, context)
-            .await?
+        && !Box::pin(routing.ensure_cached_route(&plan.cache, key, &hit.entry, context)).await?
     {
         return Ok(None);
     }

@@ -48,40 +48,42 @@ impl ResidentDnsPlan {
             .await
     }
 
-    pub async fn local_udp(
+    pub fn local_udp(
         &self,
         local: SocketAddr,
         peer: SocketAddr,
         payload: &[u8],
         diagnostic: bool,
-    ) -> Result<(Vec<u8>, Option<ResidentDnsTraceSummary>, bool), String> {
-        views::CLIENT
-            .scope(
-                peer.ip(),
-                LOCAL_UDP.scope((), async {
-                    if diagnostic {
-                        let result =
-                            handle_resident_dns_local_udp_trace_async(self, local, payload).await?;
-                        let limit = matches!(result.trace.rcode, Some(1 | 4 | 16))
-                            && result.trace.upstream_chain.is_empty();
-                        return Ok((result.response, Some(result.trace), limit));
+    ) -> impl std::future::Future<
+        Output = Result<(Vec<u8>, Option<ResidentDnsTraceSummary>, bool), String>,
+    > {
+        views::CLIENT.scope(
+            peer.ip(),
+            LOCAL_UDP.scope((), async move {
+                if diagnostic {
+                    let result = Box::pin(handle_resident_dns_local_udp_trace_async(
+                        self, local, payload,
+                    ))
+                    .await?;
+                    let limit = matches!(result.trace.rcode, Some(1 | 4 | 16))
+                        && result.trace.upstream_chain.is_empty();
+                    return Ok((result.response, Some(result.trace), limit));
+                }
+                match check_query(payload)? {
+                    CheckedQuery::Reply(wire) => Ok((wire, None, true)),
+                    CheckedQuery::Query(view, opt) => {
+                        let wire = handle_resident_dns_request_without_preference(
+                            self, local, &view, None,
+                        )
+                        .await?;
+                        Ok((
+                            crate::udp_response::fit_with_edns(&view, opt, wire)?,
+                            None,
+                            false,
+                        ))
                     }
-                    match check_query(payload)? {
-                        CheckedQuery::Reply(wire) => Ok((wire, None, true)),
-                        CheckedQuery::Query(view, opt) => {
-                            let wire = handle_resident_dns_request_without_preference(
-                                self, local, &view, None,
-                            )
-                            .await?;
-                            Ok((
-                                crate::udp_response::fit_with_edns(&view, opt, wire)?,
-                                None,
-                                false,
-                            ))
-                        }
-                    }
-                }),
-            )
-            .await
+                }
+            }),
+        )
     }
 }

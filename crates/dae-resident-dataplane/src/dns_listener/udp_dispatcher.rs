@@ -114,24 +114,24 @@ async fn run_resident_dns_udp_bind_worker_async(
     let socket = socket.as_ref();
     let event_file = event_file.as_path();
     let event_lock = event_lock.as_ref();
+    let local_addr = &local_addr;
     run_bounded_udp_bind_futures(receiver, concurrency, move |job| {
-        let ResidentDnsUdpBindJob {
-            peer,
-            dns,
-            metrics,
-            request,
-            flow_stop,
-            permit,
-        } = job;
         async move {
-            let _ = run_until_resident_stop(
-                &flow_stop,
-                handle_resident_dns_udp_bind_packet_async(
-                    socket, local_addr, peer, &dns.plan, metrics, request, event_file, event_lock,
-                    permit,
-                ),
-            )
-            .await;
+            // The permit lives through the send or cancellation. Build the
+            // handler inside select so a generic wrapper need not store a
+            // second copy of the unpolled future.
+            let _permit = &job.permit;
+            if job.flow_stop.load(std::sync::atomic::Ordering::Acquire) {
+                return;
+            }
+            let mut stop = job.flow_stop.listener();
+            tokio::select! {
+                biased;
+                _ = stop.cancelled() => {}
+                _ = handle_resident_dns_udp_bind_packet_async(
+                    socket, local_addr, &job, event_file, event_lock,
+                ) => {}
+            }
         }
     })
     .await
