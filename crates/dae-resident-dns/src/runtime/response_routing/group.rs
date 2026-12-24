@@ -1,6 +1,6 @@
 use super::*;
 use futures_util::{StreamExt, stream::FuturesUnordered};
-use std::sync::atomic::Ordering::Relaxed;
+
 use std::time::Duration;
 use tokio::sync::oneshot;
 
@@ -13,6 +13,7 @@ struct Live<'a> {
     attempt: health::Attempt,
     started: time::Instant,
     interrupt: Option<oneshot::Sender<()>>,
+    truncated: Option<Arc<AtomicBool>>,
 }
 
 impl Live<'_> {
@@ -85,7 +86,9 @@ impl Query<'_> {
                 let started = time::Instant::now();
                 next = started + attempt.gap;
                 let (interrupt, mut cutoff) = oneshot::channel();
+                let truncated = group.staggered.then(|| Arc::new(AtomicBool::new(false)));
                 active.push(Live {
+                    truncated: truncated.clone(),
                     index,
                     health,
                     attempt,
@@ -95,7 +98,7 @@ impl Query<'_> {
                 let mut summary = trace.as_deref().cloned();
                 let secondary = started_count > 0;
                 started_count += 1;
-                running.push(GROUPED.scope((), async move {
+                running.push(GROUPED.scope(truncated, async move {
                     if secondary {
                         stats.secondary_started.fetch_add(1, Relaxed);
                     }
@@ -149,6 +152,15 @@ impl Query<'_> {
                 live.health.success(live.attempt, live.started.elapsed());
                 if group.staggered {
                     for other in &active {
+                        // Waiting for a legitimate TCP fallback is not
+                        // evidence of a slow or unresponsive UDP peer.
+                        if other
+                            .truncated
+                            .as_ref()
+                            .is_some_and(|flag| flag.load(Relaxed))
+                        {
+                            continue;
+                        }
                         other
                             .health
                             .slow_cancel(other.attempt, other.started.elapsed())

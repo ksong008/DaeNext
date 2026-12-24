@@ -22,7 +22,7 @@ pub(super) struct ResidentDnsUdpBindDispatcher {
 
 impl ResidentDnsUdpBindDispatcher {
     pub(super) fn start(
-        socket: Arc<TokioUdpSocket>,
+        socket: Arc<BindUdpSocket>,
         local_addr: SocketAddr,
         event_file: PathBuf,
         event_lock: Arc<Mutex<()>>,
@@ -104,7 +104,7 @@ fn try_dispatch_round_robin<T>(
 async fn run_resident_dns_udp_bind_worker_async(
     receiver: mpsc::Receiver<ResidentDnsUdpBindJob>,
     concurrency: usize,
-    socket: Arc<TokioUdpSocket>,
+    socket: Arc<BindUdpSocket>,
     local_addr: SocketAddr,
     event_file: PathBuf,
     event_lock: Arc<Mutex<()>>,

@@ -10,8 +10,8 @@ const QUERY: &[u8] = &[
 const RESPONSE: &[u8] = &[
     0x12, 0x34, 0x81, 0x80, 0x00, 0x01, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x07, b'e', b'x', b'a',
     b'm', b'p', b'l', b'e', 0x03, b'c', b'o', b'm', 0x00, 0x00, 0x01, 0x00, 0x01, 0xc0, 0x0c, 0x00,
-    0x05, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3c, 0x00, 0x02, 0xc0, 0x0c, 0xc0, 0x0c, 0x00, 0x01, 0x00,
-    0x01, 0x00, 0x00, 0x00, 0x78, 0x00, 0x04, 0xcb, 0x00, 0x71, 0x14,
+    0x05, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3c, 0x00, 0x04, 1, b'y', 0xc0, 0x0c, 0xc0, 0x29, 0x00,
+    0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x78, 0x00, 0x04, 0xcb, 0x00, 0x71, 0x14,
 ];
 
 const DNS_HEADER_LEN: usize = 12;
@@ -107,6 +107,27 @@ fn response_cache_plan_skips_errors_and_empty_success_without_soa() {
     empty.truncate(DNS_HEADER_LEN + QUERY.len() - DNS_HEADER_LEN);
     assert!(
         build_response_cache_plan_from_packet(NOW, &empty, None)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn unrelated_addresses_and_alias_loops_cannot_supply_a_terminal_answer() {
+    // The valid fixture maps example.com to y.example.com at offset 41.
+    let mut unrelated = RESPONSE.to_vec();
+    unrelated[46] = 12;
+    assert!(
+        build_response_cache_plan_from_packet(NOW, &unrelated, None)
+            .unwrap()
+            .is_none()
+    );
+    let mut looping = RESPONSE.to_vec();
+    looping[40] = 2;
+    looping.drain(41..43);
+    looping[44] = 12;
+    assert!(
+        build_response_cache_plan_from_packet(NOW, &looping, None)
             .unwrap()
             .is_none()
     );

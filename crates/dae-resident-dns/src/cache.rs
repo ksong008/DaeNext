@@ -53,6 +53,7 @@ pub(crate) struct CacheActivity {
     pub(crate) races: AtomicU64,
     pub(crate) secondary_started: AtomicU64,
     pub(crate) secondary_wins: AtomicU64,
+    pub(crate) upstream_truncated: AtomicU64,
 }
 
 #[derive(Debug)]
@@ -780,6 +781,7 @@ impl ResidentDnsRuntimeCache {
             "expiredRemovals": expired, "capacityEvictions": capacity,
             "flightFollowersJoined": self.flight_followers_joined.load(Ordering::Relaxed),
             "staleHits": self.stale_hits.load(Ordering::Relaxed),
+            "upstreamTruncated": self.activity.upstream_truncated.load(Ordering::Relaxed),
             "upstreamExchanges": self.upstream_exchanges.load(Ordering::Relaxed),
         })
     }

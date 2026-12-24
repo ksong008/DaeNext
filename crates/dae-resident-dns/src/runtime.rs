@@ -655,7 +655,8 @@ fn dns_response_action_name(action: &ResidentDnsResponseAction) -> &'static str 
 }
 
 pub fn dns_response_rcode(response: &[u8]) -> Option<u16> {
-    (response.len() >= 4).then(|| u16::from_be_bytes([response[2], response[3]]) & 0x000f)
+    let low = u16::from(*response.get(3)? & 15);
+    Some((u16::from(crate::edns::extended_rcode(response)?) << 4) | low)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

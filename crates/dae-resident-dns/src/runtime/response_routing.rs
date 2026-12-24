@@ -1,7 +1,18 @@
 use super::*;
 mod group;
 
-tokio::task_local! { static GROUPED: (); }
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+tokio::task_local! { static GROUPED: Option<Arc<AtomicBool>>; }
+
+pub(super) fn record_truncation(plan: &ResidentDnsPlan) {
+    plan.cache.activity.upstream_truncated.fetch_add(1, Relaxed);
+    let _ = GROUPED.try_with(|flag| {
+        if let Some(flag) = flag {
+            flag.store(true, Relaxed);
+        }
+    });
+}
 
 pub(super) fn in_group() -> bool {
     GROUPED.try_with(|_| ()).is_ok()
@@ -117,16 +128,20 @@ impl Query<'_> {
                 reason,
             ));
         }
-        // This is the only publication site. A losing branch never owns a
-        // cache transaction, including when a response rule reroutes it.
-        record_accepted_dns_response_async(
-            self.plan,
-            self.key,
-            &answer.wire,
-            self.context,
-            refresh,
-        )
-        .await?;
+        // A truncated answer can be relayed, but it never supersedes either
+        // a complete cache entry or its route owner.
+        if answer.wire[2] & 2 == 0 {
+            // This is the only publication site. A losing branch never owns a
+            // cache transaction, including when a response rule reroutes it.
+            record_accepted_dns_response_async(
+                self.plan,
+                self.key,
+                &answer.wire,
+                self.context,
+                refresh,
+            )
+            .await?;
+        }
         let reason = if answer.asis {
             DNS_TRACE_REASON_ASIS_ACCEPTED
         } else {
@@ -184,6 +199,9 @@ impl Query<'_> {
                 (wire, DnsRequestOutboundIndex::ASIS, true)
             };
             validate_dns_response_for_request(self.request, &wire, match_id)?;
+            if wire[2] & 2 != 0 {
+                record_truncation(self.plan);
+            }
             if in_group()
                 && !dae_dns::hot_path::validate_candidate_sections(&wire)
                     .map_err(|e| format!("invalid DNS candidate sections: {e}"))?

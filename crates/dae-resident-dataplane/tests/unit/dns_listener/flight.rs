@@ -59,7 +59,9 @@ async fn tcp_dns_leader_rst_does_not_cancel_live_udp_follower() {
         .await
         .unwrap()
         .unwrap();
-    let udp = Arc::new(TokioUdpSocket::bind("127.0.0.1:0").await.unwrap());
+    let udp = Arc::new(BindUdpSocket::new(
+        TokioUdpSocket::bind("127.0.0.1:0").await.unwrap(),
+    ));
     let udp_client = TokioUdpSocket::bind("127.0.0.1:0").await.unwrap();
     let mut dispatcher = ResidentDnsUdpBindDispatcher::start(
         Arc::clone(&udp),
@@ -72,12 +74,12 @@ async fn tcp_dns_leader_rst_does_not_cancel_live_udp_follower() {
     udp_client
         .send_to(
             &dns_query_for_test(0x2222, "flight.example"),
-            udp.local_addr().unwrap(),
+            udp.io.local_addr().unwrap(),
         )
         .await
         .unwrap();
     let mut buf = [0; 512];
-    let (length, peer) = udp.recv_from(&mut buf).await.unwrap();
+    let (length, peer) = udp.io.recv_from(&mut buf).await.unwrap();
     // Retire the generation while the UDP follower is the last forwarder user.
     let (dns_resources, owner) = dns.resource_owner(ResidentStopSignal::shared()).unwrap();
     let owner = tokio::spawn(owner);

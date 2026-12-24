@@ -82,8 +82,7 @@ pub fn validate_candidate_sections(packet: &[u8]) -> Result<bool, DnsError> {
     for answer in view.answers() {
         answer?;
     }
-    let (_, extended_error) = negative::section_cache_metadata(&view, "")?;
-    Ok(!extended_error)
+    Ok(!negative::section_cache_metadata(&view, "")?.extended_error)
 }
 
 pub fn build_response_cache_plan_with_ttl(
@@ -99,6 +98,38 @@ pub fn build_response_cache_plan_with_ttl(
         cache_ttl,
         usize::MAX,
     )
+}
+
+#[derive(Default)]
+struct AnswerFacts {
+    min_ttl: Option<u32>,
+    ips: Vec<IpAddr>,
+    has_any_ip: bool,
+    terminal_answer: bool,
+    alias: bool,
+}
+
+impl AnswerFacts {
+    fn read(view: &DnsPacketView<'_>, owner: &str, qtype: u16) -> Result<Self, DnsError> {
+        let mut facts = Self::default();
+        let addresses = matches!(qtype, DNS_QTYPE_A | DNS_QTYPE_AAAA);
+        for rr in view.answers() {
+            let rr = rr?;
+            facts.alias |= rr.cname_target().is_some();
+            facts.min_ttl = Some(facts.min_ttl.map_or(rr.ttl(), |old| old.min(rr.ttl())));
+            let matched = rr.qtype() == qtype
+                && (!addresses || rr.ip().is_some())
+                && rr.name().canonical_eq_ignore_ascii_case(owner)?;
+            facts.terminal_answer |= matched;
+            if let Some(ip) = rr.ip() {
+                facts.has_any_ip = true;
+                if !ip.is_unspecified() && (!addresses || matched) {
+                    facts.ips.push(ip);
+                }
+            }
+        }
+        Ok(facts)
+    }
 }
 
 /// Above the wire limit the plan contains routing metadata only. Callers
@@ -130,56 +161,60 @@ pub fn build_bounded_response_cache_plan(
     if cache_host.parse::<IpAddr>().is_ok() {
         return Ok(None);
     }
-    let mut min_ttl = None;
-    let mut ips = Vec::new();
-    let mut has_any_ip = false;
-    let mut answer_count = 0_usize;
-    let mut terminal_answer = false;
-    for answer in response.answers() {
-        let answer = answer?;
-        answer_count += 1;
-        terminal_answer |= answer.qtype() == question.qtype();
-        min_ttl = Some(min_ttl.map_or(answer.ttl(), |ttl: u32| ttl.min(answer.ttl())));
-        if let Some(ip) = answer.ip() {
-            has_any_ip = true;
-            if !ip.is_unspecified() {
-                ips.push(ip);
-            }
-        }
-    }
-    let is_negative = flags & DNS_RCODE_MASK == 3 || !terminal_answer;
-    let terminal = if is_negative {
-        let Some(terminal) = negative::terminal_name(&response, &qname)? else {
+    let mut answers = AnswerFacts::read(&response, &qname, question.qtype())?;
+    let terminal = if answers.alias && question.qtype() != 5 {
+        let Some(name) = negative::terminal_name(&response, &qname)? else {
             return Ok(None);
         };
-        terminal
+        if name != qname {
+            // RR order is arbitrary. Revisit only packets with an alias chain.
+            answers = AnswerFacts::read(&response, &name, question.qtype())?;
+        }
+        Some(name)
     } else {
-        qname.clone()
+        None
     };
-    let (negative_ttl, extended_error) = negative::section_cache_metadata(&response, &terminal)?;
-    if extended_error {
-        return Ok(None);
-    }
-    if is_negative {
-        if has_any_ip {
+    let authority =
+        negative::section_cache_metadata(&response, terminal.as_deref().unwrap_or(&qname))?;
+    use negative::AnswerKind;
+    let kind = authority.classify(
+        flags & DNS_RCODE_MASK == 3,
+        answers.terminal_answer,
+        answers.alias,
+    );
+    let AnswerFacts {
+        has_any_ip,
+        ips,
+        min_ttl,
+        ..
+    } = answers;
+    let answer_count = response.answer_count();
+    match kind {
+        AnswerKind::Invalid | AnswerKind::Referral | AnswerKind::UnresolvedAlias => {
             return Ok(None);
         }
-        let Some(ttl) = negative_ttl else {
-            return Ok(None);
-        };
-        let ttl = min_ttl.map_or(ttl, |answer_ttl: u32| answer_ttl.min(ttl));
-        let fixed = fixed_domain_ttl.map(|fixed| fixed.max(0).min(i64::from(ttl)));
-        if ttl == 0 || fixed == Some(0) {
-            return Ok(None);
+        AnswerKind::Positive => {}
+        AnswerKind::NoData | AnswerKind::NxDomain => {
+            if has_any_ip {
+                return Ok(None);
+            }
+            let Some(ttl) = authority.negative_ttl else {
+                return Ok(None);
+            };
+            let ttl = min_ttl.map_or(ttl, |answer_ttl: u32| answer_ttl.min(ttl));
+            let fixed = fixed_domain_ttl.map(|fixed| fixed.max(0).min(i64::from(ttl)));
+            if ttl == 0 || fixed == Some(0) {
+                return Ok(None);
+            }
+            return build_negative_response_cache_plan(
+                now_unix,
+                (response_packet.len() <= wire_limit).then_some(response_packet),
+                &response,
+                qname,
+                ttl,
+                fixed,
+            );
         }
-        return build_negative_response_cache_plan(
-            now_unix,
-            (response_packet.len() <= wire_limit).then_some(response_packet),
-            &response,
-            qname,
-            ttl,
-            fixed,
-        );
     }
     let Some(min_ttl) = min_ttl else {
         return Ok(None);

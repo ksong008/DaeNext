@@ -44,12 +44,12 @@ fn negative_cache_uses_soa_ttl_and_minimum_and_fixed_ttl_only_shortens() {
                 assert_eq!(plan.entry.deadline_unix, NOW + fixed.unwrap_or(60).min(60));
                 assert!(plan.entry.ips.is_empty());
                 assert!(!plan.entry.has_any_ip);
-                let (_, extended) = section_cache_metadata(
+                let metadata = section_cache_metadata(
                     &DnsPacketView::parse(&plan.entry.packed_response).unwrap(),
                     "example.com.",
                 )
                 .unwrap();
-                assert!(!extended);
+                assert!(!metadata.extended_error);
                 let mut cache = DnsCacheStore::new(8);
                 cache.insert(NOW, plan.key, plan.entry);
                 let mut query = packet[..29].to_vec();
@@ -69,7 +69,9 @@ fn negative_cache_uses_soa_ttl_and_minimum_and_fixed_ttl_only_shortens() {
                 );
                 let view = DnsPacketView::parse(&response).unwrap();
                 assert_eq!(
-                    section_cache_metadata(&view, "example.com.").unwrap().0,
+                    section_cache_metadata(&view, "example.com.")
+                        .unwrap()
+                        .negative_ttl,
                     Some(fixed.unwrap_or(60).min(60) as u32 - 1)
                 );
                 assert!(
@@ -147,4 +149,34 @@ fn negative_cache_excludes_referrals_failures_truncation_and_missing_or_zero_soa
         assert_eq!(plan.min_ttl, 10);
         assert!(!plan.entry.has_any_ip);
     }
+}
+
+#[test]
+fn distinguish_unfinished_alias_from_nodata_referral_and_nxdomain() {
+    let packet = negative(0, 60, 30, true);
+    let view = DnsPacketView::parse(&packet).unwrap();
+    let name = terminal_name(&view, "example.com.").unwrap().unwrap();
+    assert_eq!(name, "y.example.com.");
+    let soa = section_cache_metadata(&view, &name).unwrap();
+    assert_eq!(soa.classify(false, false, true), AnswerKind::NoData);
+    assert_eq!(soa.negative_ttl, Some(30));
+    let mut incomplete = packet[..45].to_vec();
+    incomplete[9] = 0;
+    let missing =
+        section_cache_metadata(&DnsPacketView::parse(&incomplete).unwrap(), &name).unwrap();
+    assert_eq!(
+        missing.classify(false, false, true),
+        AnswerKind::UnresolvedAlias
+    );
+    assert_eq!(missing.classify(false, false, false), AnswerKind::NoData);
+    assert_eq!(missing.classify(true, false, true), AnswerKind::NxDomain);
+    assert!(
+        build_response_cache_plan_from_packet(NOW, &incomplete, None)
+            .unwrap()
+            .is_none()
+    );
+    incomplete[9] = 1;
+    incomplete.extend([0xc0, 12, 0, 2, 0, 1, 0, 0, 0, 60, 0, 2, 0xc0, 12]);
+    let ns = section_cache_metadata(&DnsPacketView::parse(&incomplete).unwrap(), &name).unwrap();
+    assert_eq!(ns.classify(false, false, true), AnswerKind::Referral);
 }

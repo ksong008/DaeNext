@@ -846,3 +846,48 @@ fn cached_ttl_offsets_preserve_opt_flags_and_restore_a_mixed_case_question() {
         )
     );
 }
+
+#[tokio::test]
+async fn protocol_replies_bypass_routing_cache_and_upstream_for_udp_and_tcp() {
+    let plan = ResidentDnsPlan::asis(0);
+    let addr = "127.0.0.1:53".parse().unwrap();
+    let mut query = QUERY.to_vec();
+    query[11] = 1;
+    let opt = [0, 0, 41, 1, 255, 0, 1, 128, 0, 0, 0];
+    query.extend(opt);
+    for version in [1, 255] {
+        query[QUERY.len() + 6] = version;
+        let udp = handle_resident_dns_local_udp_trace_async(&plan, addr, &query)
+            .await
+            .unwrap();
+        let tcp = handle_resident_dns_local_trace_async(&plan, addr, &query)
+            .await
+            .unwrap();
+        for result in [udp, tcp] {
+            assert_eq!(result.trace.rcode, Some(16));
+            assert_eq!(&result.response[2..12], &[129, 128, 0, 1, 0, 0, 0, 0, 0, 1]);
+            assert_eq!(
+                &result.response[QUERY.len()..],
+                &[0, 0, 41, 4, 208, 1, 0, 128, 0, 0, 0]
+            );
+        }
+    }
+    query[11] = 2;
+    query.extend(opt);
+    let mut multiple = QUERY.to_vec();
+    multiple[5] = 2;
+    multiple.extend_from_slice(&QUERY[12..]);
+    let mut zero = QUERY[..12].to_vec();
+    zero[5] = 0;
+    let mut unsupported = QUERY.to_vec();
+    unsupported[2] |= 16;
+    for (request, rcode) in [(multiple, 1), (query, 1), (unsupported, 4), (zero, 4)] {
+        let result = handle_resident_dns_local_udp_trace_async(&plan, addr, &request)
+            .await
+            .unwrap();
+        assert_eq!(result.trace.rcode, Some(rcode));
+        assert_eq!(result.response[2] & 0x78, request[2] & 0x78);
+    }
+    assert_eq!(plan.cache.cache_metrics()["upstreamExchanges"], 0);
+    assert_eq!(plan.cache.cache_metrics()["misses"], 0);
+}

@@ -309,6 +309,35 @@ pub(super) async fn run_resident_dns_bind_listener_async(
     );
 }
 
+struct BindUdpSocket {
+    io: TokioUdpSocket,
+    next_error: Mutex<time::Instant>,
+}
+
+impl BindUdpSocket {
+    fn new(io: TokioUdpSocket) -> Self {
+        Self {
+            io,
+            next_error: Mutex::new(time::Instant::now()),
+        }
+    }
+
+    // Per listener, allow a burst of 64 protocol errors and refill at 250/s.
+    // Only synthetic UDP errors touch this state. No per-source allocations.
+    fn allow_error(&self, now: time::Instant) -> bool {
+        const STEP: std::time::Duration = std::time::Duration::from_millis(4);
+        let Ok(mut next) = self.next_error.lock() else {
+            return false;
+        };
+        let start = (*next).max(now);
+        if start.duration_since(now) >= STEP * 64 {
+            return false;
+        }
+        *next = start + STEP;
+        true
+    }
+}
+
 async fn run_resident_dns_udp_bind_listener_async(
     socket: TokioUdpSocket,
     configured: String,
@@ -337,7 +366,7 @@ async fn run_resident_dns_udp_bind_listener_async(
             "resources": resources.json(),
         }),
     );
-    let socket = Arc::new(socket);
+    let socket = Arc::new(BindUdpSocket::new(socket));
     let semaphore = Arc::new(Semaphore::new(resources.bind_udp_inflight()));
     let mut dispatcher = ResidentDnsUdpBindDispatcher::start(
         Arc::clone(&socket),
@@ -353,7 +382,7 @@ async fn run_resident_dns_udp_bind_listener_async(
         tokio::select! {
             biased;
             _ = stop_listener.cancelled() => break,
-            received = socket.recv_from(&mut buf) => {
+            received = socket.io.recv_from(&mut buf) => {
                 let (read, peer) = match received {
                     Ok(received) => received,
                     Err(err) if err.kind() == io::ErrorKind::WouldBlock => continue,
@@ -373,8 +402,22 @@ async fn run_resident_dns_udp_bind_listener_async(
                         continue;
                     }
                 };
-                let request = buf[..read].to_vec();
+                // Never answer a response or allocate a task for an incomplete header.
+                if read < dae_dns::DNS_HEADER_LEN || buf[2] & 0x80 != 0 {
+                    continue;
+                }
                 let generation = active_generation.load();
+                // The bind endpoint owns these queries. Complete non-standard
+                // headers locally, without a per-packet task or upstream admission.
+                if buf[2] & 0x78 != 0 || buf[4..6] != [0, 1] {
+                    let metrics = &generation.physical.metrics;
+                    metrics.add_upload(read);
+                    let _ = send_resident_dns_udp_bind_failure_response(
+                        &socket, peer, &buf[..read], metrics.as_ref(),
+                    ).await;
+                    continue;
+                }
+                let request = buf[..read].to_vec();
                 let permit = match Arc::clone(&semaphore).try_acquire_owned() {
                     Ok(permit) => permit,
                     Err(tokio::sync::TryAcquireError::NoPermits) => {
@@ -457,7 +500,7 @@ async fn run_resident_dns_udp_bind_listener_async(
 }
 
 async fn handle_resident_dns_udp_bind_packet_async(
-    socket: Arc<TokioUdpSocket>,
+    socket: Arc<BindUdpSocket>,
     local_addr: SocketAddr,
     peer: SocketAddr,
     dns: &ResidentDnsPlan,
@@ -474,7 +517,13 @@ async fn handle_resident_dns_udp_bind_packet_async(
         Ok(result) => {
             let response = result.response;
             let response_len = response.len();
-            match socket.send_to(&response, peer).await {
+            if matches!(result.trace.rcode, Some(1 | 4 | 16))
+                && result.trace.upstream_chain.is_empty()
+                && !socket.allow_error(time::Instant::now())
+            {
+                return;
+            }
+            match socket.io.send_to(&response, peer).await {
                 Ok(sent) => {
                     metrics.add_download(sent);
                     append_event_with_metadata(
@@ -574,7 +623,7 @@ async fn handle_resident_dns_udp_bind_packet_async(
 }
 
 async fn send_resident_dns_udp_bind_failure_response(
-    socket: &TokioUdpSocket,
+    socket: &BindUdpSocket,
     peer: SocketAddr,
     request: &[u8],
     metrics: &ResidentDataplaneMetrics,
@@ -582,7 +631,13 @@ async fn send_resident_dns_udp_bind_failure_response(
     let Some(response) = dns_bind_failure_response(request) else {
         return Ok(());
     };
+    if u16::from(response[3]) & dae_dns::DNS_RCODE_MASK != dae_dns::DNS_RCODE_SERVFAIL
+        && !socket.allow_error(time::Instant::now())
+    {
+        return Ok(());
+    }
     let sent = socket
+        .io
         .send_to(&response, peer)
         .await
         .map_err(|err| format!("send DNS bind UDP failure response: {err}"))?;

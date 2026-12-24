@@ -104,6 +104,15 @@ fn udp_multiplex_validation_rejects_question_mismatch() {
         questions: pending_dns_questions(&expected_view),
         response,
     };
+    let mut matching = a_response_for_query(&expected_query, [192, 0, 2, 1]);
+    matching[..2].copy_from_slice(&UPSTREAM_ID.to_be_bytes());
+    matching[13].make_ascii_uppercase();
+    assert!(validate_and_restore_udp_multiplex_response(&pending, &matching).is_ok());
+    for offset in [expected_query.len() - 1, expected_query.len() - 3, 0] {
+        let mut wrong = matching.clone();
+        wrong[offset] ^= 1;
+        assert!(validate_and_restore_udp_multiplex_response(&pending, &wrong).is_err());
+    }
     let different_query =
         build_dns_query_packet(UPSTREAM_ID, DIFFERENT_QNAME, DNS_QTYPE_A).unwrap();
     let different_response = a_response_for_query(&different_query, [192, 0, 2, 1]);
