@@ -82,3 +82,56 @@ fn map_replacement_at_capacity_keeps_the_exact_expiry_order() {
     assert_eq!(cache.discard_expired_entries_limited(10, 17), 1);
     assert_eq!(cache.len(), 16);
 }
+
+#[test]
+fn equal_deadline_eviction_uses_write_order_and_preserves_it_on_failure() {
+    for capacity in [3, 17] {
+        let mut store = DnsCacheStore::new(capacity);
+        let key = |i| DnsCacheKey::new(format!("z{i}.test"), 1, 1);
+        let entry = || DnsCacheEntry::new(60, 60);
+        for i in 0..capacity {
+            store.insert(0, key(i), entry());
+        }
+        let early = DnsCacheKey::new("a.test", 1, 1);
+        let miss = DnsCacheKey::new("unrelated.test", 1, 1);
+        let rejected = store.insert_with_eviction(early.clone(), entry(), |victims, _| {
+            assert_eq!(victims[0].0, key(0));
+            Err("map failed")
+        });
+        assert!(rejected.is_err());
+        assert_eq!(store.capacity_eviction_key_for_insert(&miss), Some(key(0)));
+        store.insert(0, early.clone(), entry());
+        assert_eq!(store.capacity_eviction_key_for_insert(&miss), Some(key(1)));
+        store.insert(0, key(1), entry());
+        assert_eq!(store.capacity_eviction_key_for_insert(&miss), Some(key(2)));
+        store.insert(0, early.clone(), DnsCacheEntry::new(59, 59));
+        assert_eq!(store.capacity_eviction_key_for_insert(&miss), Some(early));
+    }
+}
+
+#[test]
+fn over_capacity_restore_needs_all_victims_and_retains_order_after_failure() {
+    for capacity in [3, 17] {
+        let mut store = DnsCacheStore::new(capacity);
+        let key = |i| DnsCacheKey::new(format!("k{i}.test"), 1, 1);
+        let entry = || DnsCacheEntry::new(60, 60);
+        store.restore_swept_entries((0..capacity + 2).rev().map(|i| (key(i), entry())));
+        let new = DnsCacheKey::new("new.test", 1, 1);
+        assert!(store.single_address_slot(&new).is_none());
+        for accept in [false, true] {
+            let result = store.insert_with_eviction(new.clone(), entry(), |victims, _| {
+                assert_eq!(victims.len(), 3);
+                for (i, (old, _)) in victims.iter().enumerate() {
+                    assert_eq!(*old, key(capacity + 1 - i));
+                }
+                accept.then_some(()).ok_or(())
+            });
+            assert_eq!(result.is_ok(), accept);
+            assert_eq!(store.len(), if accept { capacity } else { capacity + 2 });
+            assert_eq!(
+                store.stats().remove_callback_total,
+                if accept { 3 } else { 0 }
+            );
+        }
+    }
+}

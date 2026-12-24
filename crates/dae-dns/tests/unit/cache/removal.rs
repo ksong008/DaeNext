@@ -32,8 +32,8 @@ fn stale_and_missing_expiry_batches_make_progress_without_removing_live_entries(
     let live = DnsCacheKey::new("live.test", 1, 1);
     cache.insert(0, live.clone(), DnsCacheEntry::new(200, 200));
     if let DnsCacheEntries::Map { deadlines, .. } = &mut cache.entries {
-        deadlines.insert((10, live.clone()));
-        deadlines.insert((11, DnsCacheKey::new("missing.test", 1, 1)));
+        deadlines.insert((10, 0, live.clone()));
+        deadlines.insert((11, 0, DnsCacheKey::new("missing.test", 1, 1)));
     }
     assert!(cache.expired_entries_shared(20, 1).is_empty());
     assert_eq!(cache.discard_expired_entries_limited(20, 1), 0);
