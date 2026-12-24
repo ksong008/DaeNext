@@ -123,9 +123,16 @@ async fn oversized_foreground_and_prefetch_keep_distinct_stale_and_reload_semant
     let small = padded_response(&payload, 4096);
     let large = padded_response(&payload, 4097);
     let context = ProxyDnsRequestContext::from_timeout(Duration::from_secs(2));
-    record_accepted_dns_response_async(&plan, &key, &small, context, None)
-        .await
-        .unwrap();
+    record_accepted_dns_response_async(
+        &plan,
+        &key,
+        &small,
+        context,
+        None,
+        plan.cache.start(&key.base),
+    )
+    .await
+    .unwrap();
     let (_, hit) = request::lookup(&plan, &key, &request, context)
         .await
         .unwrap()
@@ -142,14 +149,28 @@ async fn oversized_foreground_and_prefetch_keep_distinct_stale_and_reload_semant
         entry: hit.entry.clone(),
     };
     assert!(
-        record_accepted_dns_response_async(&plan, &key, &large, context, Some(refresh))
-            .await
-            .is_err()
+        record_accepted_dns_response_async(
+            &plan,
+            &key,
+            &large,
+            context,
+            Some(refresh),
+            plan.cache.start(&key.base)
+        )
+        .await
+        .is_err()
     );
     assert!(plan.cache.is_current(&key, &hit.entry));
-    record_accepted_dns_response_async(&plan, &key, &large, context, None)
-        .await
-        .unwrap();
+    record_accepted_dns_response_async(
+        &plan,
+        &key,
+        &large,
+        context,
+        None,
+        plan.cache.start(&key.base),
+    )
+    .await
+    .unwrap();
     assert_eq!(plan.cache.cache_metrics()["oversizedSkipped"], 2);
     assert_eq!(plan.cache.entry_count().unwrap(), 0);
     let snapshot = plan.cache.snapshot_for_reload().unwrap();

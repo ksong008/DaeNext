@@ -4,6 +4,7 @@ impl ResidentDnsRuntimeCache {
     pub fn with_cache_entry_limit(cache_entry_limit: usize) -> Self {
         let resources = ResidentDnsResourceProfile::selected();
         Self {
+            publications: Default::default(),
             shards: Self::new_shards(cache_entry_limit.max(1)),
             shard_hasher: RandomState::new(),
             next_sweep: AtomicI64::new(0),
@@ -41,6 +42,7 @@ impl ResidentDnsRuntimeCache {
     ) -> Self {
         let resources = ResidentDnsResourceProfile::selected();
         Self {
+            publications: Default::default(),
             shards: Self::new_shards(resources.dns_cache_entry_limit()),
             shard_hasher: RandomState::new(),
             next_sweep: AtomicI64::new(0),

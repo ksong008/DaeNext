@@ -1,4 +1,5 @@
 mod negative;
+mod service;
 pub use negative::cap_dns_response_ttls;
 
 use std::net::IpAddr;
@@ -141,6 +142,36 @@ pub fn build_bounded_response_cache_plan(
     cache_ttl: u32,
     wire_limit: usize,
 ) -> Result<Option<DnsResponseCachePlan>, DnsError> {
+    let mut disposition = RouteDisposition::Keep;
+    analyze_response(
+        now_unix,
+        response_packet,
+        fixed_domain_ttl,
+        cache_ttl,
+        wire_limit,
+        &mut disposition,
+    )
+}
+
+#[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
+pub enum RouteDisposition {
+    #[default]
+    Keep,
+    Replace,
+    ClearType,
+    ClearName,
+}
+
+/// Cache eligibility is independent from the lifetime of an accepted owner.
+pub fn analyze_response(
+    now_unix: i64,
+    response_packet: &[u8],
+    fixed_domain_ttl: Option<i64>,
+    cache_ttl: u32,
+    wire_limit: usize,
+    disposition: &mut RouteDisposition,
+) -> Result<Option<DnsResponseCachePlan>, DnsError> {
+    *disposition = RouteDisposition::Keep;
     let flags = read_u16(response_packet, 2)?;
     if flags & DNS_FLAG_RESPONSE == 0
         || flags & DNS_FLAG_TRUNCATED != 0
@@ -198,6 +229,11 @@ pub fn build_bounded_response_cache_plan(
             if has_any_ip {
                 return Ok(None);
             }
+            *disposition = if kind == AnswerKind::NxDomain && !answers.alias {
+                RouteDisposition::ClearName
+            } else {
+                RouteDisposition::ClearType
+            };
             let Some(ttl) = authority.negative_ttl else {
                 return Ok(None);
             };
@@ -220,6 +256,7 @@ pub fn build_bounded_response_cache_plan(
         return Ok(None);
     };
 
+    *disposition = RouteDisposition::Replace;
     let client_ttl_zeroed = matches!(question.qtype(), DNS_QTYPE_A | DNS_QTYPE_AAAA);
     let packed_response = if response_packet.len() <= wire_limit {
         normalized_packed_response(response_packet, &response, client_ttl_zeroed)?
@@ -227,6 +264,7 @@ pub fn build_bounded_response_cache_plan(
         Vec::new()
     };
     let positive_ttl = fixed_domain_ttl
+        .filter(|_| min_ttl != 0)
         .or_else(|| (cache_ttl != 0 && min_ttl != 0).then_some(i64::from(cache_ttl)));
     let (deadline_unix, original_deadline_unix) =
         effective_deadline_from_ttl(now_unix, i64::from(min_ttl), positive_ttl);
@@ -234,7 +272,25 @@ pub fn build_bounded_response_cache_plan(
     let mut entry = DnsCacheEntry::new(deadline_unix, original_deadline_unix);
     entry.route_owner_key = key.to_string();
     entry.ips = ips;
-    entry.has_any_ip = has_any_ip;
+    if matches!(question.qtype(), 64 | 65) && question.qclass() == 1 {
+        let (hints, targets): (Vec<_>, Vec<_>) = service::addresses(
+            &response,
+            terminal.as_deref().unwrap_or(&qname),
+            question.qtype(),
+        )?
+        .into_iter()
+        .unzip();
+        entry.ips = hints;
+        entry.hint_targets = Some(targets.into_boxed_slice());
+        if !entry.ips.is_empty() {
+            // One RRset is replaced as a whole. Never extend its address
+            // hints through a fixed TTL override or a stale cache hit.
+            let until = now_unix.saturating_add(i64::from(min_ttl.min(15)));
+            entry.deadline_unix = entry.deadline_unix.min(until);
+            entry.original_deadline_unix = entry.original_deadline_unix.min(until);
+        }
+    }
+    entry.has_any_ip = has_any_ip || !entry.ips.is_empty();
     entry.packed_response = packed_response;
 
     Ok(Some(DnsResponseCachePlan {

@@ -2,6 +2,7 @@ use super::*;
 use crate::cache::DNS_RUNTIME_CACHE_MAX_PACKED_RESPONSE_BYTES as WIRE_LIMIT;
 use std::sync::atomic::Ordering;
 
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn plan_dns_response_cache(
     plan: &ResidentDnsPlan,
     now: i64,
@@ -24,17 +25,28 @@ pub(super) async fn record_accepted_dns_response_async(
     response: &[u8],
     context: ProxyDnsRequestContext,
     refresh: Option<RefreshGuard>,
+    version: crate::cache::Publication,
 ) -> Result<(), String> {
-    let now_unix = unix_now();
-    let Some(cache_plan) = plan_dns_response_cache(plan, now_unix, response)? else {
-        if refresh.is_some() {
-            return Err("DNS prefetch response is not cacheable".into());
-        }
-        if plan.cache.stale_enabled() && response[3] & 0x0f != 2 {
-            plan.cache.discard_response(cache_key);
-        }
-        return Ok(());
-    };
+    use dae_dns::hot_path::RouteDisposition;
+    let now = unix_now();
+    let mut action = RouteDisposition::Keep;
+    let fixed = fixed_domain_ttl_for_response(plan, response)?;
+    let parsed = dae_dns::hot_path::analyze_response(
+        now,
+        response,
+        fixed,
+        plan.cache_ttl,
+        WIRE_LIMIT,
+        &mut action,
+    )
+    .map_err(|e| format!("analyze DNS response: {e}"))?;
+    if action == RouteDisposition::Keep {
+        return if refresh.is_some() {
+            Err("DNS refresh yielded no usable answer".into())
+        } else {
+            Ok(())
+        };
+    }
     let oversized = response.len() > WIRE_LIMIT;
     if oversized {
         plan.cache
@@ -42,39 +54,73 @@ pub(super) async fn record_accepted_dns_response_async(
             .oversized
             .fetch_add(1, Ordering::Relaxed);
     }
-    if refresh.as_ref().is_some_and(|guard| {
-        !guard.current() || oversized || cache_plan.entry.deadline_unix <= now_unix
-    }) {
+    let can_store = !oversized
+        && parsed
+            .as_ref()
+            .is_some_and(|p| p.min_ttl != 0 && p.entry.deadline_unix > now);
+    if refresh.as_ref().is_some_and(|g| !g.current() || !can_store) {
         return Err("DNS prefetch superseded or unusable".into());
     }
+    let whole = action == RouteDisposition::ClearName;
+    let mut accepted = parsed.unwrap_or_else(|| DnsResponseCachePlan {
+        key: cache_key.base.clone(),
+        entry: dae_dns::DnsCacheEntry::new(now, now),
+        min_ttl: 0,
+        answer_count: 0,
+        ip_count: 0,
+        client_ttl_zeroed: false,
+    });
+    if accepted.min_ttl == 0 {
+        accepted.entry.original_deadline_unix = now;
+    }
+    let key = cache_key.with_base(accepted.key.clone());
     let cache = Arc::clone(&plan.cache);
-    let key = cache_key.with_base(cache_plan.key.clone());
-    let routed = plan.domain_routing.is_some();
-    let publish = move |accepted: DnsResponseCachePlan| {
-        if routed {
-            cache.discard_conflicting_answers(&accepted.key, &accepted.entry);
-        }
-        if oversized {
-            if cache.stale_enabled() {
-                cache.discard_response(&key)
+    let publish = move |p: DnsResponseCachePlan| {
+        if whole {
+            for qtype in [1, 28, 64, 65] {
+                if p.key.qtype != qtype {
+                    cache.discard_base_key(&DnsCacheKey {
+                        qtype,
+                        ..p.key.clone()
+                    })?;
+                }
             }
+        }
+        if !can_store {
+            cache.discard_base_key(&p.key)?;
             return Ok(());
         }
-        cache.insert_response(now_unix, key, accepted.entry)
+        cache.discard_conflicting_answers(&p.key, &p.entry);
+        cache.insert_response(now, key, p.entry)
     };
     if let Some(routing) = &plan.domain_routing {
+        let background = refresh.is_some();
+        let change = crate::domain_routing::Change {
+            whole,
+            version,
+            refresh,
+            cache: Arc::clone(&plan.cache),
+        };
         if !routing
-            .record_accepted_response_async(cache_plan, context, refresh, publish)
+            .record_accepted_response_async(accepted, context, Some(change), publish)
             .await?
         {
             plan.cache
                 .activity
                 .route_write_failures
                 .fetch_add(1, Ordering::Relaxed);
+            if background {
+                return Err("DNS refresh could not synchronize routes".into());
+            }
         }
         Ok(())
     } else {
-        publish(cache_plan)
+        version.commit(whole, || {
+            if refresh.is_some_and(|g| !g.current()) {
+                return Err("DNS refresh lost ownership".into());
+            }
+            publish(accepted)
+        })
     }
 }
 

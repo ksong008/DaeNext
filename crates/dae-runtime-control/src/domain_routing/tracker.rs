@@ -1,5 +1,9 @@
 use super::*;
 impl DomainRoutingTracker {
+    pub fn merged_bitmap(&self, key: &DomainRoutingIpKey) -> Option<[u32; 32]> {
+        self.ips.get(key).map(|state| state.merged)
+    }
+
     pub fn sync_owner(&mut self, owner_key: &str, snapshot: DomainRoutingOwnerSnapshot) {
         let _ = self.apply_owner_update(owner_key, snapshot);
     }
