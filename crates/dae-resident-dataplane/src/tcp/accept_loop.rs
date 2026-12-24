@@ -20,7 +20,9 @@ pub(crate) async fn resident_tcp_accept_loop_async(
         );
         return;
     }
-    let listener = match tokio::io::unix::AsyncFd::new(listener) {
+    // SAFETY: The owned std TcpListener keeps the same open descriptor until
+    // the registration is dropped. The accept loop only borrows it to accept.
+    let listener = match unsafe { tokio::io::unix::AsyncFd::register(listener) } {
         Ok(listener) => listener,
         Err(err) => {
             append_event(

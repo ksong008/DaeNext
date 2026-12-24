@@ -1,5 +1,11 @@
 use super::*;
 
+pub(super) fn register_socket(socket: UdpSocket) -> io::Result<AsyncFd<UdpSocket>> {
+    // SAFETY: The owned std UdpSocket keeps its descriptor open and stable.
+    // Batch receives only borrow it and never close or replace the descriptor.
+    unsafe { AsyncFd::register(socket) }.map_err(Into::into)
+}
+
 pub(super) struct UdpIngressBatch {
     pub(super) truncated: usize,
     pub(super) control_truncated: usize,

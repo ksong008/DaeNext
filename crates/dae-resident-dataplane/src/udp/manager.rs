@@ -205,7 +205,7 @@ pub(super) async fn run_resident_udp_session_manager_async(
         );
         return report;
     }
-    let socket = match AsyncFd::new(socket) {
+    let socket = match ingress::register_socket(socket) {
         Ok(socket) => socket,
         Err(err) => {
             let report = udp_session_manager_start_failure("async-fd", err.to_string());

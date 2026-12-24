@@ -9,7 +9,7 @@ async fn ingress_batch_obeys_its_drain_budget_without_losing_packets() {
     for value in [1_u8, 2, 3] {
         sender.send_to(&[value], target).unwrap();
     }
-    let socket = AsyncFd::new(receiver).unwrap();
+    let socket = register_socket(receiver).unwrap();
     let pool = UdpPayloadPool::new(4, 1);
     let mut batch_receiver = UdpBatchReceiver::new(2);
     let mut packets = Vec::new();
@@ -52,7 +52,7 @@ async fn ingress_batch_preserves_zero_length_and_large_datagrams() {
     let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
     sender.send_to(&[], target).unwrap();
     sender.send_to(&vec![0x5a; 16 * 1024], target).unwrap();
-    let socket = AsyncFd::new(receiver).unwrap();
+    let socket = register_socket(receiver).unwrap();
     let pool = UdpPayloadPool::new(4, 1);
     let mut batch_receiver = UdpBatchReceiver::new(8);
     let mut packets = Vec::new();
@@ -80,7 +80,7 @@ async fn ingress_falls_back_to_scalar_for_socket_lifetime() {
     let target = receiver.local_addr().unwrap();
     let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
     sender.send_to(b"fallback", target).unwrap();
-    let socket = AsyncFd::new(receiver).unwrap();
+    let socket = register_socket(receiver).unwrap();
     let pool = UdpPayloadPool::new(4, 1);
     let mut batch_receiver = UdpBatchReceiver::new(8);
     batch_receiver.force_next_errno(libc::ENOSYS);
@@ -108,7 +108,7 @@ async fn ingress_retries_interrupted_recvmmsg_without_losing_the_datagram() {
     let target = receiver.local_addr().unwrap();
     let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
     sender.send_to(b"retry-eintr", target).unwrap();
-    let socket = AsyncFd::new(receiver).unwrap();
+    let socket = register_socket(receiver).unwrap();
     let pool = UdpPayloadPool::new(4, 1);
     let mut batch_receiver = UdpBatchReceiver::new(8);
     batch_receiver.force_next_errno(libc::EINTR);

@@ -36,7 +36,7 @@ async fn logical_upload_eof_keeps_websocket_download_open() {
 #[tokio::test]
 async fn websocket_payload_driver_propagates_upload_write_failure() {
     let (upload, peer_read) = tokio::io::duplex(1024);
-    let (download, _peer_write) = tokio::io::simplex(1024);
+    let (_peer_write, download) = tokio_util::io::simplex::new(1024);
     drop(peer_read);
     let (_, upload) = tokio::io::split(upload);
     let mut stream = spawn_websocket_payload_stream(tokio::io::join(download, upload), Vec::new());

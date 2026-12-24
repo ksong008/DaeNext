@@ -1,7 +1,7 @@
 pub const QUINN_VERSION: &str = "0.11.9";
 pub const H3_VERSION: &str = "0.0.8";
 pub const H3_QUINN_VERSION: &str = "0.0.10";
-pub const TOKIO_VERSION: &str = "1.52.3";
+pub const TOKIO_VERSION: &str = "1.55.0";
 pub const QUINN_FEATURES: &[&str] = &["runtime-tokio"];
 pub const QUINN_CRYPTO_PROVIDER: &str = "quinn-boring";
 pub const TOKIO_FEATURES: &[&str] = &["rt", "net", "time", "io-util", "sync"];
