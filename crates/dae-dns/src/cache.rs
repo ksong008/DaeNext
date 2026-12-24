@@ -21,6 +21,8 @@ pub struct DnsCacheEntry {
     pub route_owner_key: String,
     pub domain_bitmap: Vec<u32>,
     pub ips: Vec<IpAddr>,
+    /// Ordered canonical CNAME targets, excluding the policy name.
+    pub aliases: Option<Arc<[String]>>,
     pub hint_targets: Option<Box<[String]>>,
     pub has_any_ip: bool,
     pub deadline_unix: i64,
@@ -34,6 +36,7 @@ impl DnsCacheEntry {
             route_owner_key: String::new(),
             domain_bitmap: Vec::new(),
             ips: Vec::new(),
+            aliases: None,
             hint_targets: None,
             has_any_ip: false,
             deadline_unix,

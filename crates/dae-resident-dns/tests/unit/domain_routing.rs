@@ -810,3 +810,6 @@ fn newly_matched_response_restores_only_routing_fields() {
 
 #[path = "domain_routing/recovery.rs"]
 mod recovery;
+
+#[path = "domain_routing/dependencies.rs"]
+mod dependencies_tests;

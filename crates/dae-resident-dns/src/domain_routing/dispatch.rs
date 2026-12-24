@@ -98,9 +98,14 @@ impl ResidentDnsDomainRouting {
                 {
                     return Err(Kind::Superseded.error("DNS prefetch superseded before commit"));
                 }
+                if let Some(c) = &change
+                    && c.version.superseded(&cache_plan.key, &cache_plan.entry)
+                {
+                    return Err(Kind::Superseded.error("DNS target invalidated before publication"));
+                }
                 let whole = change.as_ref().is_some_and(|c| c.whole);
                 let ok = routing
-                    .commit_live(&cache_plan, whole, mutation)
+                    .commit_live(&cache_plan, change.as_ref(), mutation)
                     .map_err(|e| Kind::Projection.error(e))?;
                 revision.committed()?;
                 routing.maintenance.notify_deadline_changed();

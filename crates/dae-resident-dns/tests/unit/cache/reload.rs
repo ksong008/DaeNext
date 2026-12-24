@@ -163,7 +163,16 @@ fn second_chance_preserves_a_referenced_answer_and_its_shared_key_on_reload() {
     insert(2);
     let touch = || {
         let mut state = cache.shards[0].lock().unwrap();
-        assert!(lookup_scoped_response_snapshot(&mut state, now, &make_key(1), false).is_some());
+        assert!(
+            lookup_scoped_response_snapshot(
+                &mut state,
+                now,
+                &make_key(1),
+                false,
+                &cache.publications
+            )
+            .is_some()
+        );
     };
     touch();
     insert(3);

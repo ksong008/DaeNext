@@ -81,6 +81,15 @@ pub(super) async fn record_accepted_dns_response_async(
         ip_count: 0,
         client_ttl_zeroed: false,
     });
+    if !can_store
+        && accepted.entry.aliases.is_none()
+        && response[6..8] != [0, 0]
+        && action == RouteDisposition::ClearType
+    {
+        accepted.entry.aliases =
+            dae_dns::hot_path::uncached_alias_path(response, &cache_key.base.qname)
+                .map_err(|e| Kind::Protocol.error(e.to_string()))?;
+    }
     if cache_key.base.view_id != 0 {
         accepted.key.view_id = cache_key.base.view_id;
         accepted.entry.route_owner_key = accepted.key.to_string();
@@ -112,6 +121,8 @@ pub(super) async fn record_accepted_dns_response_async(
         let background = refresh.is_some();
         let change = crate::domain_routing::Change {
             whole,
+            negative: action != RouteDisposition::Replace,
+            nx: response[3] & 15 == 3,
             version,
             refresh,
             cache: Arc::clone(&plan.cache),

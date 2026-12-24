@@ -22,7 +22,7 @@ fn one_terminal_outcome_even_on_cancel_and_transport_errors() {
             .sum::<u64>(),
         3
     );
-    assert!(timeout.unwrap_err().stale);
+    assert!(timeout.is_err_and(|e| e.stale));
     let invalid = Failure::from(Transport::protocol("timed out"));
     assert_eq!(invalid.kind, Kind::Protocol);
     assert!(!invalid.stale);

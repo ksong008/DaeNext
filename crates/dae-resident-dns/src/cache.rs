@@ -137,6 +137,7 @@ struct ResidentDnsStoredCacheEntry {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct EntryMetadata {
+    dependency_epoch: u64,
     layout: WireLayout,
     heat: u8,
     referenced: bool,
@@ -407,7 +408,8 @@ impl ResidentDnsRuntimeCache {
             .entries
             .get(key)
             .is_some_and(|s| {
-                Arc::ptr_eq(entry, &s.entry)
+                self.publications.valid(&key.base, s)
+                    && Arc::ptr_eq(entry, &s.entry)
                     && now < until
                     && s.stale_until.is_some_and(|end| end >= until)
             })
@@ -425,7 +427,10 @@ impl ResidentDnsRuntimeCache {
         let (entry, layout, until) = {
             let state = lock_cache_shard(self.shard(&key.base));
             let stored = state.entries.get(key)?;
-            if stored.entry.deadline_unix > now || stored.stale_until? <= now {
+            if !self.publications.valid(&key.base, stored)
+                || stored.entry.deadline_unix > now
+                || stored.stale_until? <= now
+            {
                 return None;
             }
             (
@@ -597,7 +602,13 @@ impl ResidentDnsRuntimeCache {
         // serialize other cache users or mutate the stored response.
         let entry = {
             let mut state = lock_cache_shard(self.shard(&key.base));
-            lookup_scoped_response_snapshot(&mut state, now_unix, key, ignore_fixed_ttl)
+            lookup_scoped_response_snapshot(
+                &mut state,
+                now_unix,
+                key,
+                ignore_fixed_ttl,
+                &self.publications,
+            )
         };
         let Some(hit) = entry else {
             return Ok(None);
@@ -685,7 +696,9 @@ impl ResidentDnsRuntimeCache {
     ) -> bool {
         let state = lock_cache_shard(self.shard(&key.base));
         state.entries.get(key).is_some_and(|stored| {
-            Arc::ptr_eq(&stored.entry, entry) && entry.deadline_unix > unix_now()
+            self.publications.valid(&key.base, stored)
+                && Arc::ptr_eq(&stored.entry, entry)
+                && entry.deadline_unix > unix_now()
         })
     }
 
@@ -705,7 +718,9 @@ impl ResidentDnsRuntimeCache {
             .range::<ResidentDnsResponseCacheKey, _>(first_scoped_key..)
             .take_while(|(candidate, _)| &candidate.base == key)
             .any(|(_, stored)| {
-                stored.entry.lookup_deadline(ignore_fixed_ttl) > now_unix && stored.entry.has_any_ip
+                stored.entry.lookup_deadline(ignore_fixed_ttl) > now_unix
+                    && stored.entry.has_any_ip
+                    && self.publications.valid(key, stored)
             }))
     }
 
@@ -733,6 +748,7 @@ impl ResidentDnsRuntimeCache {
         let lifetime = entry.deadline_unix.saturating_sub(now_unix);
         let positive = lifetime > 0 && is_positive_response(&key, &entry);
         let metadata = EntryMetadata {
+            dependency_epoch: self.publications.epoch(),
             layout: WireLayout::index(&entry.packed_response).unwrap_or_default(),
             refresh_at: (positive && lifetime >= 5).then(|| {
                 let permille =

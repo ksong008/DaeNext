@@ -155,7 +155,9 @@ fn negative_cache_excludes_referrals_failures_truncation_and_missing_or_zero_soa
 fn distinguish_unfinished_alias_from_nodata_referral_and_nxdomain() {
     let packet = negative(0, 60, 30, true);
     let view = DnsPacketView::parse(&packet).unwrap();
-    let name = terminal_name(&view, "example.com.").unwrap().unwrap();
+    let (mut path, ttl) = alias_path(&view, "example.com.").unwrap().unwrap();
+    let name = path.pop().unwrap();
+    assert_eq!(ttl, 10);
     assert_eq!(name, "y.example.com.");
     let soa = section_cache_metadata(&view, &name).unwrap();
     assert_eq!(soa.classify(false, false, true), AnswerKind::NoData);
@@ -179,4 +181,52 @@ fn distinguish_unfinished_alias_from_nodata_referral_and_nxdomain() {
     incomplete.extend([0xc0, 12, 0, 2, 0, 1, 0, 0, 0, 60, 0, 2, 0xc0, 12]);
     let ns = section_cache_metadata(&DnsPacketView::parse(&incomplete).unwrap(), &name).unwrap();
     assert_eq!(ns.classify(false, false, true), AnswerKind::Referral);
+}
+
+#[test]
+fn out_of_order_chain_excludes_unrelated_ttls_and_rejects_ambiguous_paths() {
+    let mut message = negative(0, 30, 30, false)[..29].to_vec();
+    message[9] = 0;
+    fn append(p: &mut Vec<u8>, owner: u8, kind: u8, ttl: u8, data: &[u8]) {
+        p[7] += 1;
+        if owner != 0 {
+            p.extend([1, owner]);
+        }
+        p.extend([0xc0, 12, 0, kind, 0, 1, 0, 0, 0, ttl, 0, data.len() as u8]);
+        p.extend(data);
+    }
+    append(&mut message, b'b', 1, 60, &[192, 0, 2, 1]);
+    append(&mut message, b'x', 1, 0, &[192, 0, 2, 2]);
+    append(&mut message, b'a', 5, 21, &[1, b'b', 0xc0, 12]);
+    append(&mut message, 0, 5, 35, &[1, b'a', 0xc0, 12]);
+    let plan = build_response_cache_plan_from_packet(NOW, &message, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(plan.min_ttl, 21);
+    assert_eq!(
+        plan.entry.ips,
+        vec!["192.0.2.1".parse::<std::net::IpAddr>().unwrap()]
+    );
+    assert_eq!(
+        plan.entry.aliases.as_deref().unwrap(),
+        ["a.example.com.", "b.example.com."]
+    );
+    for (owner, target) in [(0, b'c'), (b'b', b'a')] {
+        let mut invalid = message.clone();
+        append(&mut invalid, owner, 5, 20, &[1, target, 0xc0, 12]);
+        assert!(
+            build_response_cache_plan_from_packet(NOW, &invalid, None)
+                .unwrap()
+                .is_none()
+        );
+    }
+    let mut cycle = message[..29].to_vec();
+    cycle[7] = 0;
+    append(&mut cycle, 0, 5, 20, &[1, b'a', 0xc0, 12]);
+    append(&mut cycle, b'a', 5, 20, &[0xc0, 12]);
+    assert!(
+        build_response_cache_plan_from_packet(NOW, &cycle, None)
+            .unwrap()
+            .is_none()
+    );
 }

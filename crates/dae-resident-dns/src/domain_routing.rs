@@ -19,6 +19,7 @@ use dae_resident_core::{LogicalGenerationId, PhysicalRuntimeId};
 
 use super::unix_now;
 
+mod dependencies;
 mod dispatch;
 mod projection;
 mod submissions;
@@ -113,6 +114,7 @@ struct ResidentDnsDomainRoutingState {
     owner: DomainRoutingOwner,
     owner_checked_out: bool,
     temporary: temporary::Index,
+    dependencies: dependencies::Index,
     cache: DnsCacheStore,
     domain_bitmap: Vec<u32>,
 }
@@ -198,6 +200,7 @@ impl ResidentDnsDomainRouting {
                 owner: DomainRoutingOwner::default(),
                 owner_checked_out: false,
                 temporary: Default::default(),
+                dependencies: Default::default(),
                 cache: DnsCacheStore::new(
                     ResidentDnsResourceProfile::selected().dns_routing_cache_entry_limit(),
                 ),
@@ -292,7 +295,7 @@ impl ResidentDnsDomainRouting {
                 state.restore_owner(owner, _mutation);
                 result
                     .map_err(|e| CommitError::Map(format!("remove superseded DNS owner: {e}")))?;
-                state.cache.discard(&revision.key);
+                state.discard_owner(&revision.key);
                 self.owners_changed();
             }
             drop(state);
@@ -332,9 +335,7 @@ impl ResidentDnsDomainRouting {
                 "apply resident DNS domain routing response: {error}"
             ))
         })?;
-        state
-            .cache
-            .insert_with_eviction(plan.key, plan.entry, |_, _| Ok::<_, String>(()))?;
+        state.install_owner(plan.key, plan.entry)?;
         if replaces || evicted.is_some() {
             self.owners_changed();
         }
@@ -408,7 +409,7 @@ impl ResidentDnsDomainRouting {
         result.map_err(|e| format!("remove resident DNS domain routing owner: {e}"))?;
         self.response_revisions.invalidate(key)?;
         drop(entry);
-        state.cache.discard(key);
+        state.discard_owner(key);
         self.owners_changed();
         drop(state);
         remove_response()?;
@@ -457,6 +458,9 @@ impl ResidentDnsDomainRouting {
         result.map_err(|err| format!("remove expired resident DNS domain routing owner: {err}"))?;
         for (id, _) in temporary {
             state.temporary.remove(&id);
+        }
+        for (key, entry) in &expired {
+            state.dependencies.unlink(key, entry);
         }
         drop(expired);
         self.owners_changed();
@@ -645,6 +649,7 @@ fn routing_update(
     } else {
         source.route_owner_key.clone()
     };
+    entry.aliases = source.aliases.clone();
     entry.ips = source.ips.clone();
     entry.has_any_ip = source.has_any_ip;
     entry.domain_bitmap.extend_from_slice(bitmap);
