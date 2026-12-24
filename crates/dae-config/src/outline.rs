@@ -172,6 +172,8 @@ fn dns_outline() -> Value {
         "structure": [
             leaf("IpVersionPrefer", "ipversion_prefer", "int", None, Some("0 means no family preference; 4 prefers IPv4 and 6 prefers IPv6 for internal address ordering and connection establishment while retaining the other family as fallback. Client A/AAAA DNS responses are preserved. Strict family-only modes are not admitted."), false, false),
             leaf("MaxTtl","max_ttl","uint32",Some("0"),Some("Cap DNS answer and route lifetime in seconds. Zero disables the cap."),false,false),
+            leaf("Hosts","hosts","config.KeyableString",None,Some("Static DNS names mapped to address lists."),true,false),
+            leaf("Views","views","config.KeyableString",None,Some("Ordered DNS rules for ingress, client, suffix, type, action and optional ECS prefix."),true,false),
             leaf("Resolver","resolver","config.KeyableString",None,Some("Named DNS upstream groups and aliases."),true,false),
             leaf("CacheTtl", "cache_ttl", "uint32", Some("0"), Some("Seconds to cache positive DNS answers. Zero follows upstream TTL. A matching fixed_domain_ttl takes precedence."), false, false),
             leaf("Prefetch", "prefetch", "bool", Some("false"), Some("Refresh frequently used positive DNS answers shortly before expiry."), false, false),

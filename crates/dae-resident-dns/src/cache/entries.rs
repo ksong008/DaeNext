@@ -156,6 +156,9 @@ pub(super) fn cache_entry_bytes(key: &ResidentDnsResponseCacheKey, entry: &DnsCa
         + entry.route_owner_key.capacity()
         + entry.ips.capacity() * size_of::<std::net::IpAddr>()
         + entry.domain_bitmap.capacity() * size_of::<u32>()
+        + entry.hint_targets.as_deref().map_or(0, |targets| {
+            size_of_val(targets) + targets.iter().map(String::capacity).sum::<usize>()
+        })
         + entry.packed_response.capacity()
 }
 

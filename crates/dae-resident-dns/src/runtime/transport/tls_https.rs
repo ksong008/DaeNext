@@ -135,7 +135,7 @@ pub async fn open_dns_boring_tls_stream_async(
     context: ProxyDnsRequestContext,
 ) -> Result<ResidentDnsTlsStream, String> {
     let context = budget::handshake(context);
-    let tls_context = resident_dns_boring_context(alpn)?;
+    let tls_context = boring_context_for_authority(alpn, &upstream.target.authority)?;
     let tls = time::timeout_at(
         context.deadline(),
         connect_boring_tls_async(&tls_context, &upstream.target.host, stream),
@@ -148,14 +148,23 @@ pub async fn open_dns_boring_tls_stream_async(
             upstream.tag, upstream.target.authority
         )
     })?;
+    crate::domain_routing::timings::handshake(!alpn.is_empty(), tls.ssl().session_reused());
     Ok(ResidentDnsTlsStream::Boring(tls))
 }
 
+#[cfg(test)]
 fn resident_dns_boring_context(alpn: &[&str]) -> Result<Arc<SslContext>, String> {
+    boring_context_for_authority(alpn, "")
+}
+
+fn boring_context_for_authority(alpn: &[&str], authority: &str) -> Result<Arc<SslContext>, String> {
     static CACHE: OnceLock<ResidentDnsTlsContextCache> = OnceLock::new();
     let snapshot =
         system_ca_snapshot().map_err(|err| format!("load DNS system CA bundle: {err}"))?;
-    let key = (snapshot.identity().clone(), alpn.join("\0"));
+    let key = (
+        snapshot.identity().clone(),
+        format!("{authority}\0{}", alpn.join("\0")),
+    );
     let cache = CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
     if let Some(context) = lock_boring_context_cache(cache).get(&key).cloned() {
         return Ok(context);
@@ -168,6 +177,9 @@ fn resident_dns_boring_context(alpn: &[&str]) -> Result<Arc<SslContext>, String>
         .map_err(|err| format!("build DNS BoringSSL context: {err}"))?;
     let mut guard = lock_boring_context_cache(cache);
     guard.retain(|(identity, _), _| identity == &key.0);
+    if guard.len() >= 128 && !guard.contains_key(&key) {
+        guard.pop_first();
+    }
     Ok(guard
         .entry(key)
         .or_insert_with(|| Arc::clone(&context))

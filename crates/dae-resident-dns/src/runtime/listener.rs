@@ -7,6 +7,10 @@ use std::cell::RefCell;
 thread_local! {static OUTPUT:RefCell<Vec<Vec<u8>>>=const{RefCell::new(Vec::new())};}
 tokio::task_local! {static LOCAL_UDP:();}
 
+pub(super) fn udp() -> bool {
+    LOCAL_UDP.try_with(|_| ()).is_ok()
+}
+
 pub(super) fn buffer() -> Vec<u8> {
     if LOCAL_UDP.try_with(|_| ()).is_ok() {
         OUTPUT
@@ -30,6 +34,20 @@ impl ResidentDnsPlan {
         })
     }
 
+    pub async fn local_tcp(
+        &self,
+        local: SocketAddr,
+        peer: SocketAddr,
+        request: &[u8],
+    ) -> Result<ResidentDnsQueryResult, String> {
+        views::CLIENT
+            .scope(
+                peer.ip(),
+                handle_resident_dns_local_trace_async(self, local, request),
+            )
+            .await
+    }
+
     pub async fn local_udp(
         &self,
         local: SocketAddr,
@@ -37,31 +55,33 @@ impl ResidentDnsPlan {
         payload: &[u8],
         diagnostic: bool,
     ) -> Result<(Vec<u8>, Option<ResidentDnsTraceSummary>, bool), String> {
-        let _ = peer;
-        LOCAL_UDP
-            .scope((), async {
-                if diagnostic {
-                    let result =
-                        handle_resident_dns_local_udp_trace_async(self, local, payload).await?;
-                    let limit = matches!(result.trace.rcode, Some(1 | 4 | 16))
-                        && result.trace.upstream_chain.is_empty();
-                    return Ok((result.response, Some(result.trace), limit));
-                }
-                match check_query(payload)? {
-                    CheckedQuery::Reply(wire) => Ok((wire, None, true)),
-                    CheckedQuery::Query(view, opt) => {
-                        let wire = handle_resident_dns_request_without_preference(
-                            self, local, &view, None,
-                        )
-                        .await?;
-                        Ok((
-                            crate::udp_response::fit_with_edns(&view, opt, wire)?,
-                            None,
-                            false,
-                        ))
+        views::CLIENT
+            .scope(
+                peer.ip(),
+                LOCAL_UDP.scope((), async {
+                    if diagnostic {
+                        let result =
+                            handle_resident_dns_local_udp_trace_async(self, local, payload).await?;
+                        let limit = matches!(result.trace.rcode, Some(1 | 4 | 16))
+                            && result.trace.upstream_chain.is_empty();
+                        return Ok((result.response, Some(result.trace), limit));
                     }
-                }
-            })
+                    match check_query(payload)? {
+                        CheckedQuery::Reply(wire) => Ok((wire, None, true)),
+                        CheckedQuery::Query(view, opt) => {
+                            let wire = handle_resident_dns_request_without_preference(
+                                self, local, &view, None,
+                            )
+                            .await?;
+                            Ok((
+                                crate::udp_response::fit_with_edns(&view, opt, wire)?,
+                                None,
+                                false,
+                            ))
+                        }
+                    }
+                }),
+            )
             .await
     }
 }

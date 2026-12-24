@@ -9,7 +9,7 @@ async fn failed_add_and_delete_are_reconciled_even_without_a_new_query() {
     fn apply(_: u32, u: &[DomainRoutingStateEntry], d: &[DomainRoutingIpKey]) -> io::Result<()> {
         let n = CALLS.fetch_add(1, Ordering::SeqCst);
         assert_eq!((u.len(), d.len()), if n < 2 { (1, 0) } else { (0, 1) });
-        if n % 2 == 0 {
+        if n.is_multiple_of(2) {
             Err(io::Error::other("transaction and rollback failed"))
         } else {
             Ok(())

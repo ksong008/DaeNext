@@ -66,7 +66,7 @@ fn collect(data: &[u8], ips: &mut Vec<IpAddr>) -> Option<()> {
                     return None;
                 }
                 let mut last = 0;
-                for pair in v.chunks_exact(2) {
+                for pair in v.as_chunks::<2>().0 {
                     let k = u16::from_be_bytes([pair[0], pair[1]]);
                     if k <= last || k > 6 {
                         return None;

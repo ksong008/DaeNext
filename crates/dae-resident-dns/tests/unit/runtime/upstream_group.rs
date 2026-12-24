@@ -344,3 +344,56 @@ async fn ordered_prefers_a_valid_primary_but_never_waits_for_a_blackhole() {
         assert_eq!(result.unwrap()[3] & 15, if silent { 0 } else { 3 });
     }
 }
+
+#[tokio::test]
+async fn view_policy_isolates_local_empty_hosts_and_default_cache() {
+    let text = "global {}\nrouting {}\ndns {\n hosts {\n example.test: '192.0.2.22'\n }\n views {\n a: 'bind 192.0.2.0/24 example.test A ip=192.0.2.42'\n b: 'bind 192.0.2.0/24 example.test AAAA empty'\n }\n}";
+    let config =
+        dae_config::schema::build_config(&dae_config::parser::parse_config(text).unwrap()).unwrap();
+    let named = named::Resolvers::new(&config).unwrap();
+    let upstreams = parse_dns_upstreams(&config, Duration::from_secs(60)).unwrap();
+    let mut plan = ResidentDnsPlan::asis(0);
+    plan.views = Arc::new(views::Views::compile(&config, &named, &upstreams).unwrap());
+    let local = "127.0.0.1:53".parse().unwrap();
+    for (client, last) in [
+        ("192.0.2.1:9", 42),
+        ("203.0.113.1:9", 22),
+        ("192.0.2.2:9", 42),
+    ] {
+        let wire = build_dns_query_packet(1, "example.test", 1).unwrap();
+        let (reply, trace, _) = plan
+            .local_udp(local, client.parse().unwrap(), &wire, false)
+            .await
+            .unwrap();
+        assert!(trace.is_none());
+        assert!(reply.ends_with(&[192, 0, 2, last]));
+    }
+    let q = build_dns_query_packet(2, "example.test", 28).unwrap();
+    let empty = plan
+        .local_tcp(local, "192.0.2.1:9".parse().unwrap(), &q)
+        .await
+        .unwrap()
+        .response;
+    assert_eq!(empty[2] & 4, 0);
+    assert_eq!(empty[3] & 0x2f, 0);
+    assert_eq!(empty[6..12], [0; 6]);
+    assert_eq!(plan.cache.entry_count().unwrap(), 2);
+    assert_eq!(plan.cache.snapshot_for_reload().unwrap().entry_count(), 0);
+    assert_eq!(plan.cache.cache_metrics()["upstreamExchanges"], 0);
+}
+
+#[test]
+fn fixed_ecs_rejects_a_mismatched_reply_and_never_exposes_the_subnet() {
+    let query = build_dns_query_packet(9, "ecs.test", 1).unwrap();
+    let request = DnsPacketView::parse(&query).unwrap();
+    let prefix = IpPrefix::parse("192.0.2.192/26").unwrap();
+    let mut wire = crate::edns::ecs_query(&request, &prefix).unwrap();
+    assert!(wire.ends_with(&[0, 1, 26, 0, 192, 0, 2, 192]));
+    wire[2] |= 128;
+    let mut invalid = wire.clone();
+    *invalid.last_mut().unwrap() = 0;
+    assert!(crate::edns::finish_ecs(&request, &mut invalid, &prefix).is_err());
+    crate::edns::finish_ecs(&request, &mut wire, &prefix).unwrap();
+    assert_eq!(wire.len(), query.len());
+    assert_eq!(wire[11], 0);
+}

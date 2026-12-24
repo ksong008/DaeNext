@@ -465,6 +465,20 @@
             "type": "uint32"
           },
           {
+            "desc": "Static DNS names mapped to address lists.",
+            "isArray": true,
+            "mapping": "hosts",
+            "name": "Hosts",
+            "type": "config.KeyableString"
+          },
+          {
+            "desc": "Ordered DNS rules for ingress, client, suffix, type, action and optional ECS prefix.",
+            "isArray": true,
+            "mapping": "views",
+            "name": "Views",
+            "type": "config.KeyableString"
+          },
+          {
             "desc": "Named DNS upstream groups and aliases.",
             "isArray": true,
             "mapping": "resolver",

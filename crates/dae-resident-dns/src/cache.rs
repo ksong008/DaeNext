@@ -598,6 +598,13 @@ impl ResidentDnsRuntimeCache {
             return Ok(None);
         };
         let entry = &hit.entry;
+        if udp_limit && entry.packed_response.len() > 512 {
+            let opt = crate::edns::inspect(request)?;
+            if entry.packed_response.len() > crate::edns::Edns::limit(opt) {
+                *out = crate::udp_response::truncated(request, opt, &entry.packed_response)?;
+                return Ok(Some(hit));
+            }
+        }
         if entry.fill_packed_response_into(request.id(), out).is_none() {
             return Ok(None);
         }
@@ -864,6 +871,7 @@ impl ResidentDnsRuntimeCache {
             "exchangeBudget":crate::runtime::exchanges::metrics(),
             "wireSizes":self.activity.wire_sizes.each_ref().map(|n|n.load(Ordering::Relaxed)),
             "wireBytes":self.activity.wire_bytes.load(Ordering::Relaxed),
+            "tlsHandshakes":crate::domain_routing::timings::tls_metrics(),
             "routingTimings":crate::domain_routing::timings::metrics(),
             "upstreamBudget":crate::runtime::budget::metrics(),
             "byteBudgetEvictions":by_bytes,

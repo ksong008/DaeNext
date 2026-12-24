@@ -260,7 +260,7 @@ pub(super) async fn handle_resident_dns_tcp_bind_connection_async(
                 tasks.spawn(async move {
                     let _permit = permit;
                     let result =
-                        handle_resident_dns_local_trace_async(&dns, local_addr, &request).await;
+                        dns.local_tcp(local_addr,peer,&request).await;
                     let _ = response_tx
                         .send(ResidentDnsTcpBindResponse {
                             request,

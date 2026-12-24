@@ -179,3 +179,87 @@ pub(crate) fn render_opt(request: &DnsPacketView<'_>, wire: &mut Vec<u8>) -> Res
     }
     Ok(())
 }
+
+fn subnet(prefix: &dae_routing::IpPrefix) -> Vec<u8> {
+    use std::net::IpAddr;
+    let bits = prefix.bits();
+    let mut data = vec![0, if prefix.addr().is_ipv4() { 1 } else { 2 }, bits, 0];
+    match prefix.addr() {
+        IpAddr::V4(ip) => data.extend(ip.octets()),
+        IpAddr::V6(ip) => data.extend(ip.octets()),
+    }
+    data.truncate(4 + usize::from(bits).div_ceil(8));
+    if !bits.is_multiple_of(8)
+        && let Some(last) = data.last_mut()
+    {
+        *last &= 0xff << (8 - bits % 8);
+    }
+    data
+}
+
+/// Only a configured, static prefix may be disclosed to the upstream.
+/// Never forward client ECS in a policy which supplies its own prefix.
+pub(crate) fn ecs_query(
+    request: &DnsPacketView<'_>,
+    prefix: &dae_routing::IpPrefix,
+) -> Result<Vec<u8>, String> {
+    if dae_dns::DnsRequestReuse::from_request(request).is_none() {
+        return Err("ECS policy requires a plain DNS question".into());
+    }
+    let mut wire = request.packet().to_vec();
+    if inspect(request)?.is_none() {
+        wire[11] = 1;
+        wire.extend([0, 0, 41, 4, 208, 0, 0, 0, 0, 0, 0]);
+    }
+    let option = subnet(prefix);
+    let n = wire.len();
+    wire[n - 2..].copy_from_slice(&((option.len() + 4) as u16).to_be_bytes());
+    wire.extend([0, 8]);
+    wire.extend((option.len() as u16).to_be_bytes());
+    wire.extend(option);
+    Ok(wire)
+}
+
+pub(crate) fn finish_ecs(
+    request: &DnsPacketView<'_>,
+    wire: &mut Vec<u8>,
+    prefix: &dae_routing::IpPrefix,
+) -> Result<(), String> {
+    let view = DnsPacketView::parse(wire).map_err(|e| e.to_string())?;
+    if let Some(opt) = inspect(&view)? {
+        if opt.version != 0
+            || opt.extended_rcode != 0
+            || opt.offset
+                + 11
+                + usize::from(u16::from_be_bytes([
+                    wire[opt.offset + 9],
+                    wire[opt.offset + 10],
+                ]))
+                != wire.len()
+        {
+            return Err("unsupported ECS response OPT".into());
+        }
+        let mut options = &wire[opt.offset + 11..];
+        let mut found = false;
+        while !options.is_empty() {
+            let end = 4 + usize::from(u16::from_be_bytes([options[2], options[3]]));
+            if options[..2] == [0, 8] {
+                let mut expected = subnet(prefix);
+                let value = &options[4..end];
+                if found || value.len() != expected.len() || value[3] > prefix.bits() {
+                    return Err("invalid ECS scope".into());
+                }
+                expected[3] = value[3];
+                if value != expected {
+                    return Err("ECS response subnet mismatch".into());
+                }
+                found = true;
+            }
+            options = &options[end..];
+        }
+        let n = u16::from_be_bytes([wire[10], wire[11]]);
+        wire.truncate(opt.offset);
+        wire[10..12].copy_from_slice(&(n - 1).to_be_bytes());
+    }
+    render_opt(request, wire)
+}

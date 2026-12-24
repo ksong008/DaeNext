@@ -139,11 +139,20 @@ impl DomainRoutingOwner {
         // Stage just the resulting bitmap, never a clone of every
         // domain string sharing a CDN address. Install contributions only
         // after the external transaction succeeds.
+        let additions_only = replacements
+            .keys()
+            .all(|key| !self.tracker.owners.contains_key(*key));
         let mut staged = HashMap::with_capacity(affected.len());
         for ip in &affected {
             let mut bitmap = [0; 32];
             let mut present = false;
             if let Some(state) = self.tracker.ips.get(ip) {
+                // A new owner cannot remove an existing bit. Shared CDN
+                // additions can start with the previous union in constant time.
+                if additions_only {
+                    staged.insert(*ip, (state.merged, true));
+                    continue;
+                }
                 for (name, bits) in &state.owners {
                     if !replacements.contains_key(name.as_str()) {
                         or_bitmap(&mut bitmap, bits);

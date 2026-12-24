@@ -185,6 +185,8 @@ pub struct Dns {
     pub cache_ttl: u32,
     pub max_ttl: u32,
     pub resolver: Vec<KeyableString>,
+    pub hosts: Vec<KeyableString>,
+    pub views: Vec<KeyableString>,
     pub stale_retention: u32,
     pub prefetch: bool,
     pub fixed_domain_ttl: Vec<KeyableString>,

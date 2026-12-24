@@ -22,6 +22,15 @@ pub trait ResidentTcpDnsResolver: Send + Sync {
         ip: IpAddr,
     ) -> ResidentTcpDnsFuture<'a, bool>;
 
+    fn query_tcp_from<'a>(
+        &'a self,
+        _peer: SocketAddr,
+        original_dst: SocketAddr,
+        request: &'a [u8],
+    ) -> ResidentTcpDnsFuture<'a, Result<Vec<u8>, String>> {
+        self.query_tcp(original_dst, request)
+    }
+
     fn query_tcp<'a>(
         &'a self,
         original_dst: SocketAddr,

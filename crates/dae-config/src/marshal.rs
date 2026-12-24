@@ -228,6 +228,14 @@ impl Marshaller {
         if dns.max_ttl != 0 {
             self.leaf("max_ttl", dns.max_ttl, 1);
         }
+        for (name, values) in [("hosts", &dns.hosts), ("views", &dns.views)] {
+            if !values.is_empty() {
+                self.section(name, 1, |this| {
+                    this.marshal_keyable_string_list(values, 2);
+                    Ok(())
+                })?;
+            }
+        }
         if !dns.resolver.is_empty() {
             self.section("resolver", 1, |this| {
                 this.marshal_keyable_string_list(&dns.resolver, 2);
