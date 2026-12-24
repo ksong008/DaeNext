@@ -15,7 +15,7 @@ impl DomainRoutingOwner {
 
     /// Called by idle maintenance only. Leave headroom for the next burst.
     pub fn trim_sparse_tables(&mut self) {
-        fn trim<K: Eq + std::hash::Hash, V>(table: &mut std::collections::HashMap<K, V>) {
+        fn trim<K: Eq + std::hash::Hash, V>(table: &mut dae_routing::RouteIndex<K, V>) {
             if table.capacity() >= 256 && table.len() <= table.capacity() / 4 {
                 table.shrink_to(table.len() * 2);
             }
@@ -170,7 +170,7 @@ impl DomainRoutingOwner {
                 // Same IP and same policy with one replacement: even the
                 // contribution count is unchanged.
                 if retired.is_none() || deleted.is_some() {
-                    self.tracker.ips.entry(*ip).or_default().add(new.bitmap);
+                    self.tracker.ips.get_or_default(*ip).add(new.bitmap);
                 }
                 let key = new.owner_key;
                 if let Some(event) = second.or(first) {

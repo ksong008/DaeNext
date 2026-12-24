@@ -180,7 +180,7 @@ fn idle_trim_rechecks_writers_and_preserves_live_routes() {
         .inner
         .with_active(token, |state| {
             assert_eq!(state.published.len(), 1);
-            assert_eq!(state.published[&ip], entries[0].bitmap);
+            assert_eq!(state.published.get(&ip), Some(&entries[0].bitmap));
             Ok::<_, io::Error>(())
         })
         .unwrap()

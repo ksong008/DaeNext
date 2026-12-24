@@ -2,13 +2,16 @@ use super::*;
 use crate::runtime::transport::udp_multiplex::{DNS_UDP_REQUEST_ID_SPACE, ID_LOW_WATERMARK};
 use std::sync::atomic::Ordering;
 
+pub(super) struct SelectedShard<'a> {
+    pub index: usize,
+    pub ready: Option<ResidentDnsUdpMultiplexHandle>,
+    pub lease: ResidentDnsUdpShardLease<'a>,
+}
+
 // The first sockets grow with concurrency. Additional sockets only open
 // for sustained ID pressure or when the active in-flight windows fill.
 impl ResidentDnsUdpForwarder {
-    pub(super) fn acquire_shard(
-        &self,
-        rejected: &[usize],
-    ) -> Option<(usize, ResidentDnsUdpShardLease<'_>)> {
+    pub(super) fn acquire_shard(&self, rejected: &[usize]) -> Option<SelectedShard<'_>> {
         let count = self.shards.len();
         if count == 0 {
             return None;
@@ -39,7 +42,20 @@ impl ResidentDnsUdpForwarder {
                 continue;
             } else if let Ok(slot) = shard.handle.try_lock() {
                 match slot.as_ref() {
-                    Some(h) if !h.is_closed() => h.remaining_ids(),
+                    Some(h) if !h.is_closed() => {
+                        let free = h.remaining_ids();
+                        // Zero load is optimal. With plenty of IDs this actor
+                        // also rules out expansion. Reuse the handle under
+                        // this lock instead of relocking it after the scan.
+                        if load == 0 && free >= ID_LOW_WATERMARK {
+                            return Some(SelectedShard {
+                                index,
+                                ready: Some(h.clone()),
+                                lease: ResidentDnsUdpShardLease::new(shard),
+                            });
+                        }
+                        free
+                    }
                     _ if load == 0 => {
                         shard.opened.store(false, Ordering::Release);
                         unopened.get_or_insert(index);
@@ -76,6 +92,10 @@ impl ResidentDnsUdpForwarder {
             (_, _, Some((_, index))) => index,
             _ => return None,
         };
-        Some((index, ResidentDnsUdpShardLease::new(&self.shards[index])))
+        Some(SelectedShard {
+            index,
+            ready: None,
+            lease: ResidentDnsUdpShardLease::new(&self.shards[index]),
+        })
     }
 }

@@ -30,8 +30,8 @@ pub(super) struct IpState {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct DomainRoutingTracker {
-    pub(super) owners: HashMap<String, DomainRoutingOwnerSnapshot>,
-    pub(super) ips: HashMap<DomainRoutingIpKey, IpState>,
+    pub(super) owners: dae_routing::RouteIndex<String, DomainRoutingOwnerSnapshot>,
+    pub(super) ips: dae_routing::RouteIndex<DomainRoutingIpKey, IpState>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

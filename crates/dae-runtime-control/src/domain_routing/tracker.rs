@@ -217,7 +217,7 @@ impl DomainRoutingTracker {
 
     pub(super) fn add_contributions(&mut self, snapshot: &DomainRoutingOwnerSnapshot) {
         for &ip in snapshot.distinct_ips().iter() {
-            self.ips.entry(ip).or_default().add(snapshot.bitmap);
+            self.ips.get_or_default(ip).add(snapshot.bitmap);
         }
     }
 
@@ -226,8 +226,8 @@ impl DomainRoutingTracker {
         owners.sort();
         // Construct the reverse name lists only for a diagnostic view.
         let mut by_ip = HashMap::<_, Vec<String>>::with_capacity(self.ips.len());
-        for name in &owners {
-            for &ip in self.owners[name].distinct_ips().iter() {
+        for (name, snapshot) in self.owners.iter() {
+            for &ip in snapshot.distinct_ips().iter() {
                 by_ip.entry(ip).or_default().push(name.clone());
             }
         }
@@ -235,7 +235,8 @@ impl DomainRoutingTracker {
             .ips
             .iter()
             .map(|(key, state)| {
-                let owners = by_ip.remove(key).unwrap_or_default();
+                let mut owners = by_ip.remove(key).unwrap_or_default();
+                owners.sort();
                 debug_assert_eq!(owners.len(), state.owner_count);
                 IpRoutingView {
                     ip: format_ip_key(key),

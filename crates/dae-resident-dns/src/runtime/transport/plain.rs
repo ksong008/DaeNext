@@ -176,16 +176,29 @@ impl ResidentDnsUdpForwarder {
                 }
                 return Err(ResidentDnsTransportError::proxy(error));
             }
-            let Some((shard_index, _lease)) = self.acquire_shard(&rejected) else {
+            let Some(shards::SelectedShard {
+                index: shard_index,
+                ready,
+                lease: _lease,
+            }) = self.acquire_shard(&rejected)
+            else {
                 if rejected.is_empty() {
                     self.executor.record_id_exhausted();
                 }
+                // A later local capacity miss cannot undo a real upstream
+                // timeout. Preserve its health and stale-fallback semantics.
+                if upstream_failed {
+                    break;
+                }
                 return Err(ResidentDnsTransportError::UdpIdExhausted);
             };
-            let handle = self
-                .handle(shard_index)
-                .await
-                .map_err(ResidentDnsTransportError::message)?;
+            let handle = match ready {
+                Some(handle) => handle,
+                None => self
+                    .handle(shard_index)
+                    .await
+                    .map_err(ResidentDnsTransportError::message)?,
+            };
             // Capacity can change between selection and enqueue. A full
             // actor has not sent a datagram. Reselect at most once per
             // shard, under the original request deadline.
@@ -219,8 +232,9 @@ impl ResidentDnsUdpForwarder {
             }
         }
         let detail = format!(
-            "receive DNS UDP response timeout after {} attempts: {}",
-            self.runtime_config.attempts,
+            "receive DNS UDP response timeout after {} attempt{}: {}",
+            attempt,
+            if attempt == 1 { "" } else { "s" },
             failures.join("; ")
         );
         if upstream_failed {

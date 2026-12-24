@@ -90,61 +90,78 @@ fn hash_canonical_name_into<H: Hasher>(name: &str, state: &mut H) {
     } else {
         name
     };
+    // Use identical Hasher calls for presentation and wire lookups. A
+    // streaming hash per byte is expensive on every route admission.
     let trimmed = name.trim();
-    let without_trailing_dot = trimmed.strip_suffix('.').unwrap_or(trimmed);
-    if without_trailing_dot.is_empty() {
+    let body = trimmed.strip_suffix('.').unwrap_or(trimmed);
+    if body.is_empty() {
         state.write_u8(b'.');
     } else {
-        for byte in without_trailing_dot.bytes() {
-            state.write_u8(byte.to_ascii_lowercase());
+        for label in body.split('.') {
+            hash_label(label.as_bytes(), state);
         }
+    }
+    state.write_u8(0);
+}
+
+fn hash_label<H: Hasher>(label: &[u8], state: &mut H) {
+    // Escaped canonical labels may be longer than the wire limit. They
+    // have already been folded by canonical_name_lowercase.
+    if !label.iter().any(u8::is_ascii_uppercase) {
+        state.write(label);
+    } else if label.len() <= 63 {
+        let mut folded = [0; 63];
+        folded[..label.len()].copy_from_slice(label);
+        folded[..label.len()].make_ascii_lowercase();
+        state.write(&folded[..label.len()]);
+    } else {
+        state.write(&label.to_ascii_lowercase());
+    }
+    state.write_u8(b'.');
+}
+
+fn hash_canonical_wire_name_into<H: Hasher>(mut wire: &[u8], state: &mut H) {
+    let mut root = true;
+    while let Some((&len, rest)) = wire.split_first() {
+        if len == 0 || len > 63 || rest.len() < usize::from(len) {
+            break;
+        }
+        let (label, tail) = rest.split_at(usize::from(len));
+        if label.iter().all(|&b| crate::name::literal_byte(b)) {
+            hash_label(label, state);
+        } else {
+            hash_escaped_label(label, state);
+        }
+        root = false;
+        wire = tail;
+    }
+    if root {
         state.write_u8(b'.');
     }
     state.write_u8(0);
 }
 
-fn hash_canonical_wire_name_into<H: Hasher>(wire: &[u8], state: &mut H) {
-    let mut offset = 0;
-    let mut wrote_label = false;
-    let mut wrote_terminal = false;
-    while let Some(&len) = wire.get(offset) {
-        offset += 1;
-        if len == 0 || len & 0xc0 != 0 || len > 63 {
-            state.write_u8(b'.');
-            wrote_terminal = true;
-            break;
+#[cold]
+fn hash_escaped_label<H: Hasher>(label: &[u8], state: &mut H) {
+    let mut escaped = [0; 4 * 63];
+    let mut n = 0;
+    for &b in label {
+        let b = b.to_ascii_lowercase();
+        if crate::name::literal_byte(b) {
+            escaped[n] = b;
+            n += 1;
+        } else {
+            escaped[n..n + 4].copy_from_slice(&[
+                b'\\',
+                b'0' + b / 100,
+                b'0' + b / 10 % 10,
+                b'0' + b % 10,
+            ]);
+            n += 4;
         }
-        let end = offset + len as usize;
-        if end > wire.len() {
-            state.write_u8(b'.');
-            wrote_terminal = true;
-            break;
-        }
-        if wrote_label {
-            state.write_u8(b'.');
-        }
-        for byte in &wire[offset..end] {
-            let byte = byte.to_ascii_lowercase();
-            if crate::name::literal_byte(byte) {
-                state.write_u8(byte);
-            } else {
-                for escaped in [
-                    b'\\',
-                    b'0' + byte / 100,
-                    b'0' + byte / 10 % 10,
-                    b'0' + byte % 10,
-                ] {
-                    state.write_u8(escaped);
-                }
-            }
-        }
-        wrote_label = true;
-        offset = end;
     }
-    if !wrote_label && !wrote_terminal {
-        state.write_u8(b'.');
-    }
-    state.write_u8(0);
+    state.write(&escaped[..n]);
+    state.write_u8(b'.');
 }
 
 fn needs_presentation_normalization(name: &str) -> bool {

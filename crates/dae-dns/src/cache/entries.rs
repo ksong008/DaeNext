@@ -6,7 +6,8 @@ use crate::cache::DnsCacheEntry;
 use crate::cache_key::{DnsCacheKey, DnsCacheKeyView, hash_dns_cache_key_wire_parts};
 use crate::error::DnsError;
 use crate::message::DnsPacketQuestionView;
-use hashbrown::{Equivalent, HashMap};
+use dae_routing::RouteIndex;
+use hashbrown::Equivalent;
 
 const DNS_CACHE_SMALL_BACKEND_MAX_ENTRIES: usize = 16;
 
@@ -14,7 +15,7 @@ const DNS_CACHE_SMALL_BACKEND_MAX_ENTRIES: usize = 16;
 pub(super) enum DnsCacheEntries {
     Small(Vec<(DnsCacheKey, Arc<DnsCacheEntry>)>),
     Map {
-        entries: HashMap<DnsCacheKey, Arc<DnsCacheEntry>>,
+        entries: RouteIndex<DnsCacheKey, Arc<DnsCacheEntry>>,
         deadlines: BTreeSet<(i64, DnsCacheKey)>,
     },
 }
@@ -25,7 +26,7 @@ impl DnsCacheEntries {
             Self::Small(Vec::new())
         } else {
             Self::Map {
-                entries: HashMap::new(),
+                entries: RouteIndex::default(),
                 deadlines: BTreeSet::new(),
             }
         }
@@ -133,7 +134,7 @@ impl DnsCacheEntries {
                 }
             }
             Self::Map { entries, .. } => {
-                for (key, entry) in entries {
+                for (key, entry) in entries.iter() {
                     f(key, entry.as_ref());
                 }
             }
@@ -148,7 +149,7 @@ impl DnsCacheEntries {
                 }
             }
             Self::Map { entries, .. } => {
-                for (key, entry) in entries {
+                for (key, entry) in entries.iter() {
                     f(key, entry);
                 }
             }
@@ -168,15 +169,14 @@ impl DnsCacheEntries {
             }
             Self::Map { entries, deadlines } => {
                 let expiry = entry.cache_expires_at();
-                let slot = entries.entry(key);
-                if let hashbrown::hash_map::Entry::Occupied(old) = &slot {
-                    let previous = old.get().cache_expires_at();
+                let old = entries.insert(key.clone(), Arc::new(entry));
+                if let Some(old) = old {
+                    let previous = old.cache_expires_at();
                     if previous != expiry {
-                        deadlines.remove(&(previous, old.key().clone()));
+                        deadlines.remove(&(previous, key.clone()));
                     }
                 }
-                deadlines.insert((expiry, slot.key().clone()));
-                slot.insert(Arc::new(entry));
+                deadlines.insert((expiry, key));
             }
         }
     }
@@ -336,9 +336,34 @@ impl DnsCacheEntries {
                 .filter(|(_, entry)| entry.cache_expires_at() > now_unix)
                 .count(),
             Self::Map { entries, .. } => entries
-                .values()
-                .filter(|entry| entry.cache_expires_at() > now_unix)
+                .iter()
+                .filter(|(_, entry)| entry.cache_expires_at() > now_unix)
                 .count(),
+        }
+    }
+
+    // Borrow the potential victim during inline admission. A cache miss
+    // doesn't need a second membership check, a key clone or an Arc clone.
+    pub(super) fn small_replacement(&self, key: &DnsCacheKey, capacity: usize) -> bool {
+        if let Some(existing) = self.get(key) {
+            return existing.ips.len() <= 1;
+        }
+        if self.len() < capacity {
+            return true;
+        }
+        match self {
+            Self::Small(entries) => entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.cache_expires_at())
+                .is_none_or(|(_, entry)| entry.ips.len() <= 1),
+            Self::Map { entries, deadlines } => deadlines
+                .first()
+                .and_then(|(deadline, key)| entries.get(key).map(|entry| (*deadline, entry)))
+                .is_some_and(|(deadline, entry)| {
+                    deadlines.len() == entries.len()
+                        && entry.cache_expires_at() == deadline
+                        && entry.ips.len() <= 1
+                }),
         }
     }
 

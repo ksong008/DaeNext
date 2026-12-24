@@ -476,3 +476,39 @@ async fn exhausted_udp_ids_stay_a_local_capacity_failure_after_target_selection(
     assert_eq!(failure.kind, crate::outcome::Kind::Capacity);
     assert!(!failure.stale);
 }
+
+#[tokio::test]
+async fn exhausted_sibling_does_not_hide_a_real_udp_timeout() {
+    let first = dns_upstream_target_v4();
+    let second = SocketAddr::new(first.ip(), 5353);
+    for order in [[first, second], [second, first]] {
+        let error = race_dns_upstream_targets_with_refresh(
+            &test_upstream(),
+            &ResidentDnsResolvedTargetSnapshot::literal(first),
+            "mixed timeout and local capacity",
+            order
+                .into_iter()
+                .map(|target| ResidentDnsUpstreamRoutedTarget {
+                    target,
+                    selection: ResidentDnsUpstreamSelection::Direct { mark: 0 },
+                })
+                .collect(),
+            Vec::new(),
+            1,
+            ProxyDnsRequestContext::from_timeout(Duration::from_secs(1)),
+            || async { panic!("neither invalidates a target") },
+            |target| async move {
+                Err(if target.target == first {
+                    ResidentDnsTransportError::UdpIdExhausted
+                } else {
+                    ResidentDnsTransportError::response_timeout("timeout")
+                })
+            },
+        )
+        .await
+        .unwrap_err();
+        let failure = crate::outcome::Failure::from(error);
+        assert_eq!(failure.kind, crate::outcome::Kind::Deadline);
+        assert!(failure.stale);
+    }
+}

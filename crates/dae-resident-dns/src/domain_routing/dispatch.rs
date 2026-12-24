@@ -247,20 +247,16 @@ impl ResidentDnsDomainRouting {
         key: &DnsCacheKey,
     ) -> Option<std::sync::RwLockWriteGuard<'_, ()>> {
         let mutation = self.mutation.try_write().ok()?;
-        let mut state = self.lock_state().ok()?;
+        let state = self.lock_state().ok()?;
         // Replacing a large RRset, evicting one, or changing temporary
         // leases can fan out. Leave those transactions on the bounded drain.
         if state.temporary.related(key) {
             return None;
         }
-        let victim = state.cache.capacity_eviction_key_for_insert(key);
-        let small = |key: &DnsCacheKey| {
-            state
-                .cache
-                .shared_entry(key)
-                .is_none_or(|e| e.ips.len() <= 1)
-        };
-        (small(key) && victim.as_ref().is_none_or(small)).then_some(mutation)
+        state
+            .cache
+            .single_address_replacement(key)
+            .then_some(mutation)
     }
 
     pub(crate) async fn restore_stale(

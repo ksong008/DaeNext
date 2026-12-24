@@ -331,7 +331,8 @@ where
         };
         let mut attempts = (single.is_none()).then(FuturesUnordered::new);
         let mut attempted = 0_usize;
-        let mut ids_exhausted = current_failures.is_empty();
+        let had_failures = !current_failures.is_empty();
+        let mut only_capacity = true;
         let mut every_attempt_invalidates_stale = true;
         let mut every_attempt_allows_stale_response = true;
         let mut truncated_error = None;
@@ -369,9 +370,14 @@ where
                         return Err(error);
                     }
                     attempted += 1;
-                    ids_exhausted &= matches!(error, ResidentDnsTransportError::UdpIdExhausted);
+                    // A local ID miss neither grants stale eligibility nor
+                    // masks a timeout on a different address. Never refresh
+                    // a target set for which we couldn't try every address.
                     every_attempt_invalidates_stale &= error.invalidates_stale_target();
-                    every_attempt_allows_stale_response &= error.allows_stale_response();
+                    if !matches!(error, ResidentDnsTransportError::UdpIdExhausted) {
+                        only_capacity = false;
+                        every_attempt_allows_stale_response &= error.allows_stale_response();
+                    }
                     if error.is_udp_truncated() {
                         truncated_error = Some(error);
                     } else {
@@ -436,11 +442,11 @@ where
         if let Some(error) = truncated_error {
             return Err(error);
         }
-        if attempted > 0 && ids_exhausted {
+        if attempted > 0 && only_capacity && !had_failures {
             return Err(ResidentDnsTransportError::UdpIdExhausted);
         }
         let detail = dns_upstream_targets_failed(upstream, operation, current_failures);
-        return Err(if attempted > 0 && every_attempt_allows_stale_response {
+        return Err(if !only_capacity && every_attempt_allows_stale_response {
             ResidentDnsTransportError::response_timeout(detail)
         } else {
             ResidentDnsTransportError::message(detail)

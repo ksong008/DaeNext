@@ -38,6 +38,10 @@ impl IdPool {
         self.buckets.front().map(|&(at, _)| at)
     }
 
+    pub(super) fn last_release(&self) -> Option<Instant> {
+        self.buckets.back().map(|&(at, _)| at)
+    }
+
     pub(super) fn release(&mut self, id: u16, deadline: Instant) {
         self.ids.push_back(id);
         if let Some((until, count)) = self.buckets.back_mut()
@@ -52,15 +56,20 @@ impl IdPool {
         }
     }
 
-    pub(super) fn reap(&mut self, now: Instant, held: &mut [u64]) {
+    // Diagnostic only. Allocation samples the ready prefix directly and
+    // never searches this suffix, even at the last available ID.
+    pub(super) fn is_quarantined(&self, id: u16) -> bool {
+        self.ids.range(self.ready..).any(|&held| held == id)
+    }
+
+    pub(super) fn reap(&mut self, now: Instant) {
         while let Some(&(deadline, count)) = self.buckets.front() {
             if deadline > now {
                 break;
             }
             self.buckets.pop_front();
-            for &id in self.ids.range(self.ready..self.ready + count) {
-                held[id as usize / 64] &= !(1_u64 << (id % 64));
-            }
+            // The suffix is authoritative after promotion. A whole bucket
+            // becomes eligible by advancing just one boundary.
             self.ready += count;
         }
     }

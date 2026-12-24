@@ -347,6 +347,13 @@ impl DnsCacheStore {
         self.entries.expired_shared(now, limit)
     }
 
+    /// Whether inserting one address touches at most one prior address.
+    /// This is a read-only admission hint. An inconsistent deadline index
+    /// must fall back to the transactional path for repair.
+    pub fn single_address_replacement(&self, key: &DnsCacheKey) -> bool {
+        self.entries.small_replacement(key, self.capacity)
+    }
+
     pub fn capacity_eviction_key_for_insert(&mut self, key: &DnsCacheKey) -> Option<DnsCacheKey> {
         if self.entries.len() < self.capacity || self.entries.contains_key(key) {
             return None;

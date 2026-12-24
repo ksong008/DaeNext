@@ -1,3 +1,4 @@
+use dae_routing::RouteIndex;
 use std::collections::HashMap;
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
@@ -68,7 +69,7 @@ struct ResidentDomainRoutingMapState {
     map_id: Option<u32>,
     repair: projection::Repair,
     // The active generation alone owns DNS keys and per-bit reference counts.
-    published: HashMap<DomainRoutingIpKey, [u32; 32]>,
+    published: RouteIndex<DomainRoutingIpKey, [u32; 32]>,
     // Only the immediately preceding bank can be restored. Its bitmaps are
     // republished from the tracker, so only the keys are needed for deletes.
     previous_since: Option<std::time::Instant>,
@@ -579,10 +580,11 @@ impl ResidentDomainRoutingMapOwner {
     ) -> io::Result<()> {
         self.inner.switch(generation, |state| {
             let mut updates = owner.tracker().entries();
-            let published = updates
-                .iter()
-                .map(|e| (e.key, e.bitmap))
-                .collect::<HashMap<_, _>>();
+            let mut published = RouteIndex::default();
+            let _ = published.try_reserve(updates.len().saturating_add(1));
+            for e in &updates {
+                published.insert(e.key, e.bitmap);
+            }
             let same_bank = state.map_id == Some(map_id);
             let mut deletes = Vec::new();
             let obsolete = |key: &&DomainRoutingIpKey| !published.contains_key(*key);
