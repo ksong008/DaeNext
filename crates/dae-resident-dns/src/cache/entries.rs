@@ -64,6 +64,7 @@ pub(super) fn evict_entries(
             }
         }
         let evict_stale = stale.is_some();
+        let over_bytes = state.retained_bytes > remaining_bytes;
         if remove_cache_entry_shared(state, &key).is_none() {
             // Discard a dangling index entry and retry without charging an eviction.
             if evict_stale {
@@ -78,6 +79,7 @@ pub(super) fn evict_entries(
             state.stats.expired_removal_total += 1;
         } else {
             state.capacity_evictions += 1;
+            state.byte_evictions += u64::from(over_bytes);
         }
     }
 }

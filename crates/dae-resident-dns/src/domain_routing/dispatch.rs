@@ -82,7 +82,8 @@ impl ResidentDnsDomainRouting {
         context: ProxyDnsRequestContext,
         refresh: Option<crate::cache::RefreshGuard>,
         publish_response: impl FnOnce(DnsResponseCachePlan) -> Result<(), String> + Send + 'static,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
+        let foreground = refresh.is_none();
         // Register before admission so Reject/newer responses can invalidate
         // an older response even while its transaction is queued.
         let revision = self.response_revisions.begin(&cache_plan.key)?;
@@ -93,15 +94,23 @@ impl ResidentDnsDomainRouting {
                 return Err("DNS prefetch superseded before commit".into());
             }
             let plan = routing.prepare_response(&cache_plan)?;
-            if routing.commit_response_locked(
+            match routing.commit_response_locked(
                 plan,
                 &revision,
                 || publish_response(cache_plan),
                 mutation,
-            )? {
-                routing.maintenance.notify_deadline_changed();
+            ) {
+                Ok(committed) => {
+                    if committed {
+                        routing.maintenance.notify_deadline_changed();
+                    }
+                    Ok(true)
+                }
+                // Only an actual kernel transaction failure may degrade to
+                // an uncached foreground answer. Preserve all other errors.
+                Err(CommitError::Map(_)) if foreground => Ok(false),
+                Err(error) => Err(error.into()),
             }
-            Ok(())
         })
         .await
     }

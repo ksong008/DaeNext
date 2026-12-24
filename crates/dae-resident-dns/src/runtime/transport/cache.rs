@@ -45,6 +45,7 @@ impl ResidentDnsForwarderCache {
                     quic_endpoint_transport: Arc::clone(&self.quic_endpoint_transport),
                     endpoint: None,
                     connection: None,
+                    consecutive_timeouts: 0,
                     session_cache: new_dns_quic_session_cache(),
                     permits: Arc::new(Semaphore::new(DNS_MULTIPLEX_MAX_CONCURRENT_STREAMS)),
                     open_lock: Arc::new(AsyncMutex::new(())),
@@ -91,6 +92,7 @@ impl ResidentDnsForwarderCache {
                     bridge: None,
                     endpoint: None,
                     connection: None,
+                    consecutive_timeouts: 0,
                     session_cache: new_dns_quic_session_cache(),
                     permits: Arc::new(Semaphore::new(DNS_MULTIPLEX_MAX_CONCURRENT_STREAMS)),
                     open_lock: Arc::new(AsyncMutex::new(())),
@@ -140,6 +142,7 @@ impl ResidentDnsForwarderCache {
                     bridge: None,
                     endpoint: None,
                     connection: None,
+                    consecutive_timeouts: 0,
                     session_cache: new_dns_quic_session_cache(),
                     client: None,
                     driver_task: None,
@@ -289,38 +292,7 @@ impl ResidentDnsForwarderCache {
         self.get_or_insert_forwarder_lazy(
             key,
             "TCP",
-            || {
-                let connection_kind = match selection {
-                    ResidentDnsUpstreamSelection::Direct { .. } => {
-                        ResidentDnsTcpConnectionKind::Direct
-                    }
-                    ResidentDnsUpstreamSelection::Proxy { binding } => {
-                        let transport = self.proxy_tcp_transport.clone().ok_or_else(|| {
-                            "resident DNS proxy TCP transport is unavailable".to_owned()
-                        })?;
-                        ResidentDnsTcpConnectionKind::Proxy {
-                            binding: binding.clone(),
-                            transport,
-                        }
-                    }
-                };
-                Ok(Arc::new(ResidentDnsTcpForwarder {
-                    owner_observation: ResidentDnsTransportOwnerObservation::new(
-                        Arc::clone(&self.metrics),
-                        std::mem::size_of::<ResidentDnsTcpForwarder>(),
-                    ),
-                    upstream: upstream.clone(),
-                    target,
-                    mark,
-                    connection_kind,
-                    connection_limit: self.resources.tcp_connections_per_route(),
-                    request_limit: self.resources.tcp_requests_per_connection(),
-                    connections: AsyncMutex::new(Vec::new()),
-                    task_failures: std::sync::atomic::AtomicUsize::new(0),
-                    open_lock: AsyncMutex::new(()),
-                    closing: std::sync::atomic::AtomicBool::new(false),
-                }))
-            },
+            || self.stream_pool(upstream, target, mark, selection),
             |kind| match kind {
                 ResidentDnsForwarderEntryKind::Tcp(forwarder) => Some(Arc::clone(forwarder)),
                 _ => None,
@@ -329,6 +301,43 @@ impl ResidentDnsForwarderCache {
         )
     }
 
+    fn stream_pool(
+        &self,
+        upstream: &ResidentDnsUpstream,
+        target: SocketAddr,
+        mark: u32,
+        selection: &ResidentDnsUpstreamSelection,
+    ) -> Result<Arc<ResidentDnsTcpForwarder>, String> {
+        let connection_kind = match selection {
+            ResidentDnsUpstreamSelection::Direct { .. } => ResidentDnsTcpConnectionKind::Direct,
+            ResidentDnsUpstreamSelection::Proxy { binding } => {
+                let transport = self
+                    .proxy_tcp_transport
+                    .clone()
+                    .ok_or_else(|| "resident DNS proxy TCP transport is unavailable".to_owned())?;
+                ResidentDnsTcpConnectionKind::Proxy {
+                    binding: binding.clone(),
+                    transport,
+                }
+            }
+        };
+        Ok(Arc::new(ResidentDnsTcpForwarder {
+            owner_observation: ResidentDnsTransportOwnerObservation::new(
+                Arc::clone(&self.metrics),
+                std::mem::size_of::<ResidentDnsTcpForwarder>(),
+            ),
+            upstream: upstream.clone(),
+            target,
+            mark,
+            connection_kind,
+            connection_limit: self.resources.tcp_connections_per_route(),
+            request_limit: self.resources.tcp_requests_per_connection(),
+            connections: AsyncMutex::new(Vec::new()),
+            task_failures: std::sync::atomic::AtomicUsize::new(0),
+            open_lock: AsyncMutex::new(()),
+            closing: std::sync::atomic::AtomicBool::new(false),
+        }))
+    }
     pub fn tls_forwarder(
         &self,
         upstream: &ResidentDnsUpstream,
@@ -346,19 +355,7 @@ impl ResidentDnsForwarderCache {
         self.get_or_insert_forwarder_lazy(
             key,
             "TLS",
-            || {
-                Ok(Arc::new(ResidentDnsTlsForwarder {
-                    owner_observation: ResidentDnsTransportOwnerObservation::new(
-                        Arc::clone(&self.metrics),
-                        std::mem::size_of::<ResidentDnsTlsForwarder>(),
-                    ),
-                    upstream: upstream.clone(),
-                    target,
-                    mark,
-                    idle: AsyncMutex::new(Vec::new()),
-                    permits: Semaphore::new(DNS_STREAM_POOL_MAX_STREAMS),
-                }))
-            },
+            || self.stream_pool(upstream, target, mark, selection),
             |kind| match kind {
                 ResidentDnsForwarderEntryKind::Tls(forwarder) => Some(Arc::clone(forwarder)),
                 _ => None,
@@ -440,6 +437,7 @@ impl ResidentDnsForwarderCache {
                     quic_endpoint_transport: Arc::clone(&self.quic_endpoint_transport),
                     endpoint: None,
                     connection: None,
+                    consecutive_timeouts: 0,
                     session_cache: new_dns_quic_session_cache(),
                     client: None,
                     driver_task: None,

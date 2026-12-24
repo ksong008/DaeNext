@@ -98,23 +98,9 @@ async fn shutdown_dns_tls_forwarder(
     forwarder: Arc<ResidentDnsTlsForwarder>,
     deadline: time::Instant,
 ) -> Value {
-    forwarder.permits.close();
-    let idle_cleared = match time::timeout_at(deadline, forwarder.idle.lock()).await {
-        Ok(mut idle) => {
-            idle.clear();
-            true
-        }
-        Err(_) => false,
-    };
-    let streams_released =
-        wait_for_dns_forwarder_permits(&forwarder.permits, DNS_STREAM_POOL_MAX_STREAMS, deadline)
-            .await;
-    json!({
-        "status": if idle_cleared && streams_released { "pass" } else { "fail" },
-        "transport": "tls",
-        "idleCleared": idle_cleared,
-        "streamsReleased": streams_released,
-    })
+    let mut result = shutdown_dns_tcp_forwarder(forwarder, deadline).await;
+    result["transport"] = json!("tls");
+    result
 }
 
 pub async fn shutdown_dns_https_forwarder(

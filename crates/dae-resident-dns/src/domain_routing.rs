@@ -141,6 +141,23 @@ fn next_owner_epoch() -> u64 {
     NEXT.fetch_add(1, AtomicOrdering::Relaxed)
 }
 
+enum CommitError {
+    Map(String),
+    Other(String),
+}
+impl From<String> for CommitError {
+    fn from(e: String) -> Self {
+        Self::Other(e)
+    }
+}
+impl From<CommitError> for String {
+    fn from(e: CommitError) -> Self {
+        match e {
+            CommitError::Map(e) | CommitError::Other(e) => e,
+        }
+    }
+}
+
 impl ResidentDnsDomainRouting {
     pub(crate) fn owner_epoch(&self) -> u64 {
         self.owner_epoch.load(AtomicOrdering::Acquire)
@@ -234,6 +251,7 @@ impl ResidentDnsDomainRouting {
     ) -> Result<bool, String> {
         let mutation = self.lock_mutation()?;
         self.commit_response_locked(plan, revision, publish_response, &mutation)
+            .map_err(String::from)
     }
 
     fn commit_response_locked(
@@ -242,7 +260,7 @@ impl ResidentDnsDomainRouting {
         revision: &revision::ResponseRevision,
         publish_response: impl FnOnce() -> Result<(), String>,
         _mutation: &std::sync::MutexGuard<'_, ()>,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, CommitError> {
         // Serialize writers, but keep committed cache state available while BPF
         // executes. The generation fence still surrounds every map transaction.
         if !revision.can_commit()? {
@@ -260,7 +278,8 @@ impl ResidentDnsDomainRouting {
                 );
                 state = self.lock_state()?;
                 state.restore_owner(owner, _mutation);
-                result.map_err(|e| format!("remove superseded DNS owner: {e}"))?;
+                result
+                    .map_err(|e| CommitError::Map(format!("remove superseded DNS owner: {e}")))?;
                 state.cache.discard(&revision.key);
                 self.owners_changed();
             }
@@ -296,7 +315,11 @@ impl ResidentDnsDomainRouting {
         let result = self.apply_events(&mut owner, removes.chain(std::iter::once(update)));
         let mut state = self.lock_state()?;
         state.restore_owner(owner, _mutation);
-        result.map_err(|error| format!("apply resident DNS domain routing response: {error}"))?;
+        result.map_err(|error| {
+            CommitError::Map(format!(
+                "apply resident DNS domain routing response: {error}"
+            ))
+        })?;
         state
             .cache
             .insert_with_eviction(plan.key, plan.entry, |_, _| Ok::<_, String>(()))?;

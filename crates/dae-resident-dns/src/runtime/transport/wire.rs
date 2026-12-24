@@ -56,21 +56,6 @@ where
     read_dns_tcp_message_async(stream).await
 }
 
-pub async fn forward_dns_framed_stream_with_reader_async<S>(
-    reader: &mut DnsTcpFrameReader,
-    stream: &mut S,
-    payload: &[u8],
-) -> Result<Vec<u8>, String>
-where
-    S: AsyncRead + AsyncWrite + Unpin,
-{
-    write_dns_tcp_message_async(stream, payload).await?;
-    reader
-        .read_frame(stream)
-        .await?
-        .ok_or_else(|| "read DNS framed response: early eof".to_owned())
-}
-
 pub async fn write_dns_tcp_message_async<S>(stream: &mut S, payload: &[u8]) -> Result<(), String>
 where
     S: AsyncWrite + Unpin,

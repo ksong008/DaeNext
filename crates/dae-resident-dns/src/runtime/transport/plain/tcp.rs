@@ -131,6 +131,8 @@ impl ResidentDnsTcpForwarder {
         ),
         ProxyDnsRequestError,
     > {
+        let context = budget::handshake(context);
+        let tls = matches!(self.upstream.scheme, ResidentDnsUpstreamScheme::Tls);
         let (handle, registration) = ResidentDnsTcpMultiplexHandle::new(self.request_limit);
         let actor: crate::proxy_transport::ResidentDnsProxyFuture<'static, Result<(), String>> =
             match &self.connection_kind {
@@ -142,12 +144,31 @@ impl ResidentDnsTcpForwarder {
                         context,
                     )
                     .await?;
-                    Box::pin(registration.run(stream))
+                    if tls {
+                        let stream = super::super::tls_https::open_dns_tls_stream_async(
+                            &self.upstream,
+                            stream,
+                            context,
+                        )
+                        .await
+                        .map_err(|e| {
+                            ProxyDnsRequestError::new(
+                                ProxyDnsRequestStage::Authenticate,
+                                ProxyDnsRequestFailure::Network,
+                                e,
+                            )
+                        })?;
+                        Box::pin(registration.run_tls(stream))
+                    } else {
+                        Box::pin(registration.run(stream))
+                    }
                 }
                 ResidentDnsTcpConnectionKind::Proxy { binding, transport } => {
                     let binding = binding.clone();
                     let transport = Arc::clone(transport);
                     let target = self.target.to_string();
+                    let upstream = self.upstream.clone();
+                    let lease = budget::current();
                     Box::pin(async move {
                         run_resident_proxy_dns_tcp_connection(
                             transport.as_ref(),
@@ -155,11 +176,33 @@ impl ResidentDnsTcpForwarder {
                             target,
                             true,
                             Vec::new(),
-                            String::new(),
+                            if tls {
+                                upstream.target.host.clone()
+                            } else {
+                                String::new()
+                            },
                             context,
                             time::Instant::now() + RESIDENT_RUNTIME_RESOURCE_DRAIN_GRACE,
                             |stream| async move {
-                                registration.run(stream).await.map_err(|error| {
+                                let outcome = if tls {
+                                    let tls = super::super::tls_https::open_dns_tls_stream_async(
+                                        &upstream, stream, context,
+                                    )
+                                    .await
+                                    .map_err(|e| {
+                                        ProxyDnsRequestError::new(
+                                            ProxyDnsRequestStage::Authenticate,
+                                            ProxyDnsRequestFailure::Network,
+                                            e,
+                                        )
+                                    })?;
+                                    drop(lease);
+                                    registration.run_tls(tls).await
+                                } else {
+                                    drop(lease);
+                                    registration.run(stream).await
+                                };
+                                outcome.map_err(|error| {
                                     ProxyDnsRequestError::new(
                                         ProxyDnsRequestStage::Read,
                                         ProxyDnsRequestFailure::Network,

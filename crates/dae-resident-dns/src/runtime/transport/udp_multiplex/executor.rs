@@ -162,11 +162,16 @@ impl ResidentDnsUdpActorExecutor {
         if self.closing.load(std::sync::atomic::Ordering::Acquire) {
             return Err("shared DNS transport task executor is closing".to_owned());
         }
+        let lease = crate::runtime::budget::current();
         ResidentDnsOwnedTask {
-            task: runtime_handle.spawn(task),
+            task: runtime_handle.spawn(async move {
+                let _charge = lease;
+                tokio::time::timeout(std::time::Duration::from_secs(4), task).await
+            }),
         }
         .await
-        .map_err(|error| format!("shared DNS transport owner task failed: {error}"))
+        .map_err(|error| format!("shared DNS transport owner task failed: {error}"))?
+        .map_err(|_| "DNS handshake timed out".to_owned())
     }
 
     async fn pool(&self) -> Result<Arc<ResidentDnsUdpActorPool>, String> {

@@ -92,6 +92,24 @@ pub fn build_response_cache_plan_with_ttl(
     fixed_domain_ttl: Option<i64>,
     cache_ttl: u32,
 ) -> Result<Option<DnsResponseCachePlan>, DnsError> {
+    build_bounded_response_cache_plan(
+        now_unix,
+        response_packet,
+        fixed_domain_ttl,
+        cache_ttl,
+        usize::MAX,
+    )
+}
+
+/// Above the wire limit the plan contains routing metadata only. Callers
+/// must still commit IP ownership but must not publish the empty wire data.
+pub fn build_bounded_response_cache_plan(
+    now_unix: i64,
+    response_packet: &[u8],
+    fixed_domain_ttl: Option<i64>,
+    cache_ttl: u32,
+    wire_limit: usize,
+) -> Result<Option<DnsResponseCachePlan>, DnsError> {
     let flags = read_u16(response_packet, 2)?;
     if flags & DNS_FLAG_RESPONSE == 0
         || flags & DNS_FLAG_TRUNCATED != 0
@@ -156,7 +174,7 @@ pub fn build_response_cache_plan_with_ttl(
         }
         return build_negative_response_cache_plan(
             now_unix,
-            response_packet,
+            (response_packet.len() <= wire_limit).then_some(response_packet),
             &response,
             qname,
             ttl,
@@ -168,8 +186,11 @@ pub fn build_response_cache_plan_with_ttl(
     };
 
     let client_ttl_zeroed = matches!(question.qtype(), DNS_QTYPE_A | DNS_QTYPE_AAAA);
-    let packed_response =
-        normalized_packed_response(response_packet, &response, client_ttl_zeroed)?;
+    let packed_response = if response_packet.len() <= wire_limit {
+        normalized_packed_response(response_packet, &response, client_ttl_zeroed)?
+    } else {
+        Vec::new()
+    };
     let positive_ttl = fixed_domain_ttl
         .or_else(|| (cache_ttl != 0 && min_ttl != 0).then_some(i64::from(cache_ttl)));
     let (deadline_unix, original_deadline_unix) =
@@ -193,14 +214,17 @@ pub fn build_response_cache_plan_with_ttl(
 
 fn build_negative_response_cache_plan(
     now_unix: i64,
-    response_packet: &[u8],
+    response_packet: Option<&[u8]>,
     response: &DnsPacketView<'_>,
     qname: String,
     min_ttl: u32,
     fixed_domain_ttl: Option<i64>,
 ) -> Result<Option<DnsResponseCachePlan>, DnsError> {
-    let mut packed_response = normalized_packed_response(response_packet, response, false)?;
-    cap_dns_response_ttls(&mut packed_response, min_ttl)?;
+    let mut packed_response = Vec::new();
+    if let Some(packet) = response_packet {
+        packed_response = normalized_packed_response(packet, response, false)?;
+        cap_dns_response_ttls(&mut packed_response, min_ttl)?;
+    }
     let (deadline_unix, original_deadline_unix) =
         effective_deadline_from_ttl(now_unix, i64::from(min_ttl), fixed_domain_ttl);
     let question = response

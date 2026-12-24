@@ -12,7 +12,7 @@ fn resident_dns_parallel_resources_scale_monotonically_and_report_the_contract()
     assert!(balanced.flight_entry_limit() < high.flight_entry_limit());
     assert_eq!(low.dns_cache_entry_limit(), 8_192);
     assert_eq!(balanced.dns_cache_entry_limit(), 16_384);
-    assert_eq!(high.dns_cache_entry_limit(), 65_535);
+    assert_eq!(high.dns_cache_entry_limit(), 65_536);
     assert_eq!(low.dns_routing_cache_entry_limit(), 1_024);
     assert_eq!(balanced.dns_routing_cache_entry_limit(), 4_096);
     assert_eq!(high.dns_routing_cache_entry_limit(), 4_096);
@@ -430,7 +430,7 @@ fn preparing_a_profile_scopes_dns_and_transport_limits_to_the_compiler_thread() 
             let high = ResidentRuntimeProfile::HighPerformance;
             assert_eq!(
                 ResidentDnsResourceProfile::selected().dns_cache_entry_limit(),
-                65535
+                65536
             );
             assert_eq!(
                 Hysteria2OwnerResourceProfile::selected(),

@@ -73,6 +73,17 @@ pub async fn forward_dns_tcp_udp_async(
         }
     };
 
+    let (udp_lead_error, extra) = if udp_lead_error.is_none() {
+        match budget::nested() {
+            Ok(slot) => (None, slot),
+            Err(()) => match (&mut udp).await {
+                Ok(reply) => return Ok(reply),
+                Err(error) => (Some(error), None),
+            },
+        }
+    } else {
+        (udp_lead_error, None)
+    };
     if let Some(udp_error) = udp_lead_error {
         forwarders.tcp_udp_hedges.record_udp_failure(upstream.index);
         return match forward_dns_tcp_branch_async(
@@ -100,6 +111,7 @@ pub async fn forward_dns_tcp_udp_async(
         forwarders,
         context,
     );
+    let tcp = budget::scoped(extra, tcp);
     tokio::pin!(tcp);
 
     tokio::select! {

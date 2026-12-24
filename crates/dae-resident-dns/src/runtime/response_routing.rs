@@ -1,5 +1,5 @@
 use super::*;
-use std::sync::atomic::Ordering;
+mod group;
 
 tokio::task_local! { static GROUPED: (); }
 
@@ -61,14 +61,28 @@ impl Query<'_> {
         mut trace: Option<&mut ResidentDnsTraceSummary>,
         refresh: Option<RefreshGuard>,
     ) -> Result<(Vec<u8>, &'static str), String> {
+        // flight::acquire rechecks the cache before entering this path.
+        let admission = budget::Request::new(
+            self.plan.forwarders.resources,
+            self.request.packet().len(),
+            refresh.is_some(),
+        );
+        let first = admission.first(self.context.deadline()).await?;
         let result = match action {
             ResidentDnsRequestAction::Group(group) => {
-                self.group(&group, trace.as_deref_mut()).await
+                self.group(&group, trace.as_deref_mut(), admission, first)
+                    .await
             }
             ResidentDnsRequestAction::Upstream(upstream) => {
-                self.candidate(Some(upstream), trace.as_deref_mut()).await
+                budget::scoped(
+                    Some(first),
+                    self.candidate(Some(upstream), trace.as_deref_mut()),
+                )
+                .await
             }
-            ResidentDnsRequestAction::AsIs => self.candidate(None, trace.as_deref_mut()).await,
+            ResidentDnsRequestAction::AsIs => {
+                budget::scoped(Some(first), self.candidate(None, trace.as_deref_mut())).await
+            }
             ResidentDnsRequestAction::Reject => {
                 return Err("rejected DNS request reached upstream selection".into());
             }
@@ -195,84 +209,6 @@ impl Query<'_> {
                 });
             }
         }
-    }
-
-    async fn group(
-        &self,
-        group: &upstream_model::ResidentDnsUpstreamGroup,
-        trace: Option<&mut ResidentDnsTraceSummary>,
-    ) -> Candidate {
-        use futures_util::{StreamExt, stream::FuturesUnordered};
-        let stats = &self.plan.cache.activity;
-        stats.races.fetch_add(1, Ordering::Relaxed);
-        let width = self.plan.forwarders.resources.upstream_group_width();
-        let mut running = FuturesUnordered::new();
-        let mut pending = group.members.iter().enumerate().peekable();
-        let mut fallback: Option<(Candidate, Option<ResidentDnsTraceSummary>)> = None;
-        let mut launch = true;
-        let mut next_start = time::Instant::now();
-        loop {
-            while launch
-                && running.len() < width
-                && let Some((i, upstream)) = pending.next()
-            {
-                // Reserve time for later candidates even if the first batch
-                // never replies. All waves share the caller's original deadline.
-                let waves = (group.members.len() - i).div_ceil(width) as u32;
-                let now = time::Instant::now();
-                let remaining = self.context.deadline().saturating_duration_since(now);
-                let context = ProxyDnsRequestContext::from_deadline(now + remaining / waves);
-                let branch = Self { context, ..*self };
-                let mut summary = trace.as_deref().cloned();
-                running.push(GROUPED.scope((), async move {
-                    if i != 0 {
-                        stats.secondary_started.fetch_add(1, Ordering::Relaxed);
-                    }
-                    let result = branch
-                        .candidate(Some(upstream.clone()), summary.as_mut())
-                        .await;
-                    (i, result, summary)
-                }));
-                launch = !group.staggered;
-                next_start = now + std::time::Duration::from_millis(75);
-            }
-            let Some((index, result, summary)) = (tokio::select! {
-                biased;
-                done=running.next()=>done,
-                _=time::sleep_until(next_start), if !launch && running.len()<width && pending.peek().is_some()=> {
-                    launch=true;
-                    continue;
-                }
-            }) else {
-                break;
-            };
-            if result.as_ref().is_ok_and(Answer::eligible) {
-                if index != 0 {
-                    stats.secondary_wins.fetch_add(1, Ordering::Relaxed);
-                }
-                fallback = Some((result, summary));
-                break;
-            }
-            // Prefer an explicit policy rejection over an error response. A
-            // non-retryable failure prevents stale fallback on transport loss.
-            if fallback
-                .as_ref()
-                .is_none_or(|(old, _)| failure_priority(&result) > failure_priority(old))
-            {
-                fallback = Some((result, summary));
-            }
-            launch = true;
-            if pending.peek().is_none() && running.is_empty() {
-                break;
-            }
-        }
-        let (result, summary) = fallback.ok_or_else(|| "empty DNS upstream group".to_owned())?;
-        if let Some(t) = trace
-            && let Some(winner) = summary
-        {
-            *t = winner;
-        }
-        result
     }
 }
 

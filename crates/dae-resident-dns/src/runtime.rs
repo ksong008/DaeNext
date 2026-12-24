@@ -11,9 +11,8 @@ use dae_dns::{
     DNS_DEFAULT_PORT, DOH_MEDIA_TYPE, DnsCacheKey, DnsDomainSet, DnsPacketView,
     DnsRequestMatchKind, DnsRequestMatchSpec, DnsRequestOutboundIndex, DnsResponseCachePlan,
     DnsResponseMatchKind, DnsResponseMatchSpec, DnsResponseOutboundIndex, RequestMatcher,
-    ResponseMatcher, build_doh_request, build_response_cache_plan_with_ttl, dns_data_with_zero_id,
-    restore_packed_response_request_id, validate_dns_packet_response_for_request_fast,
-    validate_doh_response,
+    ResponseMatcher, build_doh_request, dns_data_with_zero_id, restore_packed_response_request_id,
+    validate_dns_packet_response_for_request_fast, validate_doh_response,
 };
 use dae_outbound_core::{L4Proto, NetworkType};
 use dae_routing::{IpPrefix, Query, RoutingMatcher};
@@ -36,6 +35,8 @@ use dae_resident_transport::{
     scope_quic_endpoint_observation,
 };
 
+pub(crate) mod budget;
+mod health;
 mod prefetch;
 use crate::cache::RefreshGuard;
 mod request;
@@ -56,11 +57,6 @@ mod response_routing;
 use response_cache::dns_response_cache_key_for_request_action;
 
 pub type ResidentDnsTlsStream = Box<tokio_rustls::client::TlsStream<TokioTcpStream>>;
-
-pub struct ResidentDnsTlsConnection {
-    pub tls: ResidentDnsTlsStream,
-    pub reader: DnsTcpFrameReader,
-}
 
 mod flight;
 mod resource_lifetime;
@@ -121,15 +117,13 @@ use crate::{
 };
 pub use dae_resident_transport::{
     DnsTcpFrameReader, ProxyDnsRequestContext, ProxyDnsRequestError, ProxyDnsRequestFailure,
-    ProxyDnsRequestStage, ResolvedHostAddrs, exchange_proxy_dns_framed_stream,
-    write_dns_tcp_payload_async,
+    ProxyDnsRequestStage, ResolvedHostAddrs, write_dns_tcp_payload_async,
 };
 
 pub const DNS_QTYPE_A: u16 = 1;
 pub const DNS_QTYPE_AAAA: u16 = 28;
 pub const DNS_RESPONSE_READ_LIMIT: usize = DNS_MAX_UDP_MESSAGE_SIZE;
 pub const DNS_RESPONSE_REROUTE_LIMIT: usize = 4;
-pub const DNS_TCP_MESSAGE_READ_LIMIT: usize = u16::MAX as usize;
 pub const DNS_DOH_RESPONSE_READ_LIMIT: usize = u16::MAX as usize;
 pub const DNS_DOH_HTTP_READ_LIMIT: usize = 1024 * 1024;
 pub const DNS_DOH_HEADER_READ_LIMIT: usize = 64 * 1024;

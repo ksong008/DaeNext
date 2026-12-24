@@ -56,6 +56,7 @@ impl ResidentDnsResolvedTargetCache {
 
     pub fn seeded(addrs: Vec<SocketAddr>, valid_for: Duration) -> Self {
         Self {
+            health: Default::default(),
             state: RwLock::new(Some(ResidentDnsResolvedTargetEntry {
                 addrs: Arc::from(addrs),
                 refresh_at: time::Instant::now() + valid_for,

@@ -6,10 +6,9 @@ use super::route::{
     refresh_dns_upstream_targets, resolved_upstream_targets, select_dns_upstream_targets,
 };
 use super::wire::{
-    doh_request_target, forward_dns_framed_stream_with_reader_async,
-    http1_doh_keep_alive_request_bytes, http1_doh_request_bytes, parse_doh_http_response,
-    read_doh_http1_close_response_async, read_http1_response_message_capped_async,
-    restore_dns_response_id, validate_doh_content_length,
+    doh_request_target, http1_doh_keep_alive_request_bytes, http1_doh_request_bytes,
+    parse_doh_http_response, read_doh_http1_close_response_async,
+    read_http1_response_message_capped_async, restore_dns_response_id, validate_doh_content_length,
 };
 use dae_outbound_quic::system_ca::{SystemCaIdentity, system_ca_snapshot};
 use rustls::ClientConfig as DnsTlsConfig;
@@ -18,7 +17,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 
 mod proxy;
 
-use self::proxy::{forward_dns_https_to_proxy_async, forward_dns_tls_to_proxy_async};
+use self::proxy::forward_dns_https_to_proxy_async;
 
 mod https;
 
@@ -93,28 +92,17 @@ async fn forward_dns_tls_to_routed_target_async(
     let started_at = std::time::Instant::now();
     let remote = target.target;
     let route = dns_transport_route_name(&target.selection);
-    let result = match &target.selection {
-        ResidentDnsUpstreamSelection::Direct { mark } => {
-            let forwarder = forwarders
-                .tls_forwarder(upstream, remote, *mark, &target.selection)
-                .map_err(ResidentDnsTransportError::message)?;
-            forwarder.exchange(payload, context).await
-        }
-        ResidentDnsUpstreamSelection::Proxy { binding } => forward_dns_tls_to_proxy_async(
-            upstream,
-            remote,
-            payload,
-            binding.clone(),
-            forwarders.proxy_tcp_transport.clone().ok_or_else(|| {
-                ResidentDnsTransportError::message(
-                    "resident DNS proxy TCP transport is unavailable",
-                )
-            })?,
-            context,
-        )
-        .await
-        .map_err(|error| ResidentDnsTransportError::proxy(error.with_context(remote))),
+    let mark = match &target.selection {
+        ResidentDnsUpstreamSelection::Direct { mark } => *mark,
+        ResidentDnsUpstreamSelection::Proxy { .. } => 0,
     };
+    let forwarder = forwarders
+        .tls_forwarder(upstream, remote, mark, &target.selection)
+        .map_err(ResidentDnsTransportError::message)?;
+    let result = forwarder
+        .exchange(payload, context)
+        .await
+        .map_err(ResidentDnsTransportError::proxy);
     record_dns_transport_trace(|| ResidentDnsTransportTraceInput {
         upstream: upstream.tag.clone(),
         scheme: upstream.scheme.as_str(),
@@ -127,96 +115,6 @@ async fn forward_dns_tls_to_routed_target_async(
     result
 }
 
-impl ResidentDnsTlsForwarder {
-    async fn exchange(
-        &self,
-        payload: &[u8],
-        context: ProxyDnsRequestContext,
-    ) -> Result<Vec<u8>, ResidentDnsTransportError> {
-        match self.exchange_once(payload, true, context).await {
-            Ok(response) => Ok(response),
-            Err(first_err) => {
-                self.exchange_once(payload, false, context)
-                    .await
-                    .map_err(|retry_err| {
-                        ResidentDnsTransportError::combined_attempts(
-                            "DNS TLS pooled forwarder retry",
-                            first_err,
-                            retry_err,
-                        )
-                    })
-            }
-        }
-    }
-
-    async fn exchange_once(
-        &self,
-        payload: &[u8],
-        use_idle: bool,
-        context: ProxyDnsRequestContext,
-    ) -> Result<Vec<u8>, ResidentDnsTransportError> {
-        let _permit = acquire_dns_permit(&self.permits, "DNS TLS stream pool", context)
-            .await
-            .map_err(ResidentDnsTransportError::message)?;
-        let mut stream = if use_idle {
-            match self.idle.lock().await.pop() {
-                Some(stream) => stream,
-                None => {
-                    let stream = open_dns_tcp_stream_with_context_async(
-                        &self.upstream,
-                        self.target,
-                        self.mark,
-                        context,
-                    )
-                    .await
-                    .map_err(ResidentDnsTransportError::proxy)?;
-                    ResidentDnsTlsConnection {
-                        tls: open_dns_tls_stream_async(&self.upstream, stream, context)
-                            .await
-                            .map_err(ResidentDnsTransportError::message)?,
-                        reader: DnsTcpFrameReader::default(),
-                    }
-                }
-            }
-        } else {
-            let stream = open_dns_tcp_stream_with_context_async(
-                &self.upstream,
-                self.target,
-                self.mark,
-                context,
-            )
-            .await
-            .map_err(ResidentDnsTransportError::proxy)?;
-            ResidentDnsTlsConnection {
-                tls: open_dns_tls_stream_async(&self.upstream, stream, context)
-                    .await
-                    .map_err(ResidentDnsTransportError::message)?,
-                reader: DnsTcpFrameReader::default(),
-            }
-        };
-        let result = time::timeout_at(
-            context.deadline(),
-            forward_dns_framed_stream_with_reader_async(
-                &mut stream.reader,
-                &mut stream.tls,
-                payload,
-            ),
-        )
-        .await
-        .map_err(|_| ResidentDnsTransportError::message("DNS TLS exchange timeout"))?
-        .map_err(|err| {
-            ResidentDnsTransportError::message(format!(
-                "forward DNS over TLS to upstream {} {}: {err}",
-                self.upstream.tag, self.upstream.target.authority
-            ))
-        });
-        if result.is_ok() {
-            return_dns_stream_to_pool(&self.idle, &self.permits, stream).await;
-        }
-        result
-    }
-}
-
 async fn return_dns_stream_to_pool<T>(pool: &AsyncMutex<Vec<T>>, permits: &Semaphore, stream: T) {
     let mut idle = pool.lock().await;
     if !permits.is_closed() && idle.len() < DNS_STREAM_POOL_MAX_IDLE {
@@ -224,7 +122,7 @@ async fn return_dns_stream_to_pool<T>(pool: &AsyncMutex<Vec<T>>, permits: &Semap
     }
 }
 
-async fn open_dns_tls_stream_async(
+pub(super) async fn open_dns_tls_stream_async(
     upstream: &ResidentDnsUpstream,
     stream: TokioTcpStream,
     context: ProxyDnsRequestContext,
@@ -238,6 +136,7 @@ async fn open_dns_tls_with_alpn(
     alpn: &[&str],
     context: ProxyDnsRequestContext,
 ) -> Result<ResidentDnsTlsStream, String> {
+    let context = budget::handshake(context);
     let tls_context = resident_dns_tls_config(alpn)?;
     let name = rustls::pki_types::ServerName::try_from(upstream.target.host.clone())
         .map_err(|err| format!("invalid DNS TLS server name: {err}"))?;

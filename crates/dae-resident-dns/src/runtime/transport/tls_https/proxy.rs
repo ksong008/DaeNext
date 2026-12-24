@@ -1,37 +1,5 @@
 use super::*;
 
-pub async fn forward_dns_tls_to_proxy_async(
-    upstream: &ResidentDnsUpstream,
-    target: SocketAddr,
-    payload: &[u8],
-    binding: ResidentProxyBinding,
-    transport: Arc<dyn ResidentDnsProxyTcpTransport>,
-    context: ProxyDnsRequestContext,
-) -> Result<Vec<u8>, ProxyDnsRequestError> {
-    let target = target.to_string();
-    exchange_resident_proxy_dns_tcp_stream(
-        transport.as_ref(),
-        binding,
-        target.clone(),
-        true,
-        Vec::new(),
-        upstream.target.host.clone(),
-        context,
-        |stream| async move {
-            let mut tls = open_proxy_dns_tls_stream(upstream, stream, &[], context).await?;
-            exchange_proxy_dns_framed_stream(&mut tls, payload, DNS_TCP_MESSAGE_READ_LIMIT, context)
-                .await
-        },
-    )
-    .await
-    .map_err(|error| {
-        error.with_context(format_args!(
-            "forward DNS over proxied TLS to upstream {} {} via {}",
-            upstream.tag, upstream.target.authority, target
-        ))
-    })
-}
-
 pub async fn forward_dns_https_to_proxy_async(
     upstream: &ResidentDnsUpstream,
     target: SocketAddr,

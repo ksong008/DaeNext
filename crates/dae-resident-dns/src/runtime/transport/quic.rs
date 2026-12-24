@@ -17,6 +17,36 @@ use serde_json::{Value, json};
 
 pub mod proxy;
 
+// Cancellation drops just this exchange. Quinn otherwise finishes an
+// unfinished send on drop, which can deliver a partial DNS frame.
+struct DnsStream {
+    send: quinn::SendStream,
+    recv: quinn::RecvStream,
+    complete: bool,
+}
+
+impl Drop for DnsStream {
+    fn drop(&mut self) {
+        if !self.complete {
+            let _ = self.send.reset(3u32.into());
+            let _ = self.recv.stop(3u32.into());
+        }
+    }
+}
+
+pub(super) fn retire_exchange(
+    timeouts: &mut u8,
+    failed: Option<&ProxyDnsRequestError>,
+    closed: bool,
+) -> bool {
+    if failed.is_some_and(|error| error.failure() == ProxyDnsRequestFailure::Deadline) {
+        *timeouts = timeouts.saturating_add(1);
+    } else {
+        *timeouts = 0;
+    }
+    closed || *timeouts >= 3
+}
+
 use self::proxy::forward_dns_quic_to_proxy_async;
 pub(super) use self::proxy::shutdown_cached_proxy_dns_quic;
 
@@ -81,6 +111,28 @@ async fn forward_dns_quic_cached(
             forward_dns_over_quic_connection(&upstream, &connection, payload),
         )
         .await;
+    let retire = {
+        let mut state = forwarder.lock().await;
+        if let Some(current) = state
+            .connection
+            .as_ref()
+            .filter(|c| c.stable_id() == connection.stable_id())
+        {
+            let closed = current.close_reason().is_some();
+            crate::runtime::transport::quic::retire_exchange(
+                &mut state.consecutive_timeouts,
+                exchange.as_ref().err(),
+                closed,
+            )
+        } else {
+            // Another stream already retired this connection. Retry on the
+            // replacement. The reset below checks the old connection ID.
+            exchange.is_err()
+        }
+    };
+    if !retire {
+        return exchange;
+    }
     match exchange {
         Ok(response) => Ok(response),
         Err(first_err) => {
@@ -242,6 +294,7 @@ async fn open_cached_dns_quic_connection(
                     return Err("DNS QUIC forwarder closed during connect".to_owned());
                 }
                 forwarder.endpoint = Some(endpoint);
+                forwarder.consecutive_timeouts = 0;
                 forwarder.connection = Some(connection.clone());
                 return Ok((connection, upstream));
             }
@@ -413,16 +466,24 @@ async fn forward_dns_over_quic_connection(
     connection: &quinn::Connection,
     payload: &[u8],
 ) -> Result<Vec<u8>, String> {
-    let (mut send, mut recv) = time::timeout(RESIDENT_UDP_RESPONSE_TIMEOUT, connection.open_bi())
+    let (send, recv) = time::timeout(RESIDENT_UDP_RESPONSE_TIMEOUT, connection.open_bi())
         .await
         .map_err(|_| "DNS QUIC stream open timeout".to_owned())?
         .map_err(|err| format!("open DNS QUIC stream: {err}"))?;
+    let mut stream = DnsStream {
+        send,
+        recv,
+        complete: false,
+    };
     let query = dns_data_with_zero_id(payload);
     time::timeout(RESIDENT_UDP_RESPONSE_TIMEOUT, async {
-        write_dns_tcp_message_async(&mut send, &query).await?;
-        send.finish()
+        write_dns_tcp_message_async(&mut stream.send, &query).await?;
+        stream
+            .send
+            .finish()
             .map_err(|err| format!("finish DNS QUIC request stream: {err}"))?;
-        let response = read_dns_tcp_message_async(&mut recv).await?;
+        let response = read_dns_tcp_message_async(&mut stream.recv).await?;
+        stream.complete = true;
         restore_dns_response_id(payload, &response)
     })
     .await
@@ -557,3 +618,7 @@ pub fn managed_dns_quic_endpoint_context(
         ],
     )
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/runtime/transport/quic.rs"]
+mod tests;

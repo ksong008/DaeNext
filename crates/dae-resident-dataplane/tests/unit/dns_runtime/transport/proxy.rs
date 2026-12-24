@@ -267,3 +267,52 @@ async fn routed_doq_reuses_one_outer_relay_and_inner_connection_for_large_respon
     assert_eq!(closed["endpointDriverTasks"]["live"], 0);
     assert_eq!(closed["chargedBytes"]["total"], 0);
 }
+
+#[tokio::test]
+async fn routed_doq_only_retires_the_cached_connection_after_three_actual_read_timeouts() {
+    let server = DnsQuicTestServer::start_with_response_delay(
+        DnsQuicTestProtocol::Doq,
+        vec![dns_test_response(128, 0x34)],
+        std::time::Duration::from_millis(250),
+    )
+    .await;
+    let socks = Socks5UdpRelay::start().await;
+    let binding = dns_proxy_binding(socks5_dns_proxy(socks.address()), 7424);
+    let upstream = parse_dns_upstream(
+        0,
+        "silent-doq",
+        &format!("quic://{}:853", server.server_name()),
+        server.address(),
+        0,
+    )
+    .unwrap();
+    let selection = ResidentDnsUpstreamSelection::Proxy {
+        binding: binding.clone(),
+    };
+    let cache = test_resident_dns_forwarder_cache();
+    let forwarder = cache
+        .proxy_quic_forwarder(&upstream, server.address(), binding, &selection)
+        .unwrap();
+    forwarder.lock().await.client_config_override = Some(server.client_config());
+    let query = build_dns_query_packet(0x4422, "timeout.example", DNS_QTYPE_A).unwrap();
+    let run = |ms| {
+        forward_dns_quic_to_proxy_async(
+            &upstream,
+            &query,
+            Arc::clone(&forwarder),
+            ProxyDnsRequestContext::from_timeout(std::time::Duration::from_millis(ms)),
+        )
+    };
+    run(3000).await.unwrap();
+    for n in 1..=3 {
+        assert!(run(80).await.is_err());
+        assert_eq!(forwarder.lock().await.connection.is_some(), n < 3);
+        assert_eq!(server.connections(), 1);
+    }
+    run(3000).await.unwrap();
+    assert_eq!(server.connections(), 2);
+    let report = cache
+        .shutdown(time::Instant::now() + RESIDENT_RUNTIME_RESOURCE_DRAIN_GRACE)
+        .await;
+    assert_eq!(report["status"], "pass", "{report}");
+}

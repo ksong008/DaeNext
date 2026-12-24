@@ -119,7 +119,7 @@ fn cache_capacity_is_profileled_and_large_packed_responses_are_not_retained() {
         .insert_response(now, first, DnsCacheEntry::new(now + 60, now + 60))
         .unwrap();
     cache
-        .insert_response(now, second, DnsCacheEntry::new(now + 60, now + 60))
+        .insert_response(now, second.clone(), DnsCacheEntry::new(now + 60, now + 60))
         .unwrap();
     assert_eq!(cache.entry_len(), 1);
 
@@ -129,7 +129,14 @@ fn cache_capacity_is_profileled_and_large_packed_responses_are_not_retained() {
     );
     let mut large_entry = DnsCacheEntry::new(now + 60, now + 60);
     large_entry.packed_response = vec![0; DNS_RUNTIME_CACHE_MAX_PACKED_RESPONSE_BYTES + 1];
-    cache.insert_response(now, large, large_entry).unwrap();
+    cache
+        .insert_response(now, large.clone(), large_entry)
+        .unwrap();
+    assert_eq!(cache.cache_metrics()["oversizedSkipped"], 1);
+    let shard = cache.shard(&second.base).lock().unwrap();
+    assert!(shard.entries.contains_key(&second));
+    assert!(!shard.entries.contains_key(&large));
+    drop(shard);
     assert_eq!(cache.entry_len(), 1);
 }
 

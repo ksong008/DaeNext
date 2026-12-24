@@ -32,6 +32,7 @@ impl ResidentDnsForwarderCache {
                     quic_endpoint_transport: Arc::clone(&self.quic_endpoint_transport),
                     endpoint: None,
                     connection: None,
+                    consecutive_timeouts: 0,
                     session_cache: new_dns_quic_session_cache(),
                     permits: Arc::new(Semaphore::new(DNS_MULTIPLEX_MAX_CONCURRENT_STREAMS)),
                     open_lock: Arc::new(AsyncMutex::new(())),

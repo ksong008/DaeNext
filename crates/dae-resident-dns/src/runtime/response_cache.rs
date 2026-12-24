@@ -1,4 +1,6 @@
 use super::*;
+use crate::cache::DNS_RUNTIME_CACHE_MAX_PACKED_RESPONSE_BYTES as WIRE_LIMIT;
+use std::sync::atomic::Ordering;
 
 pub(super) fn plan_dns_response_cache(
     plan: &ResidentDnsPlan,
@@ -6,8 +8,14 @@ pub(super) fn plan_dns_response_cache(
     response: &[u8],
 ) -> Result<Option<DnsResponseCachePlan>, String> {
     let fixed_domain_ttl = fixed_domain_ttl_for_response(plan, response)?;
-    build_response_cache_plan_with_ttl(now, response, fixed_domain_ttl, plan.cache_ttl)
-        .map_err(|error| format!("build resident DNS response cache plan: {error}"))
+    dae_dns::hot_path::build_bounded_response_cache_plan(
+        now,
+        response,
+        fixed_domain_ttl,
+        plan.cache_ttl,
+        WIRE_LIMIT,
+    )
+    .map_err(|error| format!("build resident DNS response cache plan: {error}"))
 }
 
 pub(super) async fn record_accepted_dns_response_async(
@@ -27,29 +35,46 @@ pub(super) async fn record_accepted_dns_response_async(
         }
         return Ok(());
     };
+    let oversized = response.len() > WIRE_LIMIT;
+    if oversized {
+        plan.cache
+            .activity
+            .oversized
+            .fetch_add(1, Ordering::Relaxed);
+    }
     if refresh.as_ref().is_some_and(|guard| {
-        !guard.current()
-            || cache_plan.entry.packed_response.len()
-                > crate::cache::DNS_RUNTIME_CACHE_MAX_PACKED_RESPONSE_BYTES
-            || cache_plan.entry.deadline_unix <= now_unix
+        !guard.current() || oversized || cache_plan.entry.deadline_unix <= now_unix
     }) {
         return Err("DNS prefetch superseded or unusable".into());
     }
-    if let Some(domain_routing) = plan.domain_routing.as_ref() {
-        let cache = Arc::clone(&plan.cache);
-        let key = cache_key.with_base(cache_plan.key.clone());
-        domain_routing
-            .record_accepted_response_async(cache_plan, context, refresh, move |accepted| {
-                cache.discard_conflicting_answers(&accepted.key, &accepted.entry);
-                cache.insert_response(now_unix, key, accepted.entry)
-            })
-            .await
+    let cache = Arc::clone(&plan.cache);
+    let key = cache_key.with_base(cache_plan.key.clone());
+    let routed = plan.domain_routing.is_some();
+    let publish = move |accepted: DnsResponseCachePlan| {
+        if routed {
+            cache.discard_conflicting_answers(&accepted.key, &accepted.entry);
+        }
+        if oversized {
+            if cache.stale_enabled() {
+                cache.discard_response(&key)
+            }
+            return Ok(());
+        }
+        cache.insert_response(now_unix, key, accepted.entry)
+    };
+    if let Some(routing) = &plan.domain_routing {
+        if !routing
+            .record_accepted_response_async(cache_plan, context, refresh, publish)
+            .await?
+        {
+            plan.cache
+                .activity
+                .route_write_failures
+                .fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(())
     } else {
-        plan.cache.insert_response(
-            now_unix,
-            cache_key.with_base(cache_plan.key),
-            cache_plan.entry,
-        )
+        publish(cache_plan)
     }
 }
 
