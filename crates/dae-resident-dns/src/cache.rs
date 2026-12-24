@@ -397,6 +397,19 @@ impl ResidentDnsRuntimeCache {
         self.stale_snapshot(key, request).map(|(_, wire, _)| wire)
     }
 
+    pub(crate) fn service_addresses(
+        &self,
+        key: &ResidentDnsResponseCacheKey,
+        now: i64,
+    ) -> Option<Arc<DnsCacheEntry>> {
+        let state = lock_cache_shard(self.shard(&key.base));
+        let stored = state.entries.get(key)?;
+        (stored.entry.deadline_unix > now
+            && !stored.entry.ips.is_empty()
+            && self.publications.valid(&key.base, stored))
+        .then(|| stored.entry.clone())
+    }
+
     pub(crate) fn still_stale(
         &self,
         key: &ResidentDnsResponseCacheKey,

@@ -11,6 +11,7 @@ pub(crate) struct Change {
     pub cache: Arc<crate::ResidentDnsRuntimeCache>,
     pub version: crate::cache::Publication,
     pub whole: bool,
+    pub source: Option<crate::ResidentDnsResponseCacheKey>,
     pub negative: bool,
     pub nx: bool,
     pub refresh: Option<crate::cache::RefreshGuard>,
@@ -134,7 +135,8 @@ impl ResidentDnsDomainRouting {
         let delta = state.temporary.stage(
             answer,
             &denied,
-            prepared.is_some(),
+            prepared.as_ref().map(|p| p.entry.domain_bitmap.as_slice()),
+            change,
             state.cache.capacity(),
             unix_now(),
         );
@@ -167,33 +169,28 @@ impl ResidentDnsDomainRouting {
             || state.cache.contains_key(&answer.key);
         let mut owner = state.take_owner(mutation);
         drop(state);
-        let deletes = removed
-            .iter()
-            .map(|e| DomainRoutingDnsEvent::remove(&e.route_owner_key));
-        let additions = update.iter().map(|p| {
-            DomainRoutingDnsEvent::from_keys(
-                &p.entry.route_owner_key,
-                &p.entry.domain_bitmap,
-                p.ips.iter().copied(),
-            )
-        });
         let mut synced = true;
-        let removals = delta
-            .deleted
-            .iter()
-            .map(|(_, l)| DomainRoutingDnsEvent::remove(&l.owner));
-        let inserts = delta.added.iter().filter_map(|((_, ip, _), l)| {
-            Some(DomainRoutingDnsEvent::from_keys(
-                &l.owner,
-                &prepared.as_ref()?.entry.domain_bitmap,
-                [ip_to_key(*ip)],
-            ))
-        });
-        let mut events = Some(deletes.chain(removals).chain(additions).chain(inserts));
-        timings::record(5, started);
-        let merging = Instant::now();
-        let result =
-            self.fence
+        let result = {
+            let deletes = removed
+                .iter()
+                .map(|e| DomainRoutingDnsEvent::remove(&e.route_owner_key));
+            let additions = update.iter().map(|p| {
+                DomainRoutingDnsEvent::from_keys(
+                    &p.entry.route_owner_key,
+                    &p.entry.domain_bitmap,
+                    p.ips.iter().copied(),
+                )
+            });
+            let removals = delta
+                .deleted
+                .iter()
+                .map(|(_, l)| DomainRoutingDnsEvent::remove(&l.owner));
+            let inserts = delta.inserts();
+            let mut events = Some(deletes.chain(removals).chain(additions).chain(inserts));
+            timings::record(5, started);
+            let merging = Instant::now();
+            let result = self
+                .fence
                 .inner
                 .with_active(self.generation, |state| {
                     if state.map_id != Some(self.map_id) {
@@ -231,7 +228,9 @@ impl ResidentDnsDomainRouting {
                     }
                     Ok(())
                 });
-        timings::record(4, merging);
+            timings::record(4, merging);
+            result
+        };
         let mut state = self.lock_state()?;
         state.restore_owner(owner, mutation);
         result.map_err(|e| e.to_string())?;

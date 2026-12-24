@@ -1,30 +1,60 @@
 //! Short-lived address contributions have no independent response template.
 //! Store only the lease and identity here. The owner tracker merges all sources.
 use super::*;
+mod service;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    net::{IpAddr, Ipv4Addr},
+    net::IpAddr,
 };
 
 const PER_FAMILY: usize = 8;
 const GRACE: i64 = 5;
 const WINDOW: i64 = 15;
-type Id = (DnsCacheKey, IpAddr, String);
+#[derive(Clone, Debug, Ord, PartialOrd, Eq, PartialEq)]
+pub(super) enum Address {
+    Client(IpAddr),
+    Service(u16),
+}
+impl Address {
+    fn family(&self) -> u16 {
+        match self {
+            Self::Client(ip) => {
+                if ip.is_ipv4() {
+                    1
+                } else {
+                    28
+                }
+            }
+            Self::Service(kind) => *kind,
+        }
+    }
+}
+type Id = (DnsCacheKey, Address, String);
 fn targets<'a>(id: &'a Id, lease: &'a Lease) -> impl Iterator<Item = DnsCacheKey> + 'a {
-    let family = if id.1.is_ipv4() { 1 } else { 28 };
-    std::iter::once(dependencies::named(&id.0, &id.2, family)).chain(
-        lease
-            .aliases
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .map(|name| dependencies::named(&id.0, name, id.0.qtype)),
-    )
+    let family = id.1.family();
+    std::iter::once(dependencies::named(&id.0, &id.2, family))
+        .chain(
+            lease
+                .aliases
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .map(|name| dependencies::named(&id.0, name, id.0.qtype)),
+        )
+        .chain(
+            lease
+                .service
+                .iter()
+                .flat_map(|s| s.aliases.as_deref().unwrap_or_default())
+                .map(move |name| dependencies::named(&id.0, name, family)),
+        )
 }
 #[derive(Clone, Debug)]
 pub(super) struct Lease {
     pub owner: String,
     aliases: Option<Arc<[String]>>,
+    bitmap: Arc<[u32]>,
+    service: Option<Box<service::Binding>>,
     until: i64,
 }
 
@@ -42,6 +72,21 @@ pub(super) struct Delta {
     shorter: Vec<(Id, i64)>,
 }
 
+impl Delta {
+    pub fn inserts(&self) -> impl Iterator<Item = DomainRoutingDnsEvent<'_>> {
+        self.added.iter().filter_map(|(id, lease)| {
+            let ips = match &id.1 {
+                Address::Client(ip) => std::slice::from_ref(ip),
+                Address::Service(_) => lease.service.as_ref()?.ips.as_slice(),
+            };
+            Some(DomainRoutingDnsEvent::from_keys(
+                &lease.owner,
+                &lease.bitmap,
+                ips.iter().copied().map(ip_to_key),
+            ))
+        })
+    }
+}
 impl Index {
     pub fn next(&self) -> Option<i64> {
         self.deadlines.first().map(|x| x.0)
@@ -94,7 +139,7 @@ impl Index {
                 .and_then(|a| a.get(i))
                 .unwrap_or(&key.qname);
             self.leases
-                .get(&(key.clone(), *ip, target.clone()))
+                .get(&(key.clone(), Address::Client(*ip), target.clone()))
                 .is_some_and(|l| l.until > now)
         })
     }
@@ -102,7 +147,8 @@ impl Index {
         &self,
         answer: &DnsResponseCachePlan,
         denied: &[DnsCacheKey],
-        matched: bool,
+        bitmap: Option<&[u32]>,
+        change: Option<&Change>,
         limit: usize,
         now: i64,
     ) -> Delta {
@@ -137,7 +183,7 @@ impl Index {
                     .map(|name| dependencies::named(key, name, key.qtype)),
             ) {
                 for id in self.targets.get(&target).into_iter().flatten() {
-                    if id.0.qtype >= 64 {
+                    if id.0.qtype >= 64 && matches!(id.1, Address::Client(_)) {
                         shorten.insert(id.clone());
                     }
                 }
@@ -156,7 +202,7 @@ impl Index {
                 .range(
                     (
                         base.clone(),
-                        IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+                        Address::Client(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED)),
                         String::new(),
                     )..,
                 )
@@ -167,7 +213,7 @@ impl Index {
                     || (kind == key.qtype && (answer.entry.ips.is_empty() || (!hint && !zero)))
                 {
                     remove.insert(id.clone());
-                } else if !remove.contains(id) {
+                } else if !remove.contains(id) && old.service.is_none() {
                     candidates.push((id.clone(), old.clone()));
                 }
             }
@@ -188,7 +234,11 @@ impl Index {
                 delta.shorter.push((id.clone(), now + GRACE));
             }
         }
-        if matched && !whole && (hint || zero) {
+        if let Some(bits) = bitmap
+            && !whole
+            && (hint || zero)
+        {
+            let bitmap = Arc::<[u32]>::from(bits);
             let until = if zero {
                 answer.entry.original_deadline_unix.saturating_add(WINDOW)
             } else {
@@ -203,12 +253,14 @@ impl Index {
                         .and_then(|v| v.get(i))
                         .or_else(|| answer.entry.aliases.as_deref()?.last())
                         .unwrap_or(&key.qname);
-                    let id = (key.clone(), ip, target.clone());
+                    let id = (key.clone(), Address::Client(ip), target.clone());
                     candidates.retain(|(old, _)| old != &id);
                     candidates.push((
                         id,
                         Lease {
                             owner: format!("{key}@{ip}@{target}"),
+                            bitmap: bitmap.clone(),
+                            service: None,
                             aliases: answer.entry.aliases.clone(),
                             until,
                         },
@@ -221,7 +273,7 @@ impl Index {
         let mut counts = [0; 4];
         for (id, lease) in candidates {
             let counter =
-                &mut counts[usize::from(id.0.qtype >= 64) * 2 + usize::from(id.1.is_ipv6())];
+                &mut counts[usize::from(id.0.qtype >= 64) * 2 + usize::from(id.1.family() == 28)];
             *counter += 1;
             if !remove.contains(&id)
                 && let Some(old) = self.leases.get(&id)
@@ -238,6 +290,7 @@ impl Index {
                 delta.added.push((id, lease));
             }
         }
+        self.bind_services(answer, change, now, limit, &mut delta);
         let over =
             (self.leases.len() + delta.added.len()).saturating_sub(delta.deleted.len() + limit);
         for (_, id) in self
