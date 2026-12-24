@@ -170,13 +170,12 @@ impl DomainRoutingTracker {
         let mut bitmap = [0; 32];
         let mut present = false;
         if let Some(state) = self.ips.get(key) {
-            for (existing_owner_key, existing_bitmap) in &state.owners {
-                if existing_owner_key == owner_key {
-                    continue;
-                }
-                or_bitmap(&mut bitmap, existing_bitmap);
-                present = true;
-            }
+            let removed = self
+                .owners
+                .get(owner_key)
+                .filter(|_| state.owners.contains(owner_key))
+                .map(|old| &old.bitmap);
+            (bitmap, present) = state.without(removed.into_iter());
         }
         if !snapshot.is_empty() && contains {
             or_bitmap(&mut bitmap, &snapshot.bitmap);
@@ -231,11 +230,9 @@ impl DomainRoutingTracker {
                 let Some(state) = self.ips.get_mut(&ip) else {
                     continue;
                 };
-                state.owners.remove(owner_key);
+                state.remove(owner_key, &old.bitmap);
                 if state.owners.is_empty() {
                     self.ips.remove(&ip);
-                } else {
-                    state.merged = merge_owner_bitmaps(&state.owners);
                 }
             }
         }
@@ -250,8 +247,7 @@ impl DomainRoutingTracker {
         for ip in ips {
             let ip = *ip;
             let state = self.ips.entry(ip).or_default();
-            state.owners.insert(owner_key.to_owned(), bitmap);
-            state.merged = merge_owner_bitmaps(&state.owners);
+            state.add(owner_key, bitmap);
         }
     }
 
@@ -262,7 +258,7 @@ impl DomainRoutingTracker {
             .ips
             .iter()
             .map(|(key, state)| {
-                let mut owners = state.owners.keys().cloned().collect::<Vec<_>>();
+                let mut owners = state.owners.iter().cloned().collect::<Vec<_>>();
                 owners.sort();
                 IpRoutingView {
                     ip: format_ip_key(key),

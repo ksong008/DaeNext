@@ -686,3 +686,49 @@ fn coalesced_batch_preserves_shared_owner_changes_without_bpf_writes() {
         .unwrap();
     assert_eq!(owner.tracker().ip_count(), 1);
 }
+
+#[test]
+fn shared_ip_counts_survive_mixed_batches_duplicates_and_rollback() {
+    let mut owner = DomainRoutingOwner::default();
+    let ip = parse_ip_key("198.51.100.10").unwrap();
+    let keys: Vec<_> = (0..512).map(|i| format!("name-{i}")).collect();
+    let event = |i: usize, bits: u32| DomainRoutingDnsEvent::from_keys(&keys[i], &[bits], [ip, ip]);
+    let mut commits = Vec::new();
+    let mut record = |_: u32, adds: &[DomainRoutingStateEntry], deletes: &[DomainRoutingIpKey]| {
+        commits.push((adds.first().map(|e| e.bitmap[0]), deletes.len()));
+        Ok(())
+    };
+    owner
+        .apply_dns_events_with(7, (0..512).map(|i| event(i, 1)), &mut record)
+        .unwrap();
+    owner
+        .apply_dns_events_with(7, [event(0, 3), event(1, 2)], &mut record)
+        .unwrap();
+    owner
+        .apply_dns_events_with(7, [event(0, 1), event(2, 2)], &mut record)
+        .unwrap();
+    let before = owner.tracker().clone();
+    assert!(
+        owner
+            .apply_dns_events_with(7, [event(1, 1), event(2, 1)], |_, _, _| Err(
+                std::io::Error::other("inject")
+            ))
+            .is_err()
+    );
+    assert_eq!(&before, owner.tracker());
+    owner
+        .apply_dns_events_with(7, [event(1, 1), event(2, 1)], &mut record)
+        .unwrap();
+    owner
+        .apply_dns_events_with(
+            7,
+            keys.iter().map(|k| DomainRoutingDnsEvent::remove(k)),
+            &mut record,
+        )
+        .unwrap();
+    assert_eq!(
+        commits,
+        [(Some(1), 0), (Some(3), 0), (Some(1), 0), (None, 1)]
+    );
+    assert_eq!(owner.tracker().ip_count(), 0);
+}
