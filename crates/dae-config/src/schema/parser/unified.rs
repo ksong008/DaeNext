@@ -8,7 +8,12 @@ pub(crate) fn parse_global<'a, M: InputMode>(
         name: section_name,
         items,
     } = M::section_parts(section);
-    let mut global = Global::default();
+    // An omitted directive can come from a pre-emergency installation.
+    // New templates explicitly disable fallback. Only a URI enables emergency DNS.
+    let mut global = Global {
+        fallback_resolver: "8.8.8.8:53".to_owned(),
+        ..Global::default()
+    };
     let mut tcp_check_url_set = false;
     let mut udp_check_dns_set = false;
     let mut lan_interface_set = false;

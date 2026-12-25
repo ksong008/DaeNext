@@ -25,8 +25,9 @@ pub(super) fn same_dns_cache_policy(active: &Config, next: &Config) -> bool {
 
 fn same_dns_inputs(active: &Config, next: &Config) -> bool {
     active.dns == next.dns
+        && active.global.emergency_resolver() == next.global.emergency_resolver()
         && (active.dns.bootstrap.is_some()
-            || active.global.fallback_resolver == next.global.fallback_resolver)
+            || active.global.legacy_resolver() == next.global.legacy_resolver())
         && active.global.so_mark_from_dae == next.global.so_mark_from_dae
 }
 

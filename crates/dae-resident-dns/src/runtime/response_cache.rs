@@ -33,12 +33,21 @@ pub(super) async fn record_accepted_dns_response_async(
     let analyzing = Instant::now();
     let now = unix_now();
     let mut action = RouteDisposition::Keep;
-    let fixed = fixed_domain_ttl_for_response(plan, response)?;
+    // Emergency wire TTLs are already capped. A fixed TTL or cache_ttl
+    // override must not extend the lifetime of the answer or route.
+    let (fixed, cache_ttl) = if cache_key.emergency_epoch().is_some() {
+        (None, 0)
+    } else {
+        (
+            fixed_domain_ttl_for_response(plan, response)?,
+            plan.cache_ttl,
+        )
+    };
     let parsed = dae_dns::hot_path::analyze_response(
         now,
         response,
         fixed,
-        plan.cache_ttl,
+        cache_ttl,
         WIRE_LIMIT,
         &mut action,
     )

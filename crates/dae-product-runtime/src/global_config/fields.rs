@@ -163,6 +163,9 @@ impl Field {
     fn read_json(&self, source: &Value) -> Option<Value> {
         let value = self.source_value(source)?;
         match self.kind {
+            Text if self.config_key == "fallback_resolver" && value.as_str() == Some("") => {
+                Some(value.clone())
+            }
             Text => json_string(value).map(Value::String),
             Bool => json_bool(value).map(Value::Bool),
             Number => json_u64(value).map(Value::from),
@@ -173,7 +176,8 @@ impl Field {
     fn read_directive(&self, directives: &HashMap<String, String>) -> Option<Value> {
         let raw = directives.get(self.config_key)?;
         match self.kind {
-            Text => (!raw.is_empty()).then(|| Value::String(raw.clone())),
+            Text => (!raw.is_empty() || self.config_key == "fallback_resolver")
+                .then(|| Value::String(raw.clone())),
             Bool => parse_boolish(raw).map(Value::Bool),
             Number => raw.trim().parse::<u64>().ok().map(Value::from),
             List => nonempty_list(raw).map(Value::from),

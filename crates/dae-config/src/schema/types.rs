@@ -85,6 +85,15 @@ pub struct Global {
 }
 
 impl Global {
+    /// Plain socket addresses retain their pre-emergency meaning on upgrade.
+    pub fn legacy_resolver(&self) -> Option<SocketAddr> {
+        self.fallback_resolver.parse().ok()
+    }
+
+    pub fn emergency_resolver(&self) -> Option<SocketAddr> {
+        parse_dns_address(self.fallback_resolver.strip_prefix("tcp+udp://")?).ok()
+    }
+
     pub fn resident_runtime_profile(&self) -> &'static str {
         self.resident_runtime_profile
             .unwrap_or(DEFAULT_RESIDENT_RUNTIME_PROFILE)
@@ -120,7 +129,7 @@ impl Default for Global {
             tls_fragment_interval: "10-20".to_owned(),
             pprof_port: 0,
             mptcp: false,
-            fallback_resolver: "8.8.8.8:53".to_owned(),
+            fallback_resolver: String::new(),
             bandwidth_max_tx: "0".to_owned(),
             bandwidth_max_rx: "0".to_owned(),
             udphop_interval: parse_default_duration("30s"),

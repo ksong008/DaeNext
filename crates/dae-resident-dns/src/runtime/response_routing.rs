@@ -122,6 +122,44 @@ impl<'a> Query<'a> {
             self.follow_policy(action, trace.as_deref_mut(), admission, first),
         )
         .await;
+        let epoch = self.key.emergency_epoch();
+        let _commit = if let Some(standby) = self.plan.emergency.as_deref() {
+            if let Some(epoch) = epoch {
+                let guard = standby.publication.read().await;
+                if standby.epoch() != Some(epoch) {
+                    return Err(
+                        Kind::Superseded.error("primary DNS recovered during emergency exchange")
+                    );
+                }
+                Some(guard)
+            } else {
+                if refresh.is_none()
+                    && self.key.base.view_id == 0
+                    && !matches!(
+                        action,
+                        ResidentDnsRequestAction::AsIs | ResidentDnsRequestAction::Reject
+                    )
+                {
+                    match &result {
+                        Ok(a) if a.eligible() => standby.recovered().await,
+                        // An ambiguous transport error can request a check,
+                        // but is never proof of outage in the monitor itself.
+                        Err(e) if e.stale || e.kind == Kind::Network => standby.failed(),
+                        Ok(a)
+                            if a.kind() == Kind::ServFail
+                                && dae_dns::hot_path::validate_candidate_sections(&a.wire)
+                                    .unwrap_or(false) =>
+                        {
+                            standby.failed()
+                        }
+                        _ => {}
+                    }
+                }
+                None
+            }
+        } else {
+            None
+        };
         if refresh.is_some()
             && let Ok(answer) = &result
             && !answer.eligible()
@@ -165,8 +203,13 @@ impl<'a> Query<'a> {
         }
         let mut answer = result?;
         let mut kind = answer.kind();
-        if self.plan.max_ttl != 0 && answer.eligible() {
-            dae_dns::hot_path::cap_dns_response_ttls(&mut answer.wire, self.plan.max_ttl)
+        let cap = match (epoch, self.plan.max_ttl) {
+            (Some(_), 0) => emergency::TTL,
+            (Some(_), max) => max.min(emergency::TTL),
+            (_, max) => max,
+        };
+        if cap != 0 && answer.eligible() {
+            dae_dns::hot_path::cap_dns_response_ttls(&mut answer.wire, cap)
                 .map_err(|e| e.to_string())?;
         }
         let len = answer.wire.len();
@@ -207,7 +250,9 @@ impl<'a> Query<'a> {
                 kind = classified;
             }
         }
-        let reason = if answer.asis {
+        let reason = if epoch.is_some() {
+            "emergency DNS resolver"
+        } else if answer.asis {
             DNS_TRACE_REASON_ASIS_ACCEPTED
         } else {
             DNS_TRACE_REASON_UPSTREAM_ACCEPTED
@@ -289,7 +334,7 @@ impl<'a> Query<'a> {
         }
     }
 
-    async fn stale(&self) -> outcome::Result<Option<Vec<u8>>> {
+    pub(super) async fn stale(&self) -> outcome::Result<Option<Vec<u8>>> {
         let cache = &self.plan.cache;
         let Some((entry, mut wire, until)) = cache.stale_snapshot(self.key, self.request) else {
             return Ok(None);
@@ -421,6 +466,15 @@ impl<'a> Query<'a> {
             if let Some(t) = trace.as_deref_mut() {
                 t.set_response_action(action);
                 t.add_routing_elapsed(started);
+            }
+            if self.key.emergency_epoch().is_some() {
+                // Reject rules are still authoritative. An emergency response
+                // cannot start another exchange through a failed group.
+                return Ok(Decision::Final(Answer {
+                    rejected: !emergency::accepted(self.plan, &self.key.base, &wire, action)?,
+                    wire,
+                    asis: false,
+                }));
             }
             if let ResidentDnsResponseAction::Group(group) = action {
                 if remaining == 0 {

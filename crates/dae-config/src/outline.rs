@@ -35,14 +35,14 @@ pub(crate) fn export_outline(version: &str) -> Value {
                 "mapping": "subscription",
                 "isArray": true,
                 "type": "config.KeyableString",
-                "desc": "Subscriptions defined here will be resolved as nodes and merged as a part of the global node pool.\nSupport to give the subscription a tag, and filter nodes from a given subscription in the group section."
+                "desc": "Tag subscriptions to filter their nodes in groups. Optional annotations on a tagged entry select fetch_dns for the URL and redirects and node_dns for its proxy servers. Each accepts one IP:port or DNS URL."
             }),
             json!({
                 "name": "Node",
                 "mapping": "node",
                 "isArray": true,
                 "type": "config.KeyableString",
-                "desc": "Nodes defined here will be merged as a part of the global node pool."
+                "desc": "Nodes join the global pool. A tagged node in native syntax can use [node_dns: 'tls://dns.example'] for its proxy server. In DaedNext, set node DNS on the subscription."
             }),
             group_outline(),
             routing_outline(),
@@ -100,7 +100,7 @@ fn global_outline() -> Value {
             leaf("TlsFragmentInterval", "tls_fragment_interval", "string", Some("10-20"), None, false, false),
             leaf("PprofPort", "pprof_port", "uint16", Some("0"), None, false, false),
             leaf("Mptcp", "mptcp", "bool", Some("false"), Some("Enable Multipath TCP.  If is true, dae will try to use MPTCP to connect all nodes, but it will only take effects when the node supports MPTCP. It can use for load balance and failover to multiple interfaces and IPs."), false, false),
-            leaf("FallbackResolver", "fallback_resolver", "string", Some("8.8.8.8:53"), None, false, false),
+            leaf("FallbackResolver", "fallback_resolver", "string", Some(""), None, false, false),
             leaf("BandwidthMaxTx", "bandwidth_max_tx", "string", Some("0"), None, false, false),
             leaf("BandwidthMaxRx", "bandwidth_max_rx", "string", Some("0"), None, false, false),
             leaf("UDPHopInterval", "udphop_interval", "time.Duration", Some("30s"), None, false, false),
@@ -168,26 +168,26 @@ fn dns_outline() -> Value {
         "name": "Dns",
         "mapping": "dns",
         "type": "config.Dns",
-        "desc": "See more at https://github.com/daeuniverse/dae/blob/main/docs/en/configuration/dns.md.",
+        "desc": "See docs/dns-policies.md for DNS server addresses, resolver groups, routing and cache settings.",
         "structure": [
-            leaf("Bootstrap", "bootstrap", "string", None, Some("UDP resolver for DNS upstream hostnames. Required when saving hostname upstreams. Use IPv4:port or [IPv6]:port."), false, false),
+            leaf("Bootstrap", "bootstrap", "string", None, Some("Use one UDP unicast IPv4:port or [IPv6]:port to resolve server names in upstream, fetch_dns and node_dns. Required for hostname endpoints. DaedNext pre-fills 119.29.29.29:53 for new DNS configurations."), false, false),
             leaf("IpVersionPrefer", "ipversion_prefer", "int", None, Some("0 means no family preference; 4 prefers IPv4 and 6 prefers IPv6 for internal address ordering and connection establishment while retaining the other family as fallback. Client A/AAAA DNS responses are preserved. Strict family-only modes are not admitted."), false, false),
             leaf("MaxTtl","max_ttl","uint32",Some("0"),Some("Cap DNS answer and route lifetime in seconds. Zero disables the cap."),false,false),
             leaf("Hosts","hosts","config.KeyableString",None,Some("Static DNS names mapped to address lists."),true,false),
             leaf("Views","views","config.KeyableString",None,Some("Ordered DNS rules for ingress, client, suffix, type, action and optional ECS prefix."),true,false),
-            leaf("Resolver","resolver","config.KeyableString",None,Some("Named DNS upstream groups and aliases."),true,false),
+            leaf("Resolver","resolver","config.KeyableString",None,Some("Define DNS aliases or groups with parallel, staggered or ordered. Request and response rules can select a group by name."),true,false),
             leaf("CacheTtl", "cache_ttl", "uint32", Some("0"), Some("Seconds to cache positive DNS answers. Zero follows upstream TTL. A matching fixed_domain_ttl takes precedence."), false, false),
             leaf("Prefetch", "prefetch", "bool", Some("false"), Some("Refresh frequently used positive DNS answers shortly before expiry."), false, false),
             leaf("StaleRetention", "stale_retention", "uint32", Some("0"), Some("Seconds an expired positive DNS answer may be reused after an upstream failure. Zero disables stale reuse."), false, false),
             leaf("FixedDomainTtl", "fixed_domain_ttl", "config.KeyableString", None, Some("Give a fixed ttl for domains. Zero means that dae will request to upstream every time and not cache DNS results for these domains."), true, false),
-            leaf("Upstream", "upstream", "config.KeyableString", None, Some("Value can be scheme://host:port, where the scheme can be tcp/udp/tcp+udp.\nIf host is a domain and has both IPv4 and IPv6 record, dae will automatically choose IPv4 or IPv6 to use according to group policy (such as min latency policy).\nPlease make sure DNS traffic will go through and be forwarded by dae, which is REQUIRED for domain routing.\nIf dial_mode is \"ip\", the upstream DNS answer SHOULD NOT be polluted, so domestic public DNS is not recommended."), true, false),
+            leaf("Upstream", "upstream", "config.KeyableString", None, Some("Name each DNS server and provide a URL using udp, tcp, tcp+udp, https (DoH), tls (DoT), quic (DoQ) or h3 (HTTP/3). Hostnames require dns.bootstrap. DNS traffic must pass through DaeNext for domain routing."), true, false),
             json!({
                 "name": "Routing",
                 "mapping": "routing",
                 "type": "config.DnsRouting",
                 "structure": [
-                    dns_rule_set_outline("Request", "request", "config.DnsRequestRouting", "DNS requests will follow this routing.\nBuilt-in outbound: asis.\nAvailable functions: qname, qtype"),
-                    dns_rule_set_outline("Response", "response", "config.DnsResponseRouting", "DNS responses will follow this routing.\nBuilt-in outbound: accept, reject.\nAvailable functions: qname, qtype, ip, upstream")
+                    dns_rule_set_outline("Request", "request", "config.DnsRequestRouting", "Match qname or qtype. Route requests to an upstream or resolver group, or use asis or reject."),
+                    dns_rule_set_outline("Response", "response", "config.DnsResponseRouting", "Match qname, qtype, ip or upstream. Accept, reject or query another upstream or group. upstream(group) matches any member.")
                 ]
             }),
             leaf("Bind", "bind", "string", None, None, false, false)

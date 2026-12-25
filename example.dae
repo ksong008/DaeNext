@@ -134,19 +134,20 @@ global {
     bandwidth_max_tx: '200 mbps' # uplink, or '200 m' or '200 mb' or '200 mbps' or 25000000(which is 200/8*1000*1000)
     bandwidth_max_rx: '1 gbps' # downlink, or '1 g' or '1 gb' or '1 gbps' or 125000000(which is 1000/8*1000*1000)
 
-    # dae use system DNS to resolve DoH/DoT domain and subscription links. However, system DNS may not be reliable or may be
-    # broken, so we specify a fallback DNS resolver to be used when DNS resolution using resolv.conf fails. This ensures DNS
-    # resolution continues to work even when the system's default DNS servers are unavailable or not responding properly.
-    # The default value is the Google's DNS (8.8.8.8:53). For IPv4 DNS servers, the format is "ipv4:port", such as "8.8.8.8:53".
-    # For IPv6 DNS servers, the format is "[ipv6]:port", such as "[2001:4860:4860::8888]:53".
-    # Fallback resolver will always be available, even if you do not specify it in the configuration file.
-    # fallback_resolver: '8.8.8.8:53'
+    # Emergency DNS is disabled by default. To opt in, use an independent
+    # server, e.g. 'tcp+udp://9.9.9.9:53'. A plain IP:port is legacy mode.
+    fallback_resolver: ''
 }
 
 # Subscriptions defined here will be resolved as nodes and merged as a part of the global node pool.
 # Support to give the subscription a tag, and filter nodes from a given subscription in the group section.
 subscription {
     # Add your subscription links here.
+    # Optional per tagged subscription. Omit either field to keep its default.
+    # fetch_dns resolves the subscription URL and redirects. node_dns resolves
+    # its proxy servers for connections, latency tests and health checks.
+    # Use IP:port or a DNS URL. DaedNext users set these in the subscription form.
+    # work: 'https://feed.example/list' [fetch_dns: 'https://download-dns.example/dns-query', node_dns: 'tls://node-dns.example:853']
     my_sub: 'https://www.example.com/subscription/link'
     another_sub: 'https://example.com/another_sub'
     'https://example.com/no_tag_link'
@@ -171,10 +172,10 @@ node {
     hysteria2: 'hysteria2://password@server-ip:port/?sni=domain'
 }
 
-# See https://github.com/daeuniverse/dae/blob/main/docs/en/configuration/dns.md for full examples.
+# See docs/dns-policies.md for resolver groups, GeoIP response routing and views.
 dns {
-    # For example, if ipversion_prefer is 4 and the domain name has both type A and type AAAA records, the dae will only
-    # respond to type A queries and response empty answer to type AAAA queries.
+    # Prefer IPv4 (4) or IPv6 (6) for internal connections. Zero leaves the
+    # order unchanged. Clients still receive both A and AAAA answers.
     #ipversion_prefer: 4
 
     # Give a fixed ttl for domains. Zero means that dae will request to upstream every time and not cache DNS results
@@ -184,8 +185,9 @@ dns {
     #    test.example.org: 3600
     #}
 
-    # Resolve upstream hostnames using a UDP resolver. Required for hostname
-    # upstreams. Use IPv4:port or [IPv6]:port and avoid the local DNS listener.
+    # Required when a server in upstream, fetch_dns or node_dns uses a hostname.
+    # Use one UDP resolver at IPv4:port or [IPv6]:port. Avoid the local listener.
+    # DaedNext pre-fills this address for new DNS configurations.
     bootstrap: '119.29.29.29:53'
 
     # Bind to local address to listen for DNS queries
@@ -195,10 +197,8 @@ dns {
     # bind: 'tcp+udp://127.0.0.1:5353'
 
     upstream {
-        # Value can be scheme://host:port, where the scheme can be tcp/udp/tcp+udp/h3/http3/quic/https/tls.
-        # If the protocol is h3/http3/https, it supports setting a custom path, that is, the format can be "protocol://host:port/custom path".
-        # If host is a domain and has both IPv4 and IPv6 record, dae will automatically choose
-        # IPv4 or IPv6 to use according to group policy (such as min latency policy).
+        # Use udp, tcp, tcp+udp, tls (DoT), https (DoH), quic (DoQ) or h3 (DoH3).
+        # https and h3 default to /dns-query and accept a custom path.
         # Please make sure DNS traffic will go through and be forwarded by dae, which is REQUIRED for domain routing.
         # If dial_mode is "ip", the upstream DNS answer SHOULD NOT be polluted, so domestic public DNS is not recommended.
 
@@ -219,6 +219,11 @@ dns {
 
         # doh_custom_path: 'https://dns.example.com:443/custom-path'
     }
+    # Optional group. To race both servers, uncomment this block and change
+    # the request fallback below to pair. Response rules can also target pair.
+    # resolver {
+    #     pair: 'parallel(alidns,googledns)'
+    # }
     routing {
         # According to the request of dns query, decide to use which DNS upstream.
         # Match rules from top to bottom.

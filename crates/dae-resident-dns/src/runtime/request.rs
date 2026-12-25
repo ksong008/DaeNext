@@ -270,6 +270,33 @@ async fn resolve(
     // Allocate once on a miss, including flight admission in the same
     // allocation as the exchange. A hit never constructs either future.
     Box::pin(async move {
+        let emergency = plan.emergency.as_deref().and_then(|standby| {
+            let epoch = standby.epoch()?;
+            (terminating && emergency::eligible(&key.base, request)).then_some((standby, epoch))
+        });
+        let (key, action) = if let Some((standby, epoch)) = emergency {
+            if plan.cache.stale_enabled() {
+                let primary = response_routing::Query {
+                    plan,
+                    request,
+                    key: &key,
+                    original_dst,
+                    asis_transport,
+                    context,
+                };
+                if let Some(wire) = primary.stale().await.map_err(|e| e.message)? {
+                    return Ok((wire, "retained primary DNS answer"));
+                }
+            }
+            let key = ResidentDnsResponseCacheKey::new(
+                key.base,
+                ResidentDnsResponseCacheScope::Emergency(epoch),
+            )
+            .with_request(request);
+            (key, &standby.action)
+        } else {
+            (key, action)
+        };
         plan.cache
             .activity
             .misses
@@ -280,6 +307,9 @@ async fn resolve(
                 response,
                 recovered,
             } => {
+                if emergency.is_some_and(|(standby, epoch)| standby.epoch() != Some(epoch)) {
+                    return Err("DNS emergency response superseded by recovery".into());
+                }
                 if let Some(t) = trace {
                     t.add_cache_elapsed(started);
                     t.cache = if recovered {
@@ -310,6 +340,9 @@ async fn resolve(
                 DNS_TRACE_CACHE_MISS
             }
             .into();
+        }
+        if emergency.is_some_and(|(standby, epoch)| standby.epoch() != Some(epoch)) {
+            return Err("DNS emergency request superseded by recovery".into());
         }
         let query = response_routing::Query {
             plan,

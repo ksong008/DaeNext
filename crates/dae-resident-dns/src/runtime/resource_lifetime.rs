@@ -56,11 +56,21 @@ impl ResidentDnsPlan {
                 )
                 .await
             };
-            let (report, (), (), ()) = tokio::join!(
+            let (report, (), (), (), ()) = tokio::join!(
                 cleanup,
                 async {
                     if let Some(refresh) = refresh {
                         refresh.await;
+                    }
+                },
+                async {
+                    if let Some(standby) = &plan.emergency {
+                        let mut quit = child_stop.listener();
+                        tokio::select! {
+                            biased;
+                            _ = quit.cancelled() => {},
+                            _ = standby.monitor(&plan) => {},
+                        }
                     }
                 },
                 plan.cache.maintain(Arc::clone(&child_stop)),

@@ -1,5 +1,10 @@
 # DNS policies
 
+For a quick start, choose [Bootstrap and upstreams](#bootstrap-for-new-dns-configurations),
+[GeoIP routing](#geoip-routing-with-two-resolver-groups) or
+[subscription and node DNS](#subscription-download-and-node-dns).
+The examples show sections to merge into an existing configuration.
+
 The following example uses two local recursive resolvers on different ports.
 Both must support UDP and TCP for upstream truncation recovery.
 
@@ -58,11 +63,20 @@ outbounds for the same destination IP.
 
 ## Resolver groups and cache
 
-- `parallel` starts candidates subject to the shared budget. `staggered`
+- Define servers in `upstream` and give each one a unique name. In
+  `resolver`, use a name such as `pair` for a group of distinct upstreams.
+  Select it in request or response rules, including `fallback`. Defining
+  a group alone does not send queries to its members.
+- `parallel` races candidates and takes the first acceptable answer. `staggered`
   starts one candidate and probes alternatives after a delay or immediately
   on explicit failure. `ordered` allows a preferred candidate a bounded
   opportunity to finish after an acceptable alternative arrives, up to
   200 ms. Named groups can reference aliases or groups of the same kind.
+- `ipversion_prefer` controls internal address ordering. Choose `0` for no
+  preference, `4` for IPv4 or `6` for IPv6. Clients still receive A and AAAA
+  answers. To suppress AAAA for a particular client or suffix, use a view.
+- `cache_ttl` sets the lifetime of cacheable positive answers in seconds.
+  Zero follows the upstream TTL. A matching `fixed_domain_ttl` takes precedence.
 - `max_ttl` caps TTLs in seconds. Zero disables the cap. TTL-zero addresses
   can briefly contribute routing information without caching the DNS reply.
 - `stale_retention` is optional. Eligible expired positive answers can cover
@@ -81,15 +95,85 @@ outbounds for the same destination IP.
   For raw UDP-only upstreams, configure `tcp+udp` where TCP fallback is
   needed. The response cache admits complete wire images up to 4096 bytes.
 
+## Emergency DNS
+
+New DaedNext configurations leave **Fallback Resolver** empty. The native
+template writes `global { fallback_resolver: '' }` to disable emergency DNS.
+To opt in, enter an independent resolver such as `9.9.9.9:53` in the form
+or set `fallback_resolver: 'tcp+udp://9.9.9.9:53'` in the file. Both editors
+warn when the fallback and a configured upstream share a literal IP, even
+on different ports or protocols. The warning allows saving. It does not
+resolve hostnames or detect common providers behind different addresses.
+
+A plain IP:port retains the legacy health-check and
+bootstrap behavior. An omitted directive in an old file retains 8.8.8.8:53
+for those legacy uses. Re-enter the address in the Web form to opt in.
+
+Normal operation sends no probes or queries to the emergency resolver.
+After three consecutive failed foreground resolutions, the daemon checks
+the distinct upstreams selected by request and response routing, including
+group members. It probes public example names, never the client's name.
+A usable negative response counts as a working resolver. Unknown health,
+unused definitions, and local admission failures cannot establish an outage.
+
+Only confirmed failure of every primary enables emergency service for
+subsequent recursive public queries. Initial requests can still fail during
+detection. Fresh answers and eligible retained primary answers take precedence.
+Single-label names, private suffixes such as .lan and .local, reverse lookups,
+policy views, local hosts, request rejects, asis traffic and non-reusable
+queries stay on their existing paths. Use a view for private names under
+public suffixes. Response deny rules and normal outbound routing still apply.
+Bootstrap and dedicated subscription and node DNS stay separate.
+
+The daemon checks primaries again five seconds after each failed check.
+Recovery of one primary ends the outage. Emergency answers have a separate
+cache scope per outage, a maximum TTL of 30 seconds and no stale extension.
+They are excluded from reload snapshots.
+
 ## Bootstrap for new DNS configurations
 
 DaedNext pre-fills `119.29.29.29:53` (UDP) on first setup and when creating a
 DNS configuration. You can change it. Existing and imported configurations
-keep their settings. DNS server hostnames still require a Bootstrap address.
+keep their settings. In a native file, set `dns.bootstrap` explicitly
+when a DNS server has a hostname.
+
+Bootstrap looks up the server names in `dns.upstream`, `fetch_dns` and
+`node_dns`. Use a single UDP unicast address with a nonzero port, such as
+`119.29.29.29:53` or `'[2400:3200::1]:53'` in the DSL. Avoid the local UDP
+listener in `dns.bind`. Literal server IPs skip this step. You can omit
+Bootstrap when all three settings use only IP addresses or are unset.
+
+In DaedNext, save and select a DNS configuration with Bootstrap before
+entering a dedicated resolver hostname. While any subscription needs it,
+removing Bootstrap from the selected configuration or switching to one
+without it fails validation. An older configuration with hostname upstreams
+and no Bootstrap can still start with a legacy plain IP:port resolver. Supply
+Bootstrap when saving those upstreams. If an explicit Bootstrap fails,
+the lookup does not switch to the system or global resolver.
+
+### DNS server addresses
+
+Use the following URL schemes for upstreams and dedicated resolvers.
+The port is optional in a URL. Only DoH and DoH over HTTP/3 accept a path.
+
+| Protocol | Example | Default port |
+|---|---|---|
+| UDP | `udp://119.29.29.29` | 53 |
+| TCP | `tcp://223.5.5.5` | 53 |
+| UDP with TCP fallback | `tcp+udp://223.5.5.5` | 53 |
+| DoH | `https://dns.google/dns-query` | 443 |
+| DoT | `tls://dns.google` | 853 |
+| DoQ | `quic://dns.example` | 853 |
+| DoH over HTTP/3 | `h3://dns.example/dns-query` | 443 |
+
+`udp+tcp://` and `http3://` are aliases for `tcp+udp://` and `h3://`.
+The dedicated fields also accept `doh://`, `dot://` and `doq://`. In
+`dns.upstream`, use `https://`, `tls://` and `quic://` for those protocols.
+Replace `.example` names with reachable servers.
 
 ## GeoIP routing with two resolver groups
 
-This example requires response-group support and a GeoIP database with the
+This example requires a GeoIP database with the
 `cn` and `private` sets. It uses the bootstrap server to resolve the two
 DoH endpoints. Keep any existing listener and unrelated DNS settings when
 merging this example.
@@ -160,9 +244,14 @@ to the second. Background refresh uses one member per stage.
 
 ## Subscription download and node DNS
 
-In DaedNext edit an individual subscription or fill the two fields on its
-import row. Each field accepts one direct DNS endpoint. The corresponding
-native annotations are shown below.
+In DaedNext, edit a subscription or set these fields on its import row.
+Each field accepts one directly reachable DNS server. Group names and
+upstream tags belong in DNS routing rules.
+
+The native configuration syntax uses a tagged entry with optional
+annotations. Omit unused annotations. DaedNext's full `.dae` importer
+rejects embedded subscriptions and standalone nodes with `node_dns`.
+Use the subscription form in DaedNext to configure these fields.
 
 ```dae
 dns {
@@ -171,6 +260,9 @@ dns {
 subscription {
   work: 'https://feed.example/list' [fetch_dns: 'https://download-dns.example/dns-query', node_dns: 'quic://node-dns.example:853']
 }
+node {
+  standalone: 'socks5://proxy.example:1080' [node_dns: 'tls://node-dns.example:853']
+}
 ```
 
 | Setting | Names sent to this resolver |
@@ -178,6 +270,10 @@ subscription {
 | `dns.bootstrap` | Hostnames of DNS servers, including both dedicated servers above |
 | `fetch_dns` | The subscription URL host and each redirect host |
 | `node_dns` | Proxy server hosts from this subscription during connection, latency checks and health checks |
+
+For example, Bootstrap looks up `download-dns.example` and `node-dns.example`.
+The first server resolves `feed.example`. If the feed lists a proxy at
+`edge.example`, only the second server receives that lookup.
 
 The subscription stays associated with its nodes even when a node is added
 to a group individually. If the subscription download uses a proxy, the
@@ -190,10 +286,11 @@ inherits the other field. A configured resolver failure does not trigger
 a switch to the system resolver. Literal destination IPs bypass lookup.
 Changing the node resolver takes effect when the new runtime plan is applied.
 
-Use a literal UDP address such as `223.5.5.5:53` or `[::1]:5353`, or a URL
-with `udp://`, `tcp://`, `tcp+udp://`, `https://` (DoH), `tls://` (DoT),
-`quic://` (DoQ) or `h3://` (DoH over HTTP/3). For resolver hostnames, set
-Bootstrap in the selected DNS settings first. Bootstrap accepts a unicast
-IP and port. The TLS server name and certificate check use the original
-resolver host. The product API uses `fetchDns` and `nodeDns`. Omitting a
-field on update preserves it, while an empty string or null clears it.
+Use a [DNS server URL](#dns-server-addresses) or a UDP address with an
+explicit port such as `223.5.5.5:53`, `[::1]:5353` or `dns.example:53`.
+TLS certificate checks use the original resolver host.
+
+The product API and backups use `fetchDns` and `nodeDns`. Omitting a field
+on update preserves it. An empty string or null clears it. Upgrades add
+missing optional columns automatically and leave existing subscriptions
+without overrides unless you configure them.

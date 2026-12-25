@@ -60,7 +60,7 @@ async fn literal_target_uses_configured_refresh_interval() {
     let resolved = resolve_host_addrs_with_configured_fallback_dns_ttl(
         "192.0.2.20",
         53,
-        TEST_UNREACHABLE_FALLBACK_RESOLVER.parse().unwrap(),
+        Some(TEST_UNREACHABLE_FALLBACK_RESOLVER.parse().unwrap()),
         0,
         "resolve literal test upstream",
         refresh_interval,

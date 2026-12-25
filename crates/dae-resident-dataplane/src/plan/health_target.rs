@@ -75,7 +75,7 @@ pub(crate) struct ResidentHealthTargetResolver {
     host: String,
     port: u16,
     literal_addrs: Vec<SocketAddr>,
-    fallback_resolver: SocketAddr,
+    fallback_resolver: Option<SocketAddr>,
     resolver_mark: u32,
     refresh_interval: Duration,
     cache: Arc<Mutex<Option<CachedResidentHealthTargetFamilies>>>,
@@ -91,7 +91,7 @@ impl ResidentHealthTargetResolver {
         host: String,
         port: u16,
         literal_addrs: Vec<SocketAddr>,
-        fallback_resolver: SocketAddr,
+        fallback_resolver: Option<SocketAddr>,
         resolver_mark: u32,
         refresh_interval: Duration,
     ) -> Self {
@@ -242,7 +242,7 @@ impl ResidentHealthTargetResolver {
             .collect::<Vec<_>>()
             .join(",");
         link_hash(&format!(
-            "health-target|{}|{}|{}|{}|{}",
+            "health-target|{}|{}|{}|{:?}|{}",
             self.host, self.port, literal_addrs, self.fallback_resolver, self.resolver_mark
         ))
     }

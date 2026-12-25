@@ -1,6 +1,19 @@
 use super::*;
 
 pub(super) fn patch_fallback_resolver(config: &Config) -> Result<(), ConfigError> {
+    if config.global.fallback_resolver.is_empty()
+        || config.global.fallback_resolver.starts_with("tcp+udp://")
+    {
+        if let Some(raw) = config.global.fallback_resolver.strip_prefix("tcp+udp://") {
+            let addr = parse_dns_address(raw)
+                .map_err(|e| ConfigError::Build(format!("global.fallback_resolver {e}")))?;
+            config
+                .dns
+                .check_resolver_listener(addr, "global.fallback_resolver", false)
+                .map_err(ConfigError::Build)?;
+        }
+        return config.dns.require_bootstrap().map_err(ConfigError::Build);
+    }
     SocketAddr::from_str(&config.global.fallback_resolver)
         .map(|_| ())
         .map_err(|_| {

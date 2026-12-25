@@ -70,6 +70,6 @@ fn marshal_fixture_records_roundtrip_contract() {
     );
     assert_eq!(
         fixture["marshal"]["sha256"],
-        "bf6207251330442a5b5d183647507686b2651022da7395aa4a60bc313ad4b64c"
+        "2c1a9eeceb3ff47cfaf4b7e6bd28ce2e8d58e3f99bef38d86495a75b2c73daf9"
     );
 }

@@ -85,7 +85,7 @@ pub(super) fn group_tcp_check_plan(
         .first()
         .map(|target| target.target.clone())
         .expect("resident TCP check target list is never empty");
-    let fallback_resolver = health_check_fallback_resolver(config, &group.name)?;
+    let fallback_resolver = config.global.legacy_resolver();
     let resolver = ResidentHealthTargetResolver::new(
         host.to_owned(),
         port,
@@ -129,7 +129,7 @@ pub(super) fn group_udp_check_plan(
         )
     })?;
     let explicit_addresses = if values.len() > 1 { &values[1..] } else { &[] };
-    let fallback_resolver = health_check_fallback_resolver(config, &group.name)?;
+    let fallback_resolver = config.global.legacy_resolver();
     let targets = udp_check_targets(&host, port, explicit_addresses).map_err(|err| {
         format!(
             "resident dataplane group {} udp_check_dns {raw}: {err}",
@@ -158,19 +158,6 @@ pub(super) fn group_udp_check_plan(
         lookup_host: "connectivitycheck.gstatic.com.".to_owned(),
         resolver,
     })
-}
-
-fn health_check_fallback_resolver(config: &Config, group_name: &str) -> Result<SocketAddr, String> {
-    config
-        .global
-        .fallback_resolver
-        .parse::<SocketAddr>()
-        .map_err(|err| {
-            format!(
-                "resident dataplane group {group_name} invalid global.fallback_resolver {:?}: {err}",
-                config.global.fallback_resolver
-            )
-        })
 }
 
 pub(super) fn split_check_host_port(raw: &str) -> Result<(String, u16), String> {

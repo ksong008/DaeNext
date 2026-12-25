@@ -5,17 +5,13 @@ pub fn parse_dns_bootstrap_resolver(config: &Config) -> Result<SocketAddr, Strin
     if let Some(resolver) = config.dns.bootstrap {
         return Ok(resolver);
     }
-    // Older configurations can still start until their next DNS edit.
-    config
-        .global
-        .fallback_resolver
-        .parse::<SocketAddr>()
-        .map_err(|err| {
-            format!(
-                "invalid global.fallback_resolver {:?}: {err}",
-                config.global.fallback_resolver
-            )
-        })
+    if let Some(legacy) = config.global.legacy_resolver() {
+        return Ok(legacy);
+    }
+    // Literal targets never consult this field. A name must have an explicit
+    // bootstrap, even if the emergency resolver has a usable address.
+    config.dns.require_bootstrap()?;
+    Ok(SocketAddr::from(([0, 0, 0, 0], 0)))
 }
 
 pub fn parse_dns_upstream_with_refresh_interval(

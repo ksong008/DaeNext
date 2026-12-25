@@ -47,3 +47,52 @@ fn config_api_matches_golden_fixture() {
         other => panic!("fallback should be a function, got {other:?}"),
     }
 }
+
+#[test]
+fn fallback_resolver_distinguishes_emergency_legacy_and_explicit_empty() {
+    let parse = |value: &str| {
+        parse_config_sections(
+            Some(&format!("global {{ fallback_resolver: '{value}' }}")),
+            None,
+            None,
+        )
+    };
+    let addr = "223.5.5.5:53".parse().unwrap();
+    let new = crate::Global::default();
+    assert!(new.fallback_resolver.is_empty());
+    assert_eq!(new.emergency_resolver(), None);
+    assert_eq!(new.legacy_resolver(), None);
+    let omitted = parse_config_sections(Some("global {}"), None, None)
+        .unwrap()
+        .global;
+    assert_eq!(
+        omitted.legacy_resolver(),
+        Some("8.8.8.8:53".parse().unwrap())
+    );
+    assert_eq!(omitted.emergency_resolver(), None);
+    let active = parse("tcp+udp://223.5.5.5:53").unwrap().global;
+    assert_eq!(active.emergency_resolver(), Some(addr));
+    assert_eq!(active.legacy_resolver(), None);
+    let legacy = parse("223.5.5.5:53").unwrap().global;
+    assert_eq!(legacy.legacy_resolver(), Some(addr));
+    assert_eq!(legacy.emergency_resolver(), None);
+    let disabled = parse("").unwrap().global;
+    assert_eq!(disabled.legacy_resolver(), None);
+    assert_eq!(disabled.emergency_resolver(), None);
+    assert!(parse("tcp+udp://resolver.example:53").is_err());
+    assert!(parse("tcp+udp://127.0.0.1:0").is_err());
+    assert!(parse("tcp+udp://224.0.0.1:53").is_err());
+    assert!(parse("tcp+udp://[2001:db8::1]:53").is_ok());
+    let global = Some("global { fallback_resolver: 'tcp+udp://127.0.0.1:5353' }");
+    assert!(
+        parse_config_sections(global, Some("dns { bind: 'tcp://127.0.0.1:5353' }"), None).is_err()
+    );
+    assert!(
+        parse_config_sections(
+            global,
+            Some("dns { upstream { secure: 'tls://dns.example' } }"),
+            None
+        )
+        .is_err()
+    );
+}

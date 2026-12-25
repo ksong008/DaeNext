@@ -36,6 +36,7 @@ use dae_resident_transport::{
 };
 
 pub(crate) mod budget;
+mod emergency;
 mod health;
 mod prefetch;
 use crate::cache::RefreshGuard;
@@ -197,6 +198,7 @@ pub struct ResidentDnsPolicy {
 #[derive(Clone, Debug)]
 pub struct ResidentDnsPlan {
     policy: Arc<ResidentDnsPolicy>,
+    emergency: Option<Arc<emergency::Emergency>>,
     prefetch: Option<Arc<prefetch::Prefetch>>,
     views: Arc<views::Views>,
     pub request_actions: Vec<ResidentDnsRequestAction>,
@@ -342,6 +344,7 @@ impl ResidentDnsPlan {
         Self {
             views: Arc::default(),
             prefetch: None,
+            emergency: None,
             policy: Arc::new(ResidentDnsPolicy {
                 request_matcher: None,
                 response_matcher: None,
@@ -521,7 +524,9 @@ pub fn build_resident_dns_plan_with_refresh_interval(
     let response_default_action =
         parse_response_default_action(&config.dns.routing.response.fallback, &upstreams.by_tag)?;
     let response_matcher = build_response_matcher(config, &upstreams, geodata)?;
+    let emergency = emergency::Emergency::compile(config, &upstreams, so_mark_from_dae)?;
     Ok(ResidentDnsPlan {
+        emergency,
         views: Arc::new(views::Views::compile(config, &named, &upstreams)?),
         prefetch: config
             .dns
