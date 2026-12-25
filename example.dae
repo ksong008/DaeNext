@@ -186,7 +186,7 @@ dns {
 
     # Resolve upstream hostnames using a UDP resolver. Required for hostname
     # upstreams. Use IPv4:port or [IPv6]:port and avoid the local DNS listener.
-    bootstrap: '8.8.8.8:53'
+    bootstrap: '119.29.29.29:53'
 
     # Bind to local address to listen for DNS queries
     # bind: '127.0.0.1:5353'

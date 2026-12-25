@@ -81,6 +81,12 @@ outbounds for the same destination IP.
   For raw UDP-only upstreams, configure `tcp+udp` where TCP fallback is
   needed. The response cache admits complete wire images up to 4096 bytes.
 
+## Bootstrap for new DNS configurations
+
+DaedNext pre-fills `119.29.29.29:53` (UDP) on first setup and when creating a
+DNS configuration. You can change it. Existing and imported configurations
+keep their settings. DNS server hostnames still require a Bootstrap address.
+
 ## GeoIP routing with two resolver groups
 
 This example requires response-group support and a GeoIP database with the
@@ -90,7 +96,7 @@ merging this example.
 
 ```dae
 dns {
-  bootstrap: '223.5.5.5:53'
+  bootstrap: '119.29.29.29:53'
   upstream {
     ali: 'tcp+udp://223.5.5.5:53'
     dnspod: 'tcp+udp://119.29.29.29:53'
@@ -160,7 +166,7 @@ native annotations are shown below.
 
 ```dae
 dns {
-  bootstrap: '223.5.5.5:53'
+  bootstrap: '119.29.29.29:53'
 }
 subscription {
   work: 'https://feed.example/list' [fetch_dns: 'https://download-dns.example/dns-query', node_dns: 'quic://node-dns.example:853']
