@@ -85,7 +85,16 @@ pub fn response_index_for_function(
     context: &str,
 ) -> Result<DnsResponseOutboundIndex, String> {
     if !function.params.is_empty() {
-        return Err(format!("{context} does not admit action parameters"));
+        let group = parse_group(function, &upstreams.by_tag, context)?;
+        let index = upstreams
+            .response_actions
+            .iter()
+            .position(
+                |a| matches!(a, ResidentDnsResponseAction::Group(g) if g.scope == group.scope),
+            )
+            .ok_or_else(|| format!("{context} missing upstream group"))?;
+        return DnsResponseOutboundIndex::try_from(index)
+            .map_err(|_| format!("{context} too many actions"));
     }
     match function.name.as_str() {
         "accept" => Ok(DnsResponseOutboundIndex::ACCEPT),
@@ -181,7 +190,9 @@ pub fn parse_response_action_function(
     context: &str,
 ) -> Result<ResidentDnsResponseAction, String> {
     if !function.params.is_empty() {
-        return Err(format!("{context} does not admit action parameters"));
+        return Ok(ResidentDnsResponseAction::Group(Arc::new(parse_group(
+            function, upstreams, context,
+        )?)));
     }
     match function.name.as_str() {
         "accept" => Ok(ResidentDnsResponseAction::Accept),

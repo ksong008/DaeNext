@@ -411,3 +411,40 @@ fn fixed_ecs_rejects_a_mismatched_reply_and_never_exposes_the_subnet() {
     assert_eq!(wire.len(), query.len());
     assert_eq!(wire[11], 0);
 }
+
+#[tokio::test]
+async fn group_redirect_replaces_only_first_attempts_and_keeps_retry_and_tcp_limits() {
+    let addresses = [53, 54, 55].map(|port| SocketAddr::from(([127, 0, 0, 1], port)));
+    let initial = group("staggered", "one,two", &addresses);
+    let ResidentDnsRequestAction::Group(second) = group("parallel", "one,three", &addresses) else {
+        unreachable!()
+    };
+    let ResidentDnsRequestAction::Group(third) = group("ordered", "two,three", &addresses) else {
+        unreachable!()
+    };
+
+    exchanges::scope(&initial, async {
+        exchanges::charge(Some(0), false).unwrap();
+        // Exhaust all but one shared retry before the redirect. The unused
+        // first attempt of the staggered sibling must not survive.
+        for _ in 0..8 {
+            exchanges::retry().unwrap();
+        }
+        exchanges::enter_group(&second).unwrap();
+        exchanges::retry().unwrap();
+        assert!(exchanges::retry().is_err());
+        assert!(exchanges::charge(Some(1), false).is_err());
+        for id in [0, 2] {
+            exchanges::charge(Some(id), false).unwrap();
+            assert!(exchanges::charge(Some(id), false).is_err());
+        }
+        exchanges::charge(Some(2), true).unwrap();
+        exchanges::enter_group(&third).unwrap();
+        for id in [1, 2] {
+            exchanges::charge(Some(id), false).unwrap();
+        }
+        assert!(exchanges::charge(Some(2), true).is_err());
+        assert!(exchanges::retry().is_err());
+    })
+    .await;
+}

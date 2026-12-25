@@ -142,6 +142,11 @@ fn dns_prefetch_and_ordered_upstream_actions_round_trip() {
               qtype(a) -> staggered(three,two,one)
               fallback: parallel(one,two,three)
             }
+            response {
+              upstream(two,three) -> accept
+              qtype(aaaa) -> ordered(two,three)
+              fallback: parallel(two,three)
+            }
           }
         }
     "#,

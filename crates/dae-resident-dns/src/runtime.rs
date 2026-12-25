@@ -610,15 +610,7 @@ pub fn dns_request_action_name(action: &ResidentDnsRequestAction) -> &'static st
     match action {
         ResidentDnsRequestAction::AsIs => DNS_TRACE_ROUTING_ASIS,
         ResidentDnsRequestAction::Reject => DNS_TRACE_ROUTING_REJECT,
-        ResidentDnsRequestAction::Group(group) => {
-            if group.ordered {
-                "ordered"
-            } else if group.staggered {
-                "staggered"
-            } else {
-                "parallel"
-            }
-        }
+        ResidentDnsRequestAction::Group(group) => group.strategy(),
         ResidentDnsRequestAction::Upstream(_) => DNS_TRACE_ROUTING_UPSTREAM,
     }
 }
@@ -626,6 +618,7 @@ pub fn dns_request_action_name(action: &ResidentDnsRequestAction) -> &'static st
 fn dns_response_action_name(action: &ResidentDnsResponseAction) -> &'static str {
     match action {
         ResidentDnsResponseAction::Accept => DNS_TRACE_ROUTING_ACCEPT,
+        ResidentDnsResponseAction::Group(group) => group.strategy(),
         ResidentDnsResponseAction::Reject => DNS_TRACE_ROUTING_REJECT,
         ResidentDnsResponseAction::Upstream(_) => DNS_TRACE_ROUTING_UPSTREAM,
     }
