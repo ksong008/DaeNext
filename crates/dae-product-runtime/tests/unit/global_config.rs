@@ -55,3 +55,14 @@ fn every_global_field_round_trips_through_both_spellings_and_config_text() {
     assert_eq!(text, render_global_config_text(&expected));
     assert_eq!(normalize_global_value(Some(&text)), expected);
 }
+
+#[test]
+fn fallback_resolver_round_trip_keeps_empty_and_pre_upgrade_values() {
+    for endpoint in ["", "8.8.8.8:53", "tcp+udp://223.5.5.5:53"] {
+        let input = json!({"fallbackResolver":endpoint});
+        let text = render_global_config_text(&input);
+        assert_eq!(normalize_global_value(Some(&text)), input);
+        assert_eq!(normalize_global_value(Some(&input.to_string())), input);
+    }
+    assert_eq!(normalize_global_value(Some("global {}")), json!({}));
+}

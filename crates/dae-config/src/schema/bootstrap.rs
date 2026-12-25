@@ -22,9 +22,18 @@ impl Dns {
         let Some(resolver) = self.bootstrap else {
             return Ok(());
         };
+        self.check_resolver_listener(resolver, "dns.bootstrap", true)
+    }
+
+    pub(super) fn check_resolver_listener(
+        &self,
+        resolver: SocketAddr,
+        field: &str,
+        udp_only: bool,
+    ) -> Result<(), String> {
         let mut bind = self.bind.trim();
         if let Some((scheme, addr)) = bind.split_once("://") {
-            if !scheme.split('+').any(|part| part == "udp") {
+            if udp_only && !scheme.split('+').any(|part| part == "udp") {
                 return Ok(());
             }
             bind = addr;
@@ -38,9 +47,10 @@ impl Dns {
                         && remote.is_loopback()
                         && (local.is_ipv6() || remote.is_ipv4())))
             {
-                return Err(
-                    "dns.bootstrap must not point to the local dns.bind UDP listener".to_owned(),
-                );
+                let network = if udp_only { "UDP " } else { "" };
+                return Err(format!(
+                    "{field} must not point to the local dns.bind {network}listener"
+                ));
             }
         }
         Ok(())

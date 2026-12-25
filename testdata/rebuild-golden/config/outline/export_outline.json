@@ -198,7 +198,7 @@
             "type": "bool"
           },
           {
-            "defaultValue": "8.8.8.8:53",
+            "defaultValue": "",
             "mapping": "fallback_resolver",
             "name": "FallbackResolver",
             "type": "string"
@@ -346,14 +346,14 @@
         "type": "config.Global"
       },
       {
-        "desc": "Subscriptions defined here will be resolved as nodes and merged as a part of the global node pool.\nSupport to give the subscription a tag, and filter nodes from a given subscription in the group section.",
+        "desc": "Tag subscriptions to filter their nodes in groups. Optional annotations on a tagged entry select fetch_dns for the URL and redirects and node_dns for its proxy servers. Each accepts one IP:port or DNS URL.",
         "isArray": true,
         "mapping": "subscription",
         "name": "Subscription",
         "type": "config.KeyableString"
       },
       {
-        "desc": "Nodes defined here will be merged as a part of the global node pool.",
+        "desc": "Nodes join the global pool. A tagged node in native syntax can use [node_dns: 'tls://dns.example'] for its proxy server. In DaedNext, set node DNS on the subscription.",
         "isArray": true,
         "mapping": "node",
         "name": "Node",
@@ -447,12 +447,12 @@
         "type": "config.Routing"
       },
       {
-        "desc": "See more at https://github.com/daeuniverse/dae/blob/main/docs/en/configuration/dns.md.",
+        "desc": "See docs/dns-policies.md for DNS server addresses, resolver groups, routing and cache settings.",
         "mapping": "dns",
         "name": "Dns",
         "structure": [
           {
-            "desc": "UDP resolver for DNS upstream hostnames. Required when saving hostname upstreams. Use IPv4:port or [IPv6]:port.",
+            "desc": "Use one UDP unicast IPv4:port or [IPv6]:port to resolve server names in upstream, fetch_dns and node_dns. Required for hostname endpoints. DaedNext pre-fills 119.29.29.29:53 for new DNS configurations.",
             "mapping": "bootstrap",
             "name": "Bootstrap",
             "type": "string"
@@ -485,7 +485,7 @@
             "type": "config.KeyableString"
           },
           {
-            "desc": "Named DNS upstream groups and aliases.",
+            "desc": "Define DNS aliases or groups with parallel, staggered or ordered. Request and response rules can select a group by name.",
             "isArray": true,
             "mapping": "resolver",
             "name": "Resolver",
@@ -520,7 +520,7 @@
             "type": "config.KeyableString"
           },
           {
-            "desc": "Value can be scheme://host:port, where the scheme can be tcp/udp/tcp+udp.\nIf host is a domain and has both IPv4 and IPv6 record, dae will automatically choose IPv4 or IPv6 to use according to group policy (such as min latency policy).\nPlease make sure DNS traffic will go through and be forwarded by dae, which is REQUIRED for domain routing.\nIf dial_mode is \"ip\", the upstream DNS answer SHOULD NOT be polluted, so domestic public DNS is not recommended.",
+            "desc": "Name each DNS server and provide a URL using udp, tcp, tcp+udp, https (DoH), tls (DoT), quic (DoQ) or h3 (HTTP/3). Hostnames require dns.bootstrap. DNS traffic must pass through DaeNext for domain routing.",
             "isArray": true,
             "mapping": "upstream",
             "name": "Upstream",
@@ -531,7 +531,7 @@
             "name": "Routing",
             "structure": [
               {
-                "desc": "DNS requests will follow this routing.\nBuilt-in outbound: asis.\nAvailable functions: qname, qtype",
+                "desc": "Match qname or qtype. Route requests to an upstream or resolver group, or use asis or reject.",
                 "mapping": "request",
                 "name": "Request",
                 "structure": [
@@ -551,7 +551,7 @@
                 "type": "config.DnsRequestRouting"
               },
               {
-                "desc": "DNS responses will follow this routing.\nBuilt-in outbound: accept, reject.\nAvailable functions: qname, qtype, ip, upstream",
+                "desc": "Match qname, qtype, ip or upstream. Accept, reject or query another upstream or group. upstream(group) matches any member.",
                 "mapping": "response",
                 "name": "Response",
                 "structure": [

@@ -191,6 +191,7 @@ pub struct ResidentDnsResponseCacheKey {
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum ResidentDnsResponseCacheScope {
     Reject,
+    Emergency(u64),
     Group {
         ordered: bool,
         staggered: bool,
@@ -219,6 +220,13 @@ impl ResidentDnsResponseCacheKey {
     pub fn with_request(mut self, request: &DnsPacketView<'_>) -> Self {
         self.reuse = dae_dns::DnsRequestReuse::from_request(request);
         self
+    }
+
+    pub(crate) fn emergency_epoch(&self) -> Option<u64> {
+        match self.scope {
+            ResidentDnsResponseCacheScope::Emergency(epoch) => Some(epoch),
+            _ => None,
+        }
     }
 
     pub(crate) fn recursive_answer(mut self) -> Self {
@@ -759,8 +767,9 @@ impl ResidentDnsRuntimeCache {
             .entries
             .range::<ResidentDnsResponseCacheKey, _>(first_scoped_key..)
             .take_while(|(candidate, _)| &candidate.base == key)
-            .any(|(_, stored)| {
-                stored.entry.lookup_deadline(ignore_fixed_ttl) > now_unix
+            .any(|(candidate, stored)| {
+                candidate.emergency_epoch().is_none()
+                    && stored.entry.lookup_deadline(ignore_fixed_ttl) > now_unix
                     && stored.entry.has_any_ip
                     && self.publications.valid(key, stored)
             }))
@@ -793,7 +802,9 @@ impl ResidentDnsRuntimeCache {
             };
         }
         let lifetime = entry.deadline_unix.saturating_sub(now_unix);
-        let positive = lifetime > 0 && is_positive_response(&key, entry);
+        // No prefetch or serve-stale beyond the emergency lifetime.
+        let positive =
+            key.emergency_epoch().is_none() && lifetime > 0 && is_positive_response(&key, entry);
         let refresh_at = (positive && lifetime >= 5).then(|| {
             let permille = 900 + self.shard_hasher.hash_one((&key.base, entry.deadline_unix)) % 201;
             let advance = (lifetime as u64 * 200).min(30000) * permille / 1000;

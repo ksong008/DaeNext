@@ -630,6 +630,16 @@ physical owner and the same five SockMap cookies. The legacy
 `production_bpf_owner_continuity_verified`. Neither check demonstrates
 transfer to a different physical owner.
 
+## DNS configuration
+
+See [DNS policies](docs/dns-policies.md) for Bootstrap, upstream protocols,
+resolver groups, [GeoIP routing with two groups](docs/dns-policies.md#geoip-routing-with-two-resolver-groups)
+and [per-subscription DNS](docs/dns-policies.md#subscription-download-and-node-dns).
+The [example configuration](example.dae) shows where each setting belongs.
+
+New DaedNext global settings leave [emergency DNS](docs/dns-policies.md#emergency-dns)
+disabled. To opt in, enter a fallback address independent of your primary resolvers.
+
 ## DNS Cache
 
 Add the cache settings to the existing `dns` block. Both accept whole seconds

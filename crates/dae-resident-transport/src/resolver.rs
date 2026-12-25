@@ -35,7 +35,7 @@ struct FallbackDnsAnswers {
 pub async fn resolve_host_addrs_with_configured_fallback_dns_ttl(
     host: &str,
     port: u16,
-    fallback_resolver: SocketAddr,
+    fallback_resolver: Option<SocketAddr>,
     mark: u32,
     context: &str,
     refresh_interval: Duration,
@@ -53,7 +53,11 @@ pub async fn resolve_host_addrs_with_configured_fallback_dns_ttl(
             addrs,
             valid_for: refresh_interval,
         }),
-        Err(system_err) => resolve_host_addrs_with_fallback_dns(
+        Err(system_err) => {
+            let Some(fallback_resolver) = fallback_resolver else {
+                return Err(system_err);
+            };
+            resolve_host_addrs_with_fallback_dns(
             host,
             port,
             fallback_resolver,
@@ -66,7 +70,8 @@ pub async fn resolve_host_addrs_with_configured_fallback_dns_ttl(
             format!(
                 "{context} {authority}: system resolver failed ({system_err}); fallback resolver failed ({fallback_err})"
             )
-        }),
+        })
+        }
     }
 }
 
@@ -78,7 +83,7 @@ pub async fn resolve_host_addrs_with_configured_fallback_dns_ttl(
 /// but polluted answer from dnsmasq, which then pins the upstream target cache
 /// to the wrong address.  The regular configured-fallback helper intentionally
 /// keeps its historical system-first behavior because it is also used by
-/// health checks and proxy-node endpoint resolution.  Callers that are
+/// legacy health checks.  Callers that are
 /// building a resident DNS upstream must use this explicit bootstrap variant.
 pub async fn resolve_host_addrs_with_bootstrap_dns_ttl(
     host: &str,

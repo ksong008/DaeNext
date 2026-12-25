@@ -56,7 +56,7 @@ fn domain_resolution_outcomes_preserve_v4_only_v6_only_and_dual_stack_shapes() {
             "health-target.invalid".to_owned(),
             80,
             Vec::new(),
-            fallback,
+            Some(fallback),
             0,
             Duration::from_secs(30),
         )
@@ -93,7 +93,10 @@ async fn concurrent_cache_expiry_refresh_is_single_flighted() {
             "health-target.invalid".to_owned(),
             80,
             Vec::new(),
-            SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 53),
+            Some(SocketAddr::new(
+                IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+                53,
+            )),
             0,
             Duration::from_secs(1),
         )
@@ -154,7 +157,10 @@ async fn cancelled_refresh_leader_wakes_followers_without_waiting_for_timeout() 
             "health-target.invalid".to_owned(),
             80,
             Vec::new(),
-            SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 53),
+            Some(SocketAddr::new(
+                IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+                53,
+            )),
             0,
             Duration::from_secs(1),
         )
