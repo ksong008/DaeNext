@@ -47,7 +47,12 @@ pub(crate) fn render_snapshot(
     let header_len = out.len();
     out.push_str("node {\n");
     for node in &resources.nodes {
-        write_node(&mut out, &node.runtime_tag, &node.link, node.node_dns);
+        write_node(
+            &mut out,
+            &node.runtime_tag,
+            &node.link,
+            node.node_dns.as_deref(),
+        );
     }
     out.push_str("}\n\n\n# local product groups\ngroup {\n");
     for group in &resources.groups {
@@ -119,14 +124,16 @@ pub fn render_node_section(nodes: &Value) -> String {
             link,
             node.get("nodeDns")
                 .and_then(Value::as_str)
-                .and_then(|s| s.parse().ok()),
+                .and_then(|s| s.parse::<dae_product_core::DedicatedDns>().ok())
+                .as_ref()
+                .map(|d| d.endpoint()),
         );
     }
     out.push_str("}\n");
     out
 }
 
-fn write_node(out: &mut String, tag: &str, link: &str, node_dns: Option<std::net::SocketAddr>) {
+fn write_node(out: &mut String, tag: &str, link: &str, node_dns: Option<&str>) {
     if !link.trim().is_empty() {
         let _ = write!(
             out,

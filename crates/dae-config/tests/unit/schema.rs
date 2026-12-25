@@ -445,3 +445,66 @@ fn subscription_dns_annotations_round_trip_without_changing_links() {
     let invalid = text.replace("192.0.2.1:53", "host.invalid:53");
     assert!(build_config(&parse_config(&invalid).unwrap()).is_err());
 }
+
+#[test]
+fn subscription_dns_protocols_round_trip_and_require_bootstrap_only_for_names() {
+    let base = r#"
+        global {}
+        dns { bootstrap: '192.0.2.53:53' }
+        subscription {
+            sub: 'https://feed.invalid/list' [fetch_dns: 'https://dns.example/custom/query', node_dns: 'quic://resolver.example:8853']
+        }
+        node {
+            n: 'socks5://server.invalid:1080' [node_dns: 'tls://dns.example']
+        }
+        routing {fallback: direct}
+    "#;
+    let parsed = build_config(&parse_config(base).unwrap()).unwrap();
+    let sub = &parsed.link_dns.subscriptions["sub"];
+    let fetch = sub.fetch_dns.as_ref().unwrap();
+    assert_eq!(fetch.endpoint(), "https://dns.example/custom/query");
+    assert_eq!(fetch.bootstrap(), Some("192.0.2.53:53".parse().unwrap()));
+    assert_eq!(
+        sub.node_dns.as_ref().unwrap().endpoint(),
+        "quic://resolver.example:8853"
+    );
+    assert_eq!(parsed.link_dns.nodes["n"].endpoint(), "tls://dns.example");
+    let text = crate::marshal::marshal_config(&parsed, 4).unwrap();
+    assert_eq!(
+        build_config_owned(parse_config(&text).unwrap())
+            .unwrap()
+            .link_dns,
+        parsed.link_dns
+    );
+    let missing = base.replace("bootstrap: '192.0.2.53:53'", "");
+    assert!(
+        build_config(&parse_config(&missing).unwrap())
+            .unwrap_err()
+            .to_string()
+            .contains("bootstrap")
+    );
+    for valid in [
+        "udp://1.1.1.1",
+        "tcp://[::1]:5353",
+        "udp+tcp://1.0.0.1",
+        "dot://[::1]",
+        "doq://127.0.0.1",
+        "doh://127.0.0.1/dns-query",
+        "h3://127.0.0.1/custom",
+    ] {
+        assert!(valid.parse::<DedicatedDns>().unwrap().bind(None).is_ok());
+    }
+    for bad in [
+        "http://dns.example",
+        "tls://user@dns.example",
+        "quic://localhost:0",
+        "tls://a..test",
+        "tcp://[ff02::1]:53",
+        "https://bad:65536",
+        "https://localhost/path'",
+        "tls://dns.example/fake",
+        "https://127.0.0.999",
+    ] {
+        assert!(bad.parse::<DedicatedDns>().is_err(), "{bad}");
+    }
+}

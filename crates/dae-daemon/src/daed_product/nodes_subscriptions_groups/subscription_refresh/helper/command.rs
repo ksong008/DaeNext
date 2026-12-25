@@ -89,7 +89,7 @@ fn run_subscription_prepare_helper(
             &request.config_dir,
             request.source.tag.as_deref(),
             &request.source.link,
-            request.source.fetch_dns,
+            request.source.fetch_dns.clone(),
             proxy_config.as_ref(),
         )
         .and_then(|fetched| {

@@ -7,9 +7,9 @@ pub(super) fn tagged_node_links(config: &Config) -> BTreeMap<String, String> {
             let dns = tag
                 .as_ref()
                 .and_then(|tag| config.link_dns.nodes.get(tag))
-                .copied();
+                .map(dae_config::schema::DedicatedDns::execution_key);
             let tag = tag.unwrap_or_else(|| link.clone());
-            let link = dae_outbound_stream::link_identity::node_execution_key(link, dns);
+            let link = dae_outbound_stream::link_identity::node_execution_key(link, dns.as_deref());
             out.insert(tag, link);
         }
     }

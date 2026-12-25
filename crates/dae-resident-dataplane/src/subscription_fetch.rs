@@ -1,3 +1,6 @@
+use dae_config::schema::DedicatedDns;
+use dae_resident_plan::{NodeDns, NodeLookup, NodeResolver};
+
 use super::control_transport_owners::{ControlTransportOwnerRequirements, ControlTransportOwners};
 use super::tcp::fetch_resident_proxy_http_response_async;
 use super::*;
@@ -30,28 +33,58 @@ where
     .await
 }
 
+struct SubscriptionNodeResolver {
+    key: String,
+    dns: DedicatedDns,
+}
+
+impl NodeResolver for SubscriptionNodeResolver {
+    fn key(&self) -> &str {
+        &self.key
+    }
+    fn resolve<'a>(&'a self, host: &'a str, port: u16) -> NodeLookup<'a> {
+        Box::pin(dae_resident_dns::resolve_dedicated_host(
+            &self.dns,
+            host,
+            port,
+            std::sync::Arc::new(crate::transport::quic_endpoint::ResidentDnsQuicEndpointPolicy),
+        ))
+    }
+}
+
+pub(crate) fn node_resolver(key: &str) -> Result<NodeDns, String> {
+    let dns = DedicatedDns::from_execution_key(key)?;
+    if let Ok(addr) = dns.endpoint().parse() {
+        return Ok(NodeDns::Udp(addr));
+    }
+    Ok(NodeDns::Upstream(std::sync::Arc::new(
+        SubscriptionNodeResolver {
+            key: dns.execution_key(),
+            dns,
+        },
+    )))
+}
+
 pub async fn resolve_subscription_host(
     host: &str,
     port: u16,
-    dns: SocketAddr,
+    dns: DedicatedDns,
 ) -> Result<Vec<SocketAddr>, String> {
-    dae_resident_transport::resolve_host_addrs_with_bootstrap_dns_ttl(
+    dae_resident_dns::resolve_dedicated_host(
+        &dns,
         host,
         port,
-        dns,
-        plan::RESIDENT_CONTROL_PLANE_SO_MARK,
-        "subscription fetch_dns",
-        Duration::from_secs(60),
+        std::sync::Arc::new(crate::transport::quic_endpoint::ResidentDnsQuicEndpointPolicy),
     )
     .await
-    .map(|resolved| resolved.addrs)
+    .map(|answer| answer.addrs)
 }
 
 pub async fn fetch_http_url_via_default_proxy_with_dns_async<C>(
     config: &Config,
     url: &url::Url,
     tls: bool,
-    fetch_dns: Option<SocketAddr>,
+    fetch_dns: Option<DedicatedDns>,
     request: &[u8],
     response_limit: usize,
     cancellation: C,

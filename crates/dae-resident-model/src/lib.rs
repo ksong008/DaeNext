@@ -14,6 +14,8 @@ use sha2::{Digest, Sha256};
 
 mod executable_graph;
 mod model;
+mod node_dns;
+pub use node_dns::*;
 mod tls_policy;
 mod udp_chain;
 

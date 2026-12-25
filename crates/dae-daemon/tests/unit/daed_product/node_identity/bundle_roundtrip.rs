@@ -87,6 +87,28 @@ fn bundle_roundtrip_preserves_node_id_runtime_tag_and_group_binding() {
     )
     .unwrap();
     assert_eq!(node_link_from_config(&content, expected_tag.as_str()), link);
+
+    let mut named = bundle.clone();
+    let sub = &mut named["subscriptions"][0];
+    sub["fetchDns"] = json!("https://feed-dns.invalid/custom");
+    sub["nodeDns"] = json!("tls://node-dns.invalid");
+    for dns in named["dnss"].as_array_mut().unwrap() {
+        dns["dns"] = json!("dns {}");
+    }
+    assert!(import_bundle(target.state(), target.root(), &named, &user).is_err());
+    let original = get_subscription_value(target.state(), 11).unwrap().unwrap();
+    assert_eq!(original["nodeDns"], "127.0.0.1:5353");
+    for dns in named["dnss"].as_array_mut().unwrap() {
+        dns["dns"] = json!("dns { bootstrap: '192.0.2.53:53' }");
+    }
+    assert!(
+        import_bundle(target.state(), target.root(), &named, &user)
+            .unwrap()
+            .imported
+    );
+    let restored = get_subscription_value(target.state(), 11).unwrap().unwrap();
+    assert_eq!(restored["fetchDns"], "https://feed-dns.invalid/custom");
+    assert_eq!(restored["nodeDns"], "tls://node-dns.invalid");
 }
 
 fn fixture_user() -> UserRecord {

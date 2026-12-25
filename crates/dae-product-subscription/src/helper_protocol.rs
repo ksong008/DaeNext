@@ -43,7 +43,8 @@ pub fn encode_subscription_helper_request(
             "link": request.source.link,
             "tag": request.source.tag,
             "useProxy": request.source.use_proxy,
-            "fetchDns": request.source.fetch_dns,
+            "fetchDns": request.source.fetch_dns.as_ref().map(ToString::to_string),
+            "fetchBootstrap": request.source.fetch_dns.as_ref().and_then(|v|v.bootstrap()),
         },
     }))
     .map_err(|error| io::Error::other(format!("encode subscription helper request: {error}")))
@@ -81,7 +82,17 @@ pub fn decode_subscription_helper_request(input: &[u8]) -> io::Result<Subscripti
             link: required_string(source, "link")?.to_owned(),
             tag: optional_string(source, "tag")?.map(str::to_owned),
             use_proxy: required_bool(source, "useProxy")?,
-            fetch_dns: crate::SubscriptionDnsUpdate::parse(source)?.fetch.flatten(),
+            fetch_dns: crate::SubscriptionDnsUpdate::parse(source)?
+                .fetch
+                .flatten()
+                .map(|v| {
+                    let bootstrap = optional_string(source, "fetchBootstrap")?
+                        .map(dae_product_core::parse_dns_address)
+                        .transpose()
+                        .map_err(io::Error::other)?;
+                    v.bind(bootstrap).map_err(io::Error::other)
+                })
+                .transpose()?,
         },
     })
 }

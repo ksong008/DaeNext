@@ -73,7 +73,7 @@ pub fn latency_probe_nodes_for_ids(
                 |row| {
                     Ok(LatencyProbeNode::new(
                         row.get::<_, i64>(0)?,
-                        probe_key(row.get(1)?,row.get(2)?)?,
+                        probe_key(conn,row.get(1)?,row.get(2)?)?,
                     ))
                 },
             )
@@ -99,17 +99,25 @@ pub fn current_latency_probe_nodes(
     Ok(current)
 }
 
-pub(crate) fn probe_key(link: String, dns: Option<String>) -> rusqlite::Result<String> {
+pub(crate) fn probe_key(
+    conn: &Connection,
+    link: String,
+    dns: Option<String>,
+) -> rusqlite::Result<String> {
     if link.contains('\0') {
         return Err(rusqlite::Error::InvalidQuery);
     }
-    let dns = dns
-        .as_deref()
-        .map(dae_product_core::parse_dns_address)
-        .transpose()
-        .map_err(|_| rusqlite::Error::InvalidQuery)?;
+    let key = dns
+        .map(|v| {
+            let dns = v.parse().map_err(|_| rusqlite::Error::InvalidQuery)?;
+            crate::dedicated_dns::bind(conn, dns)
+                .map(|d| d.execution_key())
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+        })
+        .transpose()?;
     Ok(dae_outbound_stream::link_identity::node_execution_key(
-        link, dns,
+        link,
+        key.as_deref(),
     ))
 }
 
@@ -118,15 +126,13 @@ pub(crate) fn latency_probe_node_identity_exists(
     id: i64,
     link: &str,
 ) -> io::Result<bool> {
-    let (raw, dns) = dae_outbound_stream::link_identity::split_node_execution_key(link);
     conn.query_row(
-        "SELECT 1 FROM nodes n LEFT JOIN subscriptions s ON s.id=n.subscription_id
-         WHERE n.id = ?1 AND n.link = ?2 AND s.node_dns IS ?3",
-        params![id, raw, dns.map(|v| v.to_string())],
-        |_| Ok(()),
+        "SELECT n.link, s.node_dns FROM nodes n LEFT JOIN subscriptions s ON s.id=n.subscription_id WHERE n.id = ?1",
+        params![id],
+        |row|probe_key(conn,row.get(0)?,row.get(1)?),
     )
     .optional()
-    .map(|value| value.is_some())
+    .map(|current| current.as_deref()==Some(link))
     .map_err(latency_sqlite_io_error)
 }
 

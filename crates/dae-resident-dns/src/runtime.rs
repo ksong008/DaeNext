@@ -121,7 +121,9 @@ impl ResidentDnsTlsStream {
     }
 }
 
+mod dedicated;
 pub(crate) mod exchanges;
+pub use dedicated::resolve_dedicated_host;
 mod flight;
 mod resource_lifetime;
 pub use resource_lifetime::ResidentDnsResourceLease;

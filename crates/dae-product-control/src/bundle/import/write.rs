@@ -33,6 +33,10 @@ pub(super) fn write_bundle_selected(conn: &Connection, body: &Value) -> io::Resu
     set_selected(conn, selected, "configId", SectionKind::Config)?;
     set_selected(conn, selected, "dnsId", SectionKind::Dns)?;
     set_selected(conn, selected, "routingId", SectionKind::Routing)?;
+    let raw = dae_product_persistence::selected_section_raw(conn, SectionKind::Dns)?
+        .map(|s| s.2)
+        .unwrap_or_default();
+    dae_product_subscription::validate_subscription_dns(conn, &raw)?;
     Ok(())
 }
 

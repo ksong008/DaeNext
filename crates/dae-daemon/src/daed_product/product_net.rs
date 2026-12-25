@@ -8,7 +8,7 @@ pub(super) fn fetch_http_url_via_default_proxy_on_control(
     config: &Config,
     url: &url::Url,
     tls: bool,
-    fetch_dns: Option<SocketAddr>,
+    fetch_dns: Option<dae_config::schema::DedicatedDns>,
     request: &[u8],
     response_limit: usize,
 ) -> Result<Vec<u8>, String> {

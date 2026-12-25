@@ -1,4 +1,6 @@
 use super::*;
+#[path = "subscription_fetch/encrypted.rs"]
+mod encrypted;
 use std::net::SocketAddr;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -147,19 +149,22 @@ fn subscription_dns_probe_identity_follows_active_and_standalone_plans() {
     let mut config = parse_proxy_fetch_config("127.0.0.1:1080".parse().unwrap());
     let link = "socks5://proxy.invalid:1080";
     config.node = vec![format!("proxy_node:{link}")];
-    let a = "127.0.0.1:5353".parse().unwrap();
+    let a: SocketAddr = "127.0.0.1:5353".parse().unwrap();
     let b = "127.0.0.2:5353".parse().unwrap();
-    config.link_dns.nodes.insert("proxy_node".into(), a);
+    config
+        .link_dns
+        .nodes
+        .insert("proxy_node".into(), a.to_string().parse().unwrap());
     let active = build_resident_dataplane_plan(&config)
         .unwrap()
         .default_proxy_binding()
         .unwrap();
-    assert_eq!(active.plan().node_dns, Some(a));
-    let keys = [a, b].map(|dns| node_execution_key(link.to_owned(), Some(dns)));
+    assert_eq!(active.plan().node_dns, Some(NodeDns::Udp(a)));
+    let keys = [a, b].map(|dns| node_execution_key(link.to_owned(), Some(&dns.to_string())));
     let plans = plan::build_resident_manual_probe_plans_for_helper(&config, &keys);
     let [first, second] = keys.each_ref().map(|key| plans[key].as_ref().unwrap());
-    assert_eq!(first.binding.plan().node_dns, Some(a));
-    assert_eq!(second.binding.plan().node_dns, Some(b));
+    assert_eq!(first.binding.plan().node_dns, Some(NodeDns::Udp(a)));
+    assert_eq!(second.binding.plan().node_dns, Some(NodeDns::Udp(b)));
     assert_ne!(first.link_hash, second.link_hash);
     assert_ne!(first.execution_identity, second.execution_identity);
     assert_eq!(
@@ -200,7 +205,10 @@ async fn subscription_dns_proxy_uses_two_separate_resolvers_and_original_host() 
     }
     let (node, nt) = dns("proxy").await;
     let (fetch, ft) = dns("feed").await;
-    config.link_dns.nodes.insert("proxy_node".into(), node);
+    config
+        .link_dns
+        .nodes
+        .insert("proxy_node".into(), node.to_string().parse().unwrap());
     let st = tokio::spawn(serve_socks_connect(socks));
     let ht = tokio::spawn(async move {
         let (mut stream, _) = upstream.accept().await.unwrap();
@@ -224,7 +232,7 @@ async fn subscription_dns_proxy_uses_two_separate_resolvers_and_original_host() 
         &config,
         &url,
         false,
-        Some(fetch),
+        Some(fetch.to_string().parse().unwrap()),
         b"GET /subscription HTTP/1.1\r\nHost: feed.invalid\r\nConnection: close\r\n\r\n",
         4096,
         std::future::pending(),

@@ -11,7 +11,7 @@ pub(super) fn fetch_subscription_content_with_proxy_config(
     config_dir: &Path,
     tag: Option<&str>,
     link: &str,
-    fetch_dns: Option<SocketAddr>,
+    fetch_dns: Option<dae_config::schema::DedicatedDns>,
     proxy_config: Option<&Config>,
 ) -> io::Result<FetchedSubscriptionContent> {
     let url = url::Url::parse(link)

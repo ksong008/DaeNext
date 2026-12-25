@@ -355,31 +355,34 @@ fn read_subscription_source(
     conn: &Connection,
     id: i64,
 ) -> io::Result<Option<SubscriptionSourceIdentity>> {
-    conn.query_row(
-        "SELECT link, tag, use_proxy, fetch_dns FROM subscriptions WHERE id = ?1",
-        params![id],
-        |row| {
-            Ok(SubscriptionSourceIdentity {
-                id,
-                link: row.get(0)?,
-                tag: row.get(1)?,
-                use_proxy: row.get::<_, i64>(2)? != 0,
-                fetch_dns: row
-                    .get::<_, Option<String>>(3)?
-                    .map(|s| s.parse())
-                    .transpose()
-                    .map_err(|e| {
-                        rusqlite::Error::FromSqlConversionFailure(
-                            3,
-                            rusqlite::types::Type::Text,
-                            Box::new(e),
-                        )
-                    })?,
-            })
-        },
-    )
-    .optional()
-    .map_err(sqlite_io_error)
+    let Some((link, tag, use_proxy, raw)) = conn
+        .query_row(
+            "SELECT link, tag, use_proxy, fetch_dns FROM subscriptions WHERE id = ?1",
+            params![id],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get::<_, i64>(2)? != 0,
+                    row.get::<_, Option<String>>(3)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(sqlite_io_error)?
+    else {
+        return Ok(None);
+    };
+    let fetch_dns = raw
+        .map(|s| crate::dedicated_dns::bind(conn, s.parse().map_err(io::Error::other)?))
+        .transpose()?;
+    Ok(Some(SubscriptionSourceIdentity {
+        id,
+        link,
+        tag,
+        use_proxy,
+        fetch_dns,
+    }))
 }
 
 #[cfg(test)]

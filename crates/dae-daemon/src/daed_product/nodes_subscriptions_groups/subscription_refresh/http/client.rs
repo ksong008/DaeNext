@@ -8,7 +8,7 @@ use super::*;
 pub(crate) fn fetch_http_url_with_proxy_config(
     control_runtime: &ProductControlRuntime,
     url: &url::Url,
-    fetch_dns: Option<SocketAddr>,
+    fetch_dns: Option<dae_config::schema::DedicatedDns>,
     proxy_config: Option<&Config>,
 ) -> io::Result<String> {
     let mut current = url.clone();
@@ -26,7 +26,7 @@ pub(crate) fn fetch_http_url_with_proxy_config(
             control_runtime,
             &current,
             &request,
-            fetch_dns,
+            fetch_dns.clone(),
             proxy_config,
         )?;
         let response = parse_subscription_http_response(&raw, subscription_http_body_limit())?;
@@ -72,7 +72,7 @@ fn exchange_subscription_request(
     control_runtime: &ProductControlRuntime,
     url: &url::Url,
     request: &str,
-    fetch_dns: Option<SocketAddr>,
+    fetch_dns: Option<dae_config::schema::DedicatedDns>,
     proxy_config: Option<&Config>,
 ) -> io::Result<Vec<u8>> {
     if let Some(config) = proxy_config {

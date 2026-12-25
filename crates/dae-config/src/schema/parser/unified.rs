@@ -531,7 +531,9 @@ fn parse_link_dns(section: &str, param: &Param, dns: &mut LinkDns) -> Result<(),
             ));
         }
         *slot = Some(
-            parse_dns_address(item.val.trim()).map_err(|error| format!("{} {error}", item.key))?,
+            item.val
+                .parse::<DedicatedDns>()
+                .map_err(|error| format!("{} {error}", item.key))?,
         );
     }
     // Match the last declaration for a tag, including a cleared override.

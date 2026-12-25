@@ -396,10 +396,10 @@ impl Marshaller {
                 let mut line = format!("{tag}:{}", quote_string(after_tag));
                 if let Some((dns, sub)) = dns {
                     let (fetch, node) = if sub {
-                        let options = dns.subscriptions.get(tag).copied().unwrap_or_default();
+                        let options = dns.subscriptions.get(tag).cloned().unwrap_or_default();
                         (options.fetch_dns, options.node_dns)
                     } else {
-                        (None, dns.nodes.get(tag).copied())
+                        (None, dns.nodes.get(tag).cloned())
                     };
                     let mut params = Vec::new();
                     if let Some(dns) = fetch {

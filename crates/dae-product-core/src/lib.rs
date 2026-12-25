@@ -632,4 +632,21 @@ fn effective_product_usize_with_legacy(
     (default.clamp(min, max), "default")
 }
 
-pub use dae_config::schema::parse_dns_address;
+pub use dae_config::schema::{DedicatedDns, parse_dns_address};
+pub fn subscription_bootstrap(raw: &str) -> Result<Option<std::net::SocketAddr>, String> {
+    let raw = raw.trim();
+    let wrapped;
+    let content = if dae_config::parser::parse_config_cached(raw)
+        .is_ok_and(|v| v.iter().any(|s| s.name == "dns"))
+    {
+        raw
+    } else {
+        wrapped = format!("dns {{\n{raw}\n}}");
+        &wrapped
+    };
+    let sections = dae_config::parser::parse_config_cached(content).map_err(|e| e.to_string())?;
+    let [section] = &*sections else {
+        return Err("expected a single DNS section".into());
+    };
+    dae_config::Dns::section_bootstrap(section)
+}
