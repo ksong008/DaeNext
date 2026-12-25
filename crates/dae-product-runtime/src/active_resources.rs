@@ -74,7 +74,7 @@ pub(crate) struct RuntimeNode {
     pub link: String,
     pub runtime_tag: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub node_dns: Option<std::net::SocketAddr>,
+    pub node_dns: Option<String>,
 }
 
 pub(crate) struct RuntimeResources {
@@ -134,7 +134,7 @@ impl RuntimeResources {
 }
 
 struct NodeRow {
-    node_dns: Option<std::net::SocketAddr>,
+    node_dns: Option<dae_product_core::DedicatedDns>,
     link: String,
     name: String,
     active: bool,
@@ -172,7 +172,8 @@ pub(crate) fn runtime_resources(
         let (id, addr) = row.map_err(io::Error::other)?;
         resolver_by_subscription.insert(
             id,
-            dae_product_core::parse_dns_address(&addr).map_err(io::Error::other)?,
+            addr.parse::<dae_product_core::DedicatedDns>()
+                .map_err(io::Error::other)?,
         );
     }
     let mut by_id = BTreeMap::new();
@@ -185,7 +186,7 @@ pub(crate) fn runtime_resources(
                 nodes.push(NodeRow {
                     node_dns: row
                         .get::<_, Option<i64>>(6)?
-                        .and_then(|id| resolver_by_subscription.get(&id).copied()),
+                        .and_then(|id| resolver_by_subscription.get(&id).cloned()),
                     link: row.get(1)?,
                     name: decode_product_label(&row.get::<_, String>(2)?),
                     active: false,
@@ -232,7 +233,7 @@ pub(crate) fn runtime_resources(
         if row.active {
             remap[index] = active.len();
             active.push(RuntimeNode {
-                node_dns: row.node_dns,
+                node_dns: row.node_dns.as_ref().map(ToString::to_string),
                 link: std::mem::take(&mut row.link),
                 runtime_tag: RuntimeNodeTag::from_node_id(id).into_string(),
             });

@@ -33,7 +33,7 @@ fn sections(content: &str, header_len: usize, resources: RuntimeResources) -> Op
         }
     }
     // Two section headers/braces, then key : literal for each node.
-    // Each optional [node_dns: 'IP:port'] consumes five more tokens.
+    // Each optional [node_dns: 'resolver'] consumes five more tokens.
     let mut tokens = 6 + 3 * resources.nodes.len() + 5 * overrides;
     let mut items = 2 + resources.nodes.len();
     for group in &resources.groups {

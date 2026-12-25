@@ -80,6 +80,18 @@ fn build_config_inputs<'a, M: InputMode>(
         None => Dns::default(),
     };
 
+    for endpoint in link_dns.nodes.values_mut().chain(
+        link_dns
+            .subscriptions
+            .values_mut()
+            .flat_map(|s| [&mut s.fetch_dns, &mut s.node_dns].into_iter().flatten()),
+    ) {
+        *endpoint = endpoint
+            .clone()
+            .bind(dns.bootstrap)
+            .map_err(ConfigError::Build)?;
+    }
+
     if let Some(name) = unknown_section {
         return Err(ConfigError::Build(format!("unknown section: {name}")));
     }

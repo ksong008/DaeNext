@@ -4,18 +4,16 @@ use dae_outbound_core::{Hysteria2Link, JuicityLink, ShadowsocksLink, TrojanLink,
 /// Internal identity for the link-keyed probe protocol and runtime. The
 /// separator cannot occur in an admitted URL. Never persist this as a URL.
 /// Links without an override keep their existing hashes byte for byte.
-pub fn node_execution_key(link: String, dns: Option<std::net::SocketAddr>) -> String {
+pub fn node_execution_key(link: String, dns: Option<&str>) -> String {
     match dns {
         Some(dns) => format!("\0{dns}\0{link}"),
         None => link,
     }
 }
 
-pub fn split_node_execution_key(key: &str) -> (&str, Option<std::net::SocketAddr>) {
-    if let Some((address, link)) = key.strip_prefix('\0').and_then(|s| s.split_once('\0'))
-        && let Ok(dns) = address.parse()
-    {
-        return (link, Some(dns));
+pub fn split_node_execution_key(key: &str) -> (&str, Option<&str>) {
+    if let Some((address, link)) = key.strip_prefix('\0').and_then(|s| s.split_once('\0')) {
+        return (link, Some(address));
     }
     (key, None)
 }

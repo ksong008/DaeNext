@@ -68,6 +68,14 @@ pub(super) fn select_imported_section(
             kind.table()
         )));
     }
+    if kind == SectionKind::Dns {
+        let raw: String = tx
+            .query_row("SELECT dns FROM dns WHERE id=?1", params![id], |row| {
+                row.get(0)
+            })
+            .map_err(sqlite_io_error)?;
+        dae_product_subscription::validate_subscription_dns(tx, &raw)?;
+    }
     let clear_sql = format!("UPDATE {} SET selected = 0", kind.table());
     let set_sql = format!("UPDATE {} SET selected = 1 WHERE id = ?1", kind.table());
     tx.execute(&clear_sql, []).map_err(sqlite_io_error)?;

@@ -74,3 +74,31 @@ fn subscription_dns_helper_preserves_download_resolver() {
         request.source
     );
 }
+
+#[test]
+fn subscription_dns_helper_carries_only_bound_download_policy() {
+    let mut source = source();
+    source.fetch_dns = Some(
+        "https://resolver.invalid/dns-query"
+            .parse::<dae_product_core::DedicatedDns>()
+            .unwrap()
+            .bind(Some("127.0.0.1:5353".parse().unwrap()))
+            .unwrap(),
+    );
+    let request = SubscriptionHelperRequest {
+        state: "state".into(),
+        config_dir: "config".into(),
+        response: "response".into(),
+        persist_staging: "staging".into(),
+        source,
+    };
+    let bytes = encode_subscription_helper_request(&request).unwrap();
+    assert_eq!(
+        decode_subscription_helper_request(&bytes).unwrap().source,
+        request.source
+    );
+    let mut value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(value["source"].get("nodeDns").is_none());
+    value["source"]["fetchBootstrap"] = serde_json::Value::Null;
+    assert!(decode_subscription_helper_request(&serde_json::to_vec(&value).unwrap()).is_err());
+}

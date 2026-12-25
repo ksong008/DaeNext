@@ -374,9 +374,14 @@ pub(crate) async fn resolve_proxy_udp_addr_candidates_async(
     let timeout = deadline
         .remaining_at(Instant::now())
         .ok_or_else(|| "resolve QUIC endpoint: connect deadline elapsed".to_owned())?;
-    resolve_node_candidates(&target, proxy.node_dns, timeout, "resolve QUIC endpoint")
-        .await
-        .map_err(|err| err.to_string())
+    resolve_node_candidates(
+        &target,
+        proxy.node_dns.clone(),
+        timeout,
+        "resolve QUIC endpoint",
+    )
+    .await
+    .map_err(|err| err.to_string())
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -397,7 +402,7 @@ pub(crate) async fn resolve_hysteria2_quic_remote_plan_async(
         .ok_or_else(|| "resolve Hysteria2 QUIC endpoint: connect deadline elapsed".to_owned())?;
     let resolved = resolve_node_candidates(
         &target,
-        proxy.node_dns,
+        proxy.node_dns.clone(),
         timeout,
         "resolve Hysteria2 QUIC endpoint",
     )

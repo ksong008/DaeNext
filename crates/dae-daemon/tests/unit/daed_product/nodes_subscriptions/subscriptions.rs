@@ -603,3 +603,84 @@ fn subscription_dns_update_is_partial_and_invalidates_only_affected_probe_keys()
     drop(conn);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn subscription_dns_named_resolvers_stay_separate_across_materialization_and_probes() {
+    use dae_product_control::subscription::{
+        current_latency_probe_nodes, latency_probe_nodes_for_ids, subscription_source_by_id,
+    };
+    let dir = std::env::temp_dir().join(format!("daed-product-test-{}", fastrand::u64(..)));
+    let state = dir.join("daed.db");
+    ensure_state_schema(&state).unwrap();
+    snapshot_selected_runtime_resources(&state);
+    let conn = open_state_connection(&state).unwrap();
+    conn.execute_batch("
+        UPDATE dns SET dns='dns {}' WHERE selected=1;
+        INSERT INTO dns(id,name,dns) VALUES(90,'no-bootstrap','dns {}');
+        INSERT INTO subscriptions(id,link,tag) VALUES(1,'https://feed.invalid/list','one');
+        INSERT INTO nodes(id,link,name,address,protocol,subscription_id) VALUES (11,'socks5://server.invalid:1080','one','server.invalid','socks5',1);
+        INSERT INTO groups(id,name,policy,version) VALUES(31,'egress','random',1);
+        INSERT INTO group_subscriptions(group_id,subscription_id) VALUES(31,1);
+        UPDATE routings SET routing='routing { fallback: egress }' WHERE id=1;
+    ").unwrap();
+    let request = |value: Value| HttpRequest {
+        method: "PUT".into(),
+        path: String::new(),
+        query: HashMap::new(),
+        headers: HashMap::new(),
+        body: serde_json::to_vec(&value).unwrap(),
+    };
+    let update = |body| update_subscription(&state, &request(body), 1).status;
+    let change = |raw: &str| {
+        dae_product_control::update_section(
+            &state,
+            &request(json!({"dns":raw})),
+            SectionKind::Dns,
+            1,
+        )
+        .status
+    };
+    let probes = || latency_probe_nodes_for_ids(&conn, &[11]).unwrap();
+    let source = || subscription_source_by_id(&state, 1).unwrap().fetch_dns;
+    let fetch = "https://download.invalid/list";
+    let node = "quic://nodes.invalid:853";
+    let plain = probes();
+    assert_eq!(update(json!({"fetchDns":fetch})), 400);
+    assert_eq!(update(json!({"nodeDns":node})), 400);
+    assert!(source().is_none());
+    assert_eq!(change("dns { bootstrap: '127.0.0.1:5353' }"), 200);
+    assert_eq!(update(json!({"fetchDns":fetch})), 200);
+    assert_eq!(probes(), plain);
+    assert_eq!(source().unwrap().endpoint(), fetch);
+    assert_eq!(update(json!({"nodeDns":node})), 200);
+    let keys = probes();
+    assert!(keys[0].link.contains(node));
+    assert!(!keys[0].link.contains(fetch));
+    let content = materialize_runtime(&state, None, true).unwrap();
+    let raw = content["content"].as_str().unwrap();
+    assert!(!raw.contains(fetch));
+    let config = build_runtime_config_from_content(raw).unwrap();
+    let runtime = config.link_dns.nodes.values().next().unwrap();
+    assert_eq!(runtime.endpoint(), node);
+    assert_eq!(runtime.bootstrap(), source().unwrap().bootstrap());
+    assert!(keys[0].link.contains(&runtime.execution_key()));
+    assert_eq!(update(json!({"fetchDns":null})), 200);
+    assert!(source().is_none());
+    assert_eq!(probes(), keys);
+    assert_eq!(change("dns {}"), 400);
+    assert!(
+        dae_product_control::select_section_transactionally(&state, SectionKind::Dns, 90).is_err()
+    );
+    assert_eq!(probes(), keys);
+    assert_eq!(change("dns { bootstrap: '127.0.0.1:5354' }"), 200);
+    assert!(
+        current_latency_probe_nodes(&conn, &keys)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(update(json!({"nodeDns":null})), 200);
+    assert_eq!(probes(), plain);
+    assert_eq!(change("dns {}"), 200);
+    drop(conn);
+    fs::remove_dir_all(dir).unwrap();
+}

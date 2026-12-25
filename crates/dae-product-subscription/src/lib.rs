@@ -1,6 +1,8 @@
 use std::sync::{Mutex, OnceLock};
 
 mod content;
+mod dedicated_dns;
+pub use dedicated_dns::validate_subscription_dns;
 pub mod fetch_error;
 mod group_store;
 mod group_summary;

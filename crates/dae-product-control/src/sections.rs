@@ -209,10 +209,32 @@ pub fn update_section(
     } else {
         None
     };
-    let conn = match open_state_connection(state) {
+    let mut db = match open_state_connection(state) {
         Ok(conn) => conn,
         Err(err) => return HttpResponse::json(500, json!({"error": err.to_string()})),
     };
+    let conn = match db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate) {
+        Ok(tx) => tx,
+        Err(err) => return HttpResponse::json(500, json!({"error":err.to_string()})),
+    };
+    if kind == SectionKind::Dns
+        && let Some(value) = &requested_value
+    {
+        match conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM dns WHERE id=?1 AND selected=1)",
+            params![id],
+            |r| r.get::<_, bool>(0),
+        ) {
+            Ok(true) => {
+                if let Err(err) = dae_product_subscription::validate_subscription_dns(&conn, value)
+                {
+                    return HttpResponse::json(400, json!({"error":err.to_string()}));
+                }
+            }
+            Ok(false) => {}
+            Err(err) => return HttpResponse::json(500, json!({"error":err.to_string()})),
+        }
+    }
     if let Some(name) = body.get("name").and_then(Value::as_str) {
         let sql = format!(
             "UPDATE {} SET name = ?1, version = version + 1 WHERE id = ?2",
@@ -231,6 +253,9 @@ pub fn update_section(
         if let Err(err) = conn.execute(&sql, params![value, id]) {
             return HttpResponse::json(400, json!({"error": err.to_string()}));
         }
+    }
+    if let Err(err) = conn.commit() {
+        return HttpResponse::json(500, json!({"error":err.to_string()}));
     }
     get_section(state, kind, id)
 }

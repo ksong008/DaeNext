@@ -112,7 +112,7 @@ impl ResidentEchPlan {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResidentXhttpEndpointPlan {
-    pub node_dns: Option<std::net::SocketAddr>,
+    pub node_dns: Option<crate::NodeDns>,
     pub server_host: String,
     pub server_port: u16,
     pub server_name: String,
@@ -562,7 +562,7 @@ impl ResidentXhttpHttpVersion {
 impl ResidentXhttpEndpointPlan {
     pub fn from_proxy(proxy: &ResidentProxyPlan) -> Self {
         Self {
-            node_dns: proxy.node_dns,
+            node_dns: proxy.node_dns.clone(),
             server_host: proxy.server_host.clone(),
             server_port: proxy.server_port,
             server_name: proxy.server_name.clone(),

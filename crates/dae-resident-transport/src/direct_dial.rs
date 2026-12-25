@@ -34,7 +34,7 @@ pub(crate) async fn open_node_tcp_connection(
     dial_target: String,
     mark: u32,
     mptcp: bool,
-    node_dns: Option<SocketAddr>,
+    node_dns: Option<dae_resident_model::NodeDns>,
 ) -> Result<DirectTcpConnection, String> {
     let targets = if node_dns.is_some() {
         crate::resolve_node_candidates(

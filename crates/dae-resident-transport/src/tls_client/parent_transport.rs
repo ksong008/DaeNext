@@ -23,7 +23,7 @@ pub(super) async fn open_proxy_tcp_stream_through_parent_async(
         parent_target,
         first_parent.effective_socket_mark(),
         first_parent.mptcp,
-        first_parent.node_dns,
+        first_parent.node_dns.clone(),
     )
     .await?;
     let mut stream = TokioTcpStream::from_std(connection.stream)
@@ -52,7 +52,7 @@ async fn chain_target(node: &ResidentProxyPlan) -> Result<String, String> {
     }
     crate::resolve_node_candidates(
         &target,
-        node.node_dns,
+        node.node_dns.clone(),
         crate::RESIDENT_CONNECT_TIMEOUT,
         "resolve chain node",
     )

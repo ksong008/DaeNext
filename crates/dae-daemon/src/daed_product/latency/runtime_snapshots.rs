@@ -58,6 +58,7 @@ fn fake_runtime_tcp_connect(
         .ok_or_else(|| "node link does not contain a port".to_owned())?;
     let mut last_error = None;
     let addrs = if let Some(dns) = node_dns {
+        let dns = dae_config::schema::DedicatedDns::from_execution_key(dns)?;
         let host = host.trim_matches(['[', ']']).to_owned();
         control_runtime.execute(ProductControlTaskKind::DirectHttp,Duration::from_millis(500),move |cancellation|async move{
             tokio::select!{

@@ -113,7 +113,7 @@ pub async fn open_proxy_tcp_stream_with_binding(
         target.clone(),
         binding.effective_socket_mark(),
         mptcp,
-        proxy.node_dns,
+        proxy.node_dns.clone(),
     )
     .await
     .map_err(|err| format!("connect {protocol} server {target}: {err}"))?;
@@ -139,7 +139,7 @@ pub(crate) async fn open_xhttp_endpoint_tcp_stream_async(
         target.clone(),
         mark,
         mptcp,
-        endpoint.node_dns,
+        endpoint.node_dns.clone(),
     )
     .await
     .map_err(|err| format!("connect xHTTP endpoint {target}: {err}"))?;

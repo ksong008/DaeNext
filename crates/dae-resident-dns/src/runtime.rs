@@ -61,7 +61,9 @@ use response_cache::dns_response_cache_key_for_request_action;
 
 pub type ResidentDnsTlsStream = Box<tokio_rustls::client::TlsStream<TokioTcpStream>>;
 
+mod dedicated;
 pub(crate) mod exchanges;
+pub use dedicated::resolve_dedicated_host;
 mod flight;
 mod resource_lifetime;
 pub use resource_lifetime::ResidentDnsResourceLease;

@@ -24,11 +24,7 @@ const DNS_QTYPE_AAAA: u16 = 28;
 const DNS_QCLASS_IN: u16 = 1;
 const DNS_BOOTSTRAP_RESPONSE_READ_LIMIT: usize = u16::MAX as usize;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ResolvedHostAddrs {
-    pub addrs: Vec<SocketAddr>,
-    pub valid_for: Duration,
-}
+pub use dae_resident_model::ResolvedHostAddrs;
 
 #[derive(Debug, Default)]
 struct FallbackDnsAnswers {

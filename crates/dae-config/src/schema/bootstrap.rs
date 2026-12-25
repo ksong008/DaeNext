@@ -78,6 +78,13 @@ impl Dns {
         Ok(())
     }
 
+    pub fn section_bootstrap(section: &Section) -> Result<Option<SocketAddr>, String> {
+        if section.name != "dns" {
+            return Err("expected a dns section".into());
+        }
+        Ok(parse_dns::<BorrowedMode>(borrowed(section))?.bootstrap)
+    }
+
     pub fn validate_section_for_save(section: &Section) -> Result<(), String> {
         if section.name != "dns" {
             return Err("expected a dns section".to_owned());

@@ -273,8 +273,14 @@ async fn node_dns_isolated_cached_and_never_falls_back_to_localhost() {
     let (a, ta) = resolver(Some(1), 60, 1).await;
     let (b, tb) = resolver(Some(2), 0, 2).await;
     let (c, tc) = resolver(None, 0, 1).await;
-    let resolve =
-        |dns| resolve_node_candidates("localhost:443", Some(dns), Duration::from_secs(2), "test");
+    let resolve = |dns| {
+        resolve_node_candidates(
+            "localhost:443",
+            Some(dae_resident_model::NodeDns::Udp(dns)),
+            Duration::from_secs(2),
+            "test",
+        )
+    };
     let (first, second) = tokio::join!(resolve(a), resolve(a));
     assert_eq!(
         first.as_ref().unwrap(),
@@ -285,9 +291,14 @@ async fn node_dns_isolated_cached_and_never_falls_back_to_localhost() {
     assert_eq!(resolve(b).await.unwrap()[0].to_string(), "192.0.2.2:443");
     assert!(resolve(c).await.unwrap_err().contains("node_dns"));
     assert_eq!(
-        resolve_node_candidates("[::1]:443", Some(c), Duration::from_secs(1), "test")
-            .await
-            .unwrap()[0]
+        resolve_node_candidates(
+            "[::1]:443",
+            Some(dae_resident_model::NodeDns::Udp(c)),
+            Duration::from_secs(1),
+            "test"
+        )
+        .await
+        .unwrap()[0]
             .to_string(),
         "[::1]:443"
     );

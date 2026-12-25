@@ -16,12 +16,13 @@ pub(crate) fn build_proxy_plan(
     let Some(dns) = dns else {
         return build_unscoped_proxy_plan(config, group_name, node_tag, link);
     };
+    let dns = crate::subscription_fetch::node_resolver(dns)?;
     let mut plan = build_unscoped_proxy_plan(config, group_name, node_tag, raw.to_owned())?;
     let mut node = &mut plan;
     loop {
-        node.node_dns = Some(dns);
+        node.node_dns = Some(dns.clone());
         if let Some(download) = node.xhttp_download.as_mut() {
-            download.node_dns = Some(dns);
+            download.node_dns = Some(dns.clone());
         }
         let Some(parent) = node.chain_parent.as_mut() else {
             break;

@@ -151,3 +151,43 @@ at most 16 candidates concurrently. With two groups of eight and no
 early winner, the second group can try all eight even after eight sends
 in the first group. A direct answer in the first group sends no queries
 to the second. Background refresh uses one member per stage.
+
+## Subscription download and node DNS
+
+In DaedNext edit an individual subscription or fill the two fields on its
+import row. Each field accepts one direct DNS endpoint. The corresponding
+native annotations are shown below.
+
+```dae
+dns {
+  bootstrap: '223.5.5.5:53'
+}
+subscription {
+  work: 'https://feed.example/list' [fetch_dns: 'https://download-dns.example/dns-query', node_dns: 'quic://node-dns.example:853']
+}
+```
+
+| Setting | Names sent to this resolver |
+|---|---|
+| `dns.bootstrap` | Hostnames of DNS servers, including both dedicated servers above |
+| `fetch_dns` | The subscription URL host and each redirect host |
+| `node_dns` | Proxy server hosts from this subscription during connection, latency checks and health checks |
+
+The subscription stays associated with its nodes even when a node is added
+to a group individually. If the subscription download uses a proxy, the
+proxy's own node policy resolves that proxy's server. The download policy
+still applies to the feed destination. The website used for a latency
+test retains its usual DNS policy.
+
+Leave either field empty to keep its existing default. A blank field never
+inherits the other field. A configured resolver failure does not trigger
+a switch to the system resolver. Literal destination IPs bypass lookup.
+Changing the node resolver takes effect when the new runtime plan is applied.
+
+Use a literal UDP address such as `223.5.5.5:53` or `[::1]:5353`, or a URL
+with `udp://`, `tcp://`, `tcp+udp://`, `https://` (DoH), `tls://` (DoT),
+`quic://` (DoQ) or `h3://` (DoH over HTTP/3). For resolver hostnames, set
+Bootstrap in the selected DNS settings first. Bootstrap accepts a unicast
+IP and port. The TLS server name and certificate check use the original
+resolver host. The product API uses `fetchDns` and `nodeDns`. Omitting a
+field on update preserves it, while an empty string or null clears it.

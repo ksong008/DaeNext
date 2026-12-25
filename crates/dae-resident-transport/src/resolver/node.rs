@@ -3,6 +3,7 @@
 use super::{
     ResolvedHostAddrs, resolve_host_addrs_with_bootstrap_dns_ttl, resolve_socket_addr_candidates,
 };
+use dae_resident_model::NodeDns;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -10,7 +11,7 @@ use std::time::{Duration, Instant};
 
 const MAX_ENTRIES: usize = 1024;
 const MAX_TTL: Duration = Duration::from_secs(300);
-type Key = (SocketAddr, String);
+type Key = (NodeDns, String);
 type Entry = tokio::sync::Mutex<Option<(Instant, ResolvedHostAddrs)>>;
 static CACHE: LazyLock<Mutex<HashMap<Key, Arc<Entry>>>> = LazyLock::new(Default::default);
 
@@ -36,7 +37,7 @@ fn cache_slot(key: Key) -> Arc<Entry> {
 
 pub async fn resolve_node_candidates(
     authority: &str,
-    dns: Option<SocketAddr>,
+    dns: Option<NodeDns>,
     timeout: Duration,
     context: &str,
 ) -> Result<Vec<SocketAddr>, String> {
@@ -58,7 +59,7 @@ pub async fn resolve_node_candidates(
     if let Ok(ip) = host.parse() {
         return Ok(vec![SocketAddr::new(ip, port)]);
     }
-    let slot = cache_slot((dns, authority.to_ascii_lowercase()));
+    let slot = cache_slot((dns.clone(), authority.to_ascii_lowercase()));
     tokio::time::timeout(timeout, async {
         let mut cached = slot.lock().await;
         if let Some((expiry, answer)) = &*cached
@@ -67,15 +68,23 @@ pub async fn resolve_node_candidates(
             return Ok(answer.addrs.clone());
         }
         *cached = None;
-        let answer = resolve_host_addrs_with_bootstrap_dns_ttl(
-            host,
-            port,
-            dns,
-            dae_resident_model::RESIDENT_CONTROL_PLANE_SO_MARK,
-            "node_dns",
-            MAX_TTL,
-        )
-        .await?;
+        let answer = match &dns {
+            NodeDns::Udp(addr) => {
+                resolve_host_addrs_with_bootstrap_dns_ttl(
+                    host,
+                    port,
+                    *addr,
+                    dae_resident_model::RESIDENT_CONTROL_PLANE_SO_MARK,
+                    "node_dns",
+                    MAX_TTL,
+                )
+                .await?
+            }
+            NodeDns::Upstream(resolver) => resolver
+                .resolve(host, port)
+                .await
+                .map_err(|e| format!("node_dns: {e}"))?,
+        };
         let addresses = answer.addrs.clone();
         if !answer.valid_for.is_zero() {
             *cached = Some((Instant::now() + answer.valid_for, answer));
@@ -83,5 +92,5 @@ pub async fn resolve_node_candidates(
         Ok(addresses)
     })
     .await
-    .map_err(|_| format!("{context}: node_dns {dns} timed out"))?
+    .map_err(|_| format!("{context}: node_dns timed out"))?
 }

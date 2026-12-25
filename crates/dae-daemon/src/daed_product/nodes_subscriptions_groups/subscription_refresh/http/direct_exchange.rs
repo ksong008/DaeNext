@@ -13,7 +13,7 @@ const SUBSCRIPTION_HTTP_RESULT_GRACE: Duration = Duration::from_millis(100);
 pub(super) fn exchange_direct_subscription_request(
     control_runtime: &ProductControlRuntime,
     url: &url::Url,
-    fetch_dns: Option<SocketAddr>,
+    fetch_dns: Option<dae_config::schema::DedicatedDns>,
     request: &[u8],
 ) -> io::Result<Vec<u8>> {
     let host = url
@@ -49,7 +49,7 @@ async fn exchange_direct_subscription_request_async(
     host: &str,
     port: u16,
     use_tls: bool,
-    fetch_dns: Option<SocketAddr>,
+    fetch_dns: Option<dae_config::schema::DedicatedDns>,
     request: &[u8],
     cancellation: ProductControlCancellation,
 ) -> io::Result<Vec<u8>> {
@@ -74,7 +74,7 @@ async fn exchange_direct_subscription_request_async(
 async fn resolve_subscription_endpoint(
     host: &str,
     port: u16,
-    fetch_dns: Option<SocketAddr>,
+    fetch_dns: Option<dae_config::schema::DedicatedDns>,
     cancellation: &ProductControlCancellation,
 ) -> io::Result<Vec<SocketAddr>> {
     if let Ok(ip) = host.parse() {

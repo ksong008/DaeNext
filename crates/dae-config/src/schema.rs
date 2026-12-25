@@ -8,6 +8,8 @@ use crate::dynamic::DynamicFunctionValue;
 use crate::error::ConfigError;
 
 mod bootstrap;
+mod dedicated_dns;
+pub use dedicated_dns::DedicatedDns;
 mod build;
 mod parser;
 mod patch;

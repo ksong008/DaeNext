@@ -67,7 +67,7 @@ fn subscription_dns_redirect_resolves_each_hop_and_preserves_host() {
         Path::new("."),
         None,
         &format!("http://start.invalid:{port}/"),
-        Some(resolver),
+        Some(resolver.to_string().parse().unwrap()),
         None,
     )
     .unwrap();

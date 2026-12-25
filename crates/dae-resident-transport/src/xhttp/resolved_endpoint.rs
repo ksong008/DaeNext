@@ -25,7 +25,7 @@ impl XhttpResolvedEndpoint {
         let authority = authority_from_host_port(&endpoint.server_host, endpoint.server_port);
         let candidates = resolve_node_candidates(
             &authority,
-            endpoint.node_dns,
+            endpoint.node_dns.clone(),
             RESIDENT_CONNECT_TIMEOUT,
             "resolve xHTTP shared endpoint",
         )

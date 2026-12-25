@@ -102,6 +102,14 @@ fn ensure_selection_target_exists(conn: &Connection, kind: SectionKind, id: i64)
 }
 
 fn apply_selection(conn: &Connection, kind: SectionKind, id: i64) -> io::Result<()> {
+    if kind == SectionKind::Dns {
+        let raw: String = conn
+            .query_row("SELECT dns FROM dns WHERE id=?1", params![id], |row| {
+                row.get(0)
+            })
+            .map_err(sqlite_io_error)?;
+        dae_product_subscription::validate_subscription_dns(conn, &raw)?;
+    }
     let clear = format!("UPDATE {} SET selected = 0", kind.table());
     let set = format!(
         "UPDATE {} SET selected = 1, version = version + 1 WHERE id = ?1",

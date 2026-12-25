@@ -86,7 +86,11 @@ pub fn create_subscription_record(
     record: NewSubscriptionRecord<'_>,
 ) -> Result<i64, SubscriptionMutationError> {
     let _guard = subscription_write_guard()?;
-    let conn = open_state_connection(state)?;
+    let mut db = open_state_connection(state)?;
+    let conn = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(SubscriptionMutationError::Database)?;
+    record.dns.validate(&conn)?;
     if subscription_tag_exists(&conn, record.tag)? {
         return Err(SubscriptionMutationError::TagConflict);
     }
@@ -106,7 +110,11 @@ pub fn create_subscription_record(
         ],
     );
     match result {
-        Ok(_) => Ok(conn.last_insert_rowid()),
+        Ok(_) => {
+            let id = conn.last_insert_rowid();
+            conn.commit().map_err(SubscriptionMutationError::Database)?;
+            Ok(id)
+        }
         Err(error) if SubscriptionTagConflict::matches(&error) => {
             Err(SubscriptionMutationError::TagConflict)
         }
@@ -123,7 +131,13 @@ pub fn update_subscription_record(
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(SubscriptionMutationError::Database)?;
-    let node_dns = update.dns.node.flatten().map(|v| v.to_string());
+    update.dns.validate(&tx)?;
+    let node_dns = update
+        .dns
+        .node
+        .as_ref()
+        .and_then(Option::as_ref)
+        .map(|v| v.to_string());
     let node_changed = update.dns.node.is_some()
         && tx
             .query_row(

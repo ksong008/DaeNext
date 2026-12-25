@@ -121,7 +121,7 @@ pub fn stored_successful_node_latency_seed_snapshots_from_conn(
     let rows = stmt
         .query_map([], |row| {
             let display_name = row.get::<_, String>(0)?;
-            let link = crate::latency_nodes::probe_key(row.get(1)?, row.get(4)?)?;
+            let link = crate::latency_nodes::probe_key(conn, row.get(1)?, row.get(4)?)?;
             let latency_ms = row.get::<_, i64>(2)?;
             let tested_at = row.get::<_, String>(3)?;
             let link_hash = runtime_link_hash(&link);

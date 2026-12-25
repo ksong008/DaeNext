@@ -17,10 +17,11 @@ use actions::{
     response_index_for_function,
 };
 use qtype::{grouped_params, parse_dns_qtype};
+use upstream_parse::parse_dns_bootstrap_resolver;
 #[cfg(any(test, feature = "test-support"))]
 pub use upstream_parse::parse_dns_upstream;
+pub(super) use upstream_parse::parse_dns_upstream_with_refresh_interval;
 use upstream_parse::split_keyable_link;
-use upstream_parse::{parse_dns_bootstrap_resolver, parse_dns_upstream_with_refresh_interval};
 
 pub fn parse_dns_upstreams(
     config: &Config,

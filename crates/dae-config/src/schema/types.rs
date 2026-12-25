@@ -6,13 +6,13 @@ pub type KeyableString = String;
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LinkDns {
     pub subscriptions: std::collections::BTreeMap<String, SubscriptionDns>,
-    pub nodes: std::collections::BTreeMap<String, SocketAddr>,
+    pub nodes: std::collections::BTreeMap<String, DedicatedDns>,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SubscriptionDns {
-    pub fetch_dns: Option<SocketAddr>,
-    pub node_dns: Option<SocketAddr>,
+    pub fetch_dns: Option<DedicatedDns>,
+    pub node_dns: Option<DedicatedDns>,
 }
 
 pub const DEFAULT_RESIDENT_RUNTIME_PROFILE: &str = "auto";

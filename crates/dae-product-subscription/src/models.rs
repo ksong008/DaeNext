@@ -8,7 +8,7 @@ pub struct SubscriptionSourceIdentity {
     pub link: String,
     pub tag: Option<String>,
     pub use_proxy: bool,
-    pub fetch_dns: Option<std::net::SocketAddr>,
+    pub fetch_dns: Option<dae_product_core::DedicatedDns>,
 }
 
 #[derive(Clone, Debug)]
@@ -46,10 +46,10 @@ pub enum PersistedSubscriptionContent<'a> {
 }
 
 /// Omitted fields are unchanged on a partial update. Null or a blank input clears the override.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SubscriptionDnsUpdate {
-    pub fetch: Option<Option<std::net::SocketAddr>>,
-    pub node: Option<Option<std::net::SocketAddr>>,
+    pub fetch: Option<Option<dae_product_core::DedicatedDns>>,
+    pub node: Option<Option<dae_product_core::DedicatedDns>>,
 }
 
 impl SubscriptionDnsUpdate {
@@ -64,14 +64,14 @@ impl SubscriptionDnsUpdate {
                 _ => {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::InvalidInput,
-                        format!("{key} must be an IP address with port"),
+                        format!("{key} must be a DNS endpoint"),
                     ));
                 }
             };
             if raw.is_empty() {
                 return Ok(Some(None));
             }
-            let address = dae_product_core::parse_dns_address(raw).map_err(|s| {
+            let address = raw.parse::<dae_product_core::DedicatedDns>().map_err(|s| {
                 std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("{key} {s}"))
             })?;
             Ok(Some(Some(address)))
