@@ -3,9 +3,10 @@ use std::io;
 use std::path::Path;
 
 use dae_product_core::{
-    DEFAULT_GLOBAL_RESOURCE_TEXT, DEFAULT_PRODUCT_CONFIG_NAME, DEFAULT_PRODUCT_DNS_NAME,
-    DEFAULT_PRODUCT_GROUP_NAME, DEFAULT_PRODUCT_GROUP_POLICY, DEFAULT_PRODUCT_MODE,
-    DEFAULT_PRODUCT_ROUTING_NAME, SectionKind, product_preferred_group_names_from_routing,
+    DEFAULT_DNS_RESOURCE_TEXT, DEFAULT_GLOBAL_RESOURCE_TEXT, DEFAULT_PRODUCT_CONFIG_NAME,
+    DEFAULT_PRODUCT_DNS_NAME, DEFAULT_PRODUCT_GROUP_NAME, DEFAULT_PRODUCT_GROUP_POLICY,
+    DEFAULT_PRODUCT_MODE, DEFAULT_PRODUCT_ROUTING_NAME, SectionKind,
+    product_preferred_group_names_from_routing,
 };
 use dae_product_http::integer_array;
 use dae_product_persistence::{
@@ -15,6 +16,10 @@ use dae_product_persistence::{
 use dae_product_subscription::{apply_group_node_ids, apply_group_subscription_ids};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
+
+#[cfg(test)]
+#[path = "../tests/unit/default_resources.rs"]
+mod tests;
 
 pub fn ensure_default_resources(state: &Path, body: &Value) -> io::Result<Value> {
     ensure_state_schema(state)?;
@@ -117,9 +122,8 @@ fn ensure_default_resources_with_connection(conn: &Connection, body: &Value) -> 
     let dns = body
         .get("dns")
         .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
-    crate::sections::validate_dns_write(&dns)
+        .unwrap_or(DEFAULT_DNS_RESOURCE_TEXT);
+    crate::sections::validate_dns_write(dns)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
     let routing = body
         .get("routing")
@@ -140,7 +144,7 @@ fn ensure_default_resources_with_connection(conn: &Connection, body: &Value) -> 
         "dns",
         "dns",
         dns_name,
-        &dns,
+        dns,
         "selected, version",
         "0, 0",
     )?;

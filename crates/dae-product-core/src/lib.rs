@@ -79,6 +79,7 @@ pub const GROUP_POLICY_MIN_MOVING_AVG: &str = "min_moving_avg";
 pub const DEFAULT_PRODUCT_GROUP_POLICY: &str = GROUP_POLICY_RANDOM;
 pub const DEFAULT_PRODUCT_MODE: &str = "rule";
 pub const DEFAULT_GLOBAL_RESOURCE_TEXT: &str = "global {}";
+pub const DEFAULT_DNS_RESOURCE_TEXT: &str = "bootstrap: '119.29.29.29:53'";
 pub const SUPPORTED_GROUP_POLICIES: &[&str] = &[
     GROUP_POLICY_RANDOM,
     GROUP_POLICY_FIXED,
