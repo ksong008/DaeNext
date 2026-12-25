@@ -80,3 +80,74 @@ outbounds for the same destination IP.
   1232 bytes upstream. Each downstream UDP reply is fitted independently.
   For raw UDP-only upstreams, configure `tcp+udp` where TCP fallback is
   needed. The response cache admits complete wire images up to 4096 bytes.
+
+## GeoIP routing with two resolver groups
+
+This example requires response-group support and a GeoIP database with the
+`cn` and `private` sets. It uses the bootstrap server to resolve the two
+DoH endpoints. Keep any existing listener and unrelated DNS settings when
+merging this example.
+
+```dae
+dns {
+  bootstrap: '223.5.5.5:53'
+  upstream {
+    ali: 'tcp+udp://223.5.5.5:53'
+    dnspod: 'tcp+udp://119.29.29.29:53'
+    cf: 'https://cloudflare-dns.com/dns-query'
+    google: 'https://dns.google/dns-query'
+  }
+  resolver {
+    domestic: 'parallel(ali,dnspod)'
+    world: 'parallel(cf,google)'
+  }
+  routing {
+    request {
+      qtype(a,aaaa) -> domestic
+      fallback: world
+    }
+    response {
+      upstream(world) -> accept
+      ip(geoip:private) -> accept
+      ip(geoip:cn) -> accept
+      ip(0.0.0.0/0,'::/0') -> world
+      fallback: accept
+    }
+  }
+}
+```
+
+A and AAAA questions go to the domestic pair first. If an answer matches
+a private or CN address, the entire answer is accepted. An answer with
+other addresses requests a second race. An address-free NODATA or
+NXDOMAIN can be accepted without a second race. Other question types
+go straight to the world pair. This policy sends each uncached address
+question to domestic resolvers, including questions for foreign names.
+
+Both response rules and their `fallback` accept a resolver name or an
+inline `parallel(cf,google)`, `staggered(cf,google)` or `ordered(cf,google)`.
+`upstream(world)` matches a reply from either member, including a reply
+to a direct request. Keep that rule first so the world pair cannot send
+its own answers back into the same race.
+
+- A group redirect waits briefly for a directly acceptable answer from
+  the current group. With candidates still pending, the window uses
+  their recent latency, bounded to 25–200 ms and capped at half of the
+  remaining time. Once the candidates finish, the next stage can start
+  immediately. Two redirects to the same pair start just one race.
+- If candidates select different groups, the first redirect wins unless
+  the current group uses `ordered`, which favors the earlier member.
+  The first attempt of each member is reserved separately in every
+  group reached. Unused reservations expire when the race ends. Extra
+  attempts and one dedicated TCP fallback share the original query's
+  allowance across stages. A redirect never resets the deadline.
+  Revisiting a group fails the query. Only the final answer can populate the cache
+  and update routing. A failed second race cannot publish the address
+  that triggered it.
+
+A first attempt is an opportunity to send. A winner can cancel slower
+members, and resource limits can delay a launch. A foreground group runs
+at most 16 candidates concurrently. With two groups of eight and no
+early winner, the second group can try all eight even after eight sends
+in the first group. A direct answer in the first group sends no queries
+to the second. Background refresh uses one member per stage.

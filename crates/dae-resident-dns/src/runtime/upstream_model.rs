@@ -31,7 +31,7 @@ pub enum ResidentDnsRequestAction {
     Upstream(ResidentDnsUpstream),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResidentDnsUpstreamGroup {
     pub(super) ordered: bool,
     pub(super) staggered: bool,
@@ -39,9 +39,22 @@ pub struct ResidentDnsUpstreamGroup {
     pub(super) scope: ResidentDnsResponseCacheScope,
 }
 
+impl ResidentDnsUpstreamGroup {
+    pub(super) fn strategy(&self) -> &'static str {
+        if self.ordered {
+            "ordered"
+        } else if self.staggered {
+            "staggered"
+        } else {
+            "parallel"
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ResidentDnsResponseAction {
     Accept,
+    Group(Arc<ResidentDnsUpstreamGroup>),
     Reject,
     Upstream(ResidentDnsUpstream),
 }

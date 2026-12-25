@@ -134,17 +134,64 @@ impl Resolvers {
         Ok(output)
     }
 
+    // Match the real upstream that returned the packet. A resolver alias in
+    // upstream(...) denotes any of its members, independent of their strategy.
+    fn expand_sources(&self, matcher: &mut Function) -> Result<(), String> {
+        let mut sources = Vec::new();
+        for param in std::mem::take(&mut matcher.params) {
+            let Some(alias) = self.0.get(&param.val) else {
+                sources.push(param);
+                continue;
+            };
+            if !param.key.is_empty()
+                || !param.annotation.is_empty()
+                || !param.and_functions.is_empty()
+            {
+                return Err("invalid upstream resolver argument".into());
+            }
+            let group = self.resolve(alias)?;
+            if group.params.is_empty() {
+                sources.push(Param {
+                    val: group.name,
+                    ..Param::default()
+                });
+            } else {
+                sources.extend(group.params);
+            }
+        }
+        matcher.params = sources;
+        Ok(())
+    }
+
     pub fn expand_config(&self, config: &Config) -> Result<Option<Config>, String> {
         if self.0.is_empty() {
             return Ok(None);
         }
         let mut out = config.clone();
-        let rules = &mut out.dns.routing.request;
-        for rule in &mut rules.rules {
-            rule.outbound = self.resolve(&rule.outbound)?;
-        }
-        if let Some(f) = routing::dynamic_to_optional_single_function(&rules.fallback)? {
-            rules.fallback = DynamicFunctionValue::Function(self.resolve(&f)?);
+        let routing = &mut out.dns.routing;
+        for (rules, response) in [(&mut routing.request, false), (&mut routing.response, true)] {
+            // Preserve the built-in response action even in older configurations
+            // with a request-only resolver named "accept".
+            let resolve = |f: &Function| {
+                if response && f.name == "accept" && f.params.is_empty() {
+                    Ok(f.clone())
+                } else {
+                    self.resolve(f)
+                }
+            };
+            for rule in &mut rules.rules {
+                rule.outbound = resolve(&rule.outbound)?;
+                if response {
+                    for matcher in &mut rule.and_functions {
+                        if matcher.name == "upstream" {
+                            self.expand_sources(matcher)?;
+                        }
+                    }
+                }
+            }
+            if let Some(f) = routing::dynamic_to_optional_single_function(&rules.fallback)? {
+                rules.fallback = DynamicFunctionValue::Function(resolve(&f)?);
+            }
         }
         Ok(Some(out))
     }

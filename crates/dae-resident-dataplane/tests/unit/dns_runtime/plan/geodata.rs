@@ -278,3 +278,6 @@ fn push_varint(out: &mut Vec<u8>, mut value: u64) {
     }
     out.push(value as u8);
 }
+
+#[path = "response_groups.rs"]
+mod response_groups;

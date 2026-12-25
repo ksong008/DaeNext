@@ -1,11 +1,16 @@
-//! One allowance spans all addresses, retries, redirects and transports.
+//! A group owns its members' first attempts. Extra exchanges and the
+//! reserved TCP fallback belong to the logical query, across all redirects.
 use super::*;
+use crate::outcome::{Failure, Kind};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 tokio::task_local! {pub(super) static TCP_FALLBACK: ();}
 tokio::task_local! {static ALLOWANCE: Mutex<Allowance>;}
 static EXHAUSTED: AtomicU64 = AtomicU64::new(0);
 static CHARGED: AtomicU64 = AtomicU64::new(0);
+// Keep the previous first-stage retry headroom, even for a very wide group.
+const NORMAL_EXCHANGES: usize = 11;
+
 struct Allowance {
     first: [u64; 4],
     spare: usize,
@@ -14,22 +19,35 @@ struct Allowance {
 
 impl Allowance {
     fn new(action: &ResidentDnsRequestAction) -> Self {
-        let mut first = [0; 4];
-        let mut reserve = |id: u8| first[usize::from(id / 64)] |= 1u64 << (id % 64);
-        match action {
-            ResidentDnsRequestAction::Group(g) => {
-                for member in &g.members {
-                    reserve(member.index)
-                }
-            }
-            ResidentDnsRequestAction::Upstream(u) => reserve(u.index),
-            _ => reserve(255),
-        }
-        let count = first.iter().map(|n| n.count_ones() as usize).sum::<usize>();
-        Self {
-            first,
-            spare: count.saturating_add(2).max(12) - count - 1,
+        let mut budget = Self {
+            first: [0; 4],
+            spare: 0,
             fallback: true,
+        };
+        match action {
+            ResidentDnsRequestAction::Group(g) => budget.enter_group(g),
+            ResidentDnsRequestAction::Upstream(u) => budget.reserve(u.index),
+            _ => budget.reserve(u8::MAX),
+        }
+        let count = budget
+            .first
+            .iter()
+            .map(|n| n.count_ones() as usize)
+            .sum::<usize>();
+        budget.spare = NORMAL_EXCHANGES.saturating_sub(count).max(1);
+        budget
+    }
+
+    fn reserve(&mut self, id: u8) {
+        self.first[usize::from(id / 64)] |= 1u64 << (id % 64);
+    }
+
+    fn enter_group(&mut self, group: &upstream_model::ResidentDnsUpstreamGroup) {
+        // A staggered race can finish without trying every member. Discard
+        // unused rights instead of carrying them to the next stage.
+        self.first = [0; 4];
+        for member in &group.members {
+            self.reserve(member.index);
         }
     }
 
@@ -61,6 +79,17 @@ pub(super) fn scope<F: std::future::Future>(
     f: F,
 ) -> impl std::future::Future<Output = F::Output> {
     ALLOWANCE.scope(Mutex::new(Allowance::new(action)), f)
+}
+
+// Only the coordinator may switch stages, after the old race has dropped.
+pub(super) fn enter_group(group: &upstream_model::ResidentDnsUpstreamGroup) -> Result<(), Failure> {
+    let updated =
+        ALLOWANCE.try_with(|s| s.lock().map(|mut budget| budget.enter_group(group)).is_ok());
+    if matches!(updated, Ok(true)) {
+        Ok(())
+    } else {
+        Err(Kind::Capacity.error("DNS exchange allowance unavailable"))
+    }
 }
 
 pub(super) fn charge(id: Option<u8>, fallback: bool) -> Result<(), ResidentDnsTransportError> {

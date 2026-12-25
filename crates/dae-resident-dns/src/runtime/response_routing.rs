@@ -53,8 +53,12 @@ impl Answer {
     }
 
     fn eligible(&self) -> bool {
-        !self.rejected && self.wire[2] & 2 == 0 && matches!(self.wire[3] & 15, 0 | 3)
+        !self.rejected && usable_response(&self.wire)
     }
+}
+
+fn usable_response(wire: &[u8]) -> bool {
+    wire[2] & 2 == 0 && matches!(wire[3] & 15, 0 | 3)
 }
 
 use crate::outcome::{self, Failure, Kind};
@@ -65,9 +69,21 @@ pub(super) struct Resolution {
     pub kind: Kind,
 }
 
-type Candidate = Result<Answer, Failure>;
+use upstream_model::ResidentDnsUpstreamGroup;
 
-impl Query<'_> {
+// A redirect is a decision, never a provisional wire answer. Only the
+// logical query may start another stage, after the old race is dropped.
+enum Decision<'a> {
+    Final(Answer),
+    Redirect {
+        group: &'a ResidentDnsUpstreamGroup,
+        remaining: usize,
+        usable: bool,
+    },
+}
+type Candidate<'a> = Result<Decision<'a>, Failure>;
+
+impl<'a> Query<'a> {
     pub(super) async fn resolve(
         &self,
         action: &ResidentDnsRequestAction,
@@ -101,30 +117,11 @@ impl Query<'_> {
         let first = admission.first(self.context.deadline()).await;
         Stage::LeaderAdmission.record(admitting);
         let first = first.map_err(|e| Kind::Capacity.error(e))?;
-        let result = exchanges::scope(action, async {
-            Ok::<_, Failure>(match action {
-                ResidentDnsRequestAction::Group(group) => {
-                    self.group(group, trace.as_deref_mut(), admission, first)
-                        .await
-                }
-                ResidentDnsRequestAction::Upstream(upstream) => {
-                    budget::scoped(
-                        Some(first),
-                        self.candidate(Some(upstream), trace.as_deref_mut()),
-                    )
-                    .await
-                }
-                ResidentDnsRequestAction::AsIs => {
-                    budget::scoped(Some(first), self.candidate(None, trace.as_deref_mut())).await
-                }
-                ResidentDnsRequestAction::Reject => {
-                    return Err(
-                        Kind::Policy.error("rejected DNS request reached upstream selection")
-                    );
-                }
-            })
-        })
-        .await?;
+        let result = exchanges::scope(
+            action,
+            self.follow_policy(action, trace.as_deref_mut(), admission, first),
+        )
+        .await;
         if refresh.is_some()
             && let Ok(answer) = &result
             && !answer.eligible()
@@ -222,6 +219,76 @@ impl Query<'_> {
         })
     }
 
+    async fn follow_policy(
+        &self,
+        action: &ResidentDnsRequestAction,
+        mut trace: Option<&mut ResidentDnsTraceSummary>,
+        admission: budget::Request,
+        mut first: Arc<budget::Lease>,
+    ) -> outcome::Result<Answer> {
+        let mut remaining = DNS_RESPONSE_REROUTE_LIMIT;
+        let mut seen = [None; DNS_RESPONSE_REROUTE_LIMIT];
+        let mut redirected = false;
+        let mut group = match action {
+            ResidentDnsRequestAction::Group(g) => Some(g.as_ref()),
+            ResidentDnsRequestAction::Reject => {
+                return Err(Kind::Policy.error("rejected DNS request reached upstream selection"));
+            }
+            _ => None,
+        };
+        loop {
+            let step = if let Some(current) = group {
+                // A stage always consumes at least one exchange per branch.
+                // Compare scopes, not pointers: request/default groups can
+                // have distinct allocations for the same configuration.
+                if remaining == 0 || seen.contains(&Some(&current.scope)) {
+                    return Err(Kind::Policy.error("DNS response group reroute cycle or limit"));
+                }
+                if redirected {
+                    exchanges::enter_group(current)?;
+                }
+                seen[remaining - 1] = Some(&current.scope);
+                self.group(current, trace.as_deref_mut(), admission, first, remaining)
+                    .await?
+            } else {
+                let source = match action {
+                    ResidentDnsRequestAction::Upstream(u) => Some(u),
+                    _ => None,
+                };
+                budget::scoped(
+                    Some(first),
+                    self.candidate(source, trace.as_deref_mut(), remaining),
+                )
+                .await?
+            };
+            match step {
+                Decision::Final(answer) => return Ok(answer),
+                Decision::Redirect {
+                    group: target,
+                    remaining: left,
+                    ..
+                } => {
+                    if let Some(t) = trace.as_deref_mut() {
+                        t.reroutes += 1;
+                    }
+                    remaining = left;
+                    group = Some(target);
+                    redirected = true;
+                    // Do not wait on admission while holding the previous
+                    // stage's permits. Its transport may still own a clone.
+                    let deadline = self.context.deadline();
+                    if time::Instant::now() >= deadline {
+                        return Err(Kind::Deadline.error("DNS response group deadline expired"));
+                    }
+                    first = admission
+                        .first(deadline)
+                        .await
+                        .map_err(|e| Kind::Capacity.error(e))?;
+                }
+            }
+        }
+    }
+
     async fn stale(&self) -> outcome::Result<Option<Vec<u8>>> {
         let cache = &self.plan.cache;
         let Some((entry, mut wire, until)) = cache.stale_snapshot(self.key, self.request) else {
@@ -258,8 +325,8 @@ impl Query<'_> {
         &'q self,
         mut upstream: Option<&'q ResidentDnsUpstream>,
         mut trace: Option<&mut ResidentDnsTraceSummary>,
-    ) -> Candidate {
-        let mut remaining = DNS_RESPONSE_REROUTE_LIMIT;
+        mut remaining: usize,
+    ) -> Candidate<'a> {
         loop {
             let _refresh = if budget::background() {
                 let index = upstream.as_ref().map_or(u8::MAX, |u| u.index);
@@ -355,26 +422,37 @@ impl Query<'_> {
                 t.set_response_action(action);
                 t.add_routing_elapsed(started);
             }
+            if let ResidentDnsResponseAction::Group(group) = action {
+                if remaining == 0 {
+                    return Err(Kind::Policy.error("DNS response group reroute limit exceeded"));
+                }
+                return Ok(Decision::Redirect {
+                    group,
+                    remaining,
+                    usable: usable_response(&wire),
+                });
+            }
             if let ResidentDnsResponseAction::Upstream(next) = action {
                 if let Some(t) = trace.as_deref_mut() {
                     t.reroutes += 1;
                 }
                 upstream = Some(next);
             } else {
-                return Ok(Answer {
+                return Ok(Decision::Final(Answer {
                     wire,
                     rejected: matches!(action, ResidentDnsResponseAction::Reject),
                     asis: upstream.is_none(),
-                });
+                }));
             }
         }
     }
 }
 
-fn failure_priority(result: &Candidate) -> u8 {
+fn failure_priority(result: &Candidate<'_>) -> u8 {
     match result {
-        Ok(answer) if answer.rejected => 4,
-        Ok(answer) if answer.wire[3] & 15 != 2 => 3,
+        Ok(Decision::Redirect { .. }) => 5,
+        Ok(Decision::Final(answer)) if answer.rejected => 4,
+        Ok(Decision::Final(answer)) if answer.wire[3] & 15 != 2 => 3,
         Err(e) if !e.stale => 2,
         Ok(_) => 1,
         Err(_) => 0,

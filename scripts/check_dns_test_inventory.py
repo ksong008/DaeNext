@@ -31,6 +31,7 @@ CRITICAL_TESTS = {
         "hot_path::negative::tests::negative_cache_uses_soa_ttl_and_minimum_and_fixed_ttl_only_shortens",
     ],
     "dae-resident-dns": [
+        "runtime::upstream_group_tests::group_redirect_replaces_only_first_attempts_and_keeps_retry_and_tcp_limits",
         "cache::maintenance::tests::incomplete_scan_releases_its_reservation_without_replacing_a_later_reservation",
         "cache::maintenance::tests::completed_scan_keeps_its_reservation_and_not_due_scan_does_not_visit_shards",
         "runtime::flight::tests::cancelled_dns_leader_elects_only_one_replacement_for_live_followers",
@@ -65,6 +66,9 @@ CRITICAL_TESTS = {
         "clock::tests::wall_clock_steps_do_not_change_fixed_original_ttls_or_reload_deadlines",
     ],
     "dae-resident-dataplane": [
+        "dns_runtime_tests::plan::geodata::response_groups::wide_response_race_reaches_last_member_and_recovers_truncation",
+        "dns_runtime_tests::plan::geodata::response_groups::non_cn_pair_starts_one_parallel_group_and_caches_only_the_winner",
+        "dns_runtime_tests::plan::geodata::response_groups::single_and_group_redirects_share_the_same_limit",
         "runtime_owner::shutdown::tests::resident_runtime_checks_shared_payload_after_all_consumer_owners_join",
         "runtime_owner::shutdown::tests::resident_runtime_shutdown_reports_retained_queued_payload_bytes",
         "dns_listener::tests::flight::tcp_dns_leader_rst_does_not_cancel_live_udp_follower",

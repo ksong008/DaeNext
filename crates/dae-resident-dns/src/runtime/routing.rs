@@ -78,6 +78,29 @@ pub fn parse_dns_upstreams(
             request_actions.push(ResidentDnsRequestAction::Group(Arc::new(group)));
         }
     }
+    // Response targets have their own index space. The source in upstream(...)
+    // always remains a real upstream ID, including after a group redirect.
+    let response = &config.dns.routing.response;
+    let fallback = dynamic_to_optional_single_function(&response.fallback)?;
+    for function in response
+        .rules
+        .iter()
+        .map(|rule| &rule.outbound)
+        .chain(fallback.iter())
+    {
+        if function.params.is_empty() {
+            continue;
+        }
+        let group = actions::parse_group(function, &by_tag, "dns.routing.response")?;
+        if !response_actions
+            .iter()
+            .any(|a| matches!(a, ResidentDnsResponseAction::Group(g) if g.scope == group.scope))
+        {
+            DnsResponseOutboundIndex::try_from(response_actions.len())
+                .map_err(|_| "too many DNS response actions".to_owned())?;
+            response_actions.push(ResidentDnsResponseAction::Group(Arc::new(group)));
+        }
+    }
     Ok(ResidentDnsUpstreams {
         by_tag,
         tag_to_index,
