@@ -11,20 +11,19 @@ use dialer::{
 use super::*;
 use plan::ResidentProtocolShape as Protocol;
 
-#[path = "mapper/dimensions.rs"]
 mod dimensions;
 use self::dimensions::*;
 
 #[cfg(test)]
-#[path = "../../../../tests/unit/runtime/matrix/ownership/mapper.rs"]
+#[path = "../../../tests/unit/runtime/matrix/ownership/mapper.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "../../../../tests/unit/runtime/matrix/ownership/mapper/boundary.rs"]
+#[path = "../../../tests/unit/runtime/matrix/ownership/mapper/boundary.rs"]
 mod boundary_tests;
 
 #[cfg(test)]
-#[path = "../../../../tests/unit/runtime/matrix/ownership/mapper/security.rs"]
+#[path = "../../../tests/unit/runtime/matrix/ownership/mapper/security.rs"]
 mod security_tests;
 
 // Wildcard tuple arms below are rejection sinks over these local dimensions.

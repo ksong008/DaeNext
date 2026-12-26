@@ -295,7 +295,7 @@ fn port_hopping(proxy: &plan::ResidentProxyPlan) -> MaterializedPortHopping {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/runtime/matrix/source_reconciliation/helpers.rs"]
+#[path = "../../tests/unit/runtime/matrix/source_reconciliation/helpers.rs"]
 mod test_helpers;
 #[cfg(test)]
 pub(crate) use self::test_helpers::materialized_source_runtime_ownership_model;

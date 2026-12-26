@@ -2,16 +2,13 @@ use super::tcp::{QuicEndpointCallerClass, scope_quic_endpoint_observation};
 use super::*;
 use futures_util::{StreamExt, stream::FuturesUnordered};
 
-#[path = "health_checks/family.rs"]
 mod family;
 use family::run_resident_candidate_family_health_checks;
-#[path = "health_checks/tcp_family_probe.rs"]
 mod tcp_family_probe;
 use tcp_family_probe::{
     ResidentTcpFamilyProbeResult, preferred_tcp_family_probe_result,
     probe_resident_candidate_tcp_families,
 };
-#[path = "health_checks/udp_family_probe.rs"]
 mod udp_family_probe;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -468,7 +465,7 @@ pub(crate) fn unix_now_secs() -> i64 {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/runtime/health_checks/helpers.rs"]
+#[path = "../tests/unit/runtime/health_checks/helpers.rs"]
 mod test_helpers;
 #[cfg(test)]
 pub(crate) use self::test_helpers::run_resident_group_health_checks;
@@ -479,5 +476,5 @@ use self::test_helpers::{
 };
 
 #[cfg(test)]
-#[path = "../../tests/unit/runtime/health_checks.rs"]
+#[path = "../tests/unit/runtime/health_checks.rs"]
 mod tests;

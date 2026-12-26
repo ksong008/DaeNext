@@ -281,11 +281,11 @@ pub(crate) fn resident_tcp_health_probe_timeout() -> Duration {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/runtime/defaults/helpers.rs"]
+#[path = "../tests/unit/runtime/defaults/helpers.rs"]
 mod test_helpers;
 #[cfg(test)]
 pub(crate) use self::test_helpers::RESIDENT_TCP_LATENCY_PROBE_TIMEOUT;
 
 #[cfg(test)]
-#[path = "../../tests/unit/runtime/defaults.rs"]
+#[path = "../tests/unit/runtime/defaults.rs"]
 mod tests;

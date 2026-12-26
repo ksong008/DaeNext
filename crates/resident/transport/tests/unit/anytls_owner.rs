@@ -28,7 +28,7 @@ fn production_anytls_callers_cannot_reopen_physical_tls_directly() {
     let udp = include_str!("../../../udp/src/udp/session_executor/anytls.rs");
     let native_probe = include_str!("../../../dataplane/src/probe/native_tcp/frame_tls.rs");
     let manual_runtime = include_str!("../../../dataplane/src/runtime_owner/manual_probe.rs");
-    let health_checks = include_str!("../../../dataplane/src/runtime/health_checks.rs");
+    let health_checks = include_str!("../../../dataplane/src/health_checks.rs");
     let constructor = "open_async_resident_tls_client_with_binding";
     for child in [
         include_str!("../../src/anytls_owner.rs"),

@@ -130,11 +130,11 @@ pub(super) fn resident_health_runtime_contract() -> Value {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/runtime/health_scheduler/executor/helpers.rs"]
+#[path = "../../tests/unit/runtime/health_scheduler/executor/helpers.rs"]
 mod test_helpers;
 #[cfg(test)]
 pub(super) use self::test_helpers::build_resident_health_runtime;
 
 #[cfg(test)]
-#[path = "../../../tests/unit/runtime/health_scheduler/executor.rs"]
+#[path = "../../tests/unit/runtime/health_scheduler/executor.rs"]
 mod tests;

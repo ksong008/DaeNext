@@ -3,8 +3,8 @@ crates/resident/lifecycle/src/active_generation_slot.rs	3	InternalInvariant	Publ
 crates/resident/lifecycle/src/metrics.rs	1	InternalInvariant	Static metric JSON values are serializable.
 crates/resident/dataplane/src/plan/check_plans.rs	2	InternalInvariant	Validated probe plans contain at least one target.
 crates/resident/executor/src/executor.rs	3	InternalInvariant	Runtime access precedes explicit owner shutdown.
-crates/resident/dataplane/src/runtime/matrix/source_materialization.rs	2	InternalInvariant	Registry-classified rows have reconciliation and materialization witnesses.
-crates/resident/dataplane/src/runtime/runtime.rs	1	InternalInvariant	Prepared shutdown owns its workload control.
+crates/resident/dataplane/src/matrix/source_materialization.rs	2	InternalInvariant	Registry-classified rows have reconciliation and materialization witnesses.
+crates/resident/dataplane/src/runtime.rs	1	InternalInvariant	Prepared shutdown owns its workload control.
 crates/resident/dataplane/src/runtime_owner/manual_probe_execution.rs	1	InternalInvariant	Manual probe runtime remains owned until shutdown.
 crates/resident/dataplane/src/transport.rs	2	InternalInvariant	Validated resource profiles use nonzero QUIC limits.
 crates/resident/dataplane/src/udp/manager/router.rs	1	InternalInvariant	Plan validation installs the default outbound group.

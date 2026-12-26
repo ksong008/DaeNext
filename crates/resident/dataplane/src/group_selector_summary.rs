@@ -281,5 +281,5 @@ fn push_unique_runtime_group_network_type(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/runtime/group_selector_summary.rs"]
+#[path = "../tests/unit/runtime/group_selector_summary.rs"]
 mod tests;

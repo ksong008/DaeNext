@@ -215,7 +215,7 @@ pub(super) fn resident_source_shape_classified_report(
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/runtime/matrix/source_materialization/helpers.rs"]
+#[path = "../../tests/unit/runtime/matrix/source_materialization/helpers.rs"]
 mod test_helpers;
 #[cfg(test)]
 use self::test_helpers::{
@@ -223,5 +223,5 @@ use self::test_helpers::{
 };
 
 #[cfg(test)]
-#[path = "../../../tests/unit/runtime/matrix/source_materialization.rs"]
+#[path = "../../tests/unit/runtime/matrix/source_materialization.rs"]
 mod tests;
