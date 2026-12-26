@@ -100,36 +100,16 @@ async fn standard_udp_stream_borrows_only_initialized_bytes_and_keeps_tails() {
 // in this test binary so production and the other crates are unaffected.
 mod wait_budget {
     use super::*;
-    use std::alloc::{GlobalAlloc, Layout, System};
-    use std::cell::Cell;
+    use crate::udp::session_executor::tests::allocations::count;
     use std::task::{Context, Waker};
 
-    thread_local! {
-        static ALLOCATIONS: Cell<Option<usize>> = const { Cell::new(None) };
-    }
-
-    struct Counting;
-    #[global_allocator]
-    static ALLOCATOR: Counting = Counting;
-
-    // SAFETY: the counter never allocates. Allocation and deallocation use
-    // the same System allocator with the caller's pointer and layout.
-    unsafe impl GlobalAlloc for Counting {
-        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-            ALLOCATIONS.with(|n| n.set(n.get().map(|i| i.saturating_add(1))));
-            unsafe { System.alloc(layout) }
-        }
-        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-            unsafe { System.dealloc(ptr, layout) }
-        }
-    }
-
     fn measure<F: Future>(make: impl FnOnce() -> F, ready: bool) -> (usize, usize) {
-        ALLOCATIONS.set(Some(0));
-        let future = make();
-        let bytes = std::mem::size_of_val(&future);
-        let polled = std::pin::pin!(future).poll(&mut Context::from_waker(Waker::noop()));
-        let allocations = ALLOCATIONS.replace(None).unwrap();
+        let ((bytes, polled), allocations) = count(|| {
+            let future = make();
+            let bytes = std::mem::size_of_val(&future);
+            let polled = std::pin::pin!(future).poll(&mut Context::from_waker(Waker::noop()));
+            (bytes, polled)
+        });
         assert_eq!(polled.is_ready(), ready);
         (bytes, allocations)
     }

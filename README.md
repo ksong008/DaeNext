@@ -134,6 +134,12 @@ connections may close. The DaedNext process and dashboard stay up.
 An explicit `RESIDENT_RUNTIME_PROFILE` environment variable takes precedence.
 Individual resource limits and the separate map profile still apply.
 
+For DaedNext, the HTTP worker and SSE limits use a separate profile. Set
+`HTTP_PROFILE=low-memory` in the service environment before starting a
+memory-constrained instance. A 256 MiB cgroup limit alone leaves HTTP at
+`standard` unless an HTTP profile is configured. Check both profiles after
+startup when sizing the service.
+
 Plain TCP relays (direct, SOCKS5 and HTTP CONNECT) reuse a read buffer per
 worker. Each direction keeps only bytes waiting for a slow destination.
 Reads start at 16 KiB. Balanced and high performance allow growth up to

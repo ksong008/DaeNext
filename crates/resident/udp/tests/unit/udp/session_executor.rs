@@ -52,3 +52,38 @@ fn packet_fast_path_and_fragmented_path_produce_the_same_frames() {
         assert_eq!(&buf[..], &[0]);
     }
 }
+
+// Isolate measurements from libtest workers and the production allocator.
+pub(super) mod allocations {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    thread_local! {
+        static ALLOCATIONS: Cell<Option<usize>> = const { Cell::new(None) };
+    }
+
+    struct Counting;
+    #[global_allocator]
+    static ALLOCATOR: Counting = Counting;
+
+    // SAFETY: the counter never allocates. Allocation and deallocation use
+    // the same System allocator with the caller's pointer and layout.
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            ALLOCATIONS.with(|n| n.set(n.get().map(|i| i.saturating_add(1))));
+            unsafe { System.alloc(layout) }
+        }
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            unsafe { System.dealloc(ptr, layout) }
+        }
+    }
+
+    pub(in crate::udp::session_executor) fn count<T>(run: impl FnOnce() -> T) -> (T, usize) {
+        assert_eq!(ALLOCATIONS.replace(Some(0)), None);
+        let reset = std::mem::DropGuard::new((), |_| ALLOCATIONS.set(None));
+        let result = run();
+        let n = ALLOCATIONS.get().unwrap();
+        drop(reset);
+        (result, n)
+    }
+}

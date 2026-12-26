@@ -55,6 +55,24 @@ def workspace_packages(metadata: dict[str, Any]) -> dict[str, dict[str, Any]]:
     }
 
 
+def foundation_contracts(packages: dict[str, dict[str, Any]]) -> list[str]:
+    # The workspace graph omits third-party edges. Include optional and
+    # target-specific normal dependencies in this independent check.
+    return [
+        f"core-types must have no normal dependencies, found {dep['name']}"
+        for dep in packages.get("core-types", {}).get("dependencies", [])
+        if dep.get("kind") in (None, "normal")
+    ]
+
+
+def validate_rust_versions(packages: dict[str, dict[str, Any]], expected: str | None) -> list[str]:
+    return [
+        f"{name} should inherit the workspace rust-version (got {package.get('rust_version')})"
+        for name, package in sorted(packages.items())
+        if not expected or package.get("rust_version") != expected
+    ]
+
+
 def validate_default_features(packages: dict[str, dict[str, Any]]) -> list[str]:
     errors: list[str] = []
     for package_name, package in sorted(packages.items()):
@@ -502,6 +520,7 @@ def validate(
 ) -> list[str]:
     packages = workspace_packages(metadata)
     errors = validate_policy_shape(policy, packages)
+    errors.extend(foundation_contracts(packages))
     errors.extend(validate_default_features(packages))
     edges = workspace_edges(packages)
     errors.extend(validate_declared_edges(edges, policy))
@@ -528,12 +547,14 @@ def main() -> int:
     policy = load_policy(args.policy.resolve())
     metadata = load_metadata(root)
     errors = validate(metadata, policy, scan_sources=not args.no_source_scan)
+    packages = workspace_packages(metadata)
+    # daemon inherits workspace.package.rust-version. Avoid a second version pin.
+    errors.extend(validate_rust_versions(packages, packages.get("daemon", {}).get("rust_version")))
     if errors:
         print("architecture dependency gate: FAILED", file=sys.stderr)
         for error in errors:
             print(f"- {error}", file=sys.stderr)
         return 1
-    packages = workspace_packages(metadata)
     print(
         "architecture dependency gate: PASS "
         f"({len(packages)} workspace packages, declared edges and source imports checked)"

@@ -136,3 +136,17 @@ Test support belongs in dev dependencies or explicitly enabled test features.
 Product-control/runtime benchmark fixtures require `benchmark-support`, which
 the existing daemon benchmark feature forwards and `bench` enables. The
 legacy Boring selector names remain compatible without enabling QUIC fixtures.
+
+## Runtime and dependency checks
+
+All workspace members inherit the workspace Rust version. Keep `core-types`
+free of normal dependencies, including conditional and external ones. Keep
+database calls in product storage. The adapter check flags direct rusqlite
+imports, SQL-specific methods and SQL literals passed to database calls.
+It cannot resolve every alias or dynamically constructed query.
+
+Keep the single-datagram UDP path direct. Build iovec and mmsghdr arrays
+inside synchronous calls and carry only buffer offsets across awaits.
+Use local reuse for small buffers. Measure contention and idle retention
+before introducing a shared pool. The production-performance library tests
+check DNS and UDP future sizes, waiting allocations, and warmed batch encoding.
