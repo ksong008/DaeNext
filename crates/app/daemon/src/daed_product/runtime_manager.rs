@@ -338,9 +338,9 @@ const PRODUCT_RUNTIME_INTERFACE_RECOVERY_SOURCE: &str = "interface-monitor";
 
 impl ProductRuntimeManager {
     pub(super) fn has_transition_identity(&self, identity: RuntimeTransitionIdentity) -> bool {
-        self.inner()
-            .lock()
-            .is_ok_and(|state| state.transition_identity == Some(identity))
+        self.domain
+            .revision()
+            .is_some_and(|r| r.transition_identity == Some(identity))
     }
 
     pub(super) fn initial_reload_transition(
@@ -453,9 +453,9 @@ impl ProductRuntimeManager {
     }
 
     pub(super) fn reconciliation_required(&self) -> bool {
-        self.inner()
-            .lock()
-            .map_or(true, |state| state.apply.reconciliation_required())
+        self.domain
+            .revision()
+            .is_none_or(|r| r.reconciliation_required)
     }
 
     pub(super) fn policy_snapshot(&self) -> Option<((u64, u32), (usize, usize))> {
@@ -474,10 +474,7 @@ impl ProductRuntimeManager {
     }
 
     pub(super) fn is_running(&self) -> bool {
-        self.inner()
-            .lock()
-            .map(|inner| inner.runtime.is_some())
-            .unwrap_or(false)
+        self.domain.revision().is_some_and(|r| r.running)
     }
 
     pub(super) fn shutdown_recovery_supervisors(&self) -> Result<(), String> {
@@ -646,30 +643,26 @@ impl ProductRuntimeManager {
     }
 
     pub(super) fn runtime_overview_delta_state(&self) -> RuntimeOverviewDeltaState {
-        let Ok(inner) = self.inner().lock() else {
-            return RuntimeOverviewDeltaState::default();
-        };
         RuntimeOverviewDeltaState {
-            reload_count: inner.reload_count,
+            reload_count: self.domain.revision().map_or(0, |r| r.reload_count),
         }
     }
 
     pub(super) fn allocator_publication_id(&self) -> u64 {
-        self.inner()
-            .lock()
-            .map(|inner| inner.allocator_publication_id)
-            .unwrap_or(u64::MAX)
+        self.domain
+            .revision()
+            .map_or(u64::MAX, |r| r.allocator_publication_id)
     }
 
     pub(super) fn sample_revision(&self) -> io::Result<(u64, u64, u64)> {
-        let state = self
-            .inner()
-            .lock()
-            .map_err(|_| io::Error::other("runtime state unavailable"))?;
+        let revision = self
+            .domain
+            .revision()
+            .ok_or_else(|| io::Error::other("runtime state unavailable"))?;
         Ok((
-            state.lifecycle_epoch,
-            state.reload_count,
-            state.allocator_publication_id,
+            revision.lifecycle_epoch,
+            revision.reload_count,
+            revision.allocator_publication_id,
         ))
     }
 
@@ -699,10 +692,7 @@ impl ProductRuntimeManager {
     }
 
     pub(super) fn current_config(&self) -> Option<Arc<Config>> {
-        self.inner()
-            .lock()
-            .ok()
-            .and_then(|inner| inner.config.clone())
+        self.domain.current_config()
     }
 
     pub(super) fn node_latency_probe_handle(&self) -> Option<ProductRuntimeProbeHandle> {
@@ -737,17 +727,13 @@ impl ProductRuntimeManager {
     }
 
     pub(super) fn latency_probe_lifecycle_epoch(&self) -> u64 {
-        self.inner()
-            .lock()
-            .map(|inner| inner.lifecycle_epoch)
-            .unwrap_or(u64::MAX)
+        self.domain
+            .revision()
+            .map_or(u64::MAX, |r| r.lifecycle_epoch)
     }
 
     pub(super) fn active_generation(&self) -> Option<String> {
-        self.inner()
-            .lock()
-            .ok()
-            .and_then(|inner| inner.active_generation.clone())
+        self.domain.active_generation()
     }
 
     pub(super) fn prune_resident_event_log(&self) -> io::Result<()> {
