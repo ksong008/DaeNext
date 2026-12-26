@@ -288,3 +288,26 @@ async fn emergency_recovery_discards_inflight_answer() {
     assert_eq!(ask(&plan, "late.example").await.last(), Some(&5));
     t.abort();
 }
+
+#[tokio::test]
+async fn emergency_recovery_serializes_commits_and_rejects_old_responses() {
+    let plan = plan(
+        ([127, 0, 0, 1], 19001).into(),
+        ([127, 0, 0, 1], 19002).into(),
+        ([127, 0, 0, 1], 19003).into(),
+    );
+    let emergency = plan.emergency.as_ref().unwrap();
+    let epoch = PROBING + 1;
+    emergency.state.store(epoch, Release);
+    let commit = emergency.begin_response_commit(epoch).await.unwrap();
+    let recovery = emergency.recovered();
+    tokio::pin!(recovery);
+    assert!(futures_util::poll!(&mut recovery).is_pending());
+    assert_eq!(emergency.epoch(), Some(epoch));
+    drop(commit);
+    recovery.await;
+    assert!(emergency.begin_response_commit(epoch).await.is_none());
+    emergency.state.store(epoch + 1, Release);
+    assert!(emergency.begin_response_commit(epoch).await.is_none());
+    assert!(emergency.begin_response_commit(epoch + 1).await.is_some());
+}

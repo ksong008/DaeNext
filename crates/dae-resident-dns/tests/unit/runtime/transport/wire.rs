@@ -82,3 +82,29 @@ async fn reusable_http1_reader_waits_for_complete_chunk_trailers() {
     expected.extend_from_slice(trailers);
     assert_eq!(response, expected);
 }
+
+#[test]
+fn owned_response_preserves_storage_and_matches_borrowed_id_restoration() {
+    for id in [0u16, 1, 0xff00, u16::MAX] {
+        let mut body = vec![12; 513];
+        body[2] = 0x81;
+        let ptr = body.as_ptr();
+        let expected = restore_dns_response_id(&id.to_be_bytes(), &body).unwrap();
+        assert_eq!(&body[..2], &[12, 12]);
+        let actual = restore_owned_dns_response_id(&id.to_be_bytes(), body).unwrap();
+        assert_eq!(actual.as_ptr(), ptr);
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
+fn owned_response_rejects_short_headers_with_the_same_errors() {
+    for request in [&[][..], &[0], &[0, 0]] {
+        for body in [&[][..], &[1], &[1, 2]] {
+            assert_eq!(
+                restore_owned_dns_response_id(request, body.to_vec()),
+                restore_dns_response_id(request, body)
+            );
+        }
+    }
+}

@@ -1,12 +1,15 @@
 use super::*;
 
-pub(super) async fn read_vless_standard_stream_underlay(
+pub(super) async fn read_vless_standard_stream_underlay<T>(
     underlay: &mut VlessStandardUdpUnderlay,
     mode: UdpStreamReadMode,
-) -> Result<Option<Vec<u8>>, String> {
-    let mut out = [0_u8; 8192];
-    let mut read_buf = ReadBuf::new(&mut out);
+    mut consume: impl FnMut(&[u8]) -> T,
+) -> Result<Option<T>, String> {
     poll_fn(|cx| {
+        // A pending read keeps the waker, not the caller's buffer. Keep the
+        // scratch space off the suspended per-session future.
+        let mut out = [std::mem::MaybeUninit::uninit(); 8192];
+        let mut read_buf = ReadBuf::uninit(&mut out);
         let poll_result = match underlay {
             VlessStandardUdpUnderlay::PlainTcp { stream } => {
                 Pin::new(stream).poll_read(cx, &mut read_buf)
@@ -61,9 +64,9 @@ pub(super) async fn read_vless_standard_stream_underlay(
             read_buf.filled().len(),
             "read VLESS standard UDP underlay",
         )
+        .map_ok(|read| read.map(|_| consume(read_buf.filled())))
     })
     .await
-    .map(|read| read.map(|read| out[..read].to_vec()))
 }
 
 pub(super) async fn read_vless_grpc_payload(
@@ -104,7 +107,7 @@ pub(super) async fn read_vless_grpc_payload(
 pub(super) async fn read_vless_h2_payload(
     recv_stream: &mut h2::RecvStream,
     mode: UdpStreamReadMode,
-) -> Result<Option<Vec<u8>>, String> {
+) -> Result<Option<Bytes>, String> {
     let data = if mode.waits_for_readiness() {
         Some(recv_stream.data().await)
     } else {
@@ -116,7 +119,7 @@ pub(super) async fn read_vless_h2_payload(
                 .flow_control()
                 .release_capacity(bytes.len())
                 .map_err(|err| format!("release VLESS H2 UDP response capacity: {err}"))?;
-            Ok((!bytes.is_empty()).then(|| bytes.to_vec()))
+            Ok((!bytes.is_empty()).then_some(bytes))
         }
         Some(Some(Err(err))) => Err(format!("read VLESS H2 UDP response data: {err}")),
         Some(None) => Err("VLESS H2 UDP response stream closed".to_owned()),

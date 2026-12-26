@@ -95,10 +95,10 @@ impl VlessStandardUdpOverStreamSession {
         let proxy = binding.plan();
         self.fixed_target
             .bind(original_dst, "VLESS standard UDP-over-stream")?;
-        let key = proxy.vless_key()?;
-        let request = if self.seq == 0 {
+        let first = self.seq == 0;
+        let request = if first {
             packet::first_write_bytes(
-                &key,
+                &proxy.vless_key()?,
                 &proxy.flow,
                 "udp",
                 &original_dst.to_string(),
@@ -107,12 +107,15 @@ impl VlessStandardUdpOverStreamSession {
             )
             .map_err(|err| format!("build VLESS standard UDP first packet: {err}"))?
         } else {
-            vless_udp_length_frame(payload)?
+            super::vless::take_send_frame(payload)?
         };
         if self.underlay.is_some() {
             self.write_packet(&request).await?;
         } else {
             self.open_with_initial_packet(binding, &request).await?;
+        }
+        if !first {
+            super::vless::recycle_send_frame(request);
         }
         self.seq = self.seq.saturating_add(1);
         if let Some(response) = self.poll_response().await? {
@@ -170,17 +173,23 @@ impl VlessStandardUdpOverStreamSession {
         let Some(underlay) = self.underlay.as_mut() else {
             return Ok(None);
         };
-        let chunk = match mode {
-            UdpStreamReadMode::ReadyOnly => underlay.poll_response_chunk().await?,
-            UdpStreamReadMode::Wait => underlay.wait_response_chunk().await?,
-        };
-        let Some(chunk) = chunk else {
-            return Ok(None);
-        };
-        if chunk.is_empty() {
-            return Ok(None);
+        let pending = &mut self.response_plaintext;
+        let ready = underlay
+            .read_response_chunk(mode, |chunk| {
+                if self.response_header_seen
+                    && let Some(payload) = super::take_complete_packet(pending, chunk)
+                {
+                    return Some(payload);
+                }
+                pending.extend_from_slice(chunk);
+                None
+            })
+            .await?;
+        match ready {
+            None => return Ok(None),
+            Some(Some(payload)) => return Ok(Some(self.response_result(payload))),
+            Some(None) => {}
         }
-        self.response_plaintext.extend_from_slice(&chunk);
         self.try_pop_response_payload()
             .map(|payload| payload.map(|payload| self.response_result(payload)))
     }

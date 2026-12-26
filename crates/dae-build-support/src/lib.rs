@@ -102,17 +102,19 @@ pub mod native_ebpf_build {
         output: &Path,
         features: &[&str],
     ) {
-        let cargo = env::var("DAE_RUST_NATIVE_BPF_CARGO").ok();
-        let toolchain =
-            env::var("DAE_RUST_NATIVE_BPF_TOOLCHAIN").unwrap_or_else(|_| "1.100.0".to_owned());
         let target_dir = out_dir.join("native-ebpf-target");
-        let mut command = match cargo {
-            Some(cargo) => Command::new(cargo),
-            None => {
-                let mut command = Command::new("rustup");
-                command.arg("run").arg(toolchain).arg("cargo");
-                command
-            }
+        // Reuse the outer Cargo and its rustup selection unless the BPF
+        // compiler was explicitly overridden for a compatibility build.
+        let mut command = if let Some(cargo) = env::var_os("DAE_RUST_NATIVE_BPF_CARGO") {
+            Command::new(cargo)
+        } else if let Some(toolchain) =
+            env::var_os("DAE_RUST_NATIVE_BPF_TOOLCHAIN").filter(|v| !v.is_empty())
+        {
+            let mut command = Command::new("rustup");
+            command.arg("run").arg(toolchain).arg("cargo");
+            command
+        } else {
+            Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
         };
         command
             .current_dir(repo_root)

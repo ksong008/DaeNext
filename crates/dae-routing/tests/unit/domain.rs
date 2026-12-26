@@ -7,6 +7,23 @@ impl SharedDomainSet {
 }
 
 #[test]
+fn domain_key_parsing_preserves_try_from_results() {
+    for (name, expected) in [
+        ("full", DomainKey::Full),
+        ("keyword", DomainKey::Keyword),
+        ("suffix", DomainKey::Suffix),
+        ("regex", DomainKey::Regex),
+    ] {
+        assert_eq!(name.parse(), Ok(expected));
+        assert_eq!(DomainKey::try_from(name), Ok(expected));
+    }
+    let invalid = "FULL";
+    let error = Err(RoutingError::InvalidDomainKey(invalid.to_owned()));
+    assert_eq!(invalid.parse::<DomainKey>(), error);
+    assert_eq!(DomainKey::try_from(invalid), error);
+}
+
+#[test]
 fn domain_matcher_bitmap_matches_golden_fixture() {
     let fixture = dae_golden::load_json("routing/domain_matcher/basic_bitmap.json").unwrap();
     let bit_length = fixture["bit_length"].as_u64().unwrap() as usize;

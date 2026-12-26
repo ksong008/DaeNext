@@ -36,8 +36,7 @@ use super::super::super::{
         relay_tcp_over_grpc_h2, relay_tcp_over_vless_tls_async, relay_tcp_over_vless_vision_duplex,
         relay_tcp_over_vless_websocket_tls_async, relay_tcp_over_xhttp_packet_up,
         relay_tcp_over_xhttp_stream, send_xhttp_packet_up_request, spawn_grpc_h2_payload_stream,
-        spawn_websocket_payload_stream, spawn_xhttp_packet_up_payload_stream,
-        spawn_xhttp_stream_payload_stream,
+        spawn_websocket_payload_stream,
     },
 };
 use super::errors::NativeTcpProbeError;
@@ -489,6 +488,15 @@ async fn open_vless_xhttp_native_tcp_tunnel(
         .proxy
         .vless_encryption()
         .map_err(NativeTcpProbeError::Open)?;
+    if let Some(encryption) = encryption {
+        let opened =
+            dae_resident_tcp::open_encrypted_vless_xhttp(&selection, encryption, request, true)
+                .await
+                .map_err(NativeTcpProbeError::Open)?;
+        return Ok(boxed_native_tcp_tunnel(VlessNativeTunnel::new(
+            opened.stream,
+        )));
+    }
     let metrics = ResidentDataplaneMetrics::default();
     let tunnel = match selection.proxy.xhttp_mode {
         ResidentXhttpMode::PacketUp => {
@@ -496,40 +504,10 @@ async fn open_vless_xhttp_native_tcp_tunnel(
                 session_id,
                 upload,
                 download,
-                upload_underlay,
-                upload_http_version,
-                download_separate,
+                ..
             } = open_xhttp_packet_up_parts(&selection.proxy, selection.mptcp)
                 .await
                 .map_err(NativeTcpProbeError::Open)?;
-            if let Some(encryption) = encryption {
-                let logical = spawn_xhttp_packet_up_payload_stream(XhttpPacketUpParts {
-                    session_id,
-                    upload,
-                    download,
-                    upload_underlay,
-                    upload_http_version,
-                    download_separate,
-                });
-                let mut encrypted = VlessEncryptedStream::handshake(logical, encryption)
-                    .await
-                    .map_err(|err| {
-                        NativeTcpProbeError::Open(format!(
-                            "VLESS Encryption xHTTP packet-up handshake: {err}"
-                        ))
-                    })?;
-                encrypted.write_all(&request).await.map_err(|err| {
-                    NativeTcpProbeError::Open(format!(
-                        "write native VLESS encrypted xHTTP packet-up request: {err}"
-                    ))
-                })?;
-                encrypted.flush().await.map_err(|err| {
-                    NativeTcpProbeError::Open(format!(
-                        "flush native VLESS encrypted xHTTP packet-up request: {err}"
-                    ))
-                })?;
-                return Ok(boxed_native_tcp_tunnel(VlessNativeTunnel::new(encrypted)));
-            }
             let mut upload = upload;
             let mut download = download;
             send_xhttp_packet_up_request(&mut upload, &session_id, 0, Bytes::from(request))
@@ -553,51 +531,10 @@ async fn open_vless_xhttp_native_tcp_tunnel(
         }
         ResidentXhttpMode::StreamUp | ResidentXhttpMode::StreamOne => {
             let XhttpStreamParts {
-                session_id,
-                upload,
-                download,
-                upload_underlay,
-                upload_http_version,
-                download_separate,
-            } = open_xhttp_stream_parts(
-                &selection.proxy,
-                selection.mptcp,
-                if encryption.is_some() {
-                    Bytes::new()
-                } else {
-                    Bytes::from(request.clone())
-                },
-            )
-            .await
-            .map_err(NativeTcpProbeError::Open)?;
-            if let Some(encryption) = encryption {
-                let logical = spawn_xhttp_stream_payload_stream(XhttpStreamParts {
-                    session_id,
-                    upload,
-                    download,
-                    upload_underlay,
-                    upload_http_version,
-                    download_separate,
-                });
-                let mut encrypted = VlessEncryptedStream::handshake(logical, encryption)
-                    .await
-                    .map_err(|err| {
-                        NativeTcpProbeError::Open(format!(
-                            "VLESS Encryption xHTTP stream handshake: {err}"
-                        ))
-                    })?;
-                encrypted.write_all(&request).await.map_err(|err| {
-                    NativeTcpProbeError::Open(format!(
-                        "write native VLESS encrypted xHTTP request: {err}"
-                    ))
-                })?;
-                encrypted.flush().await.map_err(|err| {
-                    NativeTcpProbeError::Open(format!(
-                        "flush native VLESS encrypted xHTTP request: {err}"
-                    ))
-                })?;
-                return Ok(boxed_native_tcp_tunnel(VlessNativeTunnel::new(encrypted)));
-            }
+                upload, download, ..
+            } = open_xhttp_stream_parts(&selection.proxy, selection.mptcp, Bytes::from(request))
+                .await
+                .map_err(NativeTcpProbeError::Open)?;
             let mut upload = upload;
             let mut download = download;
             spawn_native_tcp_relay(|mut relay_side, relay_stop| async move {

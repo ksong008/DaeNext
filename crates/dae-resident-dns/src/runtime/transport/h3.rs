@@ -9,7 +9,7 @@ use super::route::{
     ResidentDnsUpstreamRoutedTarget, race_dns_upstream_targets_with_refresh,
     refresh_dns_upstream_targets, resolved_upstream_targets, select_dns_upstream_targets,
 };
-use super::wire::{doh_request_target, restore_dns_response_id, validate_doh_content_length};
+use super::wire::{doh_request_target, restore_owned_dns_response_id, validate_doh_content_length};
 use dae_resident_transport::inherit_quic_endpoint_observation;
 use serde_json::{Value, json};
 
@@ -520,7 +520,7 @@ async fn forward_dns_h3_with_client_async(
         let content_type = response
             .headers()
             .get(http::header::CONTENT_TYPE)
-            .map(|value| value.as_bytes().to_vec())
+            .map(|value| value.as_bytes())
             .unwrap_or_default();
         let status = response.status();
         let mut body = Vec::new();
@@ -537,9 +537,9 @@ async fn forward_dns_h3_with_client_async(
             }
             body.extend_from_slice(&chunk.copy_to_bytes(remaining));
         }
-        validate_doh_response(status.as_u16(), status.as_str(), &content_type)
+        validate_doh_response(status.as_u16(), status.as_str(), content_type)
             .map_err(|err| err.to_string())?;
-        restore_dns_response_id(payload, &body)
+        restore_owned_dns_response_id(payload, body)
     })
     .await
     .map_err(|_| "DNS H3 exchange timeout".to_owned())?

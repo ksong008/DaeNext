@@ -1,7 +1,7 @@
 use super::*;
 impl RoutingMatchSet {
     pub(super) fn from_fixture_value(value: &Value) -> Result<Self, RoutingError> {
-        let match_type = MatchType::try_from(required_str(value, "type")?)?;
+        let match_type = required_str(value, "type")?.parse::<MatchType>()?;
         Ok(Self {
             kind: routing_match_kind_from_fixture(match_type, value)?,
             outbound: outbound_from_fixture(required_str(value, "outbound")?)?,

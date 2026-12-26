@@ -304,301 +304,146 @@ pub async fn handle_vless_xhttp_h2_tcp_connection_async(
         metrics.add_upload(initial_payload_len);
     }
     let xhttp_mode = selection.proxy.xhttp_mode;
-    let (result, upload_underlay, upload_http_version, download_separate) = match xhttp_mode {
-        ResidentXhttpMode::PacketUp => {
-            let XhttpPacketUpParts {
-                session_id,
-                mut upload,
-                mut download,
-                upload_underlay,
-                upload_http_version,
-                download_separate,
-            } = open_xhttp_packet_up_parts(&selection.proxy, selection.mptcp).await?;
-            if let Some(encryption) = encryption.clone() {
-                let encrypted_executor = encrypted_xhttp_executor_label(upload_http_version);
-                let logical = spawn_xhttp_packet_up_payload_stream(XhttpPacketUpParts {
-                    session_id,
-                    upload,
-                    download,
-                    upload_underlay,
-                    upload_http_version,
-                    download_separate,
-                });
-                let mut encrypted = VlessEncryptedStream::handshake(logical, encryption)
-                    .await
-                    .map_err(|err| format!("VLESS Encryption xHTTP packet-up handshake: {err}"))?;
-                encrypted.write_all(&request).await.map_err(|err| {
-                    format!("write VLESS encrypted xHTTP packet-up request: {err}")
-                })?;
-                encrypted.flush().await.map_err(|err| {
-                    format!("flush VLESS encrypted xHTTP packet-up request: {err}")
-                })?;
-                drop(request);
-                return relay_tcp_over_vless_plain_async(
-                    inbound,
-                    &mut encrypted,
-                    stop,
-                    initial_payload,
-                    metrics,
-                )
-                .await
-                .map(|stats| {
-                    let mut event = generic_proxy_tcp_finished_event(
-                        peer,
-                        original_dst,
-                        &selection,
-                        sniff,
-                        "vless",
-                        &DirectTcpRelayStats {
-                            client_to_direct: stats.client_to_proxy,
-                            direct_to_client: stats.proxy_to_client,
-                        },
-                        encrypted_executor,
-                    );
-                    event["tls_underlay"] = json!(upload_underlay);
-                    event["stream_wrapper"] = json!("xhttp");
-                    event["xhttp_mode"] = json!(xhttp_mode.as_str());
-                    event["xhttp_alpn"] = json!(upload_http_version.alpn_label());
-                    event["xhttp_download_separate"] = json!(download_separate);
-                    event["vless_encryption"] = json!(true);
-                    append_proxy_tcp_execution_fields(
-                        &mut event,
-                        encrypted_executor,
-                        "vless",
-                        Some(upload_underlay),
-                        None,
-                    );
-                    event
-                })
-                .or_else(|err| {
-                    let mut event = generic_proxy_tcp_failed_event(
-                        peer,
-                        original_dst,
-                        &selection,
-                        sniff,
-                        "vless",
-                        &err.message,
-                        encrypted_executor,
-                    );
-                    event["tls_underlay"] = json!(upload_underlay);
-                    event["stream_wrapper"] = json!("xhttp");
-                    event["xhttp_mode"] = json!(xhttp_mode.as_str());
-                    event["xhttp_alpn"] = json!(upload_http_version.alpn_label());
-                    event["xhttp_download_separate"] = json!(download_separate);
-                    event["vless_encryption"] = json!(true);
-                    append_proxy_tcp_execution_fields(
-                        &mut event,
-                        encrypted_executor,
-                        "vless",
-                        Some(upload_underlay),
-                        None,
-                    );
-                    Ok::<Value, String>(event)
-                });
-            }
-            let result = async {
-                let mut seq = 0_u64;
-                send_xhttp_packet_up_request(&mut upload, &session_id, seq, Bytes::from(request))
-                    .await?;
-                seq = seq.saturating_add(1);
-                relay_tcp_over_xhttp_packet_up(
-                    inbound,
-                    &mut upload,
-                    &mut download,
-                    &session_id,
-                    seq,
-                    stop,
-                    initial_stats,
-                    metrics,
-                )
-                .await
-            }
-            .await;
-            close_xhttp_download_client(download).await;
-            close_xhttp_upload_client(upload).await;
-            (
-                result,
-                upload_underlay,
-                upload_http_version,
-                download_separate,
-            )
-        }
-        ResidentXhttpMode::StreamUp | ResidentXhttpMode::StreamOne => {
-            let XhttpStreamParts {
-                session_id,
-                mut upload,
-                mut download,
-                upload_underlay,
-                upload_http_version,
-                download_separate,
-            } = open_xhttp_stream_parts(&selection.proxy, selection.mptcp, Bytes::new()).await?;
-            if let Some(encryption) = encryption.clone() {
-                let encrypted_executor = encrypted_xhttp_executor_label(upload_http_version);
-                let logical = spawn_xhttp_stream_payload_stream(XhttpStreamParts {
-                    session_id,
-                    upload,
-                    download,
-                    upload_underlay,
-                    upload_http_version,
-                    download_separate,
-                });
-                let mut encrypted = VlessEncryptedStream::handshake(logical, encryption)
-                    .await
-                    .map_err(|err| format!("VLESS Encryption xHTTP stream handshake: {err}"))?;
-                encrypted
-                    .write_all(&request)
-                    .await
-                    .map_err(|err| format!("write VLESS encrypted xHTTP request: {err}"))?;
-                encrypted
-                    .flush()
-                    .await
-                    .map_err(|err| format!("flush VLESS encrypted xHTTP request: {err}"))?;
-                drop(request);
-                return relay_tcp_over_vless_plain_async(
-                    inbound,
-                    &mut encrypted,
-                    stop,
-                    initial_payload,
-                    metrics,
-                )
-                .await
-                .map(|stats| {
-                    let mut event = generic_proxy_tcp_finished_event(
-                        peer,
-                        original_dst,
-                        &selection,
-                        sniff,
-                        "vless",
-                        &DirectTcpRelayStats {
-                            client_to_direct: stats.client_to_proxy,
-                            direct_to_client: stats.proxy_to_client,
-                        },
-                        encrypted_executor,
-                    );
-                    event["tls_underlay"] = json!(upload_underlay);
-                    event["stream_wrapper"] = json!("xhttp");
-                    event["xhttp_mode"] = json!(xhttp_mode.as_str());
-                    event["xhttp_alpn"] = json!(upload_http_version.alpn_label());
-                    event["xhttp_download_separate"] = json!(download_separate);
-                    event["vless_encryption"] = json!(true);
-                    append_proxy_tcp_execution_fields(
-                        &mut event,
-                        encrypted_executor,
-                        "vless",
-                        Some(upload_underlay),
-                        None,
-                    );
-                    event
-                })
-                .or_else(|err| {
-                    let mut event = generic_proxy_tcp_failed_event(
-                        peer,
-                        original_dst,
-                        &selection,
-                        sniff,
-                        "vless",
-                        &err.message,
-                        encrypted_executor,
-                    );
-                    event["tls_underlay"] = json!(upload_underlay);
-                    event["stream_wrapper"] = json!("xhttp");
-                    event["xhttp_mode"] = json!(xhttp_mode.as_str());
-                    event["xhttp_alpn"] = json!(upload_http_version.alpn_label());
-                    event["xhttp_download_separate"] = json!(download_separate);
-                    event["vless_encryption"] = json!(true);
-                    append_proxy_tcp_execution_fields(
-                        &mut event,
-                        encrypted_executor,
-                        "vless",
-                        Some(upload_underlay),
-                        None,
-                    );
-                    Ok::<Value, String>(event)
-                });
-            }
-            // The stream-up transport is opened with an empty body so that
-            // the upload and download HTTP streams can be established before
-            // the VLESS request is written.  For the plain VLESS shape the
-            // request (including the sniffed initial payload) must then be
-            // sent on the upload stream explicitly.  Omitting this write
-            // makes Xray interpret the first application bytes as the VLESS
-            // UUID and close the connection immediately.
-            write_plain_vless_xhttp_stream_request(&mut upload, request).await?;
-            let result = relay_tcp_over_xhttp_stream(
+    let encrypted = encryption.is_some();
+    let (result, upload_underlay, upload_http_version, download_separate) =
+        if let Some(encryption) = encryption {
+            let EncryptedVlessXhttp {
+                mut stream,
+                underlay,
+                version,
+                separate,
+            } = open_encrypted_vless_xhttp(&selection, encryption, request, false).await?;
+            let result = relay_tcp_over_vless_plain_async(
                 inbound,
-                &mut upload,
-                &mut download,
+                &mut stream,
                 stop,
-                initial_stats,
+                initial_payload,
                 metrics,
             )
-            .await;
-            close_xhttp_download_client(download).await;
-            close_xhttp_stream_upload_client(upload).await;
-            (
-                result,
-                upload_underlay,
-                upload_http_version,
-                download_separate,
-            )
+            .await
+            .map(|stats| DirectTcpRelayStats {
+                client_to_direct: stats.client_to_proxy,
+                direct_to_client: stats.proxy_to_client,
+            })
+            .map_err(|err| err.message);
+            (result, underlay, version, separate)
+        } else {
+            match xhttp_mode {
+                ResidentXhttpMode::PacketUp => {
+                    let XhttpPacketUpParts {
+                        session_id,
+                        mut upload,
+                        mut download,
+                        upload_underlay,
+                        upload_http_version,
+                        download_separate,
+                    } = open_xhttp_packet_up_parts(&selection.proxy, selection.mptcp).await?;
+                    let result = async {
+                        let mut seq = 0_u64;
+                        send_xhttp_packet_up_request(
+                            &mut upload,
+                            &session_id,
+                            seq,
+                            Bytes::from(request),
+                        )
+                        .await?;
+                        seq = seq.saturating_add(1);
+                        relay_tcp_over_xhttp_packet_up(
+                            inbound,
+                            &mut upload,
+                            &mut download,
+                            &session_id,
+                            seq,
+                            stop,
+                            initial_stats,
+                            metrics,
+                        )
+                        .await
+                    }
+                    .await;
+                    close_xhttp_download_client(download).await;
+                    close_xhttp_upload_client(upload).await;
+                    (
+                        result,
+                        upload_underlay,
+                        upload_http_version,
+                        download_separate,
+                    )
+                }
+                ResidentXhttpMode::StreamUp | ResidentXhttpMode::StreamOne => {
+                    let XhttpStreamParts {
+                        mut upload,
+                        mut download,
+                        upload_underlay,
+                        upload_http_version,
+                        download_separate,
+                        ..
+                    } = open_xhttp_stream_parts(&selection.proxy, selection.mptcp, Bytes::new())
+                        .await?;
+                    // The stream-up transport is opened with an empty body so that
+                    // the upload and download HTTP streams can be established before
+                    // the VLESS request is written.  For the plain VLESS shape the
+                    // request (including the sniffed initial payload) must then be
+                    // sent on the upload stream explicitly.  Omitting this write
+                    // makes Xray interpret the first application bytes as the VLESS
+                    // UUID and close the connection immediately.
+                    write_plain_vless_xhttp_stream_request(&mut upload, request).await?;
+                    let result = relay_tcp_over_xhttp_stream(
+                        inbound,
+                        &mut upload,
+                        &mut download,
+                        stop,
+                        initial_stats,
+                        metrics,
+                    )
+                    .await;
+                    close_xhttp_download_client(download).await;
+                    close_xhttp_stream_upload_client(upload).await;
+                    (
+                        result,
+                        upload_underlay,
+                        upload_http_version,
+                        download_separate,
+                    )
+                }
+            }
+        };
+    let executor_label = if encrypted {
+        encrypted_xhttp_executor_label(upload_http_version)
+    } else {
+        match upload_http_version {
+            ResidentXhttpHttpVersion::H1 => "async-proxy-xhttp-h1-tls",
+            ResidentXhttpHttpVersion::H2 => "async-proxy-xhttp-h2-tls",
+            ResidentXhttpHttpVersion::H3 => "async-proxy-xhttp-h3-tls",
         }
     };
-    let executor_label = match upload_http_version {
-        ResidentXhttpHttpVersion::H1 => "async-proxy-xhttp-h1-tls",
-        ResidentXhttpHttpVersion::H2 => "async-proxy-xhttp-h2-tls",
-        ResidentXhttpHttpVersion::H3 => "async-proxy-xhttp-h3-tls",
+    let name = if result.is_ok() {
+        "tcp_connection_finished"
+    } else {
+        "tcp_connection_failed"
     };
-    let xhttp_alpn = upload_http_version.alpn_label();
-
-    result
-        .map(|stats| {
-            let mut event = generic_proxy_tcp_finished_event(
-                peer,
-                original_dst,
-                &selection,
-                sniff,
-                "vless",
-                &stats,
-                executor_label,
-            );
-            event["tls_underlay"] = json!(upload_underlay);
-            event["stream_wrapper"] = json!("xhttp");
-            event["xhttp_mode"] = json!(xhttp_mode.as_str());
-            event["xhttp_alpn"] = json!(xhttp_alpn);
-            event["xhttp_download_separate"] = json!(download_separate);
-            append_proxy_tcp_execution_fields(
-                &mut event,
-                executor_label,
-                "vless",
-                Some(upload_underlay),
-                None,
-            );
-            event
-        })
-        .or_else(|err| {
-            let mut event = generic_proxy_tcp_failed_event(
-                peer,
-                original_dst,
-                &selection,
-                sniff,
-                "vless",
-                &err,
-                executor_label,
-            );
-            event["tls_underlay"] = json!(upload_underlay);
-            event["stream_wrapper"] = json!("xhttp");
-            event["xhttp_mode"] = json!(xhttp_mode.as_str());
-            event["xhttp_alpn"] = json!(xhttp_alpn);
-            event["xhttp_download_separate"] = json!(download_separate);
-            append_proxy_tcp_execution_fields(
-                &mut event,
-                executor_label,
-                "vless",
-                Some(upload_underlay),
-                None,
-            );
-            Ok::<Value, String>(event)
-        })
+    let mut event = proxy_tcp_base_event(name, peer, original_dst, &selection, sniff);
+    match result {
+        Ok(stats) => append_generic_proxy_relay_stats(&mut event, &stats),
+        Err(err) => event["error"] = Value::String(err),
+    }
+    event["resident_protocol_handler"] = json!("vless");
+    event["tls_underlay"] = json!(upload_underlay);
+    event["stream_wrapper"] = json!("xhttp");
+    event["xhttp_mode"] = json!(xhttp_mode.as_str());
+    event["xhttp_alpn"] = json!(upload_http_version.alpn_label());
+    event["xhttp_download_separate"] = json!(download_separate);
+    if encrypted {
+        event["vless_encryption"] = json!(true);
+    }
+    append_proxy_tcp_execution_fields(
+        &mut event,
+        executor_label,
+        "vless",
+        Some(upload_underlay),
+        None,
+    );
+    Ok(event)
 }
 
 async fn write_plain_vless_xhttp_stream_request(

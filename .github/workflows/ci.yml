@@ -12,7 +12,6 @@ concurrency:
 
 env:
   BPF_LINKER_VERSION: "0.10.3"
-  DAE_RUST_NATIVE_BPF_TOOLCHAIN: "1.100.0"
   CARGO_PROFILE_RELEASE_LTO: "fat"
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
   CARGO_TERM_COLOR: always
@@ -44,9 +43,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: "1.100.0"
+      - name: Install the project Rust toolchain
+        run: rustup toolchain install --no-self-update
 
       - name: Install native dependencies
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang cmake curl libssl-dev patch pkg-config
@@ -79,16 +77,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: "1.100.0"
-          components: rustfmt, clippy
+      - name: Install the project Rust toolchain
+        run: rustup toolchain install --no-self-update
 
-      - name: Install native eBPF Rust toolchain
-        run: |
-          rustup toolchain install "${DAE_RUST_NATIVE_BPF_TOOLCHAIN}" --profile minimal --component rust-src
-          cargo install bpf-linker --version "${BPF_LINKER_VERSION}" --locked
+      - name: Install the eBPF linker
+        run: cargo install bpf-linker --version "${BPF_LINKER_VERSION}" --locked
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -140,10 +133,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: "1.100.0"
+      - name: Install the project Rust toolchain
+        run: rustup toolchain install --no-self-update
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2

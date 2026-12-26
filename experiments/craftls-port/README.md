@@ -5,7 +5,7 @@
 TLS 和 QUIC 回环使用 Rustls、Quinn 与测试专用 rcgen。要重跑跨引擎 ECH、Trust Anchor、旧 TLS 套件或 ClientHello 对照，在独立工作树检出本地 `craftls-boringssl-reference` 或提交 `a4ced6dca`。原 rb100 产品性能对照使用 `work/boringssl`。
 
 ```sh
-RUSTUP_TOOLCHAIN=1.100.0 bash experiments/craftls-port/run.sh
+bash experiments/craftls-port/run.sh
 ```
 
 `bash experiments/craftls-port/run.sh --check-patch` 只重建并核对补丁。手动 CI 和发布工作流通过 `scripts/test_craftls_vendor.sh` 验证重建结果，运行互操作测试，再执行 vendor 单元测试。

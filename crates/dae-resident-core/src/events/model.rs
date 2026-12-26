@@ -7,6 +7,8 @@ pub enum ResidentEventKind {
     DnsBindQueryFinished,
     DnsPathChosen,
     TcpRouteChosen,
+    TcpConnectionFinished,
+    TcpConnectionBlocked,
     UdpDnsPacketFinished,
     UdpPacketFinished,
     UdpPacketDropped,
@@ -30,6 +32,8 @@ impl ResidentEventKind {
             Self::DnsBindQueryFinished => "dns_bind_query_finished",
             Self::DnsPathChosen => "dns_path_chosen",
             Self::TcpRouteChosen => "tcp_route_chosen",
+            Self::TcpConnectionFinished => "tcp_connection_finished",
+            Self::TcpConnectionBlocked => "tcp_connection_blocked",
             Self::UdpDnsPacketFinished => "udp_dns_packet_finished",
             Self::UdpPacketFinished => "udp_packet_finished",
             Self::UdpPacketDropped => "udp_packet_dropped",
@@ -50,7 +54,9 @@ impl ResidentEventKind {
 
     const fn lifecycle_class(self) -> ResidentEventLifecycleClass {
         match self {
-            Self::TcpRouteChosen => ResidentEventLifecycleClass::Flow,
+            Self::TcpRouteChosen | Self::TcpConnectionFinished | Self::TcpConnectionBlocked => {
+                ResidentEventLifecycleClass::Flow
+            }
             Self::UdpDnsPacketFinished | Self::UdpPacketFinished => {
                 ResidentEventLifecycleClass::Packet
             }

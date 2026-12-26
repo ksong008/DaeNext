@@ -5,12 +5,13 @@ use hashbrown::Equivalent;
 use std::collections::TryReserveError;
 use std::hash::{BuildHasher, Hash, RandomState};
 
-const END: usize = usize::MAX;
+// Row indices never escape the table. Reserve the last link for end of chain.
+const END: u32 = u32::MAX;
 
 #[derive(Debug, Clone)]
 struct Row<K, V> {
     hash: u64,
-    next: usize,
+    next: u32,
     key: K,
     value: V,
 }
@@ -18,7 +19,7 @@ struct Row<K, V> {
 #[derive(Debug, Clone)]
 pub struct RouteIndex<K, V> {
     hash: RandomState,
-    heads: Vec<usize>,
+    heads: Vec<u32>,
     rows: Vec<Row<K, V>>,
 }
 
@@ -56,17 +57,21 @@ impl<K: Hash + Eq, V> RouteIndex<K, V> {
         self.heads.resize(buckets, END);
         for (index, row) in self.rows.iter_mut().enumerate() {
             let head = &mut self.heads[row.hash as usize & (buckets - 1)];
-            row.next = std::mem::replace(head, index);
+            row.next = std::mem::replace(head, index as u32);
         }
     }
 
     /// Preallocate for live rows, including multi-address spillover when known.
     /// Neither allocation failure can invalidate existing chains.
     pub fn try_reserve(&mut self, additional: usize) -> Result<(), TryReserveError> {
+        if additional > END as usize - self.len() {
+            // Report capacity overflow without allocating or changing either vector.
+            return self.heads.try_reserve_exact(usize::MAX);
+        }
         self.rows.try_reserve_exact(additional)?;
         let needed = self.len() + additional;
         if needed > self.heads.len() {
-            // Chain heads are one word each. Reserving two per live row
+            // Reserving two compact chain heads per live row
             // avoids following a large row on most negative lookups.
             let buckets = needed.next_power_of_two() * 2;
             self.heads.try_reserve_exact(buckets - self.heads.len())?;
@@ -98,9 +103,9 @@ impl<K: Hash + Eq, V> RouteIndex<K, V> {
         }
         let mut index = self.heads[hash as usize & (self.heads.len() - 1)];
         while index != END {
-            let row = &self.rows[index];
+            let row = &self.rows[index as usize];
             if row.hash == hash && key.equivalent(&row.key) {
-                return Some(index);
+                return Some(index as usize);
             }
             index = row.next;
         }
@@ -123,6 +128,7 @@ impl<K: Hash + Eq, V> RouteIndex<K, V> {
 
     fn append(&mut self, hash: u64, key: K, value: V) -> &mut V {
         let index = self.len();
+        assert!(index < END as usize, "routing index capacity exceeded");
         if index == self.heads.len() {
             self.rebuild((index * 2).max(8));
         }
@@ -134,7 +140,7 @@ impl<K: Hash + Eq, V> RouteIndex<K, V> {
             key,
             value,
         });
-        *head = index;
+        *head = index as u32;
         &mut self.rows[index].value
     }
 
@@ -168,7 +174,7 @@ impl<K: Hash + Eq, V> RouteIndex<K, V> {
         let mut index = *head;
         let mut prev = END;
         while index != END {
-            let row = &self.rows[index];
+            let row = &self.rows[index as usize];
             if hash == row.hash && key.equivalent(&row.key) {
                 // Unlink before moving the tail, including when both rows
                 // belong to the same chain or point directly at each other.
@@ -176,20 +182,20 @@ impl<K: Hash + Eq, V> RouteIndex<K, V> {
                 if prev == END {
                     *head = next;
                 } else {
-                    self.rows[prev].next = next;
+                    self.rows[prev as usize].next = next;
                 }
-                let removed = self.rows.swap_remove(index);
-                let last = self.rows.len();
+                let removed = self.rows.swap_remove(index as usize);
+                let last = self.rows.len() as u32;
                 if index != last {
-                    let moved = &mut self.heads[self.rows[index].hash as usize & mask];
+                    let moved = &mut self.heads[self.rows[index as usize].hash as usize & mask];
                     if *moved == last {
                         *moved = index;
                     } else {
                         let mut pred = *moved;
-                        while self.rows[pred].next != last {
-                            pred = self.rows[pred].next;
+                        while self.rows[pred as usize].next != last {
+                            pred = self.rows[pred as usize].next;
                         }
-                        self.rows[pred].next = index;
+                        self.rows[pred as usize].next = index;
                     }
                 }
                 return Some((removed.key, removed.value));

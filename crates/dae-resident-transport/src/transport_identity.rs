@@ -1,52 +1,94 @@
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+
 use sha2::{Digest, Sha256};
 
 use dae_resident_model::{ResidentProxyBinding, ResidentProxyProtocolPlan};
+
+struct CachedIdentity {
+    plan: Weak<dae_resident_model::ResidentProxyPlan>,
+    domain: Box<[u8]>,
+    mark: u32,
+    digest: [u8; 32],
+}
+
+impl CachedIdentity {
+    fn matches(&self, domain: &[u8], binding: &ResidentProxyBinding) -> bool {
+        // The weak handle pins the allocation (not the plan), so its address
+        // cannot be reused by a different plan while this entry is cached.
+        self.plan.as_ptr() == Arc::as_ptr(binding.shared_plan())
+            && self.mark == binding.effective_socket_mark()
+            && self.domain.as_ref() == domain
+    }
+}
 
 pub fn resident_transport_binding_identity_digest(
     domain: &[u8],
     binding: &ResidentProxyBinding,
 ) -> [u8; 32] {
-    type Cached = (
-        std::sync::Weak<dae_resident_model::ResidentProxyPlan>,
-        Vec<u8>,
-        u32,
-        [u8; 32],
-    );
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::VecDeque<Cached>>> =
-        std::sync::OnceLock::new();
-    let cache = CACHE.get_or_init(std::sync::Mutex::default);
+    const LOCAL_CAPACITY: usize = 8;
+    thread_local! {
+        static RECENT: RefCell<VecDeque<Arc<CachedIdentity>>> = const { RefCell::new(VecDeque::new()) };
+    }
+    if domain.len() > 1024 {
+        return compute_identity(domain, binding);
+    }
+    if let Ok(Some(digest)) = RECENT.try_with(|cache| {
+        cache
+            .borrow()
+            .iter()
+            .rev()
+            .find(|entry| entry.matches(domain, binding))
+            .map(|entry| entry.digest)
+    }) {
+        return digest;
+    }
+    let entry = shared_identity(domain, binding);
+    let digest = entry.digest;
+    let _ = RECENT.try_with(|cache| {
+        let mut recent = cache.borrow_mut();
+        if recent.len() == LOCAL_CAPACITY {
+            recent.pop_front();
+        }
+        recent.push_back(entry);
+    });
+    digest
+}
+
+fn shared_identity(domain: &[u8], binding: &ResidentProxyBinding) -> Arc<CachedIdentity> {
+    static CACHE: OnceLock<Mutex<VecDeque<Arc<CachedIdentity>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Mutex::default);
     {
         let mut entries = cache.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(index) = entries.iter().position(|(plan, prefix, mark, _)| {
-            prefix == domain
-                && *mark == binding.effective_socket_mark()
-                && plan
-                    .upgrade()
-                    .is_some_and(|plan| std::sync::Arc::ptr_eq(&plan, binding.shared_plan()))
-        }) && let Some(entry) = entries.remove(index)
+        if let Some(index) = entries
+            .iter()
+            .position(|entry| entry.matches(domain, binding))
+            && let Some(entry) = entries.remove(index)
         {
-            let digest = entry.3;
-            entries.push_back(entry);
-            return digest;
+            entries.push_back(Arc::clone(&entry));
+            return entry;
         }
     }
+    let entry = Arc::new(CachedIdentity {
+        plan: Arc::downgrade(binding.shared_plan()),
+        domain: domain.into(),
+        mark: binding.effective_socket_mark(),
+        digest: compute_identity(domain, binding),
+    });
+    let mut entries = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if entries.len() >= 128 {
+        entries.pop_front();
+    }
+    entries.push_back(Arc::clone(&entry));
+    entry
+}
+
+fn compute_identity(domain: &[u8], binding: &ResidentProxyBinding) -> [u8; 32] {
     let mut digest = Sha256::new();
     digest.update(domain);
     update_binding_identity(&mut digest, binding);
-    let digest = digest.finalize().into();
-    if domain.len() <= 1024 {
-        let mut entries = cache.lock().unwrap_or_else(|e| e.into_inner());
-        if entries.len() >= 128 {
-            entries.pop_front();
-        }
-        entries.push_back((
-            std::sync::Arc::downgrade(binding.shared_plan()),
-            domain.to_vec(),
-            binding.effective_socket_mark(),
-            digest,
-        ));
-    }
-    digest
+    digest.finalize().into()
 }
 
 fn update_identity_part(digest: &mut Sha256, field: &[u8], value: &[u8]) {

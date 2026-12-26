@@ -74,7 +74,7 @@ pub async fn handle_tcp_connection_async_or_handoff(
         TcpSelection::Direct(selection) => {
             drop(router);
             let _tcp_guard = ResidentTcpConnectionGuard::new(Arc::clone(&metrics));
-            Box::pin(handle_direct_tcp_connection_async(
+            let build = Box::pin(direct_sniffing::relay_direct_with_event(
                 &mut inbound,
                 peer,
                 original_dst,
@@ -83,30 +83,44 @@ pub async fn handle_tcp_connection_async_or_handoff(
                 sniff,
                 &metrics,
             ))
-            .await
-            .map(Some)
+            .await?;
+            Ok(tcp_completion(
+                ResidentEventKind::TcpConnectionFinished,
+                build,
+            ))
         }
         TcpSelection::Block(selection) => {
             drop(router);
             let _ = inbound.shutdown().await;
-            let mut event = json!({
-                "event": "tcp_connection_blocked",
-                "outbound_kind": "block",
-                "peer": resident_socket_addr_display(peer),
-                "original_dst": resident_socket_addr_display(original_dst),
-                "dial_target": &selection.route.dial_target,
-                "dial_ip": selection.route.dial_ip,
-                "initial_outbound": selection.route.initial_outbound,
-                "final_outbound": selection.route.final_outbound,
-                "final_mark": selection.route.final_mark,
-                "userspace_route_executed": selection.route.userspace_route_executed,
-                "userspace_route_must": selection.route.userspace_route_must,
-                "sniffed_domain": &sniff.domain,
-                "sniff_error": &sniff.error,
-            });
-            append_tcp_execution_fields(&mut event, "async-block");
-            append_tcp_route_log_fields(&mut event, &selection.route, "block", "fixed", "block");
-            Ok(Some(event))
+            Ok(tcp_completion(
+                ResidentEventKind::TcpConnectionBlocked,
+                || {
+                    let mut event = json!({
+                        "event": "tcp_connection_blocked",
+                        "outbound_kind": "block",
+                        "peer": resident_socket_addr_display(peer),
+                        "original_dst": resident_socket_addr_display(original_dst),
+                        "dial_target": &selection.route.dial_target,
+                        "dial_ip": selection.route.dial_ip,
+                        "initial_outbound": selection.route.initial_outbound,
+                        "final_outbound": selection.route.final_outbound,
+                        "final_mark": selection.route.final_mark,
+                        "userspace_route_executed": selection.route.userspace_route_executed,
+                        "userspace_route_must": selection.route.userspace_route_must,
+                        "sniffed_domain": &sniff.domain,
+                        "sniff_error": &sniff.error,
+                    });
+                    append_tcp_execution_fields(&mut event, "async-block");
+                    append_tcp_route_log_fields(
+                        &mut event,
+                        &selection.route,
+                        "block",
+                        "fixed",
+                        "block",
+                    );
+                    event
+                },
+            ))
         }
         TcpSelection::Proxy(selection) => {
             let _tcp_guard = ResidentTcpConnectionGuard::new(Arc::clone(&metrics));
@@ -180,4 +194,11 @@ pub async fn handle_tcp_connection_async_or_handoff(
             result.map(Some)
         }
     }
+}
+
+// Preserve the handoff to the caller for legacy sinks and admitted events.
+// Forwarding, shutdown and error reporting are independent of log filtering.
+fn tcp_completion(kind: ResidentEventKind, build: impl FnOnce() -> Value) -> Option<Value> {
+    let metadata = ResidentEventMetadata::new(kind).with_route_log_context();
+    dae_resident_core::events::admit_event(metadata).map(|_| build())
 }

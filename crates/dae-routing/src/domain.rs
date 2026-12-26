@@ -22,6 +22,14 @@ impl TryFrom<&str> for DomainKey {
     type Error = RoutingError;
 
     fn try_from(value: &str) -> Result<Self, Self::Error> {
+        value.parse()
+    }
+}
+
+impl std::str::FromStr for DomainKey {
+    type Err = RoutingError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
             "full" => Ok(Self::Full),
             "keyword" => Ok(Self::Keyword),

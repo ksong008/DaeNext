@@ -125,13 +125,9 @@ impl<'a> Query<'a> {
         let epoch = self.key.emergency_epoch();
         let _commit = if let Some(standby) = self.plan.emergency.as_deref() {
             if let Some(epoch) = epoch {
-                let guard = standby.publication.read().await;
-                if standby.epoch() != Some(epoch) {
-                    return Err(
-                        Kind::Superseded.error("primary DNS recovered during emergency exchange")
-                    );
-                }
-                Some(guard)
+                Some(standby.begin_response_commit(epoch).await.ok_or_else(|| {
+                    Kind::Superseded.error("primary DNS recovered during emergency exchange")
+                })?)
             } else {
                 if refresh.is_none()
                     && self.key.base.view_id == 0
