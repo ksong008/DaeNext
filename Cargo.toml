@@ -79,7 +79,7 @@ rustls = { path = "vendor/rustls" }
 [workspace.package]
 version = "3.1.0"
 edition = "2024"
-rust-version = "1.100"
+rust-version = "1.101"
 license = "AGPL-3.0-only"
 repository = "https://github.com/ksong008/DaeNext"
 
