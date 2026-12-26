@@ -184,11 +184,11 @@ fn trace_command_surface_matches_golden_fixture() {
 
 fn assert_default(got: &TraceFlag, want: &Value) {
     match (&got.default, &want["default"]) {
-        (cli::TraceFlagDefault::Bool(got), Value::Bool(want)) => assert_eq!(got, want),
-        (cli::TraceFlagDefault::Number(got), Value::Number(want)) => {
+        (crate::cli::TraceFlagDefault::Bool(got), Value::Bool(want)) => assert_eq!(got, want),
+        (crate::cli::TraceFlagDefault::Number(got), Value::Number(want)) => {
             assert_eq!(*got, want.as_u64().unwrap() as u16)
         }
-        (cli::TraceFlagDefault::Text(got), Value::String(want)) => assert_eq!(got, want),
+        (crate::cli::TraceFlagDefault::Text(got), Value::String(want)) => assert_eq!(got, want),
         other => panic!("unexpected default pair: {other:?}"),
     }
 }

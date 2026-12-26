@@ -326,7 +326,7 @@ cargo test --locked -p dataplane --test dataplane_facade
 Run the service contract tests:
 
 ```bash
-cargo test -p dae-daemon --test service_contract
+cargo test -p daemon --test service_contract
 ```
 
 Build the Rust `dae` binary:
@@ -357,7 +357,7 @@ temporary Cargo path override for `aya-obj` 0.6.0, which lacks x86 bindings.
 The helper adapts the 32-bit little-endian Linux bindings, checks BPF field
 offsets at compile time and leaves the Cargo registry untouched.
 
-The default `dae-daemon` feature set is the production set. It includes the
+The default `daemon` feature set is the production set. It includes the
 product API, resident runtime, native Aya/eBPF loader, jemalloc, and the
 BoringSSL TCP-TLS and QUIC providers. Rustls and AWS-LC are not part of the
 production dependency graph.
@@ -566,7 +566,7 @@ artifacts unless running the corresponding controlled experiment.
 Inspect the effective feature graph when changing a build configuration:
 
 ```bash
-cargo tree -p dae-daemon -e features
+cargo tree -p daemon -e features
 ```
 
 Run the same gate used by CI and release:

@@ -12,7 +12,7 @@ pub(super) fn run_map_stats_count(requests: Vec<MapStatsCountRequest>) -> Loader
     }
     let mut counts = Vec::with_capacity(requests.len());
     for request in requests {
-        match dae_ebpf_support::count_map_entries_by_id(request.id) {
+        match ::support::count_map_entries_by_id(request.id) {
             Ok(entries) => counts.push(json!({
                 "name": request.name,
                 "id": request.id,

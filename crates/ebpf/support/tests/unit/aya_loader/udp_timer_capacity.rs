@@ -123,11 +123,8 @@ fn low_memory_udp_state_preserves_entries_until_ttl_and_recovers_full_capacity()
     );
 }
 
-pub(super) fn pressure_row(
-    loaded: &AyaUserspaceLoadedObject,
-    row: u32,
-) -> dae_ebpf_abi::BpfUdpPressure {
-    let mut value = [0u8; size_of::<dae_ebpf_abi::BpfUdpPressure>()];
+pub(super) fn pressure_row(loaded: &AyaUserspaceLoadedObject, row: u32) -> ::abi::BpfUdpPressure {
+    let mut value = [0u8; size_of::<::abi::BpfUdpPressure>()];
     crate::runtime_maps::lookup_map_elem_bytes(
         map_fd(loaded, "udp_pressure"),
         &row.to_ne_bytes(),
@@ -138,7 +135,7 @@ pub(super) fn pressure_row(
     unsafe {
         value
             .as_ptr()
-            .cast::<dae_ebpf_abi::BpfUdpPressure>()
+            .cast::<::abi::BpfUdpPressure>()
             .read_unaligned()
     }
 }

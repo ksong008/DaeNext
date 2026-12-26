@@ -45,7 +45,7 @@ impl NativeEbpfRuntimeState {
         let outer_id = self
             .loaded_map_id(name)
             .ok_or("missing native domain banks")?;
-        let outer = dae_ebpf_support::ValidatedRuntimeMapHandle::open_by_id(outer_id)
+        let outer = ::support::ValidatedRuntimeMapHandle::open_by_id(outer_id)
             .map_err(|e| e.to_string())?;
         let bank = crate::production_runtime_owner::resident_routing::create_domain_map(
             capacity, compact,

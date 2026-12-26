@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
-use dae_ebpf_support::map_ids;
+use ::support::map_ids;
 use serde_json::{Value, json};
 
 use super::host_ops::HostOps;
@@ -120,7 +120,7 @@ pub(super) fn cleanup_stale_production_owner_after_crash(
     native: bool,
 ) -> Result<(), String> {
     let leftovers = production_resource_leftovers();
-    let mount = match dae_ebpf_support::default_bpffs_mount() {
+    let mount = match ::support::default_bpffs_mount() {
         Ok(path) => Some(path),
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(format!("find bpffs for stale native cleanup: {error}")),
@@ -201,7 +201,7 @@ fn remove_unused_stale_native_pins(owners: &[NativeRuntimePinDir]) -> Result<(),
     for ifindex in super::topology_netlink::interface_indices()
         .map_err(|error| format!("list interfaces for stale native cleanup: {error}"))?
     {
-        if dae_ebpf_support::aya_host_tc_recovery_slots_occupied(ifindex)? {
+        if ::support::aya_host_tc_recovery_slots_occupied(ifindex)? {
             return Ok(());
         }
     }
@@ -243,7 +243,7 @@ fn detach_stale_host_filters(
     wan_ifaces: &[String],
     pin_dirs: &[NativeRuntimePinDir],
 ) -> Result<(), String> {
-    use dae_ebpf_support::{
+    use ::support::{
         StaleTcOwner, TcAttachDirection, TcAttachTarget, detach_stale_aya_tc_filter, tc_handle,
     };
 

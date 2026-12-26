@@ -82,7 +82,7 @@ struct ResidentTcBinding {
     interface: String,
     ifindex: u32,
     netns: Option<String>,
-    direction: dae_ebpf_support::TcAttachDirection,
+    direction: ::support::TcAttachDirection,
     program_id: u32,
     program_name: String,
     program_tag: String,

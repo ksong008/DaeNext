@@ -24,13 +24,13 @@ use ::protocols::shared_transport::{
 };
 #[cfg(test)]
 use ::routing::RoutingMatcher;
+#[cfg(test)]
+use ::support::BpfRoutingResult;
 use ::tcp::{ResidentTcpDnsFuture, ResidentTcpDnsResolver, SharedResidentTcpDnsResolver};
 #[cfg(test)]
 use bytes::Bytes;
 #[cfg(test)]
 use core_types::OutboundIndex;
-#[cfg(test)]
-use dae_ebpf_support::BpfRoutingResult;
 #[cfg(test)]
 use datapath::TcpDialMode;
 #[cfg(test)]

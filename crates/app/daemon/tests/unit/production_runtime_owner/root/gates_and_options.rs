@@ -1,5 +1,5 @@
 use super::*;
-use dae_ebpf_support::AttachBackend;
+use ::support::AttachBackend;
 
 #[test]
 pub(super) fn production_runtime_owner_report_admits_generic_udp_dns_with_evidence_and_benchmarks()
@@ -152,7 +152,7 @@ pub(super) fn production_runtime_owner_native_ebpf_requested_requires_compiled_l
         assert_eq!(decision.selected_backend, Some(AttachBackend::TcCommand));
         assert_eq!(
             decision.reason,
-            dae_ebpf_support::NativeBackendRuntimeReason::NativeLoaderUnavailable
+            ::support::NativeBackendRuntimeReason::NativeLoaderUnavailable
         );
     }
 }

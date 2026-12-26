@@ -9,7 +9,7 @@ pub fn apply_domain_routing_state_entries_by_id(
 
 /// One verified descriptor per generation. Failed opens are never cached.
 #[derive(Debug, Default)]
-pub struct DomainMapWriter(std::sync::OnceLock<dae_ebpf_support::ValidatedRuntimeMapHandle>);
+pub struct DomainMapWriter(std::sync::OnceLock<::support::ValidatedRuntimeMapHandle>);
 impl DomainMapWriter {
     pub fn apply(
         &self,
@@ -44,9 +44,9 @@ impl DomainMapWriter {
         map.replace_new_domain_route(&entry, retired)
     }
 
-    fn handle(&self, id: u32) -> io::Result<&dae_ebpf_support::ValidatedRuntimeMapHandle> {
+    fn handle(&self, id: u32) -> io::Result<&::support::ValidatedRuntimeMapHandle> {
         if self.0.get().is_none() {
-            let map = dae_ebpf_support::ValidatedRuntimeMapHandle::open_by_id(id)?;
+            let map = ::support::ValidatedRuntimeMapHandle::open_by_id(id)?;
             if map.info().key_size != 16 || !matches!(map.info().value_size, 32 | 128) {
                 return Err(io::Error::other("invalid domain routing map layout"));
             }

@@ -70,7 +70,7 @@ pub mod http {
 }
 /// Curated identity contracts consumed by the daemon host adapter.
 pub mod identity {
-    pub use dae_product_identity::{
+    pub use ::identity::{
         DAEMON_CRATE_NAME, DAEMON_MANIFEST, PRODUCT_BINARY_NAME, daemon_identity, hash_password,
         hmac_sha256, legacy_password_hash_for_test, random_secret_hex, validate_password_strength,
         verify_password_hash,

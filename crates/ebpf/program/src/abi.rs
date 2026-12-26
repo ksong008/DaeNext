@@ -1,4 +1,4 @@
-pub use dae_ebpf_abi::*;
+pub use ::abi::*;
 
 pub const MAX_DST_MAPPING_NUM: u32 = 65_536 * 2;
 pub const MAX_COOKIE_PID_PNAME_MAPPING_NUM: u32 = 65_536;

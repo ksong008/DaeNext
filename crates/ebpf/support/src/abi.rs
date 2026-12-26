@@ -1,4 +1,4 @@
-pub use dae_ebpf_abi::{
+pub use ::abi::{
     BPF_DAE_PARAM_ABI_VERSION, BPF_LPM_FULL_PREFIX_BITS, BPF_LPM_IPV4_MAPPED_PREFIX_BITS,
     BPF_LPM_MAC_OFFSET, BpfDaeParam, BpfDomainRouting, BpfIpBytes, BpfLpmKey, BpfMatchSet,
     BpfOutboundConnectivityQuery, BpfPidPname, BpfRedirectEntry, BpfRedirectKey, BpfRoutingResult,
@@ -12,7 +12,7 @@ pub use dae_ebpf_abi::{
     UDP_STATE_IDLE_TIMEOUT_NS_DEFAULT, UDP_STATE_SATURATION_POLICY_FAIL_CLOSED,
 };
 
-pub const MAX_MATCH_SET_LEN: usize = dae_ebpf_abi::MAX_MATCH_SET_LEN as usize;
+pub const MAX_MATCH_SET_LEN: usize = ::abi::MAX_MATCH_SET_LEN as usize;
 
 pub const BASIC_FEATURE_VERSION: super::kernel::Version = super::kernel::Version::new(5, 2, 0);
 pub const CHECKSUM_FEATURE_VERSION: super::kernel::Version = super::kernel::Version::new(5, 8, 0);

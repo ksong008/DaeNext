@@ -1,6 +1,4 @@
-use dae_ebpf_support::{
-    ConnectivityEvent, ConnectivityKey, runtime_maps::ValidatedRuntimeMapHandle,
-};
+use ::support::{ConnectivityEvent, ConnectivityKey, runtime_maps::ValidatedRuntimeMapHandle};
 use std::collections::HashMap;
 use std::io;
 

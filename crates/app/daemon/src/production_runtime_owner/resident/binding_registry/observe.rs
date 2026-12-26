@@ -91,7 +91,7 @@ fn observe_tcx_binding(
     binding: &ResidentTcBinding,
     owned_ids: &BTreeSet<u32>,
     expected_present: bool,
-    cache: &mut BTreeMap<String, Result<dae_ebpf_support::AyaTcxBindingSnapshot, String>>,
+    cache: &mut BTreeMap<String, Result<::support::AyaTcxBindingSnapshot, String>>,
 ) -> Value {
     let target = tc_target(binding);
     let cache_key = format!(
@@ -102,7 +102,7 @@ fn observe_tcx_binding(
     );
     let observed = cache
         .entry(cache_key)
-        .or_insert_with(|| dae_ebpf_support::query_aya_tcx_binding(&target));
+        .or_insert_with(|| ::support::query_aya_tcx_binding(&target));
     let Ok(observed) = observed else {
         return observation_error_value(
             "tcx",
@@ -184,8 +184,7 @@ fn observe_tc_netlink_binding(binding: &ResidentTcBinding, expected_present: boo
     } else {
         binding.priority
     };
-    let observed =
-        dae_ebpf_support::query_aya_tc_netlink_binding(&target, priority, binding.handle);
+    let observed = ::support::query_aya_tc_netlink_binding(&target, priority, binding.handle);
     let Ok((ifindex, observed)) = observed else {
         return observation_error_value(
             "tc_netlink",
@@ -233,11 +232,11 @@ pub(super) fn tc_netlink_observation(
 fn observe_cgroup_binding(
     binding: &ResidentCgroupBinding,
     expected_present: bool,
-    cache: &mut BTreeMap<PathBuf, Result<dae_ebpf_support::AyaCgroupAttachPreflightReport, String>>,
+    cache: &mut BTreeMap<PathBuf, Result<::support::AyaCgroupAttachPreflightReport, String>>,
 ) -> Value {
     let observed = cache
         .entry(binding.cgroup_path.clone())
-        .or_insert_with(|| dae_ebpf_support::preflight_aya_cgroup_programs(&binding.cgroup_path));
+        .or_insert_with(|| ::support::preflight_aya_cgroup_programs(&binding.cgroup_path));
     let Ok(observed) = observed else {
         return observation_error_value(
             "cgroup-bpf-link",
@@ -259,7 +258,7 @@ fn observe_cgroup_binding(
         .filter(|program| program.id == binding.program_id)
         .collect::<Vec<_>>();
     let present = own.len() == 1;
-    let expected_kernel_name = dae_ebpf_support::truncated_bpf_name(&binding.program_name);
+    let expected_kernel_name = ::support::truncated_bpf_name(&binding.program_name);
     let identity_matches = own.first().is_none_or(|program| {
         let name_matches = program.name.as_deref() == Some(binding.program_name.as_str())
             || program.name.as_deref() == Some(expected_kernel_name);
@@ -292,16 +291,14 @@ fn observe_cgroup_binding(
 }
 
 #[cfg(feature = "native-ebpf")]
-fn tc_target(binding: &ResidentTcBinding) -> dae_ebpf_support::TcAttachTarget {
+fn tc_target(binding: &ResidentTcBinding) -> ::support::TcAttachTarget {
     match &binding.netns {
-        Some(netns) => dae_ebpf_support::TcAttachTarget::netns(
+        Some(netns) => ::support::TcAttachTarget::netns(
             netns.clone(),
             binding.interface.clone(),
             binding.direction,
         ),
-        None => {
-            dae_ebpf_support::TcAttachTarget::host(binding.interface.clone(), binding.direction)
-        }
+        None => ::support::TcAttachTarget::host(binding.interface.clone(), binding.direction),
     }
 }
 

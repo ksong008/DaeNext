@@ -6,7 +6,7 @@ pub mod tracker;
 #[path = "../tests/unit/trace.rs"]
 mod tests;
 
-pub use cli::{
+pub use self::cli::{
     TraceCommandSurface, TraceFlag, TraceTargetDiscovery, default_trace_command_surface,
 };
 pub use ringbuf::{

@@ -15,7 +15,7 @@ const RUNTIME_NATIVE_GROUPS: &[RuntimeNativeGroup] = &[
         id: "control-plane-native-owner",
         queue_index: 1,
         name: "Control Plane Native Owner",
-        primary_crates: &["runtime-control", "dae-ebpf-support"],
+        primary_crates: &["runtime-control", "support"],
         accepted_native_assets: &[
             "outbound_connectivity_state_owner",
             "domain_routing_owner_tracker",
@@ -30,7 +30,7 @@ const RUNTIME_NATIVE_GROUPS: &[RuntimeNativeGroup] = &[
         id: "routing-lpm-native-build",
         queue_index: 2,
         name: "Routing / LPM Native Build",
-        primary_crates: &["routing", "geodata", "dae-ebpf-support"],
+        primary_crates: &["routing", "geodata", "support"],
         accepted_native_assets: &[
             "routing_map_native_plan",
             "lpm_array_map_native_plan",
@@ -80,13 +80,7 @@ const RUNTIME_NATIVE_GROUPS: &[RuntimeNativeGroup] = &[
         id: "datapath-outbound-ebpf-deep-area",
         queue_index: 6,
         name: "Datapath / Outbound / eBPF Deep Area",
-        primary_crates: &[
-            "datapath",
-            "protocols",
-            "dae-ebpf-support",
-            "netutil",
-            "dae-daemon",
-        ],
+        primary_crates: &["datapath", "protocols", "support", "netutil", "daemon"],
         accepted_native_assets: &[
             "tcp_active_datapath_native_assets",
             "udp_active_datapath_native_assets",

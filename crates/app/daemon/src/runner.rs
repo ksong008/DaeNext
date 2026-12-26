@@ -22,7 +22,7 @@ use crate::{default_reload_owner_benchmark_root, reload_owner_benchmark_report};
 use crate::{default_reload_owner_handoff_root, reload_owner_handoff_smoke_report};
 use crate::{default_signal_control_plane_smoke_root, signal_control_plane_smoke_report};
 use crate::{product_run_entrypoint_preflight_root, run_entrypoint_preflight_report};
-use dae_ebpf_support::AttachBackend;
+use ::support::AttachBackend;
 use std::path::PathBuf;
 use std::time::Duration;
 

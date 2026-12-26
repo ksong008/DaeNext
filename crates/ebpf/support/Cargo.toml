@@ -1,5 +1,5 @@
 [package]
-name = "dae-ebpf-support"
+name = "support"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,11 +8,11 @@ repository.workspace = true
 
 [features]
 default = []
-aya-loader = ["dep:aya", "dae-ebpf-abi/aya-pod"]
+aya-loader = ["dep:aya", "abi/aya-pod"]
 
 [dependencies]
 aya = { workspace = true, optional = true }
-dae-ebpf-abi.workspace = true
+abi.workspace = true
 libc.workspace = true
 
 [dev-dependencies]

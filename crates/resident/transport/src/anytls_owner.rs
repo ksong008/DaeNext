@@ -2,9 +2,9 @@ mod identity;
 mod padding;
 mod stream;
 
-use identity::AnyTlsOwnerKey;
+use self::identity::AnyTlsOwnerKey;
 #[cfg(any(test, feature = "test-support"))]
-pub use identity::anytls_owner_key_digest_for_test;
+pub use self::identity::anytls_owner_key_digest_for_test;
 use padding::AnyTlsPhysicalPadding;
 use stream::{open_anytls_logical_stream, run_anytls_active_stream, wait_anytls_idle_command};
 

@@ -1,5 +1,5 @@
 [package]
-name = "dae-daemon"
+name = "daemon"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -25,7 +25,7 @@ product-api = [
 ]
 resident-runtime = ["service-contract"]
 service-contract = []
-native-ebpf = ["dae-ebpf-loader/native-ebpf", "dae-ebpf-support/aya-loader"]
+native-ebpf = ["loader/native-ebpf", "support/aya-loader"]
 allocator-system = []
 allocator-jemalloc = [
     "dep:tikv-jemallocator",
@@ -72,13 +72,13 @@ path = "src/bin/daed-contract-runner.rs"
 required-features = ["service-contract"]
 
 [dependencies]
-dae-ebpf-loader.workspace = true
+loader.workspace = true
 config.workspace = true
 runtime-control.workspace = true
 core-types.workspace = true
 datapath.workspace = true
 dns.workspace = true
-dae-ebpf-support.workspace = true
+support.workspace = true
 geodata.workspace = true
 netutil.workspace = true
 dialer.workspace = true

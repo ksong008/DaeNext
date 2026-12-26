@@ -15,7 +15,7 @@ pub(super) fn enter_private_namespace(test_name: &str) -> bool {
     const CHILD: &str = "DAE_RESIDENT_STARTUP_TEST_CHILD";
     assert_eq!(unsafe { libc::geteuid() }, 0);
     if env::var_os(CHILD).is_none() {
-        let cgroup = dae_ebpf_support::detect_cgroup2_mount()
+        let cgroup = ::support::detect_cgroup2_mount()
             .unwrap()
             .join(format!("dae-startup-test-{}", std::process::id()));
         fs::create_dir(&cgroup).unwrap();
@@ -78,7 +78,7 @@ fn stale_pin_cleanup_checks_omitted_interfaces_and_pending_owners() {
     if !enter_private_namespace(test_name.split_once("::").unwrap().1) {
         return;
     }
-    use dae_ebpf_support::{
+    use ::support::{
         AyaUserspaceBytesLoaderOptions, TcAttachDirection, TcAttachTarget, TcBpfAttachSpec,
         load_attach_aya_sched_classifier, load_aya_userspace_object_bytes, tc_handle,
     };
@@ -86,7 +86,7 @@ fn stale_pin_cleanup_checks_omitted_interfaces_and_pending_owners() {
     let owner = Command::new("true").spawn().unwrap();
     let pid = owner.id();
     assert!(owner.wait_with_output().unwrap().status.success());
-    let pin_root = dae_ebpf_support::default_bpffs_mount().unwrap();
+    let pin_root = ::support::default_bpffs_mount().unwrap();
     let stale = pin_root.join(format!("dae-native-runtime-{pid}-0"));
     let pending = pin_root.join(format!("dae-native-runtime-{pid}-1"));
     fs::create_dir(&stale).unwrap();
@@ -98,7 +98,7 @@ fn stale_pin_cleanup_checks_omitted_interfaces_and_pending_owners() {
     fs::create_dir(old_marker.join(pending.file_name().unwrap())).unwrap();
     let mut options = AyaUserspaceBytesLoaderOptions::new(
         EMBEDDED_NATIVE_OBJECT_IDENTITY,
-        dae_ebpf_loader::embedded_native_aya_object(),
+        loader::embedded_native_aya_object(),
     );
     options.map_pin_path = Some(&stale);
     let mut loaded = load_aya_userspace_object_bytes(options).unwrap();
@@ -225,7 +225,7 @@ fn real_resident_start_prepares_before_attach_and_reuses_the_kernel_map_cache() 
         )
         .unwrap();
         assert_eq!(first["routing_map_update_skipped"], false);
-        let map = dae_ebpf_support::ValidatedRuntimeMapHandle::open_by_id(id).unwrap();
+        let map = ::support::ValidatedRuntimeMapHandle::open_by_id(id).unwrap();
         let attr = [map.as_raw_fd() as u32];
         assert_eq!(
             unsafe {
@@ -359,15 +359,15 @@ fn verify_live_reload(runtime: &mut ResidentProductionRuntime, config: &Config, 
         .native_runtime
         .loaded_map_id("active_policy")
         .unwrap();
-    let selected = dae_ebpf_support::ValidatedRuntimeMapHandle::open_by_id(selector).unwrap();
-    let outer = dae_ebpf_support::ValidatedRuntimeMapHandle::open_by_id(
+    let selected = ::support::ValidatedRuntimeMapHandle::open_by_id(selector).unwrap();
+    let outer = ::support::ValidatedRuntimeMapHandle::open_by_id(
         runtime
             .native_runtime
             .loaded_map_id("lpm_array_map")
             .unwrap(),
     )
     .unwrap();
-    let lookup = |map: &dae_ebpf_support::ValidatedRuntimeMapHandle, index: u32| {
+    let lookup = |map: &::support::ValidatedRuntimeMapHandle, index: u32| {
         let mut id = [0; 4];
         match map.lookup_elem_bytes(&index.to_ne_bytes(), &mut id) {
             Ok(()) => Some(u32::from_ne_bytes(id)),
@@ -451,7 +451,7 @@ fn verify_live_reload(runtime: &mut ResidentProductionRuntime, config: &Config, 
     assert_action(101, u32::MAX);
     assert_eq!(lookup(&selected, 0), None);
     assert_eq!(lookup(&outer, 1), None);
-    assert!(dae_ebpf_support::ValidatedRuntimeMapHandle::open_by_id(old_id).is_err());
+    assert!(::support::ValidatedRuntimeMapHandle::open_by_id(old_id).is_err());
     let mut times = Vec::new();
     for i in 0..8 {
         let dest = 101 - i % 2;
@@ -474,7 +474,7 @@ fn verify_live_reload(runtime: &mut ResidentProductionRuntime, config: &Config, 
     }
     // A new bitmap bank is invisible before publication. Restoring the
     // previous generation must also restore its negative cache and free the bank.
-    let banks = dae_ebpf_support::ValidatedRuntimeMapHandle::open_by_id(
+    let banks = ::support::ValidatedRuntimeMapHandle::open_by_id(
         runtime
             .native_runtime
             .loaded_map_id("domain_small")
@@ -498,19 +498,19 @@ fn verify_live_reload(runtime: &mut ResidentProductionRuntime, config: &Config, 
         .unwrap();
     assert_action(100, u32::MAX);
     let bank_id = lookup(&banks, 0).unwrap();
-    let bank = dae_ebpf_support::ValidatedRuntimeMapHandle::open_by_id(bank_id).unwrap();
+    let bank = ::support::ValidatedRuntimeMapHandle::open_by_id(bank_id).unwrap();
     let mut key = [0u8; 16];
     key[10..].copy_from_slice(&[255, 255, 198, 51, 100, 2]);
     assert_eq!(bank.info().value_size, 32);
     let address =
         std::array::from_fn(|i| u32::from_ne_bytes(key[4 * i..4 * i + 4].try_into().unwrap()));
-    let mut high = dae_ebpf_support::DomainRoutingMapEntry {
+    let mut high = ::support::DomainRoutingMapEntry {
         key: address,
         value: Default::default(),
     };
     high.value.bitmap[8] = 1;
     assert_eq!(
-        dae_ebpf_support::apply_domain_routing_map_by_id(bank_id, std::slice::from_ref(&high), &[])
+        ::support::apply_domain_routing_map_by_id(bank_id, std::slice::from_ref(&high), &[])
             .unwrap_err()
             .kind(),
         std::io::ErrorKind::InvalidInput
@@ -522,9 +522,9 @@ fn verify_live_reload(runtime: &mut ResidentProductionRuntime, config: &Config, 
     drop(bank);
     runtime.restore_active_generation(&previous).unwrap();
     assert_eq!(lookup(&banks, 0), None);
-    assert!(dae_ebpf_support::ValidatedRuntimeMapHandle::open_by_id(bank_id).is_err());
+    assert!(::support::ValidatedRuntimeMapHandle::open_by_id(bank_id).is_err());
     assert_action(100, 2);
-    let full = dae_ebpf_support::ValidatedRuntimeMapHandle::open_by_id(
+    let full = ::support::ValidatedRuntimeMapHandle::open_by_id(
         runtime
             .native_runtime
             .loaded_map_id("domain_banks")
@@ -550,21 +550,21 @@ fn verify_live_reload(runtime: &mut ResidentProductionRuntime, config: &Config, 
         .publish_prepared_generation(wide, &[], true)
         .unwrap();
     let large = lookup(&full, 0).unwrap();
-    let large_map = dae_ebpf_support::ValidatedRuntimeMapHandle::open_by_id(large).unwrap();
+    let large_map = ::support::ValidatedRuntimeMapHandle::open_by_id(large).unwrap();
     assert_eq!(large_map.info().value_size, 128);
     assert_action(100, u32::MAX);
-    dae_ebpf_support::apply_domain_routing_map_by_id(large, &[high], &[]).unwrap();
+    ::support::apply_domain_routing_map_by_id(large, &[high], &[]).unwrap();
     assert_action(100, 2);
     drop(large_map);
     runtime.commit_generation_publication();
     assert_eq!(lookup(&banks, 1), None);
-    assert!(dae_ebpf_support::ValidatedRuntimeMapHandle::open_by_id(bootstrap).is_err());
+    assert!(::support::ValidatedRuntimeMapHandle::open_by_id(bootstrap).is_err());
     runtime
         .publish_prepared_generation(prepare(100), &[], true)
         .unwrap();
     runtime.commit_generation_publication();
     assert_eq!(lookup(&full, 0), None);
-    assert!(dae_ebpf_support::ValidatedRuntimeMapHandle::open_by_id(large).is_err());
+    assert!(::support::ValidatedRuntimeMapHandle::open_by_id(large).is_err());
     let compact = lookup(&banks, 1).unwrap();
     assert_ne!(compact, bootstrap);
     assert_eq!(iface(), index);

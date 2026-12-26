@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use dae_ebpf_support::{
+use ::support::{
     AttachBackend, EbpfBackendCapabilityReport, LiveLoadedTproxyListenSocketMap, LoaderBackend,
     NativeBackendAdmissionEvidence, NativeBackendAdmissionReport, TproxySocketOptions,
     dae_cgroup_attach_matrix, native_backend_admission_report, report_only_ebpf_backend_capability,

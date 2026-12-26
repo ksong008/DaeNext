@@ -12,21 +12,21 @@ pub(super) fn collect_loaded_map_ids(
     use std::os::fd::AsRawFd;
 
     let before_map_ids = before_map_ids.iter().copied().collect::<BTreeSet<_>>();
-    let current = dae_ebpf_support::map_ids()
+    let current = ::support::map_ids()
         .map_err(|err| format!("native eBPF after-load map snapshot failed: {err}"))?;
     let mut loaded_map_ids = BTreeMap::new();
     for id in current
         .into_iter()
         .filter(|id| !before_map_ids.contains(id))
     {
-        let fd = match dae_ebpf_support::open_map_fd(id) {
+        let fd = match ::support::open_map_fd(id) {
             Ok(fd) => fd,
             Err(err) if is_transient_missing_map_id(&err) => continue,
             Err(err) => {
                 return Err(format!("native eBPF open loaded map id {id} failed: {err}"));
             }
         };
-        let info = match dae_ebpf_support::map_info(fd.as_raw_fd()) {
+        let info = match ::support::map_info(fd.as_raw_fd()) {
             Ok(info) => info,
             Err(err) if is_transient_missing_map_id(&err) => continue,
             Err(err) => {

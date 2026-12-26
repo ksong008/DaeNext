@@ -37,7 +37,7 @@ jobs:
         run: |
           cargo fetch --locked --target "$(rustc --print host-tuple)"
           RUSTC_BOOTSTRAP=1 cargo build --locked -Z build-std=core \
-            -p dae-ebpf-program --target bpfel-unknown-none --release
+            -p program --target bpfel-unknown-none --release
 
       - name: Verify kernel listeners, IPv4 fallback and reload continuity
         run: |

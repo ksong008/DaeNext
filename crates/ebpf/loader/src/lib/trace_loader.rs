@@ -1,7 +1,7 @@
 use super::*;
 #[cfg(feature = "native-ebpf")]
 pub(crate) fn run_trace_load_pin(options: TraceLoaderLoadPinOptions) -> LoaderOutput {
-    use dae_ebpf_support::{AyaTraceLoaderOptions, load_pin_aya_trace_object};
+    use ::support::{AyaTraceLoaderOptions, load_pin_aya_trace_object};
 
     let report = match load_pin_aya_trace_object(AyaTraceLoaderOptions {
         object: &options.object,
@@ -44,14 +44,14 @@ pub(crate) fn run_trace_load_pin(options: TraceLoaderLoadPinOptions) -> LoaderOu
 
 #[cfg(not(feature = "native-ebpf"))]
 pub(crate) fn run_trace_load_pin(_options: TraceLoaderLoadPinOptions) -> LoaderOutput {
-    LoaderOutput::error(dae_ebpf_support::trace_core_sideload_gate_report().disabled_reason)
+    LoaderOutput::error(::support::trace_core_sideload_gate_report().disabled_reason)
 }
 
 #[cfg(feature = "native-ebpf")]
 pub(crate) fn run_trace_attach_ringbuf_smoke(
     options: TraceLoaderAttachRingbufSmokeOptions,
 ) -> LoaderOutput {
-    use dae_ebpf_support::{
+    use ::support::{
         AyaTraceAttachRingbufSmokeOptions, AyaTraceAttachSmokeTrigger,
         attach_ringbuf_smoke_aya_trace_object,
     };
@@ -103,5 +103,5 @@ pub(crate) fn run_trace_attach_ringbuf_smoke(
 pub(crate) fn run_trace_attach_ringbuf_smoke(
     _options: TraceLoaderAttachRingbufSmokeOptions,
 ) -> LoaderOutput {
-    LoaderOutput::error(dae_ebpf_support::trace_core_sideload_gate_report().disabled_reason)
+    LoaderOutput::error(::support::trace_core_sideload_gate_report().disabled_reason)
 }

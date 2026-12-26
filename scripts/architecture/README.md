@@ -119,7 +119,7 @@ with `--test <name>`. Run both kinds locally with `cargo test -p <crate> --tests
 
 ## Release features
 
-`check_release_features.py` checks the default `dae-daemon` normal/build graph
+`check_release_features.py` checks the default `daemon` normal/build graph
 independently of workspace tests and benchmarks. It compares complete feature
 tokens and package identities, rejects support features and forbidden providers,
 and fails if Cargo or parsing fails. `check_production_deps.sh --all-features`
@@ -134,5 +134,5 @@ therefore runs a default daemon check before its workspace checks.
 
 Test support belongs in dev dependencies or explicitly enabled test features.
 Product-control/runtime benchmark fixtures require `benchmark-support`, which
-the existing daemon benchmark feature forwards and `dae-bench` enables. The
+the existing daemon benchmark feature forwards and `bench` enables. The
 legacy Boring selector names remain compatible without enabling QUIC fixtures.

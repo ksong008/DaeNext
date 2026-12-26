@@ -1,7 +1,7 @@
 use std::hint::black_box;
 use std::time::Instant;
 
-use dae_cli::{export_outline_json, validate_config_file};
+use ::cli::{export_outline_json, validate_config_file};
 
 fn main() {
     let iters = std::env::var("CLI_BENCH_ITERS")

@@ -3,19 +3,19 @@ use std::path::{Path, PathBuf};
 #[cfg(feature = "native-ebpf")]
 use std::collections::{BTreeMap, BTreeSet};
 
-use dae_ebpf_support::{
+use ::support::{
     AttachBackend, BpfDaeParam, DaeParamInput, NativeBackendAdmissionEvidence,
     NativeBackendRuntimeDecision, NativeBackendRuntimeRequest, REDIRECT_TRACK_ABI_VERSION,
     RuntimeMapProfile, TcAttachLayer, native_backend_admission_report,
     native_backend_runtime_decision, redirect_runtime_generation,
 };
 #[cfg(feature = "native-ebpf")]
-use dae_ebpf_support::{
+use ::support::{
     AyaCgroupAttachPreflightReport, dae_cgroup_attach_matrix, detect_cgroup2_mount,
     load_attach_aya_cgroup_program, preflight_aya_cgroup_programs,
 };
 #[cfg(feature = "native-ebpf")]
-use dae_ebpf_support::{
+use ::support::{
     TcAttachDirection, TcAttachTarget, TcBpfAttachSpec, TcNativeAttachSpec, tc_handle,
 };
 #[cfg(feature = "native-ebpf")]

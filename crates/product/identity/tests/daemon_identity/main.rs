@@ -1,4 +1,4 @@
-use dae_product_identity::daemon_identity;
+use ::identity::daemon_identity;
 
 #[test]
 fn identity_reports_the_requested_version_without_granting_production_access() {
@@ -7,6 +7,8 @@ fn identity_reports_the_requested_version_without_granting_production_access() {
 
     assert_eq!(identity["name"], "daed");
     assert_eq!(identity["crate"], "dae-daemon");
+    assert_eq!(identity["productCrate"], "dae-product-identity");
+    assert_eq!(identity["productIdentityCrate"], "dae-product-identity");
     assert_eq!(identity["version"], version);
     assert_eq!(identity["productSurface"], "native-product");
     assert_eq!(identity["identity_admission_allowed"], true);

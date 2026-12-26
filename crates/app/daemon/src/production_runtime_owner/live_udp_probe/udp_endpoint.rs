@@ -1,7 +1,7 @@
 use std::net::{SocketAddr, UdpSocket};
 use std::time::{Duration, Instant};
 
-use dae_ebpf_support::open_transparent_udp_socket_bound_in_netns;
+use ::support::open_transparent_udp_socket_bound_in_netns;
 use datapath::{UdpDirectPacketConn, UdpDirectSocketOptions, magic_network_bytes};
 use netutil::parse_magic_network;
 use serde_json::{Value, json};

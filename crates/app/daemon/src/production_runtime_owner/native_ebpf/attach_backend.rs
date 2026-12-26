@@ -125,7 +125,7 @@ impl NativeEbpfRuntimeState {
         if let Some(peer_netns) = peer_netns
             && self.peer_netns.is_none()
         {
-            dae_ebpf_support::attach_reassembled_udp_lookup(
+            ::support::attach_reassembled_udp_lookup(
                 self.loaded.as_mut().expect("native owner is loaded"),
                 &peer_netns,
             )?;
@@ -137,7 +137,7 @@ impl NativeEbpfRuntimeState {
             } else {
                 None
             };
-        let report = dae_ebpf_support::load_attach_aya_sched_classifier_with_recovery(
+        let report = ::support::load_attach_aya_sched_classifier_with_recovery(
             self.loaded
                 .as_mut()
                 .expect("ensure_loaded initialized the native owner"),
@@ -208,9 +208,9 @@ impl NativeEbpfRuntimeState {
     pub(super) fn ensure_loaded(
         &mut self,
         _param_object: &Path,
-    ) -> Result<&mut dae_ebpf_support::AyaUserspaceLoadedObject, String> {
+    ) -> Result<&mut ::support::AyaUserspaceLoadedObject, String> {
         if self.loaded.is_none() {
-            let runtime_pin_root = dae_ebpf_support::default_bpffs_mount()
+            let runtime_pin_root = ::support::default_bpffs_mount()
                 .map_err(|err| format!("native eBPF bpffs mount detection failed: {err}"))?
                 .join(format!(
                     "dae-native-runtime-{}-{}",
@@ -219,7 +219,7 @@ impl NativeEbpfRuntimeState {
                 ));
             std::fs::create_dir_all(&runtime_pin_root)
                 .map_err(|err| format!("native eBPF pin root create failed: {err}"))?;
-            let before_map_ids = dae_ebpf_support::map_ids()
+            let before_map_ids = ::support::map_ids()
                 .map_err(|err| format!("native eBPF before-load map snapshot failed: {err}"))?;
             let input = self.load_input.clone().ok_or_else(|| {
                 format!(
@@ -246,7 +246,7 @@ impl NativeEbpfRuntimeState {
 fn load_native_object_with_pname_fallback(
     input: &NativeEbpfLoadInput,
     runtime_pin_root: &Path,
-) -> Result<(dae_ebpf_support::AyaUserspaceLoadedObject, Value), String> {
+) -> Result<(::support::AyaUserspaceLoadedObject, Value), String> {
     let default_pin_root = runtime_pin_root.join("default");
     let pname_core_pin_root = runtime_pin_root.join("pname-core");
 
@@ -276,8 +276,8 @@ fn load_native_object_with_pname_fallback(
 fn try_load_pname_core_object(
     input: &NativeEbpfLoadInput,
     pin_root: &Path,
-) -> Result<(dae_ebpf_support::AyaUserspaceLoadedObject, Value), String> {
-    let (target_btf, offsets) = dae_ebpf_support::aya_loader::discover_aya_pname_offsets();
+) -> Result<(::support::AyaUserspaceLoadedObject, Value), String> {
+    let (target_btf, offsets) = ::support::aya_loader::discover_aya_pname_offsets();
     let offsets = offsets.map_err(|_| {
         format!(
             "pname core target BTF unavailable: {}",
@@ -290,7 +290,7 @@ fn try_load_pname_core_object(
     param.mm_struct_arg_start_offset = offsets.mm_struct_arg_start_offset;
     let mut loaded = load_embedded_native_object(
         EMBEDDED_NATIVE_OBJECT_PNAME_CORE_IDENTITY,
-        dae_ebpf_loader::embedded_native_aya_object_pname_core(),
+        loader::embedded_native_aya_object_pname_core(),
         param,
         pin_root,
         Some(target_btf),
@@ -324,10 +324,10 @@ fn try_load_pname_core_object(
 
 #[cfg(feature = "native-ebpf")]
 fn preload_pname_core_cgroup_programs(
-    loaded: &mut dae_ebpf_support::AyaUserspaceLoadedObject,
+    loaded: &mut ::support::AyaUserspaceLoadedObject,
 ) -> Result<(), String> {
-    for line in dae_ebpf_support::dae_cgroup_attach_matrix() {
-        dae_ebpf_support::load_aya_cgroup_program_for_admission(loaded, &line)?;
+    for line in ::support::dae_cgroup_attach_matrix() {
+        ::support::load_aya_cgroup_program_for_admission(loaded, &line)?;
     }
     Ok(())
 }
@@ -336,10 +336,10 @@ fn preload_pname_core_cgroup_programs(
 fn load_default_native_object(
     input: &NativeEbpfLoadInput,
     default_pin_root: &Path,
-) -> Result<dae_ebpf_support::AyaUserspaceLoadedObject, String> {
+) -> Result<::support::AyaUserspaceLoadedObject, String> {
     load_embedded_native_object(
         EMBEDDED_NATIVE_OBJECT_IDENTITY,
-        dae_ebpf_loader::embedded_native_aya_object(),
+        loader::embedded_native_aya_object(),
         default_pname_param(input.param),
         default_pin_root,
         None,
@@ -353,9 +353,9 @@ fn load_embedded_native_object(
     object_data: &'static [u8],
     param: BpfDaeParam,
     pin_root: &Path,
-    pname_btf: Option<dae_ebpf_support::AyaTargetBtfReport>,
+    pname_btf: Option<::support::AyaTargetBtfReport>,
     map_profile: RuntimeMapProfile,
-) -> Result<dae_ebpf_support::AyaUserspaceLoadedObject, String> {
+) -> Result<::support::AyaUserspaceLoadedObject, String> {
     std::fs::create_dir_all(pin_root)
         .map_err(|err| format!("native eBPF pin root create failed: {err}"))?;
     // Resident DNS always lives in a replaceable bank. Keep the standalone
@@ -366,14 +366,14 @@ fn load_embedded_native_object(
             *count = 1;
         }
     }
-    dae_ebpf_support::aya_loader::load_aya_userspace_object_bytes_with_pname_btf(
-        dae_ebpf_support::AyaUserspaceBytesLoaderOptions {
+    ::support::aya_loader::load_aya_userspace_object_bytes_with_pname_btf(
+        ::support::AyaUserspaceBytesLoaderOptions {
             object_label,
             object_data,
             param: Some(param),
             map_pin_path: Some(pin_root),
             allow_unsupported_maps: true,
-            allowed_unsupported_map_names: dae_ebpf_support::DEFAULT_ALLOWED_UNSUPPORTED_MAP_NAMES,
+            allowed_unsupported_map_names: ::support::DEFAULT_ALLOWED_UNSUPPORTED_MAP_NAMES,
             max_entries_overrides: &overrides,
             prepin_lpm_array_map: false,
             target_btf_required: pname_btf.is_some(),
@@ -463,7 +463,7 @@ fn summarize_pname_core_failure(reason: &str) -> String {
 }
 
 #[cfg(feature = "native-ebpf")]
-fn target_btf_unavailable_reason(report: &dae_ebpf_support::AyaTargetBtfReport) -> String {
+fn target_btf_unavailable_reason(report: &::support::AyaTargetBtfReport) -> String {
     match (report.path.as_ref(), report.parse_error.as_ref()) {
         (Some(path), Some(err)) => format!("parse_failed path={} error={err}", path.display()),
         (Some(path), None) => format!("parse_failed path={}", path.display()),
@@ -472,7 +472,7 @@ fn target_btf_unavailable_reason(report: &dae_ebpf_support::AyaTargetBtfReport) 
 }
 
 #[cfg(feature = "native-ebpf")]
-fn target_btf_report_json(report: &dae_ebpf_support::AyaTargetBtfReport) -> Value {
+fn target_btf_report_json(report: &::support::AyaTargetBtfReport) -> Value {
     json!({
         "required": report.required,
         "source": report.source.as_str(),

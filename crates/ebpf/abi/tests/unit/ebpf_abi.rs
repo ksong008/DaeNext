@@ -16,10 +16,7 @@ fn shared_abi_layout_is_stable() {
     assert_eq!(size_of::<BpfRedirectKey>(), 48);
     assert_eq!(size_of::<BpfRoutingResult>(), 36);
     assert_eq!(size_of::<BpfTuplesKey>(), 40);
-    assert_eq!(
-        core::any::type_name::<BpfTimerOpaque>(),
-        "dae_ebpf_abi::bpf_timer"
-    );
+    assert_eq!(core::any::type_name::<BpfTimerOpaque>(), "abi::bpf_timer");
     assert_eq!(size_of::<BpfTimerOpaque>(), 16);
     assert_eq!(align_of::<BpfTimerOpaque>(), 8);
     assert_eq!(size_of::<BpfUdpRedirect>(), 56);

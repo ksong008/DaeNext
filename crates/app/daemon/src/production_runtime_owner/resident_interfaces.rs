@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ::config::Config;
-use dae_ebpf_support::{FeatureGateReport, TcAttachLayer, kernel::current_kernel_version};
+use ::support::{FeatureGateReport, TcAttachLayer, kernel::current_kernel_version};
 use serde_json::{Value, json};
 
 use super::ProductionRuntimeOwnerOptions;

@@ -73,19 +73,19 @@ pub(crate) fn parse_bool(value: &str) -> Result<bool, String> {
 
 pub(crate) fn parse_tc_attach_direction(
     value: &str,
-) -> Result<dae_ebpf_support::TcAttachDirection, String> {
+) -> Result<::support::TcAttachDirection, String> {
     match value.trim().to_ascii_lowercase().as_str() {
-        "ingress" => Ok(dae_ebpf_support::TcAttachDirection::Ingress),
-        "egress" => Ok(dae_ebpf_support::TcAttachDirection::Egress),
+        "ingress" => Ok(::support::TcAttachDirection::Ingress),
+        "egress" => Ok(::support::TcAttachDirection::Egress),
         _ => Err(format!("bad tc attach direction: {value}")),
     }
 }
 
-pub(crate) fn parse_attach_backend(value: &str) -> Result<dae_ebpf_support::AttachBackend, String> {
+pub(crate) fn parse_attach_backend(value: &str) -> Result<::support::AttachBackend, String> {
     match value.trim().to_ascii_lowercase().as_str() {
-        "" | "auto" => Ok(dae_ebpf_support::AttachBackend::Auto),
-        "tcx" => Ok(dae_ebpf_support::AttachBackend::Tcx),
-        "tc" | "tc-netlink" | "tc_netlink" => Ok(dae_ebpf_support::AttachBackend::TcNetlink),
+        "" | "auto" => Ok(::support::AttachBackend::Auto),
+        "tcx" => Ok(::support::AttachBackend::Tcx),
+        "tc" | "tc-netlink" | "tc_netlink" => Ok(::support::AttachBackend::TcNetlink),
         _ => Err(format!("bad tc attach backend: {value}")),
     }
 }

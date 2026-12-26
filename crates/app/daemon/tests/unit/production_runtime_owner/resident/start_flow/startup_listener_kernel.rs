@@ -72,14 +72,14 @@ pub(super) fn before_snapshot(map_id: Option<u32>) -> Option<SnapshotFault> {
         let probe = probe.as_mut()?;
         assert!(!probe.injected, "startup snapshot injection ran twice");
         let id = map_id.expect("real startup must have a listener map");
-        let before = dae_ebpf_support::sockmap::listen_socket_cookie_snapshot(id).unwrap();
+        let before = ::support::sockmap::listen_socket_cookie_snapshot(id).unwrap();
         assert!(before.iter().all(Option::is_some));
         assert_eq!(before[1], before[0], "resident TCP slots diverged");
         assert_eq!(before[3], before[2], "resident UDP slots diverged");
         assert_eq!(before[4], before[0], "fault preceded real publication");
-        let cgroup = dae_ebpf_support::query_cgroup_attachments(
+        let cgroup = ::support::query_cgroup_attachments(
             Path::new("/sys/fs/cgroup"),
-            &dae_ebpf_support::dae_cgroup_attach_matrix(),
+            &::support::dae_cgroup_attach_matrix(),
         )
         .unwrap();
         assert!(
@@ -95,13 +95,10 @@ pub(super) fn before_snapshot(map_id: Option<u32>) -> Option<SnapshotFault> {
                 _socket: None,
             }),
             Fault::Missing(key) => {
-                let map = dae_ebpf_support::ValidatedRuntimeMapHandle::open_by_id(id).unwrap();
-                dae_ebpf_support::runtime_maps::delete_map_elem_bytes(
-                    map.as_raw_fd(),
-                    &key.to_ne_bytes(),
-                )
-                .unwrap();
-                let after = dae_ebpf_support::sockmap::listen_socket_cookie_snapshot(id).unwrap();
+                let map = ::support::ValidatedRuntimeMapHandle::open_by_id(id).unwrap();
+                ::support::runtime_maps::delete_map_elem_bytes(map.as_raw_fd(), &key.to_ne_bytes())
+                    .unwrap();
+                let after = ::support::sockmap::listen_socket_cookie_snapshot(id).unwrap();
                 for index in 0..5 {
                     assert_eq!(
                         after[index],
@@ -120,14 +117,14 @@ pub(super) fn before_snapshot(map_id: Option<u32>) -> Option<SnapshotFault> {
                 } else {
                     TcpListener::bind(("127.0.0.1", 0)).unwrap().into()
                 };
-                let map = dae_ebpf_support::ValidatedRuntimeMapHandle::open_by_id(id).unwrap();
-                dae_ebpf_support::runtime_maps::update_map_elem_bytes(
+                let map = ::support::ValidatedRuntimeMapHandle::open_by_id(id).unwrap();
+                ::support::runtime_maps::update_map_elem_bytes(
                     map.as_raw_fd(),
                     &key.to_ne_bytes(),
                     &(other.as_raw_fd() as u64).to_ne_bytes(),
                 )
                 .unwrap();
-                let after = dae_ebpf_support::sockmap::listen_socket_cookie_snapshot(id).unwrap();
+                let after = ::support::sockmap::listen_socket_cookie_snapshot(id).unwrap();
                 assert!(after.iter().all(Option::is_some));
                 assert_ne!(after[key as usize], before[key as usize]);
                 for index in 0..5 {
@@ -253,9 +250,9 @@ fn pin_paths(root: &Path) -> BTreeSet<PathBuf> {
 fn assert_no_bindings_or_topology() {
     assert!(!Path::new("/sys/class/net/dae0").exists());
     assert!(!Path::new("/run/netns/daens").exists());
-    let snapshots = dae_ebpf_support::query_cgroup_attachments(
+    let snapshots = ::support::query_cgroup_attachments(
         Path::new("/sys/fs/cgroup"),
-        &dae_ebpf_support::dae_cgroup_attach_matrix(),
+        &::support::dae_cgroup_attach_matrix(),
     )
     .unwrap();
     assert!(
@@ -275,14 +272,13 @@ fn assert_no_bindings_or_topology() {
                     .all(|row| row["kind"] != "bpf")
             );
             let dir = if direction == "ingress" {
-                dae_ebpf_support::TcAttachDirection::Ingress
+                ::support::TcAttachDirection::Ingress
             } else {
-                dae_ebpf_support::TcAttachDirection::Egress
+                ::support::TcAttachDirection::Egress
             };
-            let observed = dae_ebpf_support::query_aya_tcx_binding(
-                &dae_ebpf_support::TcAttachTarget::host(iface, dir),
-            )
-            .unwrap();
+            let observed =
+                ::support::query_aya_tcx_binding(&::support::TcAttachTarget::host(iface, dir))
+                    .unwrap();
             assert!(
                 observed.program_order.is_empty(),
                 "owned TCX binding left on {iface}"

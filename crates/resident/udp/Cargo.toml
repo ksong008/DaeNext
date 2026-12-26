@@ -18,7 +18,7 @@ test-anytls-legacy-frame-reader = ["transport/test-anytls-legacy-frame-reader"]
 [dependencies]
 core-types.workspace = true
 datapath.workspace = true
-dae-ebpf-support.workspace = true
+support.workspace = true
 dialer.workspace = true
 quic.workspace = true
 stream.workspace = true

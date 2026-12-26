@@ -58,7 +58,7 @@ pub(super) fn resident_cgroup_attach_evidence(
         native_runtime.pname_evidence(pname_rules_required, native_param_image);
     let cgroup_link_lifecycle = json!({
         "status": "owned-by-aya-runtime",
-        "attachMode": dae_ebpf_support::CGROUP_ATTACH_MODE_MULTI_COMPATIBLE,
+        "attachMode": ::support::CGROUP_ATTACH_MODE_MULTI_COMPATIBLE,
         "releaseBoundary": "resident-runtime-reset",
         "staleCleanup": "owned-link-drop",
         "programs": dae_cgroup_attach_matrix()

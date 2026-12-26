@@ -1,7 +1,7 @@
 mod build;
 mod session;
 
-use build::build_vless_mux_physical;
+use self::build::build_vless_mux_physical;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::pin::Pin;
