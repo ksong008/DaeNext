@@ -44,10 +44,9 @@ impl ProductRuntimeApplySnapshot {
 
 impl ProductRuntimeManager {
     pub(in crate::daed_product) fn begin_apply_generation(&self) -> String {
-        if let Ok(mut inner) = self.inner().lock() {
-            return inner.begin_apply_generation();
-        }
-        RuntimeApplyState::default().begin()
+        self.domain
+            .begin_apply_generation()
+            .unwrap_or_else(|| RuntimeApplyState::default().begin())
     }
 
     pub(in crate::daed_product) fn record_apply_identity(&self, generation: &str, phase: &str) {
@@ -67,9 +66,7 @@ impl ProductRuntimeManager {
         generation: &str,
         phase: &str,
     ) {
-        if let Ok(mut inner) = self.inner().lock() {
-            inner.set_apply_generation_phase(generation, phase);
-        }
+        self.domain.set_apply_generation_phase(generation, phase);
     }
 
     pub(in crate::daed_product) fn finish_apply_generation(
@@ -79,9 +76,8 @@ impl ProductRuntimeManager {
         failure: Option<(&str, &str)>,
         reconciliation_required: bool,
     ) {
-        if let Ok(mut inner) = self.inner().lock() {
-            inner.finish_apply_generation(generation, phase, failure, reconciliation_required);
-        }
+        self.domain
+            .finish_apply_generation(generation, phase, failure, reconciliation_required);
         self.record_apply_identity(generation, "after");
     }
 
