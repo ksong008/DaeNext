@@ -9,6 +9,8 @@ import re
 import sys
 from typing import Any
 
+from workspace_paths import package_dirs
+
 
 def is_test_path(path: pathlib.Path) -> bool:
     return (
@@ -37,7 +39,10 @@ def product_crate_imports(source: str) -> set[str]:
 def validate(root: pathlib.Path, policy: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     relative_root = pathlib.Path(policy.get("root", ""))
-    adapter_root = root / relative_root
+    daemon = package_dirs(root).get("dae-daemon")
+    if daemon is None or not relative_root.is_relative_to("src") or ".." in relative_root.parts:
+        return ["invalid or missing daemon adapter root"]
+    adapter_root = root / daemon / relative_root
     if not adapter_root.is_dir():
         return [f"daemon product adapter directory is missing: {relative_root}"]
 

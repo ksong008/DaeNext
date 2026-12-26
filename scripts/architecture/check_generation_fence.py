@@ -8,6 +8,8 @@ import pathlib
 import re
 import sys
 
+from workspace_paths import package_dirs
+
 
 DECLARATION = re.compile(
     r"\b(?:struct|enum|type)\s+([A-Za-z_][A-Za-z0-9_]*)\b"
@@ -75,12 +77,18 @@ def validate(root: pathlib.Path) -> list[str]:
     crates_root = root / "crates"
     if not crates_root.is_dir():
         return ["resident generation gate: crates directory is missing"]
-    resident_source_roots = sorted(crates_root.glob("dae-resident-*/src"))
+    packages = package_dirs(root)
+    resident_source_roots = sorted(
+        root / path / "src" for name, path in packages.items() if name.startswith("dae-resident-")
+    )
     if not resident_source_roots:
         return ["resident generation gate: resident source directories are missing"]
-    if not (crates_root / "dae-resident-core" / "src").is_dir():
+    if "dae-resident-core" not in packages:
         errors.append("resident generation gate: dae-resident-core source directory is missing")
     for crate_root in resident_source_roots:
+        if not crate_root.is_dir():
+            errors.append(f"resident source directory is missing: {crate_root}")
+            continue
         if crate_root.parent.name == "dae-resident-core":
             continue
         for path in sorted(crate_root.rglob("*.rs")):

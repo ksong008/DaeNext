@@ -40,7 +40,7 @@ if ! cargo clippy --locked "${cargo_args[@]}" --lib --bins --examples \
   exit 1
 fi
 
-python3 - "$audit_file" scripts/resident_production_panic_baseline.tsv "${packages[@]}" <<'PY'
+python3 - "$audit_file" scripts/resident_production_panic_baseline.tsv "$metadata_file" <<'PY'
 from __future__ import annotations
 
 import collections
@@ -48,10 +48,17 @@ import json
 import pathlib
 import sys
 
+from scripts.architecture.workspace_paths import package_dirs
 
 audit_path = pathlib.Path(sys.argv[1])
 baseline_path = pathlib.Path(sys.argv[2])
-resident_crates = set(sys.argv[3:])
+packages = package_dirs(pathlib.Path.cwd(), json.loads(pathlib.Path(sys.argv[3]).read_text()))
+resident_roots = {
+    path for name, path in packages.items() if name.startswith("dae-resident-")
+}
+if not resident_roots:
+    raise SystemExit("no resident source roots in workspace metadata")
+
 allowed_categories = {"InternalInvariant"}
 
 actual: collections.Counter[str] = collections.Counter()
@@ -71,10 +78,11 @@ with audit_path.open(encoding="utf-8") as audit:
         primary = next((span for span in spans if span.get("is_primary")), None)
         if primary is None:
             continue
-        source = primary["file_name"]
-        parts = pathlib.PurePosixPath(source).parts
-        if len(parts) >= 3 and parts[0] == "crates" and parts[1] in resident_crates:
-            actual[source] += 1
+        source = pathlib.Path(primary["file_name"])
+        if source.is_absolute() and source.is_relative_to(pathlib.Path.cwd()):
+            source = source.relative_to(pathlib.Path.cwd())
+        if any(source.is_relative_to(root) for root in resident_roots):
+            actual[source.as_posix()] += 1
 
 baseline: dict[str, tuple[int, str]] = {}
 with baseline_path.open(encoding="utf-8") as source:
@@ -100,9 +108,8 @@ with baseline_path.open(encoding="utf-8") as source:
             raise SystemExit(f"{baseline_path}:{line_number}: panic budget cannot be negative")
         source_path = pathlib.Path(path)
         if (
-            len(source_path.parts) < 3
-            or source_path.parts[0] != "crates"
-            or source_path.parts[1] not in resident_crates
+            ".." in source_path.parts
+            or not any(source_path.is_relative_to(root) for root in resident_roots)
             or not source_path.is_file()
         ):
             raise SystemExit(f"{baseline_path}:{line_number}: baseline source file is missing: {path}")

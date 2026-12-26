@@ -2,14 +2,43 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from check_generation_fence import validate
+from workspace_paths import package_dirs
 
 
 class GenerationFenceChecksTest(unittest.TestCase):
+    def test_metadata_resolves_nested_resident_sources(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "Cargo.toml").touch()
+            members = ["dae-resident-core", "dae-resident-dns"]
+            packages = []
+            for name in members:
+                folder = root / "crates" / "resident" / name
+                (folder / "src").mkdir(parents=True)
+                packages.append(dict(id=name, name=name, manifest_path=str(folder / "Cargo.toml")))
+            metadata = dict(packages=packages, workspace_members=members)
+            with patch("workspace_paths.subprocess.check_output", return_value=json.dumps(metadata)):
+                self.assertEqual(validate(root), [])
+                folder = root / "crates/resident/dae-resident-dns"
+                (folder / "src/lib.rs").write_text("pub struct GenerationFence<T>(T);\n")
+                self.assertTrue(any("outside dae-resident-core" in e for e in validate(root)))
+                (folder / "src").rename(folder / "moved")
+                self.assertTrue(any("missing" in e for e in validate(root)))
+
+    def test_incomplete_or_duplicate_metadata_fails(self) -> None:
+        root = Path("/project")
+        package = dict(id="a", name="a", manifest_path="/project/crates/group/a/Cargo.toml")
+        for entries in ([], [package, package]):
+            with self.assertRaises(ValueError):
+                package_dirs(root, dict(packages=entries, workspace_members=["a"]))
+
     @staticmethod
     def add_core(root: Path) -> None:
         core = root / "crates" / "dae-resident-core" / "src"

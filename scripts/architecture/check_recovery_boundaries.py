@@ -7,16 +7,21 @@ import argparse
 import pathlib
 import sys
 
+from workspace_paths import package_dirs
+
 
 RECOVERY_ENTRYPOINT = "recover_product_durable_state"
-RESIDENT_SERVICE = pathlib.Path("crates/dae-daemon/src/service_contract/resident_service.rs")
-PRODUCT_SERVER = pathlib.Path("crates/dae-daemon/src/daed_product/cli_commands/server.rs")
+RESIDENT_SERVICE = pathlib.Path("src/service_contract/resident_service.rs")
+PRODUCT_SERVER = pathlib.Path("src/daed_product/cli_commands/server.rs")
 
 
 def validate(root: pathlib.Path) -> list[str]:
     errors: list[str] = []
-    resident_path = root / RESIDENT_SERVICE
-    product_path = root / PRODUCT_SERVER
+    daemon = package_dirs(root).get("dae-daemon")
+    if daemon is None:
+        return ["daemon package is missing"]
+    resident_path = root / daemon / RESIDENT_SERVICE
+    product_path = root / daemon / PRODUCT_SERVER
     if not resident_path.is_file():
         errors.append(f"resident service source is missing: {RESIDENT_SERVICE}")
     if not product_path.is_file():

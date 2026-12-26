@@ -53,8 +53,8 @@ printf 'global {\n  log_level: info\n}\ndns {}\nrouting {\n  fallback: direct\n}
 rm -rf "$run_root"
 mkdir -p "$run_root"
 
-echo "building native Aya loader object from crates/dae-ebpf-program"
-echo "native object source: crates/dae-ebpf-program"
+echo "building native Aya loader object from crates/ebpf/dae-ebpf-program"
+echo "native object source: crates/ebpf/dae-ebpf-program"
 RUSTC_BOOTSTRAP=1 "${native_cargo[@]}" build --locked -Z build-std=core --manifest-path Cargo.toml \
   -p dae-ebpf-program \
   --target bpfel-unknown-none \

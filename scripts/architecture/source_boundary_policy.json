@@ -21,7 +21,7 @@
     "dae-resident-dns"
   ],
   "subtrees": [
-    "crates/dae-daemon/src/daed_product",
-    "crates/dae-daemon/src/production_runtime_owner"
+    "crates/app/dae-daemon/src/daed_product",
+    "crates/app/dae-daemon/src/production_runtime_owner"
   ]
 }

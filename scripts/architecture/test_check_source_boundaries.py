@@ -140,9 +140,18 @@ class SourceBoundaryGateTests(unittest.TestCase):
             source / "owner/pool.rs": 5,
             source / "owner/tests.rs": 7,
         }
-        counts = MODULE.summarize(paths, {source / "owner"})
+        counts = MODULE.summarize(paths, {source / "owner"}, {"fixture": source.parent})
         self.assertEqual(counts[source.parent], {"production": 17, "tests": 7})
         self.assertEqual(counts[source / "owner"], {"production": 5, "tests": 7})
+
+    def test_directory_move_keeps_package_and_subtree_deltas(self) -> None:
+        folder = Path("crates/group/fixture")
+        subtree = folder / "src/owner"
+        counts = MODULE.summarize(
+            {Path("crates/fixture/src/owner/a.rs"): -9, subtree / "a.rs": 10},
+            {subtree}, {"fixture": folder},
+        )
+        self.assertEqual(counts, {folder: {"production": 1}, subtree: {"production": 1}})
 
     def test_growth_includes_new_files_and_respects_moves_across_categories(self) -> None:
         self.git("init", "-q")

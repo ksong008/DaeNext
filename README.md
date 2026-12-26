@@ -264,7 +264,8 @@ expanded per-CPU metrics map.
 ## Getting Started
 
 DaeNext is a Cargo workspace. Build, test, fixture, and release paths are rooted
-at the repository root.
+at the repository root. See the [crate directory guide](crates/README.md)
+for package locations and common changes.
 
 **The native eBPF service runs without the `ip` and `tc` executables.** It
 configures interfaces, addresses, routes, and policy rules through Linux

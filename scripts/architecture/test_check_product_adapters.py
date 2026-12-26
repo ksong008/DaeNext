@@ -20,7 +20,7 @@ class ProductAdapterGateTests(unittest.TestCase):
         adapter = root / "crates" / "dae-daemon" / "src" / "daed_product"
         adapter.mkdir(parents=True)
         policy = {
-            "root": "crates/dae-daemon/src/daed_product",
+            "root": "src/daed_product",
             "allowed_top_level": ["api_routes", "api_routes.rs", "tests"],
             "adapter_roles": {
                 "control-adapter": ["api_routes", "api_routes.rs"],
