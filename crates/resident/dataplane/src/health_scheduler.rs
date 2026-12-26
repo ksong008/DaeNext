@@ -7,13 +7,11 @@ use tokio::sync::{
 };
 use tokio::task::JoinSet;
 
-#[path = "health_scheduler/executor.rs"]
 mod executor;
 pub(crate) use self::executor::ResidentHealthRuntimeConfig;
 #[cfg(test)]
 use self::executor::build_resident_health_runtime;
 use self::executor::resident_health_runtime_contract;
-#[path = "health_scheduler/schedule.rs"]
 mod schedule;
 use self::schedule::*;
 
@@ -239,11 +237,11 @@ pub(crate) async fn resident_health_scheduler_async(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/runtime/health_scheduler/helpers.rs"]
+#[path = "../tests/unit/runtime/health_scheduler/helpers.rs"]
 mod test_helpers;
 #[cfg(test)]
 pub(crate) use self::test_helpers::resident_health_scheduler_loop;
 
 #[cfg(test)]
-#[path = "../../tests/unit/runtime/health_scheduler.rs"]
+#[path = "../tests/unit/runtime/health_scheduler.rs"]
 mod tests;

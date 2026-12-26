@@ -360,5 +360,5 @@ fn select_or_restore(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/runtime/selection_recovery.rs"]
+#[path = "../tests/unit/runtime/selection_recovery.rs"]
 mod selection_recovery;

@@ -71,11 +71,11 @@ fn empty_registry_runtime_is_owned_and_joinable() {
 #[test]
 fn daemon_hysteria2_consumers_receive_the_generation_owner_handle() {
     let consumers = [
-        include_str!("../../../dataplane/src/runtime/generation_builder.rs"),
+        include_str!("../../../dataplane/src/generation_builder.rs"),
         include_str!("../../../tcp/src/proxy_fetch.rs"),
         include_str!("../../../udp/src/udp/session_actor.rs"),
         include_str!("../../../dataplane/src/udp/proxy_dns_forwarder.rs"),
-        include_str!("../../../dataplane/src/runtime/health_scheduler.rs"),
+        include_str!("../../../dataplane/src/health_scheduler.rs"),
         include_str!("../../../dataplane/src/probe/native_tcp/quic_stream.rs"),
     ];
     for source in consumers {

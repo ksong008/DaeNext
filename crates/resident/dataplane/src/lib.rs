@@ -105,20 +105,16 @@ pub(crate) use adapters::{
 };
 pub(crate) use resolver::ResidentDnsUdpRuntimeConfig;
 
-#[path = "runtime/defaults.rs"]
 mod defaults;
 pub(crate) use self::defaults::*;
-#[path = "runtime/runtime.rs"]
 mod runtime;
 pub(crate) use self::runtime::*;
-#[path = "runtime/generation.rs"]
 mod generation;
 pub(crate) use self::generation::ResidentDataplaneGeneration;
 use self::generation::{
     ResidentDataplaneGenerationLifetime, ResidentGenerationDrainControl,
     next_resident_dataplane_generation_id,
 };
-#[path = "runtime/generation_builder.rs"]
 mod generation_builder;
 use self::generation_builder::*;
 #[cfg(test)]
@@ -129,23 +125,17 @@ pub(crate) use ::executor::{
     ResidentGenerationDrainHooks, ResidentGenerationDrainPolicy, ResidentRuntimeCleanupInventory,
     ResidentRuntimeCleanupReporter,
 };
-#[path = "runtime/read_view.rs"]
 mod read_view;
 pub(crate) use self::read_view::ResidentDataplaneReadHandle;
 use self::read_view::ResidentRuntimeOwnerReadHandle;
-#[path = "runtime/group_selector_summary.rs"]
 mod group_selector_summary;
 pub(crate) use self::group_selector_summary::*;
-#[path = "runtime/workers.rs"]
 mod workers;
 use self::dns_listener::*;
-#[path = "runtime/socket_buffers.rs"]
 mod socket_buffers;
 pub(crate) use self::socket_buffers::*;
-#[path = "runtime/resources.rs"]
 mod resources;
 use self::resources::*;
-#[path = "runtime/udp_resources.rs"]
 mod udp_resources;
 use self::udp_resources::*;
 pub const RESIDENT_MANUAL_PROBE_TASK_NAME: &str = "daed-latency";
@@ -170,7 +160,6 @@ pub(crate) use ::transport::{
     TuicOwnerRegistryHandle, TuicTransportLease, start_tuic_owner_registry,
     start_tuic_owner_registry_on,
 };
-#[path = "runtime/transport_identity.rs"]
 #[cfg(any(test, feature = "benchmark-support"))]
 mod transport_identity;
 #[cfg(test)]
@@ -202,7 +191,6 @@ pub(crate) use ::transport::ResidentTransportOwnerRegistries;
 #[cfg(test)]
 #[path = "../tests/unit/runtime/anytls_owner_live.rs"]
 mod anytls_owner_live_tests;
-#[path = "runtime/health_checks.rs"]
 mod health_checks;
 #[cfg(test)]
 #[path = "../tests/unit/runtime/hysteria2_owner.rs"]
@@ -220,12 +208,9 @@ mod quic_owner_external_live_tests;
 #[path = "../tests/unit/runtime/tuic_owner_live.rs"]
 mod tuic_owner_live_tests;
 pub(crate) use self::health_checks::*;
-#[path = "runtime/health_scheduler.rs"]
 mod health_scheduler;
 pub(crate) use self::health_scheduler::*;
-#[path = "runtime/matrix.rs"]
 mod matrix;
-#[path = "runtime/remote_strategy.rs"]
 mod remote_strategy;
 use self::matrix::*;
 pub(crate) use self::runtime_owner::*;

@@ -551,5 +551,5 @@ fn read_env_usize(name: &'static str) -> Option<usize> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/runtime/resources.rs"]
+#[path = "../tests/unit/runtime/resources.rs"]
 mod tests;

@@ -1,6 +1,5 @@
 use super::*;
 
-#[path = "dimensions/materialized.rs"]
 mod materialized;
 
 pub(super) use self::materialized::project_materialized_execution_shape;

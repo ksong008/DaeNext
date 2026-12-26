@@ -1,11 +1,8 @@
 use super::*;
-#[path = "matrix/ownership.rs"]
 mod ownership;
 use self::ownership::*;
-#[path = "matrix/source_reconciliation.rs"]
 pub(crate) mod source_reconciliation;
 use self::source_reconciliation::*;
-#[path = "matrix/source_materialization.rs"]
 mod source_materialization;
 use self::source_materialization::*;
 
@@ -622,7 +619,7 @@ pub(super) fn resident_proxy_group_plan_summary_json(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/runtime/matrix/helpers.rs"]
+#[path = "../tests/unit/runtime/matrix/helpers.rs"]
 mod test_helpers;
 #[cfg(test)]
 pub(super) use self::test_helpers::resident_expanded_source_matrix_rows;

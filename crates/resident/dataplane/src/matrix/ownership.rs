@@ -1,6 +1,5 @@
 use super::*;
 
-#[path = "ownership/mapper.rs"]
 mod mapper;
 use self::mapper::{materialized_execution_shape, materialized_runtime_ownership};
 
@@ -54,9 +53,9 @@ pub(super) fn effective_materialized_runtime_ownership(
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/runtime/matrix/ownership/real_plan.rs"]
+#[path = "../../tests/unit/runtime/matrix/ownership/real_plan.rs"]
 mod real_plan_tests;
 
 #[cfg(test)]
-#[path = "../../../tests/unit/runtime/matrix/ownership.rs"]
+#[path = "../../tests/unit/runtime/matrix/ownership.rs"]
 mod tests;

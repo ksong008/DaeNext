@@ -251,5 +251,5 @@ impl ResidentUdpRuntimeConfig {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/runtime/udp_resources.rs"]
+#[path = "../tests/unit/runtime/udp_resources.rs"]
 mod tests;

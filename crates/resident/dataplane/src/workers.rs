@@ -539,5 +539,5 @@ fn wait_for_listener_adoption(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/runtime/listener_ready.rs"]
+#[path = "../tests/unit/runtime/listener_ready.rs"]
 mod listener_ready_tests;
