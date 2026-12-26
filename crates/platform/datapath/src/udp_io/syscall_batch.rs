@@ -252,17 +252,69 @@ pub struct UdpSendMessage<'a> {
 }
 
 pub fn try_sendmmsg(fd: RawFd, datagrams: &[UdpSendMessage<'_>]) -> io::Result<usize> {
-    if datagrams.is_empty() {
-        return Ok(0);
+    try_sendmmsg_by(fd, datagrams.len(), |i| UdpSendMessage {
+        payload: datagrams[i].payload,
+        peer: datagrams[i].peer,
+    })
+}
+
+/// Submit a prefix of at most 32 datagrams, borrowing each payload directly
+/// from its owner. Only the accepted prefix may be discarded by the caller.
+pub fn try_sendmmsg_by<'a>(
+    fd: RawFd,
+    len: usize,
+    get: impl Fn(usize) -> UdpSendMessage<'a>,
+) -> io::Result<usize> {
+    match len {
+        0 => Ok(0),
+        1 => send_one(fd, get(0)),
+        _ => send_many(fd, len.min(UDP_RECV_SYSCALL_BATCH_LIMIT_MAX), get),
     }
-    let count = datagrams.len().min(UDP_RECV_SYSCALL_BATCH_LIMIT_MAX);
+}
+
+fn send_one(fd: RawFd, datagram: UdpSendMessage<'_>) -> io::Result<usize> {
+    let address = datagram.peer.map(socket_addr_to_storage);
+    let (ptr, length) = match &address {
+        Some((storage, len)) => (std::ptr::from_ref(storage).cast(), *len),
+        None => (std::ptr::null(), 0),
+    };
+    loop {
+        // SAFETY: payload and optional sockaddr remain live until sendto
+        // returns. A null address uses the connected peer.
+        let n = unsafe {
+            libc::sendto(
+                fd,
+                datagram.payload.as_ptr().cast(),
+                datagram.payload.len(),
+                MMSG_DONTWAIT,
+                ptr,
+                length,
+            )
+        };
+        if n >= 0 {
+            return Ok(1);
+        }
+        let err = io::Error::last_os_error();
+        if err.kind() != io::ErrorKind::Interrupted {
+            return Err(err);
+        }
+    }
+}
+
+// Do not include the descriptor frame in the scalar path or a future.
+#[inline(never)]
+fn send_many<'a>(
+    fd: RawFd,
+    count: usize,
+    get: impl Fn(usize) -> UdpSendMessage<'a>,
+) -> io::Result<usize> {
     let mut addresses: [libc::sockaddr_storage; UDP_RECV_SYSCALL_BATCH_LIMIT_MAX] =
         unsafe { std::mem::zeroed() };
-    let mut address_lengths = [0 as libc::socklen_t; UDP_RECV_SYSCALL_BATCH_LIMIT_MAX];
     let mut iovecs: [libc::iovec; UDP_RECV_SYSCALL_BATCH_LIMIT_MAX] = unsafe { std::mem::zeroed() };
     let mut messages: [libc::mmsghdr; UDP_RECV_SYSCALL_BATCH_LIMIT_MAX] =
         unsafe { std::mem::zeroed() };
-    for (index, datagram) in datagrams[..count].iter().enumerate() {
+    for index in 0..count {
+        let datagram = get(index);
         iovecs[index] = libc::iovec {
             iov_base: datagram.payload.as_ptr().cast_mut().cast::<libc::c_void>(),
             iov_len: datagram.payload.len(),
@@ -272,10 +324,9 @@ pub fn try_sendmmsg(fd: RawFd, datagrams: &[UdpSendMessage<'_>]) -> io::Result<u
         if let Some(peer) = datagram.peer {
             let (storage, length) = socket_addr_to_storage(peer);
             addresses[index] = storage;
-            address_lengths[index] = length;
             messages[index].msg_hdr.msg_name =
                 (&mut addresses[index] as *mut libc::sockaddr_storage).cast::<libc::c_void>();
-            messages[index].msg_hdr.msg_namelen = address_lengths[index];
+            messages[index].msg_hdr.msg_namelen = length;
         }
     }
     loop {
@@ -296,8 +347,7 @@ pub fn try_sendmmsg(fd: RawFd, datagrams: &[UdpSendMessage<'_>]) -> io::Result<u
         }
         let sent = sent as usize;
         debug_assert!(
-            (0..sent)
-                .all(|index| messages[index].msg_len as usize == datagrams[index].payload.len())
+            (0..sent).all(|index| messages[index].msg_len as usize == iovecs[index].iov_len)
         );
         return Ok(sent);
     }

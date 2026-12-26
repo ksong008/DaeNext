@@ -38,6 +38,7 @@ impl ProductHttpRequestReadMetrics {
 
 #[derive(Debug, Default)]
 pub struct ProductHttpMetrics {
+    idle_waker: std::sync::OnceLock<std::task::Waker>,
     configured_workers: AtomicU64,
     queue_capacity: AtomicU64,
     worker_stack_bytes: AtomicU64,
@@ -119,12 +120,21 @@ impl ProductHttpMetrics {
         self.active_connections.fetch_add(1, Ordering::Relaxed);
     }
 
+    pub fn set_idle_waker(&self, waker: std::task::Waker) {
+        let _ = self.idle_waker.set(waker);
+    }
+
     pub fn closed(&self) {
-        let _ = self.active_connections.try_update(
-            Ordering::Relaxed,
+        let previous = self.active_connections.try_update(
+            Ordering::AcqRel,
             Ordering::Relaxed,
             |connections| Some(connections.saturating_sub(1)),
         );
+        if previous == Ok(1)
+            && let Some(waker) = self.idle_waker.get()
+        {
+            waker.wake_by_ref();
+        }
     }
 
     pub fn sse_opened(&self) {
@@ -132,11 +142,16 @@ impl ProductHttpMetrics {
     }
 
     pub fn sse_closed(&self) {
-        let _ = self.active_sse_connections.try_update(
-            Ordering::Relaxed,
+        let previous = self.active_sse_connections.try_update(
+            Ordering::AcqRel,
             Ordering::Relaxed,
             |connections| Some(connections.saturating_sub(1)),
         );
+        if previous == Ok(1)
+            && let Some(waker) = self.idle_waker.get()
+        {
+            waker.wake_by_ref();
+        }
     }
 
     pub fn sse_enqueued(&self) {
@@ -154,11 +169,16 @@ impl ProductHttpMetrics {
     }
 
     pub fn sse_submission_rollback(&self) {
-        let _ = self
-            .sse_queue_depth
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |depth| {
-                Some(depth.saturating_sub(1))
-            });
+        let previous =
+            self.sse_queue_depth
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |depth| {
+                    Some(depth.saturating_sub(1))
+                });
+        if previous == Ok(1)
+            && let Some(waker) = self.idle_waker.get()
+        {
+            waker.wake_by_ref();
+        }
     }
 
     pub fn sse_completed(&self) {

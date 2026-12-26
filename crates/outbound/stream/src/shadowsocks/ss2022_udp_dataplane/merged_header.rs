@@ -14,16 +14,7 @@ pub(super) fn encode_merged_header_packet(
     payload: &[u8],
     timestamp: u64,
 ) -> Result<Ss2022UdpEncodedPacket, OutboundError> {
-    let nonce = packet_nonce.ok_or_else(|| {
-        OutboundError::BadShadowsocks("SS2022 UDP XChaCha packet nonce is required".to_owned())
-    })?;
-    if nonce.len() != conf.packet_nonce_len {
-        return Err(OutboundError::BadShadowsocks(format!(
-            "SS2022 UDP packet nonce length must be {}, got {}",
-            conf.packet_nonce_len,
-            nonce.len()
-        )));
-    }
+    let nonce = checked_packet_nonce(conf, packet_nonce)?;
     let mut message = Vec::new();
     message.extend_from_slice(&session_id);
     message.extend_from_slice(&packet_id.to_be_bytes());
@@ -153,4 +144,21 @@ pub(super) fn decode_merged_header_packet(
             "SS2022 UDP unexpected packet type: {packet_type}"
         ))),
     }
+}
+
+pub(super) fn checked_packet_nonce<'a>(
+    conf: &CipherConf2022,
+    packet_nonce: Option<&'a [u8]>,
+) -> Result<&'a [u8], OutboundError> {
+    let nonce = packet_nonce.ok_or_else(|| {
+        OutboundError::BadShadowsocks("SS2022 UDP XChaCha packet nonce is required".to_owned())
+    })?;
+    if nonce.len() != conf.packet_nonce_len {
+        return Err(OutboundError::BadShadowsocks(format!(
+            "SS2022 UDP packet nonce length must be {}, got {}",
+            conf.packet_nonce_len,
+            nonce.len()
+        )));
+    }
+    Ok(nonce)
 }

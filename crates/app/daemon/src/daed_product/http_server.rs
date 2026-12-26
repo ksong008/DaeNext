@@ -41,6 +41,9 @@ pub(super) fn serve_forever(
             }
         };
     let queue = Arc::new(ProductHttpJobQueue::new(config.queue_capacity));
+    let maintenance = queue.maintenance_waker();
+    app.ui_runtime.set_maintenance_waker(maintenance.clone());
+    app.http_metrics.set_idle_waker(maintenance);
     let connections = Arc::new(ProductHttpConnectionRegistry::default());
     let mut handles: Vec<thread::JoinHandle<()>> = Vec::with_capacity(config.worker_count);
     for index in 0..config.worker_count {
@@ -153,9 +156,7 @@ pub(super) fn serve_forever(
             }
             Err(_) if app.shutdown.is_requested() => break,
             Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                if let Err(err) =
-                    wait_for_listener_readiness(&listener, LISTENER_SHUTDOWN_CHECK_INTERVAL)
-                {
+                if let Err(err) = wait_for_listener_event(&listener) {
                     accept_error = Some(err);
                     app.shutdown.request(0);
                     break;
@@ -207,8 +208,15 @@ fn product_http_worker_loop(
 ) {
     let mut reclaim_worker = app.ui_runtime.register_reclaim_worker();
     let mut allocator_worker = allocator_register_reclaim_worker(AllocatorWorkerKind::Http);
+    let wake = std::task::Waker::from(Arc::clone(&queue));
+    allocator_worker.set_waker(wake.clone());
+    reclaim_worker.set_waker(wake);
+    let mut observed = 0;
     loop {
-        match queue.receive_timeout(PRODUCT_HTTP_WORKER_RECV_TIMEOUT) {
+        allocator_worker.poll();
+        reclaim_worker.poll(&app.ui_runtime, &metrics);
+        let previous = observed;
+        match queue.receive_until(&mut observed, reclaim_worker.next_poll()) {
             Ok(job) => {
                 metrics.dequeued();
                 let _connection = match connections.register(&job.stream) {
@@ -239,11 +247,16 @@ fn product_http_worker_loop(
                 }
                 metrics.closed();
             }
-            Err(ProductHttpQueueReceiveError::Timeout) => {}
+            Err(ProductHttpQueueReceiveError::Timeout) => {
+                if previous == observed {
+                    app.ui_runtime.maintain(&metrics, &mut reclaim_worker);
+                    if let Some(at) = app.ui_runtime.next_maintenance(&metrics) {
+                        queue.schedule_maintenance(at);
+                    }
+                }
+            }
             Err(ProductHttpQueueReceiveError::Closed) => break,
         }
-        allocator_worker.poll();
-        app.ui_runtime.maintain(&metrics, &mut reclaim_worker);
     }
 }
 

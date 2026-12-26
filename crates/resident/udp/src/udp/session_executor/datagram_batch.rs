@@ -60,7 +60,65 @@ impl UdpSessionExecutor {
     }
 }
 
+/// Only allocated by a relay which has actually batched datagrams. Offsets
+/// survive Vec growth. No borrowed pointer is retained between writable polls.
+#[derive(Default)]
+pub(super) struct DatagramBatch {
+    bytes: Vec<u8>,
+    ends: [usize; 32],
+    count: usize,
+    small_runs: u8,
+}
+
+impl DatagramBatch {
+    pub(super) fn len(&self) -> usize {
+        self.count
+    }
+
+    fn packet(&self, i: usize) -> &[u8] {
+        let start = if i == 0 { 0 } else { self.ends[i - 1] };
+        &self.bytes[start..self.ends[i]]
+    }
+
+    fn reset(&mut self) {
+        const NORMAL: usize = 16 * 1024;
+        let used = self.bytes.len();
+        self.count = 0;
+        self.bytes.clear();
+        if self.bytes.capacity() > 256 * 1024 {
+            self.bytes = Vec::new();
+            self.small_runs = 0;
+        } else if self.bytes.capacity() > NORMAL * 2 && used <= NORMAL {
+            self.small_runs += 1;
+            if self.small_runs >= 8 {
+                self.bytes.shrink_to(NORMAL);
+                self.small_runs = 0;
+            }
+        } else {
+            self.small_runs = 0;
+        }
+    }
+}
+
 impl DatagramRelay {
+    pub(super) fn enqueue(
+        &mut self,
+        encode: impl FnOnce(&mut Vec<u8>) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let batch = self.batch.get_or_insert_with(Box::default);
+        if batch.len() >= self.batch_limit.min(batch.ends.len()) {
+            return Err(format!(
+                "UDP outbound batch exceeds {} packets",
+                self.batch_limit
+            ));
+        }
+        let start = batch.bytes.len();
+        encode(&mut batch.bytes).inspect_err(|_| batch.bytes.truncate(start))?;
+        batch.ends[batch.count] = batch.bytes.len();
+        batch.count += 1;
+        Ok(())
+    }
+
     fn begin_batch(&mut self, limit: usize) -> bool {
         // The syscall adapter has fixed 32-slot arrays. Profile limits may be
         // smaller, and scalar diagnostic builds must bypass batching entirely.
@@ -69,33 +127,37 @@ impl DatagramRelay {
             return false;
         }
         self.batch_limit = limit;
-        self.batch = Some(Vec::with_capacity(limit));
+        if let Some(batch) = &mut self.batch
+            && batch.len() != 0
+        {
+            batch.reset();
+        }
         true
     }
 
     async fn flush_batch(&mut self, mark: u32) -> SmallVec<[Result<(), String>; 1]> {
-        let batch = self.batch.take().unwrap_or_default();
+        self.batch_limit = 0;
+        let Some(mut batch) = self.batch.take() else {
+            return SmallVec::new();
+        };
         let mut results = SmallVec::with_capacity(batch.len());
-        if cfg!(feature = "test-scalar-udp-send") {
-            for packet in batch {
-                results.push(self.send_batch_packet(&packet, mark).await);
-            }
-            return results;
-        }
         while results.len() < batch.len() {
+            let start = results.len();
+            if batch.len() - start == 1 || cfg!(feature = "test-scalar-udp-send") {
+                results.push(self.send_batch_packet(batch.packet(start), mark).await);
+                continue;
+            }
             let remote = self.remote_candidates.get(self.selected_index).copied();
             let sent = match (&self.socket, remote) {
                 (Some(socket), Some(remote)) => {
-                    let messages: Vec<_> = batch[results.len()..]
-                        .iter()
-                        .map(|packet| UdpSendMessage {
-                            payload: packet,
-                            peer: Some(remote),
-                        })
-                        .collect();
                     socket
                         .async_io(tokio::io::Interest::WRITABLE, || {
-                            try_sendmmsg(socket.as_raw_fd(), &messages)
+                            try_sendmmsg_by(socket.as_raw_fd(), batch.len() - start, |i| {
+                                UdpSendMessage {
+                                    payload: batch.packet(start + i),
+                                    peer: Some(remote),
+                                }
+                            })
                         })
                         .await
                 }
@@ -106,12 +168,14 @@ impl DatagramRelay {
                 // Only the unaccepted suffix falls back to normal candidate
                 // failover. A successful sendmmsg prefix is never replayed.
                 _ => {
-                    for packet in &batch[results.len()..] {
-                        results.push(self.send_batch_packet(packet, mark).await);
+                    for i in start..batch.len() {
+                        results.push(self.send_batch_packet(batch.packet(i), mark).await);
                     }
                 }
             }
         }
+        batch.reset();
+        self.batch = Some(batch);
         results
     }
 

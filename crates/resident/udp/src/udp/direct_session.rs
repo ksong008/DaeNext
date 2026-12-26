@@ -221,22 +221,20 @@ async fn drive_direct_session(
                 }
                 let batch = context.collect_outbound_batch(managed, &mut receiver);
                 packets += batch.len().saturating_sub(1) as u64;
-                let batch: SmallVec<[_; 1]> = batch.into_iter().map(|mut packet| {
+                let mut batch: SmallVec<[_; 1]> = batch.into_iter().map(|mut packet| {
                     let mut work = packet.work.take();
                     if let Some(work) = work.as_mut() { work.transition(ResidentUdpWorkStage::Processing); }
                     let queued = super::session_actor::UdpQueuedPacketGuard::new(&context.metrics, packet.payload.len());
                     (packet, work, queued)
                 }).collect();
-                let datagrams: SmallVec<[_; 1]> = batch.iter().map(|(managed, _, _)| UdpSendMessage {
-                    payload: &managed.payload, peer: Some(key.original_destination()),
-                }).collect();
                 let Some(session_ref) = session.as_ref() else { stop_reason = "direct-session-missing".to_owned(); break 'session; };
                 let send_results = tokio::select! {
                     biased;
                     _ = stop_listener.cancelled() => { stop_reason = "generation-stop".to_owned(); break 'session; }
-                    result = time::timeout(RESIDENT_UDP_RESPONSE_TIMEOUT, session_ref.send_batch(&datagrams)) => result,
+                    result = time::timeout(RESIDENT_UDP_RESPONSE_TIMEOUT, session_ref.send_batch(&mut batch, |entry| UdpSendMessage {
+                        payload: &entry.0.payload, peer: Some(key.original_destination())
+                    })) => result,
                 };
-                drop(datagrams);
                 let timed_out = send_results.is_err();
                 let send_results = send_results.unwrap_or_else(|_| (0..batch.len()).map(|_| Err("direct UDP batch send timed out".to_owned())).collect());
                 if !timed_out && let Some(state) = &progress {
@@ -460,23 +458,26 @@ impl DirectUdpSession {
         })
     }
 
-    async fn send_batch(
+    async fn send_batch<T>(
         &self,
-        datagrams: &[UdpSendMessage<'_>],
+        batch: &mut [T],
+        get: impl Fn(&T) -> UdpSendMessage<'_> + Copy,
     ) -> SmallVec<[Result<(), String>; 1]> {
-        let mut results = SmallVec::with_capacity(datagrams.len());
-        if datagrams.len() == 1 || cfg!(feature = "test-scalar-udp-send") {
-            for datagram in datagrams {
-                results.push(self.send_datagram(datagram).await);
+        let count = batch.len();
+        let mut results = SmallVec::with_capacity(count);
+        while results.len() < count {
+            let start = results.len();
+            if count - start == 1 || cfg!(feature = "test-scalar-udp-send") {
+                results.push(self.send_datagram(&get(&batch[start])).await);
+                continue;
             }
-            return results;
-        }
-        while results.len() < datagrams.len() {
-            let remaining = &datagrams[results.len()..];
+            // UdpPayload can own a Send-only admission guard. Retain an
+            // exclusive borrow and project the payload inside the synchronous call.
+            let suffix = &mut batch[start..];
             match self
                 .socket
-                .async_io(tokio::io::Interest::WRITABLE, || {
-                    try_sendmmsg(self.socket.as_raw_fd(), remaining)
+                .async_io(tokio::io::Interest::WRITABLE, move || {
+                    try_sendmmsg_by(self.socket.as_raw_fd(), suffix.len(), |i| get(&suffix[i]))
                 })
                 .await
             {
@@ -484,7 +485,7 @@ impl DirectUdpSession {
                 _ => {
                     // Isolate an invalid datagram without replaying a prefix
                     // already accepted by the kernel.
-                    results.push(self.send_datagram(&remaining[0]).await);
+                    results.push(self.send_datagram(&get(&batch[start])).await);
                 }
             }
         }
