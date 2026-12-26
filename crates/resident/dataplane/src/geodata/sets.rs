@@ -1,6 +1,6 @@
 use super::*;
 
-fn domain_key_name(key: DomainKey) -> &'static str {
+pub(crate) fn domain_key_name(key: DomainKey) -> &'static str {
     match key {
         DomainKey::Full => "full",
         DomainKey::Keyword => "keyword",

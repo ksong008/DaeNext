@@ -58,7 +58,7 @@ struct TuicEndpointDrainGuard {
 
 impl TuicEndpointDrainGuard {
     fn new(metrics: Arc<TuicOwnerRegistryMetrics>, requested: usize) -> Self {
-        metrics.begin_endpoint_drain(requested);
+        metrics.endpoint_drain.begin(requested);
         Self {
             metrics,
             requested,
@@ -67,7 +67,12 @@ impl TuicEndpointDrainGuard {
     }
 
     fn finish(mut self, report: QuicEndpointDrainReport) {
-        self.metrics.finish_endpoint_drain(report);
+        self.metrics.endpoint_drain.finish(report);
+        if !report.is_complete() {
+            self.metrics
+                .shutdown_timed_out
+                .store(true, Ordering::Release);
+        }
         self.finished = true;
     }
 }
@@ -77,9 +82,7 @@ impl Drop for TuicEndpointDrainGuard {
         if self.finished {
             return;
         }
-        self.metrics
-            .endpoint_drain_timed_out
-            .store(self.requested, Ordering::Release);
+        self.metrics.endpoint_drain.cancel(self.requested);
         self.metrics
             .shutdown_timed_out
             .store(true, Ordering::Release);

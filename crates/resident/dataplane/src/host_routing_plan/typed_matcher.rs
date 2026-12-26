@@ -1,4 +1,5 @@
 use super::*;
+use crate::geodata::domain_key_name;
 
 type UserspaceMatcherTypedSets = (
     Vec<RoutingSharedDomainSet>,
@@ -14,15 +15,6 @@ pub fn domain_set_json(set: &ResidentDomainSet) -> Value {
         "sample_values": set.values.patterns().iter().take(8).collect::<Vec<_>>(),
         "values_truncated": set.values.patterns().len() > 8,
     })
-}
-
-fn domain_key_name(key: DomainKey) -> &'static str {
-    match key {
-        DomainKey::Full => "full",
-        DomainKey::Keyword => "keyword",
-        DomainKey::Suffix => "suffix",
-        DomainKey::Regex => "regex",
-    }
 }
 
 pub(crate) fn userspace_matcher_typed_sets(

@@ -173,11 +173,7 @@ impl TuicOwnerRegistryHandle {
             "heartbeatCommands": self.metrics.heartbeat_commands.load(Ordering::Relaxed),
             "heartbeatFailures": self.metrics.heartbeat_failures.load(Ordering::Relaxed),
             "registryOwnershipReleased": self.metrics.active_owners.load(Ordering::Acquire) == 0,
-            "endpointDrain": {
-                "requested": self.metrics.endpoint_drain_requested.load(Ordering::Acquire),
-                "completed": self.metrics.endpoint_drain_completed.load(Ordering::Acquire),
-                "timedOut": self.metrics.endpoint_drain_timed_out.load(Ordering::Acquire),
-            },
+            "endpointDrain": self.metrics.endpoint_drain.snapshot(),
             "shutdownTimedOut": self.metrics.shutdown_timed_out.load(Ordering::Relaxed),
             "budget": {
                 "owners": self.resources.owner_limit(),
