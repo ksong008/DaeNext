@@ -323,7 +323,11 @@ impl UdpReplyDispatcher {
         self.handle.clone()
     }
 
-    pub async fn shutdown(mut self, deadline: time::Instant) -> Value {
+    pub async fn shutdown(self, deadline: time::Instant) -> Value {
+        self.shutdown_outcome(deadline).await.into_report()
+    }
+
+    pub async fn shutdown_outcome(mut self, deadline: time::Instant) -> UdpReplyShutdown {
         self.handle.closing.store(true, Ordering::Release);
         for stop in self.stops.drain(..) {
             let _ = stop.send(());
@@ -339,7 +343,7 @@ impl UdpReplyDispatcher {
         let mut graceful = true;
         for task in &mut self.tasks {
             let shutdown = shutdown_resident_owned_task(task, deadline).await;
-            completed_safely &= shutdown.status() == "pass";
+            completed_safely &= shutdown.completed_safely();
             graceful &= shutdown.graceful();
             closed_sockets = closed_sockets.saturating_add(shutdown.output.unwrap_or(0));
             joined += usize::from(shutdown.joined);
@@ -350,19 +354,51 @@ impl UdpReplyDispatcher {
                 errors.push(error);
             }
         }
-        let completion_mode = if !completed_safely {
-            "incomplete"
-        } else if forced != 0 {
-            "forced-bounded"
-        } else {
-            "graceful"
-        };
+        UdpReplyShutdown {
+            mode: lifecycle::CleanupMode::from_results(completed_safely, forced != 0, !graceful),
+            task_count,
+            closed_sockets,
+            joined,
+            forced,
+            cancelled,
+            panicked,
+            errors,
+        }
+    }
+}
+
+pub struct UdpReplyShutdown {
+    mode: lifecycle::CleanupMode,
+    task_count: usize,
+    closed_sockets: usize,
+    joined: usize,
+    forced: usize,
+    cancelled: usize,
+    panicked: usize,
+    errors: Vec<String>,
+}
+
+impl UdpReplyShutdown {
+    pub fn mode(&self) -> lifecycle::CleanupMode {
+        self.mode
+    }
+    pub fn into_report(self) -> Value {
+        let Self {
+            mode,
+            task_count,
+            closed_sockets,
+            joined,
+            forced,
+            cancelled,
+            panicked,
+            errors,
+        } = self;
         let first_error = errors.first().cloned();
         json!({
-            "status": if completed_safely { "pass" } else { "fail" },
-            "safetyStatus": if completed_safely { "pass" } else { "fail" },
-            "graceful": graceful,
-            "completionMode": completion_mode,
+            "status": mode.status(),
+            "safetyStatus": mode.status(),
+            "graceful": mode.graceful(),
+            "completionMode": mode.as_str(),
             "closedSockets": closed_sockets,
             "taskJoined": joined == task_count,
             "taskForced": forced != 0,

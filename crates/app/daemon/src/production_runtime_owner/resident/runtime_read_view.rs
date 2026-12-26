@@ -41,6 +41,20 @@ impl ResidentProductionRuntimeReadHandle {
         }
     }
 
+    pub(crate) fn group_selector_snapshot_map(&self) -> std::collections::BTreeMap<String, Value> {
+        self.dataplane
+            .as_ref()
+            .map(ResidentDataplaneReadHandle::group_selector_snapshot_map)
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn group_selector_digest(&self) -> serde_json::Result<Option<[u8; 32]>> {
+        self.dataplane
+            .as_ref()
+            .map(ResidentDataplaneReadHandle::group_selector_digest)
+            .transpose()
+    }
+
     pub(super) fn mark_stopped(&self) {
         self.running.store(false, Ordering::Release);
     }

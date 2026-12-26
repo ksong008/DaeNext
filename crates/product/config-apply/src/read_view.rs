@@ -15,19 +15,8 @@ pub enum RuntimeReadBackend {
     },
 }
 
-enum ProductRuntimeInstanceReadView {
-    Resident(Box<dyn FnOnce() -> Value + Send>),
-    Fake {
-        started_at: String,
-        tproxy_port: u16,
-    },
-    Stopped {
-        fake_runtime_enabled: bool,
-    },
-}
-
 pub struct ProductRuntimeReadSnapshot {
-    runtime: ProductRuntimeInstanceReadView,
+    runtime: RuntimeReadBackend,
     traffic_carry: RuntimeTrafficCarry,
     last_transition_at: Option<String>,
     runtime_started_at: Option<String>,
@@ -49,25 +38,8 @@ impl ProductRuntimeReadSnapshot {
         coordinator: Value,
         backend: RuntimeReadBackend,
     ) -> Self {
-        let runtime = match backend {
-            RuntimeReadBackend::Resident(summary) => {
-                ProductRuntimeInstanceReadView::Resident(summary)
-            }
-            RuntimeReadBackend::Fake {
-                started_at,
-                tproxy_port,
-            } => ProductRuntimeInstanceReadView::Fake {
-                started_at,
-                tproxy_port,
-            },
-            RuntimeReadBackend::Stopped {
-                fake_runtime_enabled,
-            } => ProductRuntimeInstanceReadView::Stopped {
-                fake_runtime_enabled,
-            },
-        };
         Self {
-            runtime,
+            runtime: backend,
             traffic_carry: state.traffic_carry,
             last_transition_at: state.last_transition_at.clone(),
             runtime_started_at: state.runtime_started_at.clone(),
@@ -95,7 +67,7 @@ impl ProductRuntimeReadSnapshot {
     fn render_with_diagnostics(self, diagnostics: bool) -> Value {
         let last_report = diagnostics.then_some(self.last_report.as_deref()).flatten();
         match self.runtime {
-            ProductRuntimeInstanceReadView::Resident(summary_fn) => {
+            RuntimeReadBackend::Resident(summary_fn) => {
                 let mut summary = summary_fn();
                 if diagnostics {
                     self.traffic_carry.apply_to_runtime_summary(&mut summary);
@@ -127,7 +99,7 @@ impl ProductRuntimeReadSnapshot {
                 }
                 summary
             }
-            ProductRuntimeInstanceReadView::Fake {
+            RuntimeReadBackend::Fake {
                 started_at,
                 tproxy_port,
             } => json!({
@@ -150,7 +122,7 @@ impl ProductRuntimeReadSnapshot {
                 "activeGeneration": self.active_generation,
                 "pendingProcessTransition": self.pending_process_transition,
             }),
-            ProductRuntimeInstanceReadView::Stopped {
+            RuntimeReadBackend::Stopped {
                 fake_runtime_enabled,
             } => json!({
                 "running": false,

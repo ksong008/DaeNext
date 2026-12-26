@@ -119,19 +119,7 @@ pub(in crate::daed_product) fn apply_user_profile_update(
         "clearAvatar",
         user.avatar().map(str::to_owned),
     );
-    let updated = conn
-        .execute(
-            "UPDATE users SET username = ?1, name = ?2, avatar = ?3 WHERE id = ?4",
-            params![username, name, avatar, user.id()],
-        )
-        .map_err(sqlite_io_error)?;
-    if updated == 0 {
-        return Err(io::Error::new(io::ErrorKind::NotFound, "user not found"));
-    }
-    user.set_username(username);
-    user.set_name(name);
-    user.set_avatar(avatar);
-    Ok(())
+    update_user_profile(conn, user, username, name, avatar)
 }
 
 fn patched_optional_user_field(
@@ -219,15 +207,13 @@ fn update_password_auth_job(
             ));
         }
     };
-    if let Err(err) = conn.execute(
-        "UPDATE users SET password_hash = ?1, jwt_secret = ?2 WHERE id = ?3",
-        params![password_hash, secret, user.id()],
-    ) {
+    if let Err(err) = update_user_credentials(&conn, user.id(), &password_hash, &secret) {
         return ProductAuthJobOutcome::neutral(HttpResponse::json(
             400,
             json!({"error": err.to_string()}),
         ));
     }
+    drop(conn);
     user.set_jwt_secret(secret);
     match signed_token(&user) {
         Ok(token) => {

@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::time::Instant;
 
-pub use lifecycle::ResidentTrafficCounters as RuntimeTrafficCounters;
+pub use core_types::metrics::ResidentTrafficCounters as RuntimeTrafficCounters;
 use service_base::product_iso8601_utc;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

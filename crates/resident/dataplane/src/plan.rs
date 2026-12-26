@@ -23,7 +23,9 @@ use dialer::{
     trojan::{TrojanLink, TrojanTransportType},
     tuic::TuicLink,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
 use stream::link_parser::parse_link_chain;
 use stream::shadowsocks::aead::cipher_spec;
 use stream::shadowsocks::ss2022::{cipher_conf, validate_psk_list};
@@ -61,7 +63,7 @@ pub(super) use self::group_plan::*;
 mod probe_plan;
 pub(super) use self::probe_plan::*;
 mod group_health_bootstrap;
-use self::group_health_bootstrap::*;
+pub(crate) use self::group_health_bootstrap::*;
 mod health_target;
 pub(super) use self::health_target::*;
 mod dataplane_builder;

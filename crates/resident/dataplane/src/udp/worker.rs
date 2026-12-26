@@ -15,7 +15,7 @@ pub(crate) async fn resident_udp_loop_async(
     event_lock: Arc<Mutex<()>>,
     active_sessions: Arc<AtomicUsize>,
     ready: std::sync::mpsc::SyncSender<&'static str>,
-) -> Value {
+) -> (lifecycle::CleanupMode, Value) {
     run_resident_udp_session_manager_async(
         socket,
         coordinator,

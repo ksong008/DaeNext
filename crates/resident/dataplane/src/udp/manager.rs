@@ -13,6 +13,7 @@ use ::support::BpfRoutingResult;
 use datapath::TcpDialMode;
 #[cfg(test)]
 use datapath::{OUTBOUND_BLOCK, OUTBOUND_CONTROL_PLANE_ROUTING, OUTBOUND_DIRECT, TcpDialMode};
+use lifecycle::CleanupMode;
 use serde_json::Value;
 use tokio::io::unix::AsyncFd;
 use tokio::task::JoinSet;
@@ -45,7 +46,7 @@ use self::dns_fast_path::{
     minimal_resident_dns_routing_result, resident_udp_dns_fast_path_applies,
     resident_udp_dns_fast_path_can_bypass_missing_tuple,
 };
-use self::dns_runtime::ResidentUdpDnsRuntime;
+use self::dns_runtime::{DnsCleanup, ResidentUdpDnsRuntime};
 use self::ingress::recv_udp_batch_with_original_dst_async;
 use self::pinned_route::{ResidentUdpPinnedRoute, ResidentUdpRetainedResources};
 use self::router::{ResidentUdpRouteSelection, ResidentUdpRouter, ResidentUdpSelection};
@@ -183,7 +184,7 @@ pub(super) async fn run_resident_udp_session_manager_async(
     event_lock: Arc<Mutex<()>>,
     active_sessions: Arc<AtomicUsize>,
     ready: std::sync::mpsc::SyncSender<&'static str>,
-) -> Value {
+) -> (CleanupMode, Value) {
     let active_generation = coordinator.active_generation_slot();
     let mut publication = active_generation.subscribe_publication();
     let maintenance_notify = Arc::new(tokio::sync::Notify::new());
@@ -203,7 +204,7 @@ pub(super) async fn run_resident_udp_session_manager_async(
             ResidentEventMetadata::new(ResidentEventKind::UdpSocketNonblockingFailed),
             || udp_session_manager_event("udp_socket_nonblocking_failed", &report),
         );
-        return report;
+        return (CleanupMode::Incomplete, report);
     }
     let socket = match ingress::register_socket(socket) {
         Ok(socket) => socket,
@@ -215,7 +216,7 @@ pub(super) async fn run_resident_udp_session_manager_async(
                 ResidentEventMetadata::new(ResidentEventKind::UdpSessionManagerAsyncFdFailed),
                 || udp_session_manager_event("udp_session_manager_async_fd_failed", &report),
             );
-            return report;
+            return (CleanupMode::Incomplete, report);
         }
     };
     let default_proxy_group = initial_plan.router.default_proxy_group();
@@ -282,14 +283,8 @@ pub(super) async fn run_resident_udp_session_manager_async(
     let mut ingress_packets = Vec::with_capacity(ingress_drain_budget.min(32));
     let mut retired_shutdowns = JoinSet::new();
     let mut retired_component_shutdowns = JoinSet::new();
-    let mut retired_shutdown_count = 0_u64;
-    let mut retired_shutdown_failures = 0_u64;
-    let mut retired_shutdown_forced = 0_u64;
-    let mut retired_shutdown_degraded = 0_u64;
-    let mut retired_component_shutdown_count = 0_u64;
-    let mut retired_component_shutdown_failures = 0_u64;
-    let mut retired_component_shutdown_forced = 0_u64;
-    let mut retired_component_shutdown_degraded = 0_u64;
+    let mut retired = CleanupCounts::default();
+    let mut components = CleanupCounts::default();
     let registry = Arc::new(GenerationRegistry::new(
         coordinator,
         event_file.clone(),
@@ -320,9 +315,9 @@ pub(super) async fn run_resident_udp_session_manager_async(
     // Socket adoption and the initial dispatch generation are ready before
     // the owner publishes the BPF ready slot.
     if ready.send("udp").is_err() {
-        return udp_session_manager_start_failure(
-            "adoption-ack",
-            "startup owner closed".to_owned(),
+        return (
+            CleanupMode::Incomplete,
+            udp_session_manager_start_failure("adoption-ack", "startup owner closed".to_owned()),
         );
     }
     drop(ready);
@@ -407,34 +402,10 @@ pub(super) async fn run_resident_udp_session_manager_async(
             _ = publication.changed() => maintenance_due = true,
             _ = maintenance_notify.notified() => maintenance_due = true,
             completed = retired_shutdowns.join_next(), if !retired_shutdowns.is_empty() => {
-                retired_shutdown_count = retired_shutdown_count.saturating_add(1);
-                match completed {
-                    Some(Ok(report)) if cleanup_report_passed(&report) => {
-                        record_udp_cleanup_mode(
-                            &report,
-                            &mut retired_shutdown_forced,
-                            &mut retired_shutdown_degraded,
-                        );
-                    }
-                    _ => {
-                        retired_shutdown_failures = retired_shutdown_failures.saturating_add(1);
-                    }
-                }
+                retired.record(completed.and_then(Result::ok).map_or(CleanupMode::Incomplete, |result| result.mode()));
             }
             completed = retired_component_shutdowns.join_next(), if !retired_component_shutdowns.is_empty() => {
-                retired_component_shutdown_count = retired_component_shutdown_count.saturating_add(1);
-                match completed {
-                    Some(Ok(report)) if cleanup_report_passed(&report) => {
-                        record_udp_cleanup_mode(
-                            &report,
-                            &mut retired_component_shutdown_forced,
-                            &mut retired_component_shutdown_degraded,
-                        );
-                    }
-                    _ => {
-                        retired_component_shutdown_failures = retired_component_shutdown_failures.saturating_add(1);
-                    }
-                }
+                components.record(completed.and_then(Result::ok).map_or(CleanupMode::Incomplete, |result| result.mode()));
             }
             _ = stop_listener.cancelled() => break,
         }
@@ -446,8 +417,8 @@ pub(super) async fn run_resident_udp_session_manager_async(
 
     drop(handle);
     let pool_report = pool.shutdown(time::Instant::now() + shutdown_timeout).await;
-    if !cleanup_report_passed(&pool_report) {
-        retired_component_shutdown_failures += 1;
+    if pool_report["status"] != "pass" {
+        components.failures = components.failures.saturating_add(1);
     }
     let generations = registry.take_all();
     let active_generation_count = generations.len();
@@ -455,73 +426,30 @@ pub(super) async fn run_resident_udp_session_manager_async(
         retired_shutdowns.spawn(generation.shutdown());
     }
     while let Some(completed) = retired_component_shutdowns.join_next().await {
-        retired_component_shutdown_count = retired_component_shutdown_count.saturating_add(1);
-        match completed {
-            Ok(report) if cleanup_report_passed(&report) => {
-                record_udp_cleanup_mode(
-                    &report,
-                    &mut retired_component_shutdown_forced,
-                    &mut retired_component_shutdown_degraded,
-                );
-            }
-            _ => {
-                retired_component_shutdown_failures =
-                    retired_component_shutdown_failures.saturating_add(1);
-            }
-        }
+        components.record(completed.map_or(CleanupMode::Incomplete, |result| result.mode()));
     }
     let mut generation_shutdown = Vec::with_capacity(active_generation_count);
     while let Some(completed) = retired_shutdowns.join_next().await {
-        retired_shutdown_count = retired_shutdown_count.saturating_add(1);
         match completed {
-            Ok(report) => {
-                if !cleanup_report_passed(&report) {
-                    retired_shutdown_failures = retired_shutdown_failures.saturating_add(1);
-                } else {
-                    record_udp_cleanup_mode(
-                        &report,
-                        &mut retired_shutdown_forced,
-                        &mut retired_shutdown_degraded,
-                    );
-                }
-                generation_shutdown.push(report);
+            Ok(result) => {
+                retired.record(result.mode());
+                generation_shutdown.push(result.into_report());
             }
             Err(error) => {
-                retired_shutdown_failures = retired_shutdown_failures.saturating_add(1);
-                generation_shutdown.push(json!({
-                    "status": "fail",
-                    "error": error.to_string(),
-                }));
+                retired.record(CleanupMode::Incomplete);
+                generation_shutdown.push(json!({"status":"fail","error":error.to_string()}));
             }
         }
     }
     let active_sessions = active_sessions.load(Ordering::Acquire);
     let queued_payload_admission = shared_payload_admission.snapshot();
     let queued_payload_released = queued_payload_admission["currentBytes"].as_u64() == Some(0);
-    let cleanup_passed = udp_manager_cleanup_passed(
-        active_sessions,
-        retired_shutdown_failures,
-        retired_component_shutdown_failures,
-    );
-    let forced_cleanup_count =
-        retired_shutdown_forced.saturating_add(retired_component_shutdown_forced);
-    let degraded_cleanup_count =
-        retired_shutdown_degraded.saturating_add(retired_component_shutdown_degraded);
-    let graceful = cleanup_passed && forced_cleanup_count == 0 && degraded_cleanup_count == 0;
-    let completion_mode = if !cleanup_passed {
-        "incomplete"
-    } else if forced_cleanup_count != 0 {
-        "forced-bounded"
-    } else if graceful {
-        "graceful"
-    } else {
-        "completed-degraded"
-    };
-    let report = json!({
-        "status": if cleanup_passed { "pass" } else { "fail" },
-        "safetyStatus": if cleanup_passed { "pass" } else { "fail" },
-        "graceful": graceful,
-        "completionMode": completion_mode,
+    let mode = CleanupMode::from_results(active_sessions == 0, false, false)
+        .max(retired.mode())
+        .max(components.mode());
+    let mut report = json!({
+        "status":mode.status(),"safetyStatus":mode.status(),
+        "graceful":mode.graceful(),"completionMode":mode.as_str(),
         "physicalSessionShards": pool_report,
         "activeSessions": active_sessions,
         "sessionAdmission": session_admission.snapshot(),
@@ -530,23 +458,23 @@ pub(super) async fn run_resident_udp_session_manager_async(
         // DNS consumer owners share this budget and join independently. The
         // physical runtime checks zero bytes after all consumers have joined.
         "queuedPayloadReleaseCheck": "physical-runtime-after-consumer-joins",
-        "retiredGenerationShutdowns": retired_shutdown_count,
-        "retiredGenerationShutdownFailures": retired_shutdown_failures,
-        "retiredGenerationShutdownForced": retired_shutdown_forced,
-        "retiredGenerationShutdownDegraded": retired_shutdown_degraded,
-        "retiredComponentShutdowns": retired_component_shutdown_count,
-        "retiredComponentShutdownFailures": retired_component_shutdown_failures,
-        "retiredComponentShutdownForced": retired_component_shutdown_forced,
-        "retiredComponentShutdownDegraded": retired_component_shutdown_degraded,
-        "generations": generation_shutdown,
+        "retiredGenerationShutdowns": retired.count,
+        "retiredGenerationShutdownFailures": retired.failures,
+        "retiredGenerationShutdownForced": retired.forced,
+        "retiredGenerationShutdownDegraded": retired.degraded,
+        "retiredComponentShutdowns": components.count,
+        "retiredComponentShutdownFailures": components.failures,
+        "retiredComponentShutdownForced": components.forced,
+        "retiredComponentShutdownDegraded": components.degraded,
     });
+    report["generations"] = Value::Array(generation_shutdown);
     append_event_with_metadata(
         &event_file,
         &event_lock,
         ResidentEventMetadata::new(ResidentEventKind::UdpSessionManagerStopped),
         || udp_session_manager_event("udp_session_manager_stopped", &report),
     );
-    report
+    (mode, report)
 }
 
 fn refresh_udp_generation_pin_expiry(

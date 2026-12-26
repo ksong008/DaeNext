@@ -86,3 +86,43 @@ use self::test_support::USER_QUERY_COUNT;
 pub use self::test_support::{
     load_user_by_id, reset_user_query_count_for_current_thread, user_query_count_for_current_thread,
 };
+
+pub fn update_user_profile(
+    conn: &Connection,
+    user: &mut ProductUserRecord,
+    username: String,
+    name: Option<String>,
+    avatar: Option<String>,
+) -> io::Result<()> {
+    let updated = conn
+        .execute(
+            "UPDATE users SET username = ?1, name = ?2, avatar = ?3 WHERE id = ?4",
+            params![username, name, avatar, user.id()],
+        )
+        .map_err(sqlite_io_error)?;
+    if updated == 0 {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "user not found"));
+    }
+    user.set_username(username);
+    user.set_name(name);
+    user.set_avatar(avatar);
+    Ok(())
+}
+
+pub fn update_user_credentials(
+    conn: &Connection,
+    id: i64,
+    password_hash: &str,
+    secret: &str,
+) -> io::Result<()> {
+    let updated = conn
+        .execute(
+            "UPDATE users SET password_hash = ?1, jwt_secret = ?2 WHERE id = ?3",
+            params![password_hash, secret, id],
+        )
+        .map_err(sqlite_io_error)?;
+    if updated == 0 {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "user not found"));
+    }
+    Ok(())
+}

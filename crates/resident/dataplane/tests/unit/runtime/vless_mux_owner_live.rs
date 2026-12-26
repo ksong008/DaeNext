@@ -18,11 +18,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::time;
 
-use super::vless_mux_owner::VlessMuxLogicalStream;
-use super::vless_mux_owner::{
-    start_vless_mux_generation_owner, start_vless_mux_generation_owner_for_test,
-};
 use super::*;
+use ::transport::VlessMuxLogicalStream;
+use ::transport::{start_vless_mux_generation_owner, start_vless_mux_generation_owner_for_test};
 
 static NEXT_VLESS_MUX_TEST_GENERATION: AtomicU64 = AtomicU64::new(110_000);
 

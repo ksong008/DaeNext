@@ -21,6 +21,23 @@ struct ResidentGroupHealthBootstrapState {
     cancelled: bool,
 }
 
+// Field order preserves the canonical selector generation on the wire.
+#[derive(serde::Serialize)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+pub(crate) enum BootstrapSnapshot {
+    Unavailable {
+        state: &'static str,
+    },
+    Ready {
+        alive_candidates: usize,
+        completed: bool,
+        first_alive_elapsed_millis: Option<String>,
+        observed_candidates: usize,
+        state: &'static str,
+        total_candidates: usize,
+    },
+}
+
 impl ResidentGroupHealthBootstrap {
     pub(super) fn new(candidate_count: usize) -> Self {
         Self {
@@ -73,9 +90,16 @@ impl ResidentGroupHealthBootstrap {
         state.cancelled = cancelled;
     }
 
+    #[cfg(test)]
     pub(super) fn snapshot_json(&self) -> Value {
+        json!(self.snapshot())
+    }
+
+    pub(crate) fn snapshot(&self) -> BootstrapSnapshot {
         let Ok(state) = self.state.lock() else {
-            return json!({"state": "unavailable"});
+            return BootstrapSnapshot::Unavailable {
+                state: "unavailable",
+            };
         };
         let observed = state
             .observed_candidates
@@ -98,16 +122,18 @@ impl ResidentGroupHealthBootstrap {
         } else {
             HEALTH_BOOTSTRAP_PENDING
         };
-        json!({
-            "state": phase,
-            "completed": state.completed,
-            "observedCandidates": observed,
-            "totalCandidates": state.observed_candidates.len(),
-            "aliveCandidates": alive,
-            "firstAliveElapsedMillis": state
-                .first_alive_elapsed
-                .map(|elapsed| elapsed.as_millis().to_string()),
-        })
+        let total_candidates = state.observed_candidates.len();
+        let completed = state.completed;
+        let elapsed = state.first_alive_elapsed;
+        drop(state);
+        BootstrapSnapshot::Ready {
+            state: phase,
+            completed,
+            observed_candidates: observed,
+            total_candidates,
+            alive_candidates: alive,
+            first_alive_elapsed_millis: elapsed.map(|t| t.as_millis().to_string()),
+        }
     }
 }
 

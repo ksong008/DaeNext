@@ -77,7 +77,10 @@ pub(super) fn daed_service_contract(version: &str) -> Value {
         report.insert("rust_daed_latency_probe_tcp_ready".to_owned(), json!(true));
         report.insert("rust_daed_resetpass_parity_ready".to_owned(), json!(true));
         report.insert("rust_daed_package_manifest_ready".to_owned(), json!(true));
-        report.insert("rust_daed_webui_route_audit_ready".to_owned(), json!(true));
+        report.insert(
+            "rust_daed_webui_route_audit_ready".to_owned(),
+            webui_route_audit_report()["pass"].take(),
+        );
         report.insert(
             "rust_daed_local_package_admission_ready".to_owned(),
             json!(true),
@@ -312,7 +315,7 @@ pub(super) fn daed_package_info(version: &str) -> Value {
             "tcp_latency_probe": true,
             "resetpass_parity": true,
             "package_manifest": true,
-            "webui_route_audit": true,
+            "webui_route_audit": webui_route_audit_report()["pass"],
             "local_package_admission": true
         },
         "package_surface": {

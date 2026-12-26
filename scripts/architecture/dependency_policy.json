@@ -368,7 +368,7 @@
     },
     "config-apply": {
       "layer": "product-domain",
-      "normal": ["config", "datapath", "service-base", "storage", "lifecycle"],
+      "normal": ["config", "core-types", "datapath", "service-base", "storage"],
       "build": [],
       "dev": []
     },
@@ -435,7 +435,7 @@
         "dialer",
         "quic",
         "lifecycle",
-        "adapters",
+        "proxy-model",
         "transport",
         "routing",
         "runtime-control",
@@ -479,6 +479,7 @@
         "stream",
         "lifecycle",
         "adapters",
+        "proxy-model",
         "transport",
         "routing",
         "runtime-control",
@@ -486,7 +487,7 @@
         "tls"
       ],
       "build": [],
-      "dev": ["protocols", "adapters", "transport"]
+      "dev": ["protocols", "proxy-model", "transport"]
     },
     "transport": {
       "layer": "resident-transport",
@@ -515,11 +516,12 @@
         "stream",
         "lifecycle",
         "adapters",
+        "proxy-model",
         "transport",
         "runtime-control"
       ],
       "build": [],
-      "dev": ["protocols", "lifecycle", "adapters", "transport"]
+      "dev": ["protocols", "lifecycle", "proxy-model", "transport"]
     },
     "routing": {
       "layer": "platform",

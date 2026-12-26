@@ -32,7 +32,9 @@ pub(super) fn start_product_sse_worker(
         .name("daed-sse-rt".to_owned())
         .stack_size(config.worker_stack_bytes)
         .spawn(move || {
-            let _completion = ProductSseWorkerCompletion(completed_sender);
+            let _completion = std::mem::DropGuard::new(completed_sender, |sender| {
+                let _ = sender.try_send(());
+            });
             let mut allocator_worker = allocator_register_reclaim_worker(AllocatorWorkerKind::Sse);
             let mut reclaim_worker = app
                 .upgrade()
@@ -52,14 +54,6 @@ pub(super) fn start_product_sse_worker(
         join: Some(join),
         completed,
     })
-}
-
-struct ProductSseWorkerCompletion(std::sync::mpsc::SyncSender<()>);
-
-impl Drop for ProductSseWorkerCompletion {
-    fn drop(&mut self) {
-        let _ = self.0.try_send(());
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -88,7 +82,7 @@ async fn run_product_sse_runtime(
                 }
             }
             job = receiver.recv() => {
-                let Some(job) = job else {
+                let Some(mut job) = job else {
                     break;
                 };
                 let Some(app) = app.upgrade() else {
@@ -96,6 +90,17 @@ async fn run_product_sse_runtime(
                     job.close_queued();
                     continue;
                 };
+                if matches!(job.kind,ProductSseStreamKind::Runtime){
+                    if overview.receiver_count()==0 {
+                        overview_full_cache.clear();
+                        overview_sequence=overview_sequence.saturating_add(1);
+                        // Seed the first frame immediately. Subsequent subscribers
+                        // use this shared frame until the next scheduled sample.
+                        let _=overview_full_cache.sample(&app,overview_sequence);
+                        overview_interval.reset();
+                    }
+                    job.overview=Some(overview.subscribe());
+                }
                 let task_stop = stop.clone();
                 let task_metrics = Arc::clone(&metrics);
                 let task_overview_full_cache = Arc::clone(&overview_full_cache);
@@ -115,12 +120,12 @@ async fn run_product_sse_runtime(
                     app.ui_runtime.maintain(&metrics, worker);
                 }
             }
-            _ = overview_interval.tick() => {
+            _ = overview_interval.tick(), if overview.receiver_count()>0 => {
                 if overview.receiver_count() > 0
                     && let Some(app) = app.upgrade()
                 {
                     overview_sequence = overview_sequence.saturating_add(1);
-                    if let Ok(tick) = runtime_overview_tick(&app, overview_sequence) {
+                    if let Ok(tick) = overview_full_cache.sample(&app, overview_sequence) {
                         let _ = overview.send(tick);
                     }
                 }

@@ -93,28 +93,15 @@ impl ResidentDnsFastPathDispatcher {
         self.handle.clone()
     }
 
-    pub(super) async fn shutdown(mut self, deadline: time::Instant) -> Value {
+    pub(super) async fn shutdown(
+        mut self,
+        deadline: time::Instant,
+    ) -> ResidentOwnedTaskShutdown<usize> {
         self.handle.closing.store(true, Ordering::Release);
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
-        let shutdown = shutdown_resident_owned_task(&mut self.task, deadline).await;
-        let status = shutdown.status();
-        let safety_status = shutdown.safety_status();
-        let graceful = shutdown.graceful();
-        let completion_mode = shutdown.completion_mode();
-        json!({
-            "status": status,
-            "safetyStatus": safety_status,
-            "graceful": graceful,
-            "completionMode": completion_mode,
-            "completed": shutdown.output,
-            "taskJoined": shutdown.joined,
-            "taskForced": shutdown.forced,
-            "taskCancelled": shutdown.cancelled,
-            "taskPanicked": shutdown.panicked,
-            "joinError": shutdown.error,
-        })
+        shutdown_resident_owned_task(&mut self.task, deadline).await
     }
 }
 

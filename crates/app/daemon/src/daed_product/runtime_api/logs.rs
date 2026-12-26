@@ -85,24 +85,12 @@ pub(in crate::daed_product) fn api_set_log_settings(
         Ok(body) => body,
         Err(err) => return HttpResponse::json(400, json!({"error": err})),
     };
-    match open_state_connection(&app.state).and_then(|conn| {
-        let (current_entries, current_bytes) = log_settings_tuple(&conn)?;
-        let max_entries = normalize_log_max_entries(
-            body.get("maxEntries")
-                .and_then(Value::as_i64)
-                .unwrap_or(current_entries),
-        );
-        let max_bytes = normalize_log_max_bytes(
-            body.get("maxBytes")
-                .and_then(Value::as_i64)
-                .unwrap_or(current_bytes),
-        );
-        conn.execute(
-            "INSERT OR REPLACE INTO log_settings(id, max_entries, max_bytes) VALUES(1, ?1, ?2)",
-            params![max_entries, max_bytes],
-        )
-        .map_err(sqlite_io_error)?;
-        drop(conn);
+    match update_log_limits(
+        &app.state,
+        body.get("maxEntries").and_then(Value::as_i64),
+        body.get("maxBytes").and_then(Value::as_i64),
+    )
+    .and_then(|()| {
         refresh_log_policy_and_apply_log_limits(&app.config_dir, &app.state, Some(&app.runtime))?;
         Ok(())
     }) {

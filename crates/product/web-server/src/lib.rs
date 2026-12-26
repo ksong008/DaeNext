@@ -245,6 +245,8 @@ pub fn http_request_read_error_response(error: &HttpRequestReadError) -> Option<
 }
 
 mod route_audit;
+mod routes;
+pub use routes::{ProductApiRoute, classify_product_api_route};
 #[cfg(test)]
 #[path = "../tests/unit/product_http.rs"]
 mod tests;

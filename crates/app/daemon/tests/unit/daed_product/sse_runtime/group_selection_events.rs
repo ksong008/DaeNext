@@ -2,50 +2,24 @@ use super::*;
 
 #[test]
 fn group_selection_event_is_initially_emitted_and_then_only_on_change() {
-    let mut tracker = RuntimeGroupSelectionEventTracker::default();
-    let initial = BTreeMap::from([(
-        "proxy".to_owned(),
-        json!({
-            "selectedNodeTag": "node-a",
-            "selectedLatencyMs": 40,
-            "aliveCandidateCount": 2,
-        }),
-    )]);
-
-    let first = tracker.observe(initial.clone()).unwrap();
-    assert!(
-        first["generation"]
-            .as_str()
-            .is_some_and(|value| value.starts_with("sha256:"))
-    );
-    assert_eq!(first.as_object().map(serde_json::Map::len), Some(1));
-    assert!(tracker.observe(initial.clone()).is_none());
-
-    let changed = BTreeMap::from([(
-        "proxy".to_owned(),
-        json!({
-            "selectedNodeTag": "node-b",
-            "selectedLatencyMs": 20,
-            "aliveCandidateCount": 2,
-        }),
-    )]);
-    let second = tracker.observe(changed).unwrap();
-    assert_ne!(second["generation"], first["generation"]);
-    assert!(tracker.observe(initial).is_some());
-}
-
-#[test]
-fn group_selection_generation_is_stable_for_group_map_order() {
-    let first = BTreeMap::from([
-        ("alpha".to_owned(), json!({"selectedNodeTag": "node-a"})),
-        ("beta".to_owned(), json!({"selectedNodeTag": "node-b"})),
-    ]);
-    let mut second = BTreeMap::new();
-    second.insert("beta".to_owned(), json!({"selectedNodeTag": "node-b"}));
-    second.insert("alpha".to_owned(), json!({"selectedNodeTag": "node-a"}));
-
+    let first = GroupFrame::sample(None, 1, [0x12; 32]);
+    let same = GroupFrame::sample(Some(&first), 2, [0x12; 32]);
+    assert!(Arc::ptr_eq(&first.bytes, &same.bytes));
+    assert_eq!(same.version, 1);
+    let changed = GroupFrame::sample(Some(&same), 3, [0x22; 32]);
+    assert_ne!(changed.bytes, first.bytes);
+    assert_eq!(changed.version, 3);
+    let back = GroupFrame::sample(Some(&changed), 4, [0x12; 32]);
+    assert_eq!(back.bytes, first.bytes);
+    assert_eq!(back.version, 4);
+    let frame = std::str::from_utf8(&first.bytes).unwrap();
+    let data = frame
+        .strip_prefix("event: runtime.group-selection\ndata: ")
+        .unwrap()
+        .strip_suffix("\n\n")
+        .unwrap();
     assert_eq!(
-        group_selection_generation(&first),
-        group_selection_generation(&second)
+        serde_json::from_str::<Value>(data).unwrap(),
+        json!({"generation":format!("sha256:{}","12".repeat(32))})
     );
 }

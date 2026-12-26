@@ -189,6 +189,23 @@ impl RuntimeApplyCoordinator {
         }
     }
 
+    pub(crate) fn event_identity(&self) -> crate::CoordinatorIdentity {
+        match self.state.lock() {
+            Ok(state) => crate::CoordinatorIdentity {
+                phase: Some(state.phase.clone()),
+                active: state.active_intent,
+                completed: state.last_completed_intent,
+                result: state.last_result.clone(),
+            },
+            Err(_) => crate::CoordinatorIdentity {
+                phase: Some("error".into()),
+                active: None,
+                completed: None,
+                result: None,
+            },
+        }
+    }
+
     pub fn summary(&self) -> Value {
         let Ok(state) = self.state.lock() else {
             return json!({"state": "error", "error": "runtime apply coordinator state lock poisoned"});

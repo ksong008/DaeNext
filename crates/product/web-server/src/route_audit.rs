@@ -39,17 +39,94 @@ pub fn product_openapi_skeleton(version: &str) -> Value {
 }
 
 pub fn webui_route_audit_report() -> Value {
-    let covered = webui_route_patterns()
-        .into_iter()
-        .map(|(method, path)| json!({"method": method, "path": path, "covered": true}))
-        .collect::<Vec<_>>();
+    audit_routes(&webui_route_patterns())
+}
+
+// A collection prefix by itself is not proof that a method or suffix exists.
+fn supported(method: &str, path: &str) -> bool {
+    use super::ProductApiRoute::*;
+    let Some(path) = path.strip_prefix("/api/") else {
+        return false;
+    };
+    let route = super::classify_product_api_route(method, &format!("/{path}"));
+    let (prefix, suffix) = path.split_once('/').unwrap_or((path, ""));
+    match route {
+        NotFound => false,
+        Sections | Nodes | Groups | Subscriptions => matches!(
+            (prefix, suffix, method),
+            (_, "", "GET" | "POST")
+                | ("nodes" | "subscriptions", "", "DELETE")
+                | (_, "{id}", "GET" | "PUT" | "PATCH" | "DELETE")
+                | (
+                    "configs" | "routings" | "dns",
+                    "parsed" | "{id}/select",
+                    "POST"
+                )
+                | ("nodes", "capabilities", "POST")
+                | ("subscriptions", "{id}/nodes", "GET")
+                | ("subscriptions", "{id}/refresh", "POST")
+                | ("groups", "subscription-preview", "POST")
+                | ("groups", "{id}/nodes", "POST" | "PUT" | "DELETE")
+                | ("groups", "{id}/subscriptions", "POST" | "DELETE")
+        ),
+        _ => true,
+    }
+}
+
+fn audit_routes(expected: &[(&str, &str)]) -> Value {
+    let mut missing = Vec::new();
+    let mut covered = Vec::with_capacity(expected.len());
+    let mut seen = std::collections::BTreeSet::new();
+    for &(method, path) in expected {
+        let ok = seen.insert((method, path)) && supported(method, path);
+        if !ok {
+            missing.push(json!({"method":method,"path":path,"reason":"unsupported-or-duplicate"}));
+        }
+        covered.push(json!({"method":method,"path":path,"covered":ok}));
+    }
+    for &(method, path) in super::routes::FIXED {
+        if !seen.contains(&(method, path)) {
+            missing.push(json!({"method":method,"path":path,"reason":"not-in-client-contract"}));
+        }
+    }
+    // PUT is the client spelling of the PUT/PATCH aliases. Enumerate
+    // accepted collection templates independently of the frozen UI list.
+    for collection in [
+        "configs",
+        "dns",
+        "routings",
+        "groups",
+        "nodes",
+        "subscriptions",
+    ] {
+        for suffix in [
+            "",
+            "/{id}",
+            "/parsed",
+            "/{id}/select",
+            "/capabilities",
+            "/{id}/nodes",
+            "/{id}/refresh",
+            "/subscription-preview",
+            "/{id}/subscriptions",
+        ] {
+            let path = format!("/api/{collection}{suffix}");
+            for method in ["GET", "POST", "PUT", "DELETE"] {
+                if supported(method, &path) && !seen.contains(&(method, path.as_str())) {
+                    missing.push(
+                        json!({"method":method,"path":path,"reason":"not-in-client-contract"}),
+                    );
+                }
+            }
+        }
+    }
     json!({
         "schemaVersion": 1,
         "workPackage": "runtime-state",
-        "source": "daed/apps/web/src/apis",
+        "source": "daed/apps/web/src",
         "rustServer": "crates/app/daemon/src/daed_product.rs",
-        "pass": true,
-        "missing": [],
+        "pass": missing.is_empty(),
+        "missing": missing,
         "covered": covered,
         "notes": [
             "Dynamic id routes are audited as {id} patterns.",
@@ -59,6 +136,7 @@ pub fn webui_route_audit_report() -> Value {
     })
 }
 
+/// Frozen Web client contract, independent from the HTTP dispatcher.
 pub fn webui_route_patterns() -> Vec<(&'static str, &'static str)> {
     vec![
         ("GET", "/api/health"),
@@ -81,6 +159,14 @@ pub fn webui_route_patterns() -> Vec<(&'static str, &'static str)> {
         ("GET", "/api/general/state"),
         ("GET", "/api/general/interfaces"),
         ("GET", "/api/general/cache-stats"),
+        ("GET", "/api/geodata"),
+        ("GET", "/api/geodata/settings"),
+        ("PATCH", "/api/geodata/geosite/settings"),
+        ("PATCH", "/api/geodata/geoip/settings"),
+        ("POST", "/api/geodata/geosite/update"),
+        ("POST", "/api/geodata/geoip/update"),
+        ("POST", "/api/ui/session"),
+        ("POST", "/api/ui/session/close"),
         ("GET", "/api/runtime/overview"),
         ("POST", "/api/runtime/reload"),
         ("POST", "/api/runtime/stop"),
@@ -122,6 +208,8 @@ pub fn webui_route_patterns() -> Vec<(&'static str, &'static str)> {
         ("GET", "/api/nodes/latencies"),
         ("POST", "/api/nodes/latencies"),
         ("GET", "/api/nodes/latencies/job"),
+        ("DELETE", "/api/nodes/latencies/job"),
+        ("POST", "/api/nodes/capabilities"),
         ("GET", "/api/subscriptions"),
         ("POST", "/api/subscriptions"),
         ("DELETE", "/api/subscriptions"),

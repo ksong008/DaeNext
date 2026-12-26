@@ -260,7 +260,7 @@ async fn retired_udp_routes_need_a_live_owner_and_dns_always_rebinds() {
         "pass"
     );
     for owner in registry.take_all().into_values() {
-        assert_eq!(owner.shutdown().await["status"], "pass");
+        assert_eq!(owner.shutdown().await.into_report()["status"], "pass");
     }
     assert_eq!(fixture.owner.shutdown()["status"], "pass");
 }
@@ -388,7 +388,7 @@ async fn shared_reply_and_dns_owner_outlives_the_last_shard_and_rejects_stale_at
     assert_eq!(second.shutdown().await["status"], "pass");
     registry.collect(&mut shutdowns, &mut components);
     assert_eq!(shutdowns.len(), 1);
-    let report = shutdowns.join_next().await.unwrap().unwrap();
+    let report = shutdowns.join_next().await.unwrap().unwrap().into_report();
     assert_eq!(report["status"], "pass");
     assert_eq!(report["sessionShards"]["joined"], 2);
     assert!(registry.take_all().is_empty());

@@ -14,8 +14,8 @@ use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 use tokio::time;
 
-use super::h2_carrier_owner::start_h2_carrier_generation_owner;
 use super::*;
+use ::transport::start_h2_carrier_generation_owner;
 
 static NEXT_H2_TEST_GENERATION: AtomicU64 = AtomicU64::new(80_000);
 

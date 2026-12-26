@@ -1,17 +1,6 @@
 use super::*;
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct ResidentTrafficCounters {
-    pub upload_total: u64,
-    pub download_total: u64,
-    pub packet_total: u64,
-    pub request_total: u64,
-    pub queue_depth: u64,
-    pub inflight_work: u64,
-    pub udp_inflight_work: u64,
-    pub active_tcp_connections: u64,
-    pub active_udp_sessions: u64,
-}
+pub use core_types::metrics::ResidentTrafficCounters;
 
 impl ResidentDataplaneMetrics {
     fn udp_work_word(&self, stage: ResidentUdpWorkStage) -> (&AtomicU64, u32) {

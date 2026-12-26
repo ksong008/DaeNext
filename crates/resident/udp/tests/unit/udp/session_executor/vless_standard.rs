@@ -95,3 +95,65 @@ async fn standard_udp_stream_borrows_only_initialized_bytes_and_keeps_tails() {
     assert!(session.response_plaintext.is_empty());
     assert!(session.poll_response().await.unwrap().is_none());
 }
+
+// Count allocations only on the thread polling the future. Keep the allocator
+// in this test binary so production and the other crates are unaffected.
+mod wait_budget {
+    use super::*;
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+    use std::task::{Context, Waker};
+
+    thread_local! {
+        static ALLOCATIONS: Cell<Option<usize>> = const { Cell::new(None) };
+    }
+
+    struct Counting;
+    #[global_allocator]
+    static ALLOCATOR: Counting = Counting;
+
+    // SAFETY: the counter never allocates. Allocation and deallocation use
+    // the same System allocator with the caller's pointer and layout.
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            ALLOCATIONS.with(|n| n.set(n.get().map(|i| i.saturating_add(1))));
+            unsafe { System.alloc(layout) }
+        }
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            unsafe { System.dealloc(ptr, layout) }
+        }
+    }
+
+    fn measure<F: Future>(make: impl FnOnce() -> F, ready: bool) -> (usize, usize) {
+        ALLOCATIONS.set(Some(0));
+        let future = make();
+        let bytes = std::mem::size_of_val(&future);
+        let polled = std::pin::pin!(future).poll(&mut Context::from_waker(Waker::noop()));
+        let allocations = ALLOCATIONS.replace(None).unwrap();
+        assert_eq!(polled.is_ready(), ready);
+        (bytes, allocations)
+    }
+
+    #[test]
+    fn vless_and_dispatch_wait_budget() {
+        let mut session = VlessStandardUdpOverStreamSession::plain();
+        let (direct, a) = measure(|| session.wait_response(), false);
+        let mut executor = UdpSessionExecutor::VlessStandard(Box::new(session));
+        let (dispatch, b) = measure(|| executor.wait_response(), false);
+        let UdpSessionExecutor::VlessStandard(session) = &mut executor else {
+            unreachable!()
+        };
+        session.response_header_seen = true;
+        session.response_plaintext.extend_from_slice(&[1, 0]);
+        session.response_plaintext.extend_from_slice(&[7; 256]);
+        let (_, c) = measure(|| executor.wait_response(), true);
+        eprintln!("UDP_WAIT direct={direct} dispatch={dispatch} allocations={a},{b},{c}");
+        assert_eq!((a, b, c), (0, 0, 1));
+        if !cfg!(debug_assertions) {
+            assert!(
+                direct <= 512 && dispatch <= 5 * 1024,
+                "wait sizes {direct}/{dispatch}"
+            );
+        }
+    }
+}

@@ -98,13 +98,34 @@ impl ResidentUdpPayloadAdmission {
     }
 
     pub fn snapshot(&self) -> Value {
+        self.sample().into_report()
+    }
+
+    pub fn sample(&self) -> UdpPayloadSample {
+        UdpPayloadSample {
+            generation: self.generation,
+            limit: self.state.limit,
+            current: self.current(),
+            peak: self.state.peak.load(Ordering::Relaxed),
+            rejected_packets: self.state.rejected_packets.load(Ordering::Relaxed),
+            rejected_bytes: self.state.rejected_bytes.load(Ordering::Relaxed),
+        }
+    }
+}
+
+pub struct UdpPayloadSample {
+    generation: u64,
+    limit: usize,
+    current: usize,
+    peak: usize,
+    rejected_packets: u64,
+    rejected_bytes: u64,
+}
+impl UdpPayloadSample {
+    pub fn into_report(self) -> Value {
         json!({
-            "generation": self.generation,
-            "limitBytes": self.state.limit,
-            "currentBytes": self.current(),
-            "peakBytes": self.state.peak.load(Ordering::Relaxed),
-            "rejectedPackets": self.state.rejected_packets.load(Ordering::Relaxed),
-            "rejectedBytes": self.state.rejected_bytes.load(Ordering::Relaxed),
+            "generation": self.generation, "limitBytes":self.limit, "currentBytes":self.current,
+            "peakBytes":self.peak, "rejectedPackets":self.rejected_packets,"rejectedBytes":self.rejected_bytes,
         })
     }
 }

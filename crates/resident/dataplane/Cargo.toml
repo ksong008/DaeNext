@@ -61,6 +61,7 @@ http.workspace = true
 libc.workspace = true
 quinn.workspace = true
 regex.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }

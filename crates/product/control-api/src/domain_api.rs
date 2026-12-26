@@ -79,19 +79,22 @@ pub mod identity {
 /// Curated persistence contracts consumed by the daemon host adapter.
 pub mod persistence {
     pub use ::storage::{
-        FaultCheckpoints, NoopFaultCheckpoints, ProductUserRecord, ReverseFileLineReader,
+        FaultCheckpoints, MAX_LOG_MAX_BYTES, MAX_LOG_MAX_ENTRIES, MIN_LOG_MAX_BYTES,
+        MIN_LOG_MAX_ENTRIES, NoopFaultCheckpoints, ProductUserRecord, ReverseFileLineReader,
         RunningRuntimeState, RuntimeDesiredStateRevision, RuntimeSectionState,
         STATE_DB_BUSY_TIMEOUT, STATE_SCHEMA_VERSION, apply_state_schema,
         bump_runtime_external_input_version, bump_runtime_geodata_input_version_with_connection,
         count_table, create_synced_file, current_runtime_external_input_version,
         current_runtime_geodata_input_version, ensure_state_schema, get_metadata, group_ids_text,
         group_version_sum, inspect_state_connection_read_only, load_user_by_username,
-        migrate_wing_db, open_live_state_reader, open_state_connection,
-        open_state_connection_read_only, query_json_storage, remove_json_storage,
-        running_runtime_state, runtime_desired_state_revision_from_connection, save_json_storage,
-        selected_id, selected_section_state, set_json_storage, set_metadata, set_metadata_batch,
+        log_settings_tuple, migrate_wing_db, normalize_log_max_bytes, normalize_log_max_entries,
+        open_live_state_reader, open_state_connection, open_state_connection_read_only,
+        query_json_storage, remove_json_storage, running_runtime_state,
+        runtime_desired_state_revision_from_connection, save_json_storage, selected_id,
+        selected_section_state, set_json_storage, set_metadata, set_metadata_batch,
         sha256_file_hex, sqlite_io_error, state_check_report, state_schema_version, sync_directory,
-        user_resource, validate_state_connection_read_only,
+        update_log_limits, update_user_credentials, update_user_profile, user_resource,
+        validate_state_connection_read_only,
     };
     #[cfg(feature = "test-support")]
     pub use ::storage::{
@@ -118,8 +121,9 @@ pub mod runtime {
         apply_runtime_materialization_plan, build_runtime_config_from_content,
         cgroup_memory_snapshot_json, classify_runtime_transition, cleanup_report_error,
         cleanup_start_blocker_from_report, commit_runtime_state, display_global_config_text,
-        materialize_runtime, normalize_global_result, normalize_global_value,
-        persist_recovered_runtime_identity, physical_bindings_changed, physical_rebind_reason,
+        mark_runtime_process_stopped, materialize_runtime, metadata_value_from_connection,
+        normalize_global_result, normalize_global_value, persist_recovered_runtime_identity,
+        persist_system_stopped, physical_bindings_changed, physical_rebind_reason,
         prepare_runtime_apply_transaction, prepare_runtime_generation,
         prepare_runtime_inputs_with_modified_state, prepare_runtime_materialization_plan,
         prepare_runtime_materialization_plan_with_connection,
@@ -129,7 +133,8 @@ pub mod runtime {
         resource_pool_policy_json, restore_runtime_database, routing_swap_compatible,
         runtime_desired_state_revision_from_connection, runtime_health_seed_snapshots,
         runtime_modified, runtime_modified_with_prepared_plan, runtime_node_tag,
-        runtime_traffic_observation, runtime_traffic_stats_from_history, sync_directory,
+        runtime_traffic_observation, runtime_traffic_stats_from_history,
+        should_restore_runtime_on_start, sync_directory,
     };
     #[cfg(feature = "benchmark-support")]
     pub use config_apply::{

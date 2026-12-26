@@ -1,46 +1,39 @@
 use super::*;
-use sha2::Sha256;
 
 pub(in crate::daed_product) const RUNTIME_GROUP_SELECTION_EVENT: &str = "runtime.group-selection";
 
-#[derive(Default)]
-pub(super) struct RuntimeGroupSelectionEventTracker {
-    previous: Option<BTreeMap<String, Value>>,
+#[derive(Clone)]
+pub(super) struct GroupFrame {
+    digest: [u8; 32],
+    pub(super) version: u64,
+    pub(super) bytes: Arc<[u8]>,
 }
 
-impl RuntimeGroupSelectionEventTracker {
-    pub(super) fn observe_app(&mut self, app: &AppState) -> Option<Value> {
-        self.observe(app.runtime.group_selector_snapshot_map())
-    }
-
-    fn observe(&mut self, snapshot: BTreeMap<String, Value>) -> Option<Value> {
-        if self.previous.as_ref() == Some(&snapshot) {
-            return None;
+impl GroupFrame {
+    pub(super) fn sample(previous: Option<&Self>, version: u64, digest: [u8; 32]) -> Self {
+        if let Some(last) = previous
+            && last.digest == digest
+        {
+            return last.clone();
         }
-        let generation = group_selection_generation(&snapshot);
-        self.previous = Some(snapshot);
-        Some(json!({"generation": generation}))
+        // The sole variable field is a hex digest, safe to insert verbatim.
+        let bytes = format!(
+            "event: {RUNTIME_GROUP_SELECTION_EVENT}\ndata: {{\"generation\":\"sha256:{}\"}}\n\n",
+            hex_encode(&digest)
+        );
+        Self {
+            digest,
+            version,
+            bytes: bytes.into_bytes().into(),
+        }
     }
 }
 
 pub(in crate::daed_product) fn initial_group_selection_event(app: &AppState) -> Value {
-    let snapshot = app.runtime.group_selector_snapshot_map();
-    json!({"generation": group_selection_generation(&snapshot)})
-}
-
-fn group_selection_generation(snapshot: &BTreeMap<String, Value>) -> String {
-    let mut hasher = Sha256::default();
-    for (group_name, selection) in snapshot {
-        update_length_prefixed(&mut hasher, group_name.as_bytes());
-        let selection = selection.to_string();
-        update_length_prefixed(&mut hasher, selection.as_bytes());
+    match app.runtime.group_selector_digest() {
+        Ok(digest) => json!({"generation":format!("sha256:{}",hex_encode(&digest))}),
+        Err(_) => Value::Null,
     }
-    format!("sha256:{}", hex_encode(&sha2::Digest::finalize(hasher)))
-}
-
-fn update_length_prefixed(hasher: &mut Sha256, value: &[u8]) {
-    sha2::Digest::update(hasher, (value.len() as u64).to_be_bytes());
-    sha2::Digest::update(hasher, value);
 }
 
 #[cfg(test)]

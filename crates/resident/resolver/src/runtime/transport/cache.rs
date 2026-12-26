@@ -1,6 +1,6 @@
 use super::super::*;
 use super::wire::new_dns_quic_session_cache;
-use adapters::resident_udp_chain_admission;
+use proxy_model::resident_udp_chain_admission;
 use serde_json::{Value, json};
 
 #[cfg(test)]

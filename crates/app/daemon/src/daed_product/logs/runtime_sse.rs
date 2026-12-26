@@ -31,22 +31,6 @@ pub(crate) fn log_level_rank(level: &str) -> Option<u8> {
     }
 }
 
-pub(crate) fn normalize_log_max_entries(value: i64) -> i64 {
-    if value == 0 {
-        DEFAULT_LOG_MAX_ENTRIES
-    } else {
-        value.clamp(MIN_LOG_MAX_ENTRIES, MAX_LOG_MAX_ENTRIES)
-    }
-}
-
-pub(crate) fn normalize_log_max_bytes(value: i64) -> i64 {
-    if value == 0 {
-        DEFAULT_LOG_MAX_BYTES
-    } else {
-        value.clamp(MIN_LOG_MAX_BYTES, MAX_LOG_MAX_BYTES)
-    }
-}
-
 pub(crate) fn normalize_log_level_filter(level: Option<&str>) -> io::Result<Option<String>> {
     let Some(level) = level else {
         return Ok(None);

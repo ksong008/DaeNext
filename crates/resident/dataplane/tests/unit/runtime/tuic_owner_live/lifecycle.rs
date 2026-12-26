@@ -214,14 +214,13 @@ async fn low_memory_tuic_owner_budget_rejects_excess_nodes_before_endpoint_creat
     let node_count = owner_limit + 2;
     let generation = 7_112;
     let stop = ResidentStopSignal::shared();
-    let (registry, owner_thread) =
-        super::super::tuic_owner::start_tuic_owner_registry_with_resources(
-            generation,
-            Arc::clone(&stop),
-            RESIDENT_TCP_FLOW_STACK_BYTES_DEFAULT,
-            resources,
-        )
-        .unwrap();
+    let (registry, owner_thread) = ::transport::start_tuic_owner_registry_with_resources(
+        generation,
+        Arc::clone(&stop),
+        RESIDENT_TCP_FLOW_STACK_BYTES_DEFAULT,
+        resources,
+    )
+    .unwrap();
     let mut blackholes = Vec::with_capacity(node_count);
     let mut proxies = Vec::with_capacity(node_count);
     for _ in 0..node_count {
