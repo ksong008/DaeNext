@@ -94,7 +94,7 @@ impl ResidentProductionRuntime {
             let staged = match owner.as_mut() {
                 Some(owner) => {
                     let slots = demand.insert(owner.demand(prepared.routing_plan()));
-                    owner.prepare(&config, slots, &mut prepared)?
+                    Some(owner.prepare(&config, slots, &mut prepared)?)
                 }
                 None => None,
             };
