@@ -7,7 +7,7 @@ use transport::VisionUnpadState;
 mod actor;
 #[cfg(test)]
 pub(in crate::udp) use actor::test_reply_handle;
-pub use actor::{UdpReplyDispatcher, UdpReplyHandle};
+pub use actor::{UdpReplyDispatcher, UdpReplyHandle, UdpReplyShutdown};
 
 pub fn parse_xudp_response_frame(input: &[u8]) -> Result<Option<(Vec<u8>, usize)>, String> {
     if input.len() < 2 {

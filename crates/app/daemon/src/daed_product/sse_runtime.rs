@@ -5,7 +5,7 @@ use self::admission::*;
 mod config;
 use self::config::*;
 mod group_selection_events;
-use self::group_selection_events::RuntimeGroupSelectionEventTracker;
+use self::group_selection_events::GroupFrame;
 pub(in crate::daed_product) use self::group_selection_events::{
     RUNTIME_GROUP_SELECTION_EVENT, initial_group_selection_event,
 };
@@ -240,8 +240,9 @@ impl ProductSseRuntime {
             kind,
             admission,
             ui_session,
-            overview: matches!(kind, ProductSseStreamKind::Runtime)
-                .then(|| self.overview.subscribe()),
+            // Subscribe only once accepted by the worker. A rejected job must
+            // never create an orphan subscriber or restart sampling.
+            overview: None,
             http_metrics,
         };
         self.metrics.sse_enqueued();

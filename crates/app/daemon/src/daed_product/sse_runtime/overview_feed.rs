@@ -22,13 +22,54 @@ struct ProductRuntimeOverviewFullCacheEntry {
 #[derive(Default)]
 pub(super) struct ProductRuntimeOverviewFullCache {
     entries: Mutex<VecDeque<ProductRuntimeOverviewFullCacheEntry>>,
+    latest: Mutex<Option<Arc<ProductRuntimeOverviewTick>>>,
 }
 
 impl ProductRuntimeOverviewFullCache {
-    pub(super) fn clear(&self) {
+    pub(super) fn latest(&self) -> Option<Arc<ProductRuntimeOverviewTick>> {
+        self.latest.lock().ok()?.clone()
+    }
+
+    // The single SSE runtime thread is the only writer. No cache lock is
+    // held across a manager read, sampling, serialization or socket I/O.
+    pub(super) fn sample(
+        &self,
+        app: &AppState,
+        sequence: u64,
+    ) -> io::Result<Arc<ProductRuntimeOverviewTick>> {
+        let previous = self.latest();
+        // Retry once across a generation handover. If publication keeps
+        // moving, skip this tick; the sequence gap triggers a full resync.
+        let mut tick = runtime_overview_tick(app, sequence, previous.as_deref())?;
+        if tick.revision != app.runtime.sample_revision()? {
+            tick = runtime_overview_tick(app, sequence, previous.as_deref())?;
+            if tick.revision != app.runtime.sample_revision()? {
+                return Err(io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    "runtime changed during SSE sample",
+                ));
+            }
+        }
+        if previous.is_some_and(|p| p.runtime_version != tick.runtime_version) {
+            self.invalidate_overviews();
+        }
+        *self
+            .latest
+            .lock()
+            .map_err(|_| io::Error::other("SSE cache poisoned"))? = Some(tick.clone());
+        Ok(tick)
+    }
+
+    pub(super) fn invalidate_overviews(&self) {
         if let Ok(mut entries) = self.entries.lock() {
             entries.clear();
         }
+    }
+    pub(super) fn clear(&self) {
+        if let Ok(mut latest) = self.latest.lock() {
+            *latest = None;
+        }
+        self.invalidate_overviews();
     }
 
     pub(super) fn serialized(
@@ -82,7 +123,10 @@ impl ProductRuntimeOverviewFullCache {
 
 pub(super) struct ProductRuntimeOverviewTick {
     pub(super) sequence: u64,
-    pub(super) reload_count: u64,
+    pub(super) revision: (u64, u64, u64),
+    identity: control_api::runtime::ProductRuntimeEventIdentity,
+    pub(super) runtime_version: u64,
+    pub(super) group: GroupFrame,
     pub(super) payload: Arc<[u8]>,
 }
 
@@ -96,17 +140,30 @@ pub(super) fn runtime_overview_feed() -> (
 pub(super) fn runtime_overview_tick(
     app: &AppState,
     sequence: u64,
+    previous: Option<&ProductRuntimeOverviewTick>,
 ) -> io::Result<Arc<ProductRuntimeOverviewTick>> {
+    let revision = app.runtime.sample_revision()?;
     let mut delta = runtime_overview_delta_report(app);
     if let Value::Object(delta) = &mut delta {
         delta.insert("sequence".to_owned(), json!(sequence));
     }
-    let reload_count = delta["reloadCount"].as_u64().unwrap_or(0);
+    let identity = app.runtime.runtime_event_identity();
+    let runtime_version = previous
+        .filter(|p| p.identity == identity && p.revision == revision)
+        .map_or(sequence, |p| p.runtime_version);
+    let digest = app
+        .runtime
+        .group_selector_digest()
+        .map_err(io::Error::other)?;
+    let group = GroupFrame::sample(previous.map(|p| &p.group), sequence, digest);
     let payload = serde_json::to_vec(&delta)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     Ok(Arc::new(ProductRuntimeOverviewTick {
         sequence,
-        reload_count,
+        revision,
+        identity,
+        runtime_version,
+        group,
         payload: payload.into(),
     }))
 }

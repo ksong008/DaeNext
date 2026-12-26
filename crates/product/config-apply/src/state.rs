@@ -28,6 +28,46 @@ pub struct ProductRuntimeState<R> {
     pub process_baseline_config: Option<Arc<Config>>,
 }
 
+impl<R> ProductRuntimeState<R> {
+    pub fn begin_apply_generation(&mut self) -> String {
+        self.apply.begin()
+    }
+
+    pub fn set_apply_generation_phase(&mut self, generation: &str, phase: &str) -> bool {
+        self.apply.set_phase(generation, phase)
+    }
+
+    pub fn record_apply_identity(&mut self, generation: &str, phase: &str, owner: Option<Value>) {
+        let identity = json!({"owner":owner,"committedGeneration":self.active_generation,
+            "routingVersion":self.transition_identity.map(|v|v.routing_version),
+            "geodataVersion":self.transition_identity.map(|v|v.geodata_input_version)});
+        self.apply.record_identity(generation, phase, identity);
+    }
+
+    pub fn finish_apply_generation(
+        &mut self,
+        generation: &str,
+        phase: &str,
+        failure: Option<(&str, &str)>,
+        reconciliation_required: bool,
+    ) -> bool {
+        if !self.apply.finish(
+            generation,
+            phase,
+            failure.map(|(_, rollback)| rollback),
+            reconciliation_required,
+        ) {
+            return false;
+        }
+        if phase == "committed" && failure.is_none() {
+            self.active_generation = Some(generation.to_owned());
+        }
+        self.last_error = failure.map(|(error, _)| error.to_owned());
+        self.last_transition_at = Some(product_now_text());
+        true
+    }
+}
+
 impl<R> Default for ProductRuntimeState<R> {
     fn default() -> Self {
         Self {
@@ -196,7 +236,7 @@ fn cleanup_step_failure_detail(step: &Value) -> Value {
             detail.insert(key.to_owned(), value.clone());
         }
     }
-    let owner_release_details = compact_owner_release_failure_details(step);
+    let owner_release_details = release_details::owner_failures(step);
     if !owner_release_details.is_empty() {
         detail.insert(
             "ownerReleaseDetails".to_owned(),
@@ -206,192 +246,7 @@ fn cleanup_step_failure_detail(step: &Value) -> Value {
     Value::Object(detail)
 }
 
-fn compact_owner_release_failure_details(step: &Value) -> serde_json::Map<String, Value> {
-    let mut details = serde_json::Map::new();
-    let specifications = [
-        (
-            "hysteria2Owners",
-            "hysteria2",
-            "hysteria2_owners",
-            &[
-                "registeredKeys",
-                "activeOwners",
-                "activeLogicalLeases",
-                "activeUdpSessions",
-                "currentUdpQueuedBytes",
-                "activeUdpSessionQuarantine",
-                "registryOwnershipReleased",
-                "endpointDrain",
-                "shutdownTimedOut",
-            ][..],
-        ),
-        (
-            "tuicOwners",
-            "tuic",
-            "tuic_owners",
-            &[
-                "registeredKeys",
-                "activeOwners",
-                "activeLogicalLeases",
-                "activeUdpAssociations",
-                "currentUdpQueuedBytes",
-                "activeAssociationQuarantine",
-                "registryOwnershipReleased",
-                "endpointDrain",
-                "shutdownTimedOut",
-            ][..],
-        ),
-        (
-            "juicityOwners",
-            "juicity",
-            "juicity_owners",
-            &[
-                "activePools",
-                "activePhysicalOwners",
-                "activeBuilds",
-                "activeLogicalLeases",
-                "activeWaiters",
-                "registryOwnershipReleased",
-                "endpointDrain",
-                "shutdownTimedOut",
-            ][..],
-        ),
-    ];
-    for (release_key, detail_key, snapshot_key, fields) in specifications {
-        if step
-            .pointer(&format!("/resource_release/{release_key}"))
-            .and_then(Value::as_bool)
-            != Some(false)
-        {
-            continue;
-        }
-        let mut selected = serde_json::Map::new();
-        if let Some(snapshot) = step.get(snapshot_key) {
-            for field in fields {
-                if let Some(value) = snapshot.get(*field) {
-                    selected.insert((*field).to_owned(), value.clone());
-                }
-            }
-        }
-        if selected.is_empty() {
-            selected.insert("snapshotMissing".to_owned(), json!(true));
-        }
-        details.insert(detail_key.to_owned(), Value::Object(selected));
-    }
-    if step
-        .pointer("/resource_release/ownedCleanup")
-        .and_then(Value::as_bool)
-        == Some(false)
-    {
-        details.insert(
-            "ownedCleanup".to_owned(),
-            compact_udp_session_manager_cleanup(step),
-        );
-    }
-    details
-}
-
-fn compact_udp_session_manager_cleanup(step: &Value) -> Value {
-    let Some(manager) = step.pointer("/owned_cleanup/owners/udp-session-manager") else {
-        return json!({"snapshotMissing": true});
-    };
-    let mut selected = serde_json::Map::new();
-    for key in [
-        "status",
-        "safetyStatus",
-        "graceful",
-        "completionMode",
-        "activeSessions",
-        "queuedPayloadReleased",
-        "retiredGenerationShutdowns",
-        "retiredGenerationShutdownFailures",
-        "retiredGenerationShutdownForced",
-        "retiredGenerationShutdownDegraded",
-        "retiredComponentShutdowns",
-        "retiredComponentShutdownFailures",
-        "retiredComponentShutdownForced",
-        "retiredComponentShutdownDegraded",
-    ] {
-        if let Some(value) = manager.get(key) {
-            selected.insert(key.to_owned(), value.clone());
-        }
-    }
-    if let Some(admission) = manager.get("queuedPayloadAdmission") {
-        let mut payload = serde_json::Map::new();
-        for key in ["generation", "currentBytes", "limitBytes"] {
-            if let Some(value) = admission.get(key) {
-                payload.insert(key.to_owned(), value.clone());
-            }
-        }
-        selected.insert("queuedPayloadAdmission".to_owned(), Value::Object(payload));
-    }
-    let failed_generations = manager
-        .get("generations")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|generation| generation["status"].as_str() != Some("pass"))
-        .take(4)
-        .map(compact_udp_generation_cleanup)
-        .collect::<Vec<_>>();
-    if !failed_generations.is_empty() {
-        selected.insert(
-            "failedGenerations".to_owned(),
-            Value::Array(failed_generations),
-        );
-    }
-    Value::Object(selected)
-}
-
-fn compact_udp_generation_cleanup(generation: &Value) -> Value {
-    let mut selected = serde_json::Map::new();
-    for key in [
-        "generationId",
-        "reloadGeneration",
-        "status",
-        "safetyStatus",
-        "graceful",
-        "completionMode",
-    ] {
-        if let Some(value) = generation.get(key) {
-            selected.insert(key.to_owned(), value.clone());
-        }
-    }
-    for (source, target) in [
-        ("sessionShards", "sessionShards"),
-        ("dnsFastPathDispatcher", "dnsFastPathDispatcher"),
-        ("dnsForwarders", "dnsForwarders"),
-        ("replyDispatcher", "replyDispatcher"),
-    ] {
-        if let Some(report) = generation.get(source) {
-            selected.insert(target.to_owned(), compact_cleanup_status(report));
-        }
-    }
-    Value::Object(selected)
-}
-
-fn compact_cleanup_status(report: &Value) -> Value {
-    let mut selected = serde_json::Map::new();
-    for key in [
-        "status",
-        "safetyStatus",
-        "graceful",
-        "completionMode",
-        "joined",
-        "panicked",
-        "timedOut",
-        "forced",
-        "detached",
-        "taskJoined",
-        "taskForced",
-        "taskPanicked",
-    ] {
-        if let Some(value) = report.get(key) {
-            selected.insert(key.to_owned(), value.clone());
-        }
-    }
-    Value::Object(selected)
-}
+mod release_details;
 
 pub fn cleanup_start_blocker_from_report(report: Option<&Value>) -> Option<String> {
     let report = report?;

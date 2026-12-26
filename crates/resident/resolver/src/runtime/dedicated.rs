@@ -2,8 +2,8 @@
 //! routing rules (whose proxy could itself need this node lookup).
 use super::*;
 use ::transport::ResolvedHostAddrs;
-use adapters::RESIDENT_CONTROL_PLANE_SO_MARK;
 use config::schema::DedicatedDns;
+use proxy_model::RESIDENT_CONTROL_PLANE_SO_MARK;
 use std::time::Duration;
 
 const MAX_TTL: Duration = Duration::from_secs(300);

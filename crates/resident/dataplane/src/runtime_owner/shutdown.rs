@@ -119,7 +119,7 @@ pub(super) fn shutdown_resident_runtime_owner(
         .checked_add(grace)
         .unwrap_or(event_writer_started);
     let event_writer = owner.event_writer.shutdown_until(event_writer_deadline);
-    let owned_cleanup = owner.cleanup_inventory.snapshot();
+    let (owned_mode, owned_cleanup) = owner.cleanup_inventory.snapshot_with_mode();
     let udp_payload_admission = owner.physical.udp_payload_admission.snapshot();
     let udp_payload_released = udp_payload_admission["currentBytes"].as_u64() == Some(0);
     let hysteria2_owners = owner
@@ -246,38 +246,28 @@ pub(super) fn shutdown_resident_runtime_owner(
         && active_udp == 0
         && legacy_udp_active == 0
         && udp_payload_released
-        && hysteria2_owners_released
-        && tuic_owners_released
-        && juicity_owners_released
-        && anytls_owners_released
-        && h2_carrier_owners_released
-        && meek_transport_owners_released
-        && vless_mux_owners_released
-        && owned_cleanup["status"].as_str() == Some("pass")
         && event_writer["status"].as_str() == Some("pass");
-    let graceful = shutdown_safe
-        && task_count_panicked == 0
-        && task_count_cancelled == 0
-        && task_count_timed_out == 0
-        && owned_cleanup["graceful"].as_bool().unwrap_or(true);
-    let completion_mode = if !shutdown_safe {
-        "incomplete"
-    } else if aborted_async_tasks > 0
-        || owned_cleanup["completionMode"].as_str() == Some("forced-bounded")
-    {
-        "forced-bounded"
-    } else if graceful {
-        "graceful"
-    } else {
-        "completed-degraded"
-    };
-
+    let mode = owner_completion(
+        shutdown_safe,
+        [
+            hysteria2_owners_released,
+            tuic_owners_released,
+            juicity_owners_released,
+            anytls_owners_released,
+            h2_carrier_owners_released,
+            meek_transport_owners_released,
+            vless_mux_owners_released,
+        ],
+        owned_mode,
+        aborted_async_tasks > 0,
+        task_count_panicked != 0 || task_count_cancelled != 0 || task_count_timed_out != 0,
+    );
     json!({
         "name": "stop-resident-dataplane-runtime",
-        "status": if shutdown_safe { "pass" } else { "fail" },
-        "safetyStatus": if shutdown_safe { "pass" } else { "fail" },
-        "graceful": graceful,
-        "completionMode": completion_mode,
+        "status": mode.status(),
+        "safetyStatus":mode.status(),
+        "graceful":mode.graceful(),
+        "completionMode":mode.as_str(),
         "owner": "resident-runtime-owner",
         "reload_generation": owner.physical.id.get(),
         "reloadGeneration": owner.physical.id.get(),
@@ -310,7 +300,7 @@ pub(super) fn shutdown_resident_runtime_owner(
             "h2CarrierOwners": h2_carrier_owners_released,
             "meekTransportOwners": meek_transport_owners_released,
             "vlessMuxOwners": vless_mux_owners_released,
-            "ownedCleanup": owned_cleanup["status"].as_str() == Some("pass"),
+            "ownedCleanup": owned_mode.safe(),
             "eventWriter": event_writer["status"].as_str() == Some("pass"),
         },
         "workload_shutdown": {
@@ -360,6 +350,18 @@ pub(super) fn shutdown_resident_runtime_owner(
         "event_log": "product-log-sink",
         "tasks": task_results,
     })
+}
+
+fn owner_completion<const N: usize>(
+    resources_safe: bool,
+    released: [bool; N],
+    owned_mode: lifecycle::CleanupMode,
+    forced: bool,
+    degraded: bool,
+) -> lifecycle::CleanupMode {
+    use lifecycle::CleanupMode;
+    let safe = resources_safe && released.into_iter().all(|v| v);
+    CleanupMode::from_results(safe, forced, degraded).max(owned_mode)
 }
 
 #[cfg(test)]

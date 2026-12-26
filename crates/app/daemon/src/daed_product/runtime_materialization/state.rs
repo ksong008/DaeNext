@@ -226,32 +226,3 @@ fn active_runtime_revision_matches(active: &RunningRuntimeState, desired: &Value
         && desired["groupIds"].as_str() == Some(active.group_ids.as_str())
         && desired["externalInputVersion"].as_i64() == Some(active.external_input_version)
 }
-
-fn metadata_value_from_connection(conn: &Connection, key: &str) -> io::Result<Option<String>> {
-    conn.query_row(
-        "SELECT value FROM daed_product_metadata WHERE key = ?1",
-        params![key],
-        |row| row.get::<_, String>(0),
-    )
-    .optional()
-    .map_err(sqlite_io_error)
-}
-
-pub(in crate::daed_product) fn mark_runtime_process_stopped(state: &Path) -> io::Result<()> {
-    ensure_state_schema(state)?;
-    let mut conn = open_state_connection(state)?;
-    let tx = conn
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(sqlite_io_error)?;
-    tx.execute(
-        "INSERT OR REPLACE INTO daed_product_metadata(key, value) VALUES('runtime_running', 'false')",
-        [],
-    )
-    .map_err(sqlite_io_error)?;
-    tx.execute(
-        "DELETE FROM daed_product_metadata WHERE key = ?1",
-        params![RUNTIME_PROBE_GENERATION_METADATA_KEY],
-    )
-    .map_err(sqlite_io_error)?;
-    tx.commit().map_err(sqlite_io_error)
-}

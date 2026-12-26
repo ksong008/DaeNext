@@ -202,7 +202,11 @@ impl GenerationRegistry {
         }
     }
 
-    pub(super) fn collect(&self, shutdowns: &mut JoinSet<Value>, components: &mut JoinSet<Value>) {
+    pub(super) fn collect(
+        &self,
+        shutdowns: &mut JoinSet<GenerationCleanup>,
+        components: &mut JoinSet<DnsCleanup>,
+    ) {
         let mut owners = self.owners.lock().unwrap_or_else(|e| e.into_inner());
         let active = self.coordinator.active_generation_slot().load().id.get();
         for (_, owner) in owners.extract_if(|id, owner| {
@@ -247,7 +251,7 @@ impl GenerationRegistry {
 impl GenerationOwner {
     // Detach synchronously while removal is serialized. A delayed cleanup
     // must never reset flags after the same generation has been reattached.
-    pub(super) fn shutdown(self) -> impl Future<Output = Value> {
+    pub(super) fn shutdown(self) -> impl Future<Output = GenerationCleanup> {
         if !self.router_released {
             self.drain_control.release_udp_router();
         }
@@ -276,47 +280,21 @@ impl GenerationOwner {
                 .unwrap_or(shutdown_deadline);
             let joined = stats.joined.load(Ordering::Acquire);
             let count = stats.started.load(Ordering::Acquire);
-            let session_shard_shutdown = json!({
-                "status":if joined == count { "pass" } else { "fail" },
-                "shardCount":count,"joined":joined, "scope":"generation-partitions"
-            });
-            let dns_shutdown = async move {
-                match dns_runtime {
-                    Some(runtime) => runtime.shutdown(component_deadline).await,
-                    None => json!({
-                        "status": "pass",
-                        "dnsFastPathDispatcher": {"status": "pass", "detached": true},
-                        "dnsForwarders": {"status": "pass", "detached": true},
-                    }),
-                }
+            let dns = match dns_runtime {
+                Some(runtime) => Some(runtime.shutdown(component_deadline).await),
+                None => None,
             };
-            let dns_shutdown = dns_shutdown.await;
             drop(udp_reply);
-            let reply_shutdown = reply_dispatcher.shutdown(shutdown_deadline).await;
-            let cleanup_passed = udp_generation_cleanup_passed(
-                &session_shard_shutdown,
-                &dns_shutdown,
-                &reply_shutdown,
-            );
-            let (graceful, completion_mode) = udp_cleanup_completion(
-                cleanup_passed,
-                [&session_shard_shutdown, &dns_shutdown, &reply_shutdown],
-            );
-            json!({
-                "status": if cleanup_passed { "pass" } else { "fail" },
-                "safetyStatus": if cleanup_passed { "pass" } else { "fail" },
-                "graceful": graceful,
-                "completionMode": completion_mode,
-                "generation": reload_generation,
-                "generationId": generation_id,
-                "reloadGeneration": reload_generation,
-                "queuedPayloadAdmission": runtime_config.payload_admission.snapshot(),
-                "queuedPayloadAdmissionScope": "resident-runtime-shared",
-                "sessionShards": session_shard_shutdown,
-                "dnsFastPathDispatcher": dns_shutdown["dnsFastPathDispatcher"].clone(),
-                "dnsForwarders": dns_shutdown["dnsForwarders"].clone(),
-                "replyDispatcher": reply_shutdown,
-            })
+            let reply = reply_dispatcher.shutdown_outcome(shutdown_deadline).await;
+            GenerationCleanup {
+                generation_id,
+                reload_generation,
+                joined,
+                count,
+                dns,
+                reply,
+                payload: runtime_config.payload_admission.sample(),
+            }
         }
     }
 }

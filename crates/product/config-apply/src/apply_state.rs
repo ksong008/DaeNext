@@ -8,10 +8,10 @@ static RUNTIME_APPLY_GENERATION_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Debug, Default)]
 pub struct RuntimeApplyState {
-    generation: Option<String>,
-    phase: Option<String>,
-    rollback_result: Option<String>,
-    reconciliation_required: bool,
+    pub(super) generation: Option<String>,
+    pub(super) phase: Option<String>,
+    pub(super) rollback_result: Option<String>,
+    pub(super) reconciliation_required: bool,
     updated_at: Option<String>,
     identities: Option<serde_json::Value>,
 }

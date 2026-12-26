@@ -65,10 +65,28 @@ fn multiple_sse_connections_share_one_runtime_thread() {
 
     assert_eq!(named_thread_count("daed-sse-rt"), baseline_threads + 1);
     assert_eq!(metrics.snapshot()["activeSseConnections"], json!(4));
+    let frame = Arc::downgrade(&runtime.overview_full_cache.latest().unwrap().group.bytes);
     drop(clients);
     wait_until(Duration::from_secs(3), || {
         metrics.snapshot()["activeSseConnections"] == json!(0)
+            && runtime.overview.receiver_count() == 0
+            && runtime.overview_full_cache.latest().is_none()
     });
+    assert!(frame.upgrade().is_none());
+    let (server, mut client) = connected_streams();
+    metrics.opened();
+    runtime
+        .submit(
+            1,
+            ProductSseStreamKind::Runtime,
+            server,
+            runtime_request(),
+            Arc::clone(&metrics),
+            &app.ui_runtime,
+        )
+        .unwrap();
+    read_until(&mut client, "event: runtime.group-selection");
+    drop(client);
     drop(runtime);
     wait_until(Duration::from_secs(1), || {
         named_thread_count("daed-sse-rt") == baseline_threads
@@ -239,4 +257,48 @@ fn wait_until(timeout: Duration, predicate: impl Fn() -> bool) {
         thread::sleep(Duration::from_millis(10));
     }
     assert!(predicate(), "condition did not become true before timeout");
+}
+
+#[test]
+fn lagged_runtime_resync_skips_stale_deltas_and_sends_shared_group() {
+    use tokio::io::AsyncReadExt;
+    let dir = std::env::temp_dir().join(format!("daed-sse-lag-{}", fastrand::u64(..)));
+    fs::create_dir_all(&dir).unwrap();
+    let app = test_app(&dir);
+    let request = runtime_request();
+    let cache = ProductRuntimeOverviewFullCache::default();
+    let (feed, mut subscriber) = runtime_overview_feed();
+    for sequence in 1..=10 {
+        let tick = cache.sample(&app, sequence).unwrap();
+        assert_eq!(feed.send(tick).ok(), Some(1));
+    }
+    assert!(matches!(
+        subscriber.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_))
+    ));
+    let (server, client) = connected_streams();
+    server.set_nonblocking(true).unwrap();
+    client.set_nonblocking(true).unwrap();
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let mut server = tokio::net::TcpStream::from_std(server).unwrap();
+            let mut client = tokio::net::TcpStream::from_std(client).unwrap();
+            streams::resync_runtime(&mut server, &app, &request, &mut subscriber, &cache)
+                .await
+                .unwrap();
+            drop(server);
+            let mut data = String::new();
+            client.read_to_string(&mut data).await.unwrap();
+            assert_eq!(data.matches("event: runtime.overview\n").count(), 1);
+            assert_eq!(data.matches("event: runtime.group-selection\n").count(), 1);
+            assert!(subscriber.is_empty());
+            let next = cache.sample(&app, 11).unwrap();
+            assert_eq!(feed.send(next).ok(), Some(1));
+            assert_eq!(subscriber.try_recv().unwrap().sequence, 11);
+        });
+    drop(app);
+    fs::remove_dir_all(dir).unwrap();
 }

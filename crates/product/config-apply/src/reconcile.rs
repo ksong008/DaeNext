@@ -189,6 +189,10 @@ where
             .begin_stop_with(|| self.cancel_preparation_for_stop())
     }
 
+    pub fn event_identity(&self) -> crate::CoordinatorIdentity {
+        self.inner.coordinator.event_identity()
+    }
+
     pub fn summary(&self) -> serde_json::Value {
         let mut summary = self.inner.coordinator.summary();
         let Ok(state) = self.inner.state.lock() else {

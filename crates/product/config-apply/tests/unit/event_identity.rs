@@ -7,6 +7,10 @@ fn identity_tracks_runtime_and_coordinator_state() {
     let state = ProductRuntimeState::<u8>::default();
     let coordinator = RuntimeApplyCoordinator::new();
     let idle = ProductRuntimeEventIdentity::from_state(&state, &coordinator.summary());
+    assert_eq!(
+        idle,
+        ProductRuntimeEventIdentity::from_snapshot(&state, coordinator.event_identity())
+    );
     let permit = coordinator
         .begin_apply(RuntimeApplyIntent::ApiReload)
         .unwrap();

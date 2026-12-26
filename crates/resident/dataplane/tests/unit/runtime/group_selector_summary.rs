@@ -100,3 +100,39 @@ fn test_proxy_group(plan: &plan::ResidentDataplanePlan) -> &plan::ResidentProxyG
         .find(|group| group.group_name == "proxy")
         .unwrap()
 }
+
+#[test]
+fn streamed_selector_fields_match_sorted_public_snapshot_bytes() {
+    for policy in ["min", "random", "fixed(1)"] {
+        let config = group_fixture::loopback_pair(policy);
+        let plan = build_resident_dataplane_plan(&config).unwrap();
+        let group = test_proxy_group(&plan);
+        group
+            .record_check_result("node_b", NetworkType::TCP4, Some(42), 11)
+            .unwrap();
+        let view = selector_view(group);
+        let canonical = json!(view);
+        assert_eq!(
+            serde_json::to_vec(&view).unwrap(),
+            serde_json::to_vec(&canonical).unwrap()
+        );
+    }
+}
+
+#[test]
+fn group_selection_generation_is_stable_for_group_map_order() {
+    use sha2::Digest;
+    let config = group_fixture::loopback_pair("min");
+    let plan = build_resident_dataplane_plan(&config).unwrap();
+    let groups = &plan.proxies.into_values().map(Arc::new).collect::<Vec<_>>();
+    let reversed: Vec<_> = groups.iter().rev().cloned().collect();
+    let mut expected = sha2::Sha256::new();
+    for (name, value) in resident_group_selector_snapshot_map(groups) {
+        for part in [name.as_bytes(), value.to_string().as_bytes()] {
+            expected.update((part.len() as u64).to_be_bytes());
+            expected.update(part);
+        }
+    }
+    let digest: [u8; 32] = expected.finalize().into();
+    assert_eq!(selector_digest(&reversed).unwrap(), digest);
+}

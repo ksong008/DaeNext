@@ -156,14 +156,13 @@ async fn low_memory_juicity_owner_budget_rejects_excess_nodes_before_endpoint_cr
     let node_count = owner_limit + 2;
     let generation = 8_131;
     let stop = ResidentStopSignal::shared();
-    let (registry, owner_thread) =
-        super::super::juicity_owner::start_juicity_owner_registry_with_resources(
-            generation,
-            Arc::clone(&stop),
-            RESIDENT_TCP_FLOW_STACK_BYTES_DEFAULT,
-            resources,
-        )
-        .unwrap();
+    let (registry, owner_thread) = ::transport::start_juicity_owner_registry_with_resources(
+        generation,
+        Arc::clone(&stop),
+        RESIDENT_TCP_FLOW_STACK_BYTES_DEFAULT,
+        resources,
+    )
+    .unwrap();
     let mut blackholes = Vec::with_capacity(node_count);
     let mut proxies = Vec::with_capacity(node_count);
     for _ in 0..node_count {

@@ -13,6 +13,7 @@ impl ResidentProxyGroupPlan {
         self.health_bootstrap.complete(cancelled);
     }
 
+    #[cfg(test)]
     pub(crate) fn health_bootstrap_snapshot_json(&self) -> Value {
         self.health_bootstrap.snapshot_json()
     }

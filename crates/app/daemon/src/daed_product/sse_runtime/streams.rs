@@ -30,17 +30,8 @@ pub(super) async fn stream_runtime_events_async(
 ) -> io::Result<()> {
     write_sse_headers(stream, request).await?;
     write_sse_retry(stream).await?;
-    let mut last_runtime_identity = app.runtime.runtime_event_identity();
-    let first = overview_full_cache.serialized(app, request)?;
-    let mut last_reload_count = app.runtime.runtime_overview_delta_state().reload_count;
-    write_sse_serialized_runtime_overview(stream, &first).await?;
-    drop(first);
-    let mut group_selection_events = RuntimeGroupSelectionEventTracker::default();
-    if let Some(event) = group_selection_events.observe_app(app) {
-        write_sse_event(stream, RUNTIME_GROUP_SELECTION_EVENT, &event).await?;
-    }
-    let mut last_sequence = 0_u64;
-    let mut sequence_synced = false;
+    let mut cursor =
+        resync_runtime(stream, app, request, &mut overview, &overview_full_cache).await?;
     loop {
         let tick = tokio::select! {
             changed = stop.changed() => {
@@ -55,32 +46,77 @@ pub(super) async fn stream_runtime_events_async(
         let tick = match tick {
             Ok(tick) => tick,
             Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                let full = overview_full_cache.serialized(app, request)?;
-                write_sse_serialized_runtime_overview(stream, &full).await?;
-                sequence_synced = false;
+                cursor = resync_runtime(stream, app, request, &mut overview, &overview_full_cache)
+                    .await?;
                 continue;
             }
             Err(tokio::sync::broadcast::error::RecvError::Closed) => return Ok(()),
         };
-        let runtime_identity = app.runtime.runtime_event_identity();
-        let sequence_gap = sequence_synced && tick.sequence != last_sequence.saturating_add(1);
-        if sequence_gap
-            || tick.reload_count != last_reload_count
-            || runtime_identity != last_runtime_identity
+        if tick.sequence != cursor.sequence.saturating_add(1)
+            || tick.runtime_version != cursor.runtime_version
         {
-            let full = overview_full_cache.serialized(app, request)?;
-            last_reload_count = tick.reload_count;
-            last_runtime_identity = runtime_identity;
-            write_sse_serialized_runtime_overview(stream, &full).await?;
-        } else {
-            write_sse_serialized_runtime_delta(stream, &tick.payload).await?;
+            cursor =
+                resync_runtime(stream, app, request, &mut overview, &overview_full_cache).await?;
+            continue;
         }
-        last_sequence = tick.sequence;
-        sequence_synced = true;
-        if let Some(event) = group_selection_events.observe_app(app) {
-            write_sse_event(stream, RUNTIME_GROUP_SELECTION_EVENT, &event).await?;
+        write_sse_serialized_runtime_delta(stream, &tick.payload).await?;
+        if tick.group.version != cursor.group_version {
+            write_sse_bytes(stream, &tick.group.bytes).await?;
+        }
+        cursor = RuntimeCursor::from_tick(&tick);
+    }
+}
+
+pub(super) struct RuntimeCursor {
+    sequence: u64,
+    runtime_version: u64,
+    group_version: u64,
+}
+
+impl RuntimeCursor {
+    fn from_tick(tick: &ProductRuntimeOverviewTick) -> Self {
+        Self {
+            sequence: tick.sequence,
+            runtime_version: tick.runtime_version,
+            group_version: tick.group.version,
         }
     }
+}
+
+pub(super) async fn resync_runtime(
+    stream: &mut tokio::net::TcpStream,
+    app: &AppState,
+    request: &HttpRequest,
+    overview: &mut tokio::sync::broadcast::Receiver<Arc<ProductRuntimeOverviewTick>>,
+    cache: &ProductRuntimeOverviewFullCache,
+) -> io::Result<RuntimeCursor> {
+    // Resubscribe before reading the cached baseline. A concurrent reload
+    // may make the cached group older than the new full overview. In that
+    // case wait for the single sampler, never rebuild a digest per client.
+    let (tick, full) = tokio::time::timeout(PRODUCT_HTTP_SSE_WRITE_TIMEOUT, async {
+        loop {
+            *overview = overview.resubscribe();
+            if let Some(tick) = cache.latest()
+                && tick.revision == app.runtime.sample_revision()?
+            {
+                let full = cache.serialized(app, request)?;
+                if tick.revision == app.runtime.sample_revision()? {
+                    break Ok::<_, io::Error>((tick, full));
+                }
+            }
+            if matches!(
+                overview.recv().await,
+                Err(tokio::sync::broadcast::error::RecvError::Closed)
+            ) {
+                break Err(io::Error::other("runtime feed closed"));
+            }
+        }
+    })
+    .await
+    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "runtime changed during SSE resync"))??;
+    write_sse_serialized_runtime_overview(stream, &full).await?;
+    write_sse_bytes(stream, &tick.group.bytes).await?;
+    Ok(RuntimeCursor::from_tick(&tick))
 }
 
 pub(super) async fn stream_log_events_async(

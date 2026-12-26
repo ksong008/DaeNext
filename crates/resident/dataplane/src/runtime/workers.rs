@@ -274,7 +274,7 @@ pub fn start_resident_dataplane_workers(
         let cleanup_reporter = owner.cleanup_reporter("udp-session-manager");
         let udp_coordinator = coordinator.clone();
         owner.spawn_async_task("udp-session-manager", "udp-session-manager", async move {
-            let report = resident_udp_loop_async(
+            let (mode, report) = resident_udp_loop_async(
                 udp_socket,
                 udp_coordinator,
                 stop,
@@ -284,7 +284,7 @@ pub fn start_resident_dataplane_workers(
                 worker_ready_tx,
             )
             .await;
-            cleanup_reporter.finish(report);
+            cleanup_reporter.finish_with_mode(mode, report);
         });
     }
     let readiness =

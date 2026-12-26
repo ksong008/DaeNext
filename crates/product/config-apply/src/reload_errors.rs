@@ -1,4 +1,4 @@
-use lifecycle::{PolicyError, PolicyErrorKind};
+use core_types::reload::{PolicyError, PolicyErrorKind};
 use std::fmt;
 
 #[derive(Debug, Clone)]

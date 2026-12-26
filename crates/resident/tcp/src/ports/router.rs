@@ -10,12 +10,12 @@ use ::transport::{
     AnyTlsOwnerRegistryHandle, Hysteria2OwnerRegistryHandle, JuicityOwnerRegistryHandle,
     TuicOwnerRegistryHandle,
 };
-use adapters::{ResidentProxyBinding, effective_so_mark_from_dae};
 use datapath::{
     OUTBOUND_BLOCK, OUTBOUND_CONTROL_PLANE_ROUTING, OUTBOUND_DIRECT, TcpDialMode,
     choose_dial_target, outbound_is_reserved,
 };
 use lifecycle::ResidentHealthResuscitation;
+use proxy_model::{ResidentProxyBinding, effective_so_mark_from_dae};
 use routing::{Query, RoutingMatcher};
 
 use crate::{

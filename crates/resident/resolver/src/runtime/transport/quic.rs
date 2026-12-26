@@ -52,7 +52,7 @@ fn quic_endpoint_context_for_proxy(
     protocol: QuicEndpointProtocol,
     default_caller: QuicEndpointCallerClass,
     default_generation: runtime_control::OwnerGeneration,
-    proxy: &adapters::ResidentProxyPlan,
+    proxy: &proxy_model::ResidentProxyPlan,
     role: QuicEndpointIdentityRole,
     additional_identity: &[&[u8]],
 ) -> QuicEndpointOpenContext {

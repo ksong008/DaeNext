@@ -106,6 +106,14 @@ impl ResidentDataplaneReadHandle {
         }
     }
 
+    pub fn group_selector_snapshot_map(&self) -> BTreeMap<String, Value> {
+        resident_group_selector_snapshot_map(&self.coordinator.load().services.groups)
+    }
+
+    pub fn group_selector_digest(&self) -> serde_json::Result<[u8; 32]> {
+        selector_digest(&self.coordinator.load().services.groups)
+    }
+
     pub fn metrics_snapshot(&self) -> Value {
         // Protocol owners can first appear in a later generation. The startup
         // handle alone cannot report registries added during a live swap.

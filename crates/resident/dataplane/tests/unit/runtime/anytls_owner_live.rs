@@ -11,8 +11,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time;
 
-use super::anytls_owner::start_anytls_owner_registry_with_resources;
 use super::*;
+use ::transport::start_anytls_owner_registry_with_resources;
 
 const TEST_AUTH: &str = "anytls-owner-test-secret";
 const TEST_TARGET: &str = "192.0.2.10:443";

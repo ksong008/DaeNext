@@ -85,7 +85,7 @@ async fn udp_sniff_expiry_dispatches_without_a_followup_packet() {
     );
     assert_eq!(runtime.shutdown().await["status"], "pass");
     for owner in registry.take_all().into_values() {
-        assert_eq!(owner.shutdown().await["status"], "pass");
+        assert_eq!(owner.shutdown().await.into_report()["status"], "pass");
     }
     assert_eq!(fixture.owner.shutdown()["status"], "pass");
 }

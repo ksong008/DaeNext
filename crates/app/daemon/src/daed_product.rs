@@ -21,7 +21,9 @@ pub use control_api::core::*;
 use control_api::core::{product_iso8601_utc as iso8601_utc, product_now_text as now_text};
 #[cfg(test)]
 use control_api::subscription::{count_nodes_for_subscription, list_all_nodes_value};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::Connection;
+#[cfg(test)]
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde_json::{Map, Value, json};
 
 use crate::allocator::{
@@ -68,12 +70,6 @@ const PRODUCT_WEB_ROOT_ENV: &str = "PRODUCT_WEB_ROOT";
 const PRODUCT_WEB_ROOT_LEGACY_ENV: &str = "DAED_WEB_ROOT";
 const PRIMARY_STATE_STORE: &str = crate::service_contract::DAED_PRIMARY_STATE_STORE;
 const LEGACY_IMPORT_STATE_STORE: &str = crate::service_contract::DAED_LEGACY_IMPORT_STATE_STORE;
-const DEFAULT_LOG_MAX_ENTRIES: i64 = 10_000;
-const DEFAULT_LOG_MAX_BYTES: i64 = 50 * 1024 * 1024;
-const MIN_LOG_MAX_ENTRIES: i64 = 500;
-const MAX_LOG_MAX_ENTRIES: i64 = 50_000;
-const MIN_LOG_MAX_BYTES: i64 = 5 * 1024 * 1024;
-const MAX_LOG_MAX_BYTES: i64 = 200 * 1024 * 1024;
 const DEFAULT_RUNTIME_LOG_LEVEL: &str = ::config::DEFAULT_LOG_LEVEL;
 const DEFAULT_LOG_QUERY_LIMIT: usize = 500;
 const MAX_LOG_QUERY_LIMIT: usize = 2_000;

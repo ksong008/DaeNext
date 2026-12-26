@@ -17,5 +17,7 @@ use self::general::*;
 use self::resources::*;
 #[cfg(test)]
 pub(super) use self::router::route_request;
+#[cfg(test)]
 pub(super) use self::router::route_request_with_context;
+pub(super) use self::router::{classify_request, route_classified_request};
 use self::storage::*;

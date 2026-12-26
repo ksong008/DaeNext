@@ -80,6 +80,7 @@ pub(crate) fn log_settings_value(state: &Path) -> io::Result<Value> {
     ensure_state_schema(state)?;
     let conn = open_state_connection(state)?;
     let (max_entries, max_bytes) = log_settings_tuple(&conn)?;
+    drop(conn);
     Ok(json!({
         "maxEntries": max_entries,
         "maxBytes": max_bytes,
@@ -88,22 +89,4 @@ pub(crate) fn log_settings_value(state: &Path) -> io::Result<Value> {
         "minMaxBytes": MIN_LOG_MAX_BYTES,
         "maxMaxBytes": MAX_LOG_MAX_BYTES,
     }))
-}
-
-pub(crate) fn log_settings_tuple(conn: &Connection) -> io::Result<(i64, i64)> {
-    conn.query_row(
-        "SELECT max_entries, max_bytes FROM log_settings WHERE id = 1",
-        [],
-        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
-    )
-    .optional()
-    .map_err(sqlite_io_error)
-    .map(|value| {
-        let (max_entries, max_bytes) =
-            value.unwrap_or((DEFAULT_LOG_MAX_ENTRIES, DEFAULT_LOG_MAX_BYTES));
-        (
-            normalize_log_max_entries(max_entries),
-            normalize_log_max_bytes(max_bytes),
-        )
-    })
 }

@@ -1,82 +1,84 @@
-use serde_json::Value;
+use super::*;
 
-pub(super) fn cleanup_report_passed(report: &Value) -> bool {
-    report["status"].as_str() == Some("pass")
-}
-
-pub(super) fn udp_generation_cleanup_passed(
-    session_shards: &Value,
-    dns: &Value,
-    reply: &Value,
-) -> bool {
-    cleanup_report_passed(session_shards)
-        && cleanup_report_passed(dns)
-        && cleanup_report_passed(reply)
-}
-
-pub(super) fn udp_manager_cleanup_passed(
-    active_sessions: usize,
-    retired_generation_failures: u64,
-    retired_component_failures: u64,
-) -> bool {
-    active_sessions == 0 && retired_generation_failures == 0 && retired_component_failures == 0
-}
-
-pub(super) fn udp_cleanup_completion<'a>(
-    cleanup_passed: bool,
-    reports: impl IntoIterator<Item = &'a Value>,
-) -> (bool, &'static str) {
-    if !cleanup_passed {
-        return (false, "incomplete");
-    }
-    let mut forced = false;
-    let mut degraded = false;
-    for report in reports {
-        forced |= cleanup_report_contains_mode(report, "forced-bounded");
-        degraded |= cleanup_report_contains_mode(report, "completed-degraded")
-            || cleanup_report_contains_false_graceful(report);
-    }
-    if forced {
-        return (false, "forced-bounded");
-    }
-    if degraded {
-        return (false, "completed-degraded");
-    }
-    (true, "graceful")
-}
-
-pub(super) fn record_udp_cleanup_mode(report: &Value, forced: &mut u64, degraded: &mut u64) {
-    if cleanup_report_contains_mode(report, "forced-bounded") {
-        *forced = forced.saturating_add(1);
-    } else if cleanup_report_contains_mode(report, "completed-degraded")
-        || cleanup_report_contains_false_graceful(report)
-    {
-        *degraded = degraded.saturating_add(1);
+// Only the resolver still has a JSON boundary. Do not let unrelated nested
+// diagnostic keys override the authoritative actor/forwarder outcome.
+pub(super) fn forwarder_mode(report: &Value) -> CleanupMode {
+    let parent = CleanupMode::from_report(report);
+    match report.get("directUdpActors") {
+        Some(actors) => parent.max(CleanupMode::from_report(actors)),
+        None => parent,
     }
 }
 
-fn cleanup_report_contains_mode(report: &Value, expected: &str) -> bool {
-    match report {
-        Value::Object(fields) => {
-            fields.get("completionMode").and_then(Value::as_str) == Some(expected)
-                || fields
-                    .values()
-                    .any(|value| cleanup_report_contains_mode(value, expected))
-        }
-        Value::Array(values) => values
-            .iter()
-            .any(|value| cleanup_report_contains_mode(value, expected)),
-        _ => false,
+#[derive(Default)]
+pub(super) struct CleanupCounts {
+    pub(super) count: u64,
+    pub(super) failures: u64,
+    pub(super) forced: u64,
+    pub(super) degraded: u64,
+}
+
+impl CleanupCounts {
+    pub(super) fn record(&mut self, mode: CleanupMode) {
+        self.count = self.count.saturating_add(1);
+        let counter = match mode {
+            CleanupMode::Graceful => return,
+            CleanupMode::Forced => &mut self.forced,
+            CleanupMode::Degraded => &mut self.degraded,
+            CleanupMode::Incomplete => &mut self.failures,
+        };
+        *counter = counter.saturating_add(1);
+    }
+
+    pub(super) fn mode(&self) -> CleanupMode {
+        CleanupMode::from_results(self.failures == 0, self.forced != 0, self.degraded != 0)
     }
 }
 
-fn cleanup_report_contains_false_graceful(report: &Value) -> bool {
-    match report {
-        Value::Object(fields) => {
-            fields.get("graceful").and_then(Value::as_bool) == Some(false)
-                || fields.values().any(cleanup_report_contains_false_graceful)
-        }
-        Value::Array(values) => values.iter().any(cleanup_report_contains_false_graceful),
-        _ => false,
+pub(super) struct GenerationCleanup {
+    pub(super) generation_id: u64,
+    pub(super) reload_generation: u64,
+    pub(super) joined: usize,
+    pub(super) count: usize,
+    pub(super) dns: Option<DnsCleanup>,
+    pub(super) reply: UdpReplyShutdown,
+    pub(super) payload: lifecycle::UdpPayloadSample,
+}
+
+impl GenerationCleanup {
+    pub(super) fn mode(&self) -> CleanupMode {
+        CleanupMode::from_results(self.joined == self.count, false, false)
+            .max(
+                self.dns
+                    .as_ref()
+                    .map_or(CleanupMode::Graceful, DnsCleanup::mode),
+            )
+            .max(self.reply.mode())
+    }
+
+    // Normal retirement only consumes mode(). Preserve diagnostics for
+    // outstanding joins drained at final shutdown, including earlier retirees.
+    pub(super) fn into_report(self) -> Value {
+        let mode = self.mode();
+        let (fast, forwarders) = self.dns.map(DnsCleanup::into_reports).unwrap_or_else(|| {
+            let detached = json!({"status":"pass","detached":true});
+            (detached.clone(), detached)
+        });
+        let mut report = json!({
+            "status":mode.status(),"safetyStatus":mode.status(),
+            "graceful":mode.graceful(),"completionMode":mode.as_str(),
+            "generation":self.reload_generation,"generationId":self.generation_id,
+            "reloadGeneration":self.reload_generation,
+            "queuedPayloadAdmissionScope":"resident-runtime-shared",
+            "sessionShards":{
+                "status":if self.joined == self.count {"pass"} else {"fail"},
+                "shardCount":self.count,"joined":self.joined,"scope":"generation-partitions"
+            },
+        });
+        report["queuedPayloadAdmission"] = self.payload.into_report();
+        report["dnsFastPathDispatcher"] = fast;
+        report["dnsForwarders"] = forwarders;
+        report["replyDispatcher"] = self.reply.into_report();
+        report
     }
 }

@@ -25,7 +25,12 @@ async fn first_attachment_after_publication_reselects_and_never_opens_a_stale_ow
     let mut owners = registry.take_all();
     assert_eq!(owners.len(), 1);
     assert_eq!(
-        owners.remove(&next.id.get()).unwrap().shutdown().await["status"],
+        owners
+            .remove(&next.id.get())
+            .unwrap()
+            .shutdown()
+            .await
+            .into_report()["status"],
         "pass"
     );
     assert_eq!(fixture.owner.shutdown()["status"], "pass");

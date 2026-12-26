@@ -450,7 +450,7 @@ fn fingerprint_differs_from_active(
     legacy_runtime_modified(conn)
 }
 
-fn metadata_value_from_connection(conn: &Connection, key: &str) -> io::Result<Option<String>> {
+pub fn metadata_value_from_connection(conn: &Connection, key: &str) -> io::Result<Option<String>> {
     conn.query_row(
         "SELECT value FROM daed_product_metadata WHERE key = ?1",
         params![key],

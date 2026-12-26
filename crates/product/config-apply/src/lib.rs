@@ -6,6 +6,8 @@ mod benchmark;
 mod cgroup_memory;
 mod commit_state;
 mod contracts;
+mod stop_persistence;
+pub use stop_persistence::*;
 mod coordinator;
 mod domain;
 mod event_identity;

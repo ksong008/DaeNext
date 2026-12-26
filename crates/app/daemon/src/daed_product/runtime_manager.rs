@@ -181,11 +181,6 @@ impl ResidentProductRuntimeSlot {
             .unwrap_or_default()
     }
 
-    pub(super) fn group_selector_snapshot_map(&self) -> BTreeMap<String, Value> {
-        self.with_runtime(ResidentProductionRuntime::group_selector_snapshot_map)
-            .unwrap_or_default()
-    }
-
     pub(super) fn dns_reload_snapshot(&self) -> Result<ResidentDnsReloadSnapshot, String> {
         self.with_runtime(ResidentProductionRuntime::dns_reload_snapshot)
             .unwrap_or_else(|| Ok(ResidentDnsReloadSnapshot::default()))
@@ -666,16 +661,41 @@ impl ProductRuntimeManager {
             .unwrap_or(u64::MAX)
     }
 
-    pub(super) fn group_selector_snapshot_map(&self) -> BTreeMap<String, Value> {
-        let Ok(inner) = self.inner().lock() else {
-            return BTreeMap::new();
-        };
-        match inner.runtime.as_ref() {
-            Some(ProductRuntimeInstance::Resident(runtime)) => {
-                runtime.group_selector_snapshot_map()
-            }
-            Some(ProductRuntimeInstance::Fake(_)) | None => BTreeMap::new(),
+    pub(super) fn sample_revision(&self) -> io::Result<(u64, u64, u64)> {
+        let state = self
+            .inner()
+            .lock()
+            .map_err(|_| io::Error::other("runtime state unavailable"))?;
+        Ok((
+            state.lifecycle_epoch,
+            state.reload_count,
+            state.allocator_publication_id,
+        ))
+    }
+
+    // Drop the manager guard before walking health state or serializing.
+    fn selector_reader(&self) -> Option<Arc<ResidentProductionRuntimeReadHandle>> {
+        let inner = self.inner().lock().ok()?;
+        match inner.runtime.as_ref()? {
+            ProductRuntimeInstance::Resident(runtime) => Some(runtime.read_handle()),
+            ProductRuntimeInstance::Fake(_) => None,
         }
+    }
+
+    pub(super) fn group_selector_snapshot_map(&self) -> BTreeMap<String, Value> {
+        self.selector_reader()
+            .map(|handle| handle.group_selector_snapshot_map())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn group_selector_digest(&self) -> serde_json::Result<[u8; 32]> {
+        use sha2::Digest;
+        Ok(self
+            .selector_reader()
+            .map(|handle| handle.group_selector_digest())
+            .transpose()?
+            .flatten()
+            .unwrap_or_else(|| sha2::Sha256::digest([]).into()))
     }
 
     pub(super) fn current_config(&self) -> Option<Arc<Config>> {

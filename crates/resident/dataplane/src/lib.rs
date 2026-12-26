@@ -149,63 +149,49 @@ use self::resources::*;
 mod udp_resources;
 use self::udp_resources::*;
 pub const RESIDENT_MANUAL_PROBE_TASK_NAME: &str = "daed-latency";
-#[path = "runtime/hysteria2_owner.rs"]
-mod hysteria2_owner;
-pub(crate) use self::hysteria2_owner::{
+#[cfg(test)]
+pub(crate) use ::transport::AnyTlsLogicalStreamLease;
+#[cfg(test)]
+pub(crate) use ::transport::Hysteria2UdpSessionLease;
+#[cfg(test)]
+pub(crate) use ::transport::TuicUdpAssociationLease;
+pub(crate) use ::transport::{
+    AnyTlsOwnerRegistryHandle, start_anytls_owner_registry, start_anytls_owner_registry_on,
+};
+pub(crate) use ::transport::{
     Hysteria2OwnerRegistryHandle, Hysteria2TransportLease, start_hysteria2_owner_registry,
     start_hysteria2_owner_registry_on,
 };
-#[cfg(test)]
-pub(crate) use ::transport::Hysteria2UdpSessionLease;
-#[path = "runtime/tuic_owner.rs"]
-mod tuic_owner;
-pub(crate) use self::tuic_owner::{
-    TuicOwnerRegistryHandle, TuicTransportLease, start_tuic_owner_registry,
-    start_tuic_owner_registry_on,
-};
-#[cfg(test)]
-pub(crate) use ::transport::TuicUdpAssociationLease;
-#[path = "runtime/juicity_owner.rs"]
-mod juicity_owner;
-pub(crate) use self::juicity_owner::{
+pub(crate) use ::transport::{
     JuicityOwnerRegistryHandle, JuicityTransportLease, start_juicity_owner_registry,
     start_juicity_owner_registry_on,
 };
-#[path = "runtime/anytls_owner.rs"]
-mod anytls_owner;
-pub(crate) use self::anytls_owner::{
-    AnyTlsOwnerRegistryHandle, start_anytls_owner_registry, start_anytls_owner_registry_on,
+pub(crate) use ::transport::{
+    TuicOwnerRegistryHandle, TuicTransportLease, start_tuic_owner_registry,
+    start_tuic_owner_registry_on,
 };
-#[cfg(test)]
-pub(crate) use ::transport::AnyTlsLogicalStreamLease;
-#[path = "runtime/h2_carrier_owner.rs"]
-mod h2_carrier_owner;
 #[path = "runtime/transport_identity.rs"]
 #[cfg(any(test, feature = "benchmark-support"))]
 mod transport_identity;
 #[cfg(test)]
-pub(crate) use self::h2_carrier_owner::acquire_h2_carrier;
-pub(crate) use self::h2_carrier_owner::{
+pub(crate) use ::transport::H2CarrierLease;
+#[cfg(test)]
+pub(crate) use ::transport::acquire_h2_carrier;
+pub(crate) use ::transport::{
     H2CarrierGenerationOwnerHandle, start_h2_carrier_generation_owner_on,
 };
 #[cfg(test)]
-pub(crate) use ::transport::H2CarrierLease;
-#[cfg(test)]
 #[path = "../tests/unit/runtime/h2_carrier_owner_live.rs"]
 mod h2_carrier_owner_live_tests;
-#[path = "runtime/meek_transport_owner.rs"]
-mod meek_transport_owner;
 #[cfg(test)]
-pub(crate) use self::meek_transport_owner::acquire_meek_transport;
-pub(crate) use self::meek_transport_owner::{
+pub(crate) use ::transport::acquire_meek_transport;
+pub(crate) use ::transport::{
     MeekTransportGenerationOwnerHandle, start_meek_transport_generation_owner_on,
 };
 #[cfg(test)]
 #[path = "../tests/unit/runtime/meek_transport_owner_live.rs"]
 mod meek_transport_owner_live_tests;
-#[path = "runtime/vless_mux_owner.rs"]
-mod vless_mux_owner;
-pub(crate) use self::vless_mux_owner::{
+pub(crate) use ::transport::{
     VlessMuxGenerationOwnerHandle, acquire_vless_mux_logical_stream,
     start_vless_mux_generation_owner_on,
 };
@@ -218,6 +204,9 @@ pub(crate) use ::transport::ResidentTransportOwnerRegistries;
 mod anytls_owner_live_tests;
 #[path = "runtime/health_checks.rs"]
 mod health_checks;
+#[cfg(test)]
+#[path = "../tests/unit/runtime/hysteria2_owner.rs"]
+mod hysteria2_owner;
 #[cfg(test)]
 #[path = "../tests/unit/runtime/hysteria2_owner_live.rs"]
 mod hysteria2_owner_live_tests;

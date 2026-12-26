@@ -9,9 +9,11 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 pub use ::transport::*;
-pub use adapters::*;
+// Preserve the public matrix paths without importing bindings through adapters.
+pub use adapters::adapter_matrix::*;
 use lifecycle::events::{ResidentEventKind, ResidentEventMetadata, append_event_with_metadata};
 pub use lifecycle::*;
+pub use proxy_model::*;
 
 use ::stream::{
     http_proxy::{HttpConnectOptions, request as http_request},

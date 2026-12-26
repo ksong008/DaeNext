@@ -4,11 +4,11 @@ pub(in crate::daed_product) use control_api::runtime::ProductRuntimeEventIdentit
 
 impl ProductRuntimeManager {
     pub(in crate::daed_product) fn runtime_event_identity(&self) -> ProductRuntimeEventIdentity {
-        let coordinator = self.reconciler().summary();
+        let coordinator = self.reconciler().event_identity();
         let Ok(inner) = self.inner().lock() else {
-            return ProductRuntimeEventIdentity::lock_error(&coordinator);
+            return ProductRuntimeEventIdentity::snapshot_error(coordinator);
         };
-        ProductRuntimeEventIdentity::from_state(&inner, &coordinator)
+        ProductRuntimeEventIdentity::from_snapshot(&inner, coordinator)
     }
 }
 

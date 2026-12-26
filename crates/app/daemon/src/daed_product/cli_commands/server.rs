@@ -393,19 +393,6 @@ pub(crate) fn restore_runtime_from_state(
     }))
 }
 
-pub(crate) fn should_restore_runtime_on_start(state: &Path) -> io::Result<bool> {
-    ensure_state_schema(state)?;
-    let conn = open_state_connection(state)?;
-    conn.query_row(
-        "SELECT running FROM systems ORDER BY id LIMIT 1",
-        [],
-        |row| row.get::<_, i64>(0),
-    )
-    .optional()
-    .map(|value| value.unwrap_or(0) != 0)
-    .map_err(sqlite_io_error)
-}
-
 pub(crate) struct ProductSignalThread {
     stop: Arc<std::sync::atomic::AtomicBool>,
     handle: Option<thread::JoinHandle<()>>,

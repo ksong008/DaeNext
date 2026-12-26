@@ -1,6 +1,5 @@
 use super::*;
 use dataplane::facade::PolicyError;
-use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 #[derive(Debug)]
 pub struct ResidentProductionRuntime {
@@ -201,13 +200,6 @@ impl ResidentProductionRuntime {
         self.dataplane
             .as_ref()
             .map(ResidentDataplaneRuntime::health_state_snapshots)
-            .unwrap_or_default()
-    }
-
-    pub fn group_selector_snapshot_map(&self) -> BTreeMap<String, Value> {
-        self.dataplane
-            .as_ref()
-            .map(ResidentDataplaneRuntime::group_selector_snapshot_map)
             .unwrap_or_default()
     }
 

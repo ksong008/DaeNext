@@ -1,8 +1,26 @@
 use super::*;
 
+#[cfg(test)]
 pub(in crate::daed_product) fn route_request_with_context(
     app: &AppState,
     request: &HttpRequest,
+    context: ProductHttpRequestContext,
+) -> HttpResponse {
+    route_classified_request(app, request, classify_request(request), context)
+}
+
+pub(in crate::daed_product) fn classify_request(request: &HttpRequest) -> ProductApiRoute {
+    request
+        .path
+        .strip_prefix("/api")
+        .map(|path| classify_product_api_route(&request.method, path))
+        .unwrap_or(ProductApiRoute::NotFound)
+}
+
+pub(in crate::daed_product) fn route_classified_request(
+    app: &AppState,
+    request: &HttpRequest,
+    route: ProductApiRoute,
     context: ProductHttpRequestContext,
 ) -> HttpResponse {
     if request.method == "OPTIONS" {
@@ -13,7 +31,7 @@ pub(in crate::daed_product) fn route_request_with_context(
     }
     if let Some(api_path) = request.path.strip_prefix("/api") {
         let api_path = if api_path.is_empty() { "/" } else { api_path };
-        return handle_api_request(app, request, api_path, context);
+        return handle_api_request(app, request, route, api_path, context);
     }
     if app.api_only {
         return HttpResponse::json(
@@ -27,10 +45,10 @@ pub(in crate::daed_product) fn route_request_with_context(
 pub(super) fn handle_api_request(
     app: &AppState,
     request: &HttpRequest,
+    route: ProductApiRoute,
     api_path: &str,
     context: ProductHttpRequestContext,
 ) -> HttpResponse {
-    let route = classify_product_api_route(&request.method, api_path);
     match route {
         ProductApiRoute::Health => return handle_health(request),
         ProductApiRoute::AuthStatus => return api_auth_status(app),

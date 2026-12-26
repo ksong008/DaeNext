@@ -1,7 +1,7 @@
-use adapters::{
+use dialer::GrpcMode;
+use proxy_model::{
     ResidentProxyPlan, ResidentProxyProtocolPlan, ResidentXhttpMode, ResidentXhttpSettingsPlan,
 };
-use dialer::GrpcMode;
 
 pub(in crate::udp) fn test_udp_proxy(handler: ResidentProxyProtocolPlan) -> ResidentProxyPlan {
     let mut proxy = ResidentProxyPlan {

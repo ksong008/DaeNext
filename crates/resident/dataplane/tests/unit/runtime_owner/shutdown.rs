@@ -341,3 +341,24 @@ fn resident_runtime_shutdown_waits_for_active_tcp_and_udp_workload_release() {
     assert_eq!(evidence["active_tcp_connections_at_shutdown"], 0);
     assert_eq!(evidence["active_udp_sessions_at_shutdown"], 0);
 }
+
+#[test]
+fn protocol_cleanup_is_conjunctive_and_forced_cleanup_is_not_graceful() {
+    use lifecycle::CleanupMode::*;
+    let ok = Graceful;
+    for i in 0..7 {
+        let mut released = [true; 7];
+        released[i] = false;
+        assert_eq!(owner_completion(true, released, ok, true, true), Incomplete);
+    }
+    assert_eq!(owner_completion(true, [true; 7], ok, true, true), Forced);
+    assert_eq!(owner_completion(true, [true; 7], ok, false, true), Degraded);
+    assert_eq!(
+        owner_completion(true, [true; 7], ok, false, false),
+        Graceful
+    );
+    assert_eq!(
+        owner_completion(true, [true; 7], Incomplete, false, false),
+        Incomplete
+    );
+}
