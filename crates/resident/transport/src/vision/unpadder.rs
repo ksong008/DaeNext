@@ -41,11 +41,19 @@ impl VisionUnpadder {
     }
 
     pub fn consume(&mut self, input: &[u8]) -> Result<Vec<u8>, String> {
+        let mut out = Vec::new();
+        self.consume_into(input, &mut out)?;
+        Ok(out)
+    }
+
+    /// Append only complete, valid input to an existing receive buffer.
+    pub fn consume_into(&mut self, input: &[u8], out: &mut Vec<u8>) -> Result<(), String> {
         if matches!(self.state, VisionUnpadState::Raw) {
-            return Ok(input.to_vec());
+            out.extend_from_slice(input);
+            return Ok(());
         }
         self.pending.extend_from_slice(input);
-        let mut out = Vec::new();
+        let start = out.len();
         let mut cursor = 0;
         loop {
             match self.state.clone() {
@@ -81,6 +89,7 @@ impl VisionUnpadder {
                         // on an incomplete read. A retry must not parse the UUID
                         // or already-consumed blocks as another header.
                         self.pending.drain(..cursor);
+                        out.truncate(start);
                         return Err(format!("unexpected VLESS Vision command: {command}"));
                     }
                     cursor += 5;
@@ -152,7 +161,11 @@ impl VisionUnpadder {
         }
         // Compact once per read, rather than shifting the suffix after every
         // UUID, block header, content chunk and padding chunk.
-        self.pending.drain(..cursor);
-        Ok(out)
+        if cursor == self.pending.len() {
+            self.pending.clear();
+        } else if cursor != 0 {
+            self.pending.drain(..cursor);
+        }
+        Ok(())
     }
 }

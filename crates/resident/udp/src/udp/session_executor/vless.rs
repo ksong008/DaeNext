@@ -20,6 +20,7 @@ pub(in crate::udp) struct VlessXudpStreamSession {
     response_unpadder: Option<VisionUnpadder>,
     response_plaintext: bytes::BytesMut,
     response_xudp_payload: Vec<u8>,
+    response_xudp_pos: usize,
     response_read_buffer: Vec<u8>,
     fixed_target: UdpSessionFixedTarget,
 }
@@ -36,13 +37,10 @@ impl VlessXudpStreamSession {
         }
     }
 
-    fn request_frame(&self, frame: Vec<u8>, key: [u8; 16], first: bool) -> Vec<u8> {
-        if self.plain_mux {
-            frame
-        } else {
-            let mut uuid_sent = !first;
-            vision_padding_block(&frame, VISION_COMMAND_CONTINUE, key, &mut uuid_sent, false)
-        }
+    fn request_frame(&self, payload: &[u8], key: [u8; 16]) -> Result<Vec<u8>, String> {
+        let mut out = Vec::new();
+        append_xudp_frame(&mut out, None, payload, (!self.plain_mux).then_some(key))?;
+        Ok(out)
     }
 
     pub(super) fn begin_dns_send(
@@ -62,8 +60,7 @@ impl VlessXudpStreamSession {
         let key = self
             .key
             .ok_or_else(|| "VLESS XUDP key missing".to_owned())?;
-        let frame = xudp_keep_frame(payload)?;
-        let block = self.request_frame(frame, key, false);
+        let block = self.request_frame(payload, key)?;
         if let Some(encrypted) = self.encrypted.as_mut() {
             Ok(Some(ProxyDnsUdpSend::stream(
                 encrypted.share()?,
@@ -128,13 +125,17 @@ impl VlessXudpStreamSession {
         // subsequent UDP packet reuses the same VLESS Encryption handshake
         // and record counters instead of renegotiating a new stream.
         if self.client.is_none() && self.encrypted.is_none() {
-            let frame = xudp_new_frame(original_dst, payload)?;
             let mut request =
                 packet::request_header(&key, &proxy.flow, "tcp", XUDP_MUX_TARGET, true, &[])
                     .map_err(|err| format!("build VLESS Vision XUDP mux request header: {err}"))?;
             // A failed dial or first write leaves no carrier. Include the UUID
             // again when the next datagram tries to open a fresh carrier.
-            request.extend_from_slice(&self.request_frame(frame, key, true));
+            append_xudp_frame(
+                &mut request,
+                Some(original_dst),
+                payload,
+                (!self.plain_mux).then_some(key),
+            )?;
             if let Some(encryption) = proxy.vless_encryption()? {
                 let (client, underlay) = open_vless_carrier(binding, proxy.mptcp, None).await?;
                 self.tls_underlay = Some(underlay);
@@ -154,8 +155,7 @@ impl VlessXudpStreamSession {
                 self.install_plain_carrier(client, &request).await?;
             }
         } else {
-            let frame = xudp_keep_frame(payload)?;
-            let block = self.request_frame(frame, key, false);
+            let block = self.request_frame(payload, key)?;
             if let Some(encrypted) = self.encrypted.as_mut() {
                 write_vless_xudp_encrypted_bytes(
                     encrypted,
@@ -299,9 +299,16 @@ impl VlessXudpStreamSession {
         };
         loop {
             if let Some((payload, consumed)) =
-                parse_xudp_response_frame(&self.response_xudp_payload)?
+                parse_xudp_response_frame(&self.response_xudp_payload[self.response_xudp_pos..])?
             {
-                self.response_xudp_payload.drain(..consumed);
+                self.response_xudp_pos += consumed;
+                if self.response_xudp_pos == self.response_xudp_payload.len() {
+                    self.response_xudp_pos = 0;
+                    self.response_xudp_payload.clear();
+                    if self.response_xudp_payload.capacity() > 64 * 1024 {
+                        self.response_xudp_payload.shrink_to(4096);
+                    }
+                }
                 return Ok(Some(payload));
             }
             if !self.response_header_seen {
@@ -325,6 +332,18 @@ impl VlessXudpStreamSession {
             if self.response_plaintext.is_empty() {
                 return Ok(None);
             }
+            // Compact only when appending. Already buffered responses are
+            // consumed by advancing the cursor, even in a long coalesced read.
+            let buf = &mut self.response_xudp_payload;
+            let pos = self.response_xudp_pos;
+            if pos > 0
+                && (pos >= buf.len() - pos
+                    || buf.capacity() - buf.len() < self.response_plaintext.len())
+            {
+                buf.copy_within(pos.., 0);
+                buf.truncate(buf.len() - pos);
+                self.response_xudp_pos = 0;
+            }
             if self.plain_mux {
                 self.response_xudp_payload
                     .extend_from_slice(&self.response_plaintext);
@@ -333,9 +352,8 @@ impl VlessXudpStreamSession {
                 let unpadder = self
                     .response_unpadder
                     .get_or_insert_with(|| VisionUnpadder::new(key));
-                let payload = unpadder.consume(&self.response_plaintext)?;
+                unpadder.consume_into(&self.response_plaintext, &mut self.response_xudp_payload)?;
                 self.response_plaintext.clear();
-                self.response_xudp_payload.extend(payload);
             }
         }
     }
