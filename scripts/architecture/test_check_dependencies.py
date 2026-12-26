@@ -46,6 +46,19 @@ def policy(*packages: tuple[str, list[str], list[str], list[str]]) -> dict:
 
 
 class ArchitectureDependencyCheckerTests(unittest.TestCase):
+    def test_core_types_excludes_external_and_optional_normal_dependencies(self) -> None:
+        packages = CHECKER.workspace_packages(metadata(("core-types", [("serde_json", "dev")])))
+        self.assertEqual(CHECKER.foundation_contracts(packages), [])
+        packages["core-types"]["dependencies"].append(
+            {"name": "external", "kind": None, "optional": True, "target": "cfg(unix)"}
+        )
+        self.assertIn("external", CHECKER.foundation_contracts(packages)[0])
+
+    def test_rust_version_cannot_disappear_from_a_member(self) -> None:
+        package = {"rust_version": "1.101"}
+        self.assertEqual(CHECKER.validate_rust_versions({"sample": package}, "1.101"), [])
+        self.assertTrue(CHECKER.validate_rust_versions({"sample": {}}, "1.101"))
+
     def test_undeclared_edge_is_rejected(self) -> None:
         errors = CHECKER.validate(
             metadata(("a", [("b", None)]), ("b", [])),

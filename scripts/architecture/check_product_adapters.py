@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import pathlib
+import re
 import sys
 from typing import Any
 
@@ -28,6 +29,30 @@ PRODUCT_MODULES = frozenset(name.replace("-", "_") for name in PRODUCT_PACKAGES)
 def product_crate_imports(source: str) -> set[str]:
     imports = source_imports(remove_comments(source))
     return {name for roots in imports.values() for name in roots if name in PRODUCT_MODULES}
+
+
+# Skip comments and literal contents. Generic execute() methods are common
+# in the HTTP and authentication adapters, so require a SQL argument there.
+_RUST_TOKENS = re.compile(
+    r'//[^\n]*|/\*.*?\*/|(?P<raw>r(?P<hash>\#*)".*?"(?P=hash))|"(?:\\.|[^"\\])*"',
+    re.DOTALL,
+)
+_SQL_START = re.compile(r"\s*(SELECT|INSERT|UPDATE|DELETE|REPLACE|PRAGMA|WITH|CREATE|ALTER|DROP|BEGIN|COMMIT|ROLLBACK)\b", re.I)
+_SQL_CALL = re.compile(
+    r"\brusqlite\s*::|\buse\s+rusqlite\b|"
+    r"\.\s*(?:query_row|execute_batch|prepare_cached|query_row_and_then)\s*\(|"
+    r"\.\s*(?:execute|prepare|query)\s*\(\s*&?\s*(?:format!\s*\(\s*)?@SQL@"
+)
+
+
+def direct_sql(source: str) -> bool:
+    def token(match: re.Match[str]) -> str:
+        text = match.group()
+        if text.startswith("/"):
+            return " "
+        return "@SQL@" if _SQL_START.match(text.split('"', 1)[1]) else "@STR@"
+
+    return bool(_SQL_CALL.search(_RUST_TOKENS.sub(token, source)))
 
 
 def validate(root: pathlib.Path, policy: dict[str, Any]) -> list[str]:
@@ -108,6 +133,8 @@ def validate(root: pathlib.Path, policy: dict[str, Any]) -> list[str]:
             role = role_paths.get(bucket)
             allowed_imports = set(role_imports.get(role, []))
             source = path.read_text(encoding="utf-8")
+            if direct_sql(source):
+                errors.append(f"direct SQL belongs in product storage: {path.relative_to(root)}")
             for imported in sorted(product_crate_imports(source)):
                 if imported not in allowed_imports:
                     errors.append(

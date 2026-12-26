@@ -133,3 +133,28 @@ fn compact_batch_append_rolls_back_and_decays_large_capacity() {
     batch.reset();
     assert_eq!(batch.bytes.capacity(), 0);
 }
+
+#[test]
+fn warmed_datagram_batch_encodes_without_heap_allocations() {
+    use crate::udp::session_executor::tests::allocations::count;
+    let mut relay = DatagramRelay::default();
+    relay.batch_limit = 8;
+    let encode = |relay: &mut DatagramRelay| {
+        for i in 0..8 {
+            let target = SocketAddr::from(([127, 0, 0, 1], 2100 + i));
+            relay
+                .enqueue(|out| {
+                    udp_packet::append_socket_addr(target, &[1; 1200], out).unwrap();
+                    Ok(())
+                })
+                .unwrap();
+        }
+        let batch = relay.batch.as_mut().unwrap();
+        assert_eq!(batch.len(), 8);
+        assert_eq!(batch.packet(7).len(), 1210);
+        batch.reset();
+    };
+    encode(&mut relay);
+    let (_, allocations) = count(|| encode(&mut relay));
+    assert_eq!(allocations, 0);
+}

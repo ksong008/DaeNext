@@ -33,6 +33,15 @@ class ProductAdapterGateTests(unittest.TestCase):
         }
         return root, policy
 
+    def test_adapter_rejects_direct_sql_but_keeps_http_execute(self) -> None:
+        for source in ('client.execute(action)', 'let msg = "db.query_row(sql)";',
+                       '// db.execute_batch(sql);', 'let mode = "SELECT rules";'):
+            self.assertFalse(MODULE.direct_sql(source), source)
+        for source in ('use rusqlite::Connection;', 'conn.query_row(sql, [], read);',
+                       'tx.execute(r#"INSERT INTO logs VALUES (?)"#, args);',
+                       'conn.prepare( /* note */ "select key from metadata")'):
+            self.assertTrue(MODULE.direct_sql(source), source)
+
     def test_external_and_local_paths_are_distinct(self) -> None:
         source = (
             "use ::config_apply::State;\n"
