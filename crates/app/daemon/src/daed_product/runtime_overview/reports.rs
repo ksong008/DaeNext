@@ -26,7 +26,10 @@ pub(crate) fn runtime_overview_report(app: &AppState, request: &HttpRequest) -> 
             &mut report,
             sampled.process,
             sampled.allocator.as_ref(),
-            sampled.cgroup_memory,
+            sampled
+                .cgroup_memory
+                .as_ref()
+                .map_or(Value::Null, |snapshot| snapshot.json()),
         );
     }
     report
@@ -135,7 +138,10 @@ pub(crate) fn runtime_overview_delta_report(app: &AppState) -> Value {
     let sampled = runtime_sample_view_for_app(app, 1, 1);
     let mut report = sample_fields(&sampled);
     report["samples"] = Value::Array(sampled.samples.into_samples());
-    report["cgroupMemory"] = sampled.cgroup_memory;
+    report["cgroupMemory"] = sampled
+        .cgroup_memory
+        .as_ref()
+        .map_or(Value::Null, |snapshot| snapshot.json());
     report["runtimeSampler"] = sampler_snapshot(app);
     report["reloadCount"] = runtime_delta.reload_count.into();
     report

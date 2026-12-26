@@ -2,17 +2,18 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 mod files;
 use self::files::*;
 mod location;
 use self::location::*;
 mod snapshot;
-use self::snapshot::*;
+pub use self::snapshot::CgroupMemoryUsage;
+use self::snapshot::read_cgroup_memory_snapshot;
 #[cfg(test)]
 #[path = "../tests/unit/cgroup_memory.rs"]
 mod tests;
@@ -25,7 +26,7 @@ const CGROUP_V2_VERSION: &str = "v2";
 #[derive(Clone, Debug)]
 struct CachedCgroupMemorySnapshot {
     observed_at: Instant,
-    value: Value,
+    value: Arc<CgroupMemorySnapshot>,
 }
 
 #[derive(Clone, Debug)]
@@ -92,68 +93,112 @@ impl CgroupMemoryLocationCache {
 }
 
 static CGROUP_MEMORY_LOCATION_CACHE: OnceLock<Mutex<CgroupMemoryLocationCache>> = OnceLock::new();
-static CGROUP_MEMORY_SNAPSHOT_CACHE: OnceLock<Mutex<Option<CachedCgroupMemorySnapshot>>> =
-    OnceLock::new();
+// A reader clones the generation handle under the mutex. Only its first
+// reader performs I/O, outside the lock. An in-flight generation cannot expire.
+#[derive(Default)]
+struct SnapshotCache(Mutex<Arc<OnceLock<CachedCgroupMemorySnapshot>>>);
 
-pub fn cgroup_memory_snapshot_json() -> Value {
-    if let Ok(mut guard) = CGROUP_MEMORY_SNAPSHOT_CACHE
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-    {
-        let now = Instant::now();
-        if let Some(cached) = guard.as_ref()
-            && now.saturating_duration_since(cached.observed_at) < CGROUP_MEMORY_SNAPSHOT_TTL
-        {
-            return cached.value.clone();
-        }
-        let value = uncached_cgroup_memory_snapshot_json();
-        *guard = Some(CachedCgroupMemorySnapshot {
+impl SnapshotCache {
+    fn get(
+        &self,
+        now: Instant,
+        load: impl FnOnce() -> CgroupMemorySnapshot,
+    ) -> Arc<CgroupMemorySnapshot> {
+        let slot = {
+            let mut slot = self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if slot.get().is_some_and(|entry| {
+                now.saturating_duration_since(entry.observed_at) >= CGROUP_MEMORY_SNAPSHOT_TTL
+            }) {
+                *slot = Arc::default();
+            }
+            Arc::clone(&slot)
+        };
+        let cached = slot.get_or_init(|| CachedCgroupMemorySnapshot {
             observed_at: now,
-            value: value.clone(),
+            value: Arc::new(load()),
         });
-        return value;
+        Arc::clone(&cached.value)
     }
-    uncached_cgroup_memory_snapshot_json()
 }
 
-fn uncached_cgroup_memory_snapshot_json() -> Value {
-    cgroup_memory_snapshot_from_resolver(resolve_cached_cgroup_memory_location)
+pub fn cgroup_memory_snapshot() -> Arc<CgroupMemorySnapshot> {
+    static CACHE: OnceLock<SnapshotCache> = OnceLock::new();
+    CACHE
+        .get_or_init(SnapshotCache::default)
+        .get(Instant::now(), || {
+            cgroup_memory_snapshot_from_resolver(resolve_cached_cgroup_memory_location)
+        })
+}
+
+pub fn cgroup_memory_snapshot_json() -> Value {
+    cgroup_memory_snapshot().json()
+}
+
+#[derive(Debug)]
+pub struct CgroupMemorySnapshot {
+    generation: u64,
+    location: Option<CgroupMemoryLocation>,
+    reading: Result<CgroupMemoryUsage, String>,
+}
+
+impl CgroupMemorySnapshot {
+    pub fn usage(&self) -> Option<&CgroupMemoryUsage> {
+        self.reading.as_ref().ok()
+    }
+
+    pub fn json(&self) -> Value {
+        let mut value = match &self.reading {
+            Ok(usage) => usage.json(),
+            Err(reason) => json!({"available":false, "reason":reason}),
+        };
+        value["version"] = CGROUP_V2_VERSION.into();
+        value["locationGeneration"] = self.generation.into();
+        if let Some(location) = &self.location {
+            value["path"] = location.path.display().to_string().into();
+            value["cgroupPath"] = location.cgroup_path.as_str().into();
+            value["mountPoint"] = location.mount_point.as_str().into();
+        }
+        value
+    }
 }
 
 fn cgroup_memory_snapshot_from_resolver(
     mut resolve: impl FnMut(bool) -> CgroupMemoryLocationResolution,
-) -> Value {
+) -> CgroupMemorySnapshot {
     let first = resolve(false);
-    let first_location = match first.result {
+    let mut generation = first.generation;
+    let mut location = match first.result {
         Ok(location) => location,
-        Err(reason) => return unavailable_location(first.generation, reason),
-    };
-    match read_cgroup_memory_snapshot(&first_location, first.generation) {
-        Ok(snapshot) => snapshot,
-        Err(first_error) => {
-            let refreshed = resolve(true);
-            match refreshed.result {
-                Ok(location) => {
-                    match read_cgroup_memory_snapshot(&location, refreshed.generation) {
-                        Ok(snapshot) => snapshot,
-                        Err(error) => unavailable_snapshot(
-                            &location,
-                            refreshed.generation,
-                            format!(
-                                "read cached cgroup location: {first_error}; read refreshed location: {error}"
-                            ),
-                        ),
-                    }
-                }
-                Err(reason) => unavailable_snapshot(
-                    &first_location,
-                    first.generation,
-                    format!(
-                        "read cached cgroup location: {first_error}; refresh cgroup location: {reason}"
-                    ),
-                ),
-            }
+        Err(reason) => {
+            return CgroupMemorySnapshot {
+                generation,
+                location: None,
+                reading: Err(reason),
+            };
         }
+    };
+    let reading = read_cgroup_memory_snapshot(&location).or_else(|first_error| {
+        let refreshed = resolve(true);
+        match refreshed.result {
+            Ok(new_location) => {
+                location = new_location;
+                generation = refreshed.generation;
+                read_cgroup_memory_snapshot(&location).map_err(|error| format!(
+                    "read cached cgroup location: {first_error}; read refreshed location: {error}"
+                ))
+            }
+            Err(reason) => Err(format!(
+                "read cached cgroup location: {first_error}; refresh cgroup location: {reason}"
+            )),
+        }
+    });
+    CgroupMemorySnapshot {
+        generation,
+        location: Some(location),
+        reading,
     }
 }
 
@@ -167,25 +212,4 @@ fn resolve_cached_cgroup_memory_location(force: bool) -> CgroupMemoryLocationRes
             result: resolve_cgroup_memory_location(),
         },
     }
-}
-
-fn unavailable_location(generation: u64, reason: String) -> Value {
-    json!({
-        "available": false,
-        "version": CGROUP_V2_VERSION,
-        "locationGeneration": generation,
-        "reason": reason,
-    })
-}
-
-fn unavailable_snapshot(location: &CgroupMemoryLocation, generation: u64, reason: String) -> Value {
-    json!({
-        "available": false,
-        "version": CGROUP_V2_VERSION,
-        "locationGeneration": generation,
-        "path": location.path.display().to_string(),
-        "cgroupPath": location.cgroup_path,
-        "mountPoint": location.mount_point,
-        "reason": reason,
-    })
 }

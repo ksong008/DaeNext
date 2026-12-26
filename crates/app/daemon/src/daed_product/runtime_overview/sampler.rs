@@ -159,7 +159,7 @@ fn fallback_runtime_sample_view(
         })),
         process: process_metrics_lifetime_snapshot(),
         allocator: allocator_stats_snapshot(),
-        cgroup_memory: cgroup_memory_snapshot_json(),
+        cgroup_memory: Some(cgroup_memory_snapshot()),
         traffic_availability: counters
             .map(|_| RuntimeTrafficAvailability::Active)
             .unwrap_or(RuntimeTrafficAvailability::RuntimeStopped),

@@ -23,10 +23,40 @@ const CGROUP_MEMORY_STAT_FIELDS: &[&str] = &[
     "file_writeback",
 ];
 
+#[derive(Debug, Default)]
+pub struct CgroupMemoryUsage {
+    pub current_bytes: u64,
+    pub peak_bytes: Option<u64>,
+    pub max_bytes: Option<u64>,
+    pub high_bytes: Option<u64>,
+    pub events: BTreeMap<String, u64>,
+    pub stat: BTreeMap<String, u64>,
+    pub pressure: String,
+}
+
+impl CgroupMemoryUsage {
+    pub(super) fn json(&self) -> Value {
+        let usage_ratio = self
+            .max_bytes
+            .filter(|limit| *limit > 0)
+            .map(|limit| (self.current_bytes as f64 / limit as f64 * 10_000.0).round() / 10_000.0);
+        json!({
+            "available": true,
+            "currentBytes": self.current_bytes.to_string(),
+            "peakBytes": self.peak_bytes.map(|bytes|bytes.to_string()),
+            "maxBytes": self.max_bytes.map(|bytes|bytes.to_string()),
+            "highBytes": self.high_bytes.map(|bytes|bytes.to_string()),
+            "usageRatio": usage_ratio,
+            "events": self.events,
+            "pressure": self.pressure,
+            "stat": self.stat,
+        })
+    }
+}
+
 pub(super) fn read_cgroup_memory_snapshot(
     location: &CgroupMemoryLocation,
-    generation: u64,
-) -> io::Result<Value> {
+) -> io::Result<CgroupMemoryUsage> {
     let current_bytes = read_cgroup_required_bytes(&location.path, CGROUP_MEMORY_CURRENT_FILE)?;
     let peak_bytes = read_cgroup_required_bytes(&location.path, CGROUP_MEMORY_PEAK_FILE).ok();
     let max_bytes = read_cgroup_optional_limit(&location.path, CGROUP_MEMORY_MAX_FILE)?;
@@ -36,33 +66,20 @@ pub(super) fn read_cgroup_memory_snapshot(
     let pressure = read_bounded_cgroup_file(&location.path.join(CGROUP_MEMORY_PRESSURE_FILE))
         .unwrap_or_default();
     let stat = read_cgroup_memory_stat(&location.path).unwrap_or_default();
-    let usage_ratio = max_bytes
-        .filter(|max_bytes| *max_bytes > 0)
-        .map(|max_bytes| (current_bytes as f64 / max_bytes as f64 * 10_000.0).round() / 10_000.0);
-
-    Ok(json!({
-        "available": true,
-        "version": CGROUP_V2_VERSION,
-        "locationGeneration": generation,
-        "path": location.path.display().to_string(),
-        "cgroupPath": location.cgroup_path,
-        "mountPoint": location.mount_point,
-        "currentBytes": current_bytes.to_string(),
-        "peakBytes": peak_bytes.map(|bytes| json!(bytes.to_string())).unwrap_or(Value::Null),
-        "maxBytes": max_bytes.map(|bytes| json!(bytes.to_string())).unwrap_or(Value::Null),
-        "highBytes": high_bytes.map(|bytes| json!(bytes.to_string())).unwrap_or(Value::Null),
-        "usageRatio": usage_ratio.map(Value::from).unwrap_or(Value::Null),
-        "events": cgroup_key_values_json(&events),
-        "pressure": pressure,
-        "stat": cgroup_key_values_json(&stat),
-    }))
+    Ok(CgroupMemoryUsage {
+        current_bytes,
+        peak_bytes,
+        max_bytes,
+        high_bytes,
+        events,
+        pressure,
+        stat,
+    })
 }
 
 fn read_cgroup_memory_stat(path: &Path) -> io::Result<BTreeMap<String, u64>> {
     let content = read_bounded_cgroup_file(&path.join(CGROUP_MEMORY_STAT_FILE))?;
-    let raw = parse_cgroup_key_values(&content);
-    Ok(CGROUP_MEMORY_STAT_FIELDS
-        .iter()
-        .filter_map(|field| raw.get(*field).map(|value| ((*field).to_owned(), *value)))
-        .collect())
+    let mut raw = parse_cgroup_key_values(&content);
+    raw.retain(|name, _| CGROUP_MEMORY_STAT_FIELDS.contains(&name.as_str()));
+    Ok(raw)
 }
