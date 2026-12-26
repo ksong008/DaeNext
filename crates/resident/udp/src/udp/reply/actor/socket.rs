@@ -135,48 +135,68 @@ pub(super) async fn send_udp_reply_batch(
     cache: &mut UdpReplySocketCache,
     metrics: &ResidentDataplaneMetrics,
     requests: &[UdpReplyRequest],
-) -> Vec<Result<(), UdpReplyError>> {
-    let mut results = (0..requests.len()).map(|_| None).collect::<Vec<_>>();
-    let mut groups = HashMap::<SocketAddr, Vec<usize>>::new();
-    for (index, request) in requests.iter().enumerate() {
-        if request.deadline <= time::Instant::now() {
-            results[index] = Some(Err(UdpReplyError::ResponseTimedOut));
-        } else {
-            groups.entry(request.original_dst).or_default().push(index);
+    results: &mut Vec<Result<(), UdpReplyError>>,
+) {
+    // The actor caps batches at 32. Walk only unclaimed indices, preserving
+    // the order within each socket even for interleaved destinations.
+    debug_assert!(requests.len() <= 32);
+    results.clear();
+    results.resize_with(requests.len(), || Err(UdpReplyError::ResponseTimedOut));
+    let mut pending = (1_u64 << requests.len()) - 1;
+    let mut slots = [0_u8; 32];
+    while pending != 0 {
+        let original_dst = requests[pending.trailing_zeros() as usize].original_dst;
+        let mut candidates = pending;
+        let mut count = 0;
+        let now = time::Instant::now();
+        while candidates != 0 {
+            let index = candidates.trailing_zeros() as usize;
+            candidates &= candidates - 1;
+            let request = &requests[index];
+            if request.original_dst == original_dst {
+                pending &= !(1_u64 << index);
+                if request.deadline > now {
+                    slots[count] = index as u8;
+                    count += 1;
+                }
+            }
         }
-    }
-
-    for (original_dst, indices) in groups {
+        if count == 0 {
+            continue;
+        }
+        let indices = &slots[..count];
         if indices.len() == 1 {
-            let index = indices[0];
-            results[index] = Some(send_udp_reply(cache, metrics, &requests[index]).await);
+            let index = indices[0] as usize;
+            results[index] = send_udp_reply(cache, metrics, &requests[index]).await;
             continue;
         }
         let socket = match reply_socket(cache, original_dst) {
             Ok(socket) => socket,
             Err(err) => {
                 let error = err.to_string();
-                for index in indices {
-                    results[index] = Some(Err(UdpReplyError::Socket(error.clone())));
+                for &index in indices {
+                    results[index as usize] = Err(UdpReplyError::Socket(error.clone()));
                 }
                 continue;
             }
         };
-        let Some(earliest_deadline) = indices.iter().map(|index| requests[*index].deadline).min()
+        let Some(earliest_deadline) = indices
+            .iter()
+            .map(|index| requests[*index as usize].deadline)
+            .min()
         else {
             continue;
         };
         let sent = match time::timeout_at(earliest_deadline, socket.writable()).await {
-            Ok(Ok(())) => {
-                let datagrams = indices
-                    .iter()
-                    .map(|index| UdpSendMessage {
-                        payload: &requests[*index].payload,
-                        peer: Some(requests[*index].peer),
-                    })
-                    .collect::<Vec<_>>();
-                metrics.udp_reply_send_syscall(datagrams.len());
-                match try_sendmmsg(socket.as_raw_fd(), &datagrams) {
+            Ok(Ok(())) if time::Instant::now() < earliest_deadline => {
+                metrics.udp_reply_send_syscall(indices.len());
+                match try_sendmmsg_by(socket.as_raw_fd(), indices.len(), |i| {
+                    let request = &requests[indices[i] as usize];
+                    UdpSendMessage {
+                        payload: &request.payload,
+                        peer: Some(request.peer),
+                    }
+                }) {
                     Ok(sent) => sent,
                     Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
                         metrics.udp_reply_send_would_block();
@@ -193,24 +213,20 @@ pub(super) async fn send_udp_reply_batch(
         };
         if sent != 0 {
             metrics.udp_reply_sent_count(sent);
-            for index in indices.iter().take(sent) {
-                results[*index] = Some(Ok(()));
+            for &index in &indices[..sent] {
+                results[index as usize] = Ok(());
             }
         }
         if sent < indices.len() {
             if sent != 0 {
                 metrics.udp_reply_partial_failure();
             }
-            for index in indices.into_iter().skip(sent) {
-                results[index] = Some(send_udp_reply(cache, metrics, &requests[index]).await);
+            for &index in &indices[sent..] {
+                let index = index as usize;
+                results[index] = send_udp_reply(cache, metrics, &requests[index]).await;
             }
         }
     }
-
-    results
-        .into_iter()
-        .map(|result| result.unwrap_or(Err(UdpReplyError::DispatcherClosed)))
-        .collect()
 }
 
 fn reply_socket(

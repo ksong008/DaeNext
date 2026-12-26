@@ -11,7 +11,7 @@ use crate::ResidentDnsUdpRuntimeConfig;
 use ::lifecycle::{
     ResidentDataplaneMetrics, ResidentUdpPayloadAdmission, ResidentUdpPayloadPermit,
 };
-use datapath::udp_io::{UdpSendMessage, try_sendmmsg};
+use datapath::udp_io::{UdpSendMessage, try_sendmmsg_by};
 
 use super::super::*;
 

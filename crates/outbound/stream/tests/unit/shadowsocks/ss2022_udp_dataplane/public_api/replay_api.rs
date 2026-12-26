@@ -59,3 +59,46 @@ fn replay_aware_decode_rejects_replayed_packet() {
     );
     assert!(decode_client_packet(cipher, password, &packet, unix_timestamp_now()).is_ok());
 }
+
+#[test]
+fn append_client_datagrams_match_full_wire_after_failed_middle_packet() {
+    use crate::socks5::Socks5Address;
+    for (cipher, key, merged) in [
+        ("2022-blake3-aes-128-gcm", "AQIDBAUGBwgJCgsMDQ4PEA==", false),
+        (
+            "2022-blake3-chacha20-poly1305",
+            "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+            true,
+        ),
+    ] {
+        let mut batch = Ss2022UdpCodec::new(cipher, key, [0x71; 8]).unwrap();
+        let mut full = Ss2022UdpCodec::new(cipher, key, [0x71; 8]).unwrap();
+        let mut out = vec![1, 2, 3];
+        let mut expected = out.clone();
+        for id in 1..=3 {
+            let nonce = [id; 24];
+            let n = merged.then_some(nonce.as_slice());
+            let dst = "[2001:db8::7]:53";
+            let payload = [id; 900];
+            let reference = full
+                .encode_client_packet(dst, &payload, 1700000000, n)
+                .unwrap();
+            let target = if id == 2 {
+                Socks5Address::Domain {
+                    hostname: "x".repeat(256),
+                    port: 53,
+                }
+            } else {
+                Socks5Address::parse(dst).unwrap()
+            };
+            let result = batch.append_client_wire(&target, &payload, 1700000000, n, &mut out);
+            if id == 2 {
+                assert!(result.is_err());
+            } else {
+                result.unwrap();
+                expected.extend(reference.wire);
+            }
+            assert_eq!(out, expected);
+        }
+    }
+}

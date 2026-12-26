@@ -53,7 +53,7 @@ use transport::*;
 
 #[cfg(test)]
 use datapath::udp_io::UdpOriginalDstPacket;
-use datapath::udp_io::{UdpSendMessage, try_sendmmsg};
+use datapath::udp_io::{UdpSendMessage, try_sendmmsg_by};
 use lifecycle::events::{ResidentEventKind, ResidentEventMetadata, append_event_with_metadata};
 use lifecycle::{append_runtime_execution_descriptor, udp_execution_descriptor};
 mod task_shutdown;

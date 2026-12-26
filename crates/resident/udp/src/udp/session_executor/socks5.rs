@@ -28,14 +28,18 @@ impl Socks5UdpAssociateSession {
         payload: &[u8],
     ) -> Result<UdpExchangeResult, String> {
         self.ensure_open(binding).await?;
+        if self.relay.batch_limit != 0 {
+            self.relay.enqueue(|out| {
+                udp_packet::append_socket_addr(original_dst, payload, out)
+                    .map_err(|err| format!("wrap SOCKS5 UDP packet: {err}"))
+            })?;
+            return Ok(self.pending_response_result());
+        }
         let request = udp_packet::wrap_socket_addr(original_dst, payload)
             .map_err(|err| format!("wrap SOCKS5 UDP packet: {err}"))?;
         self.relay
             .send_packet(&request, binding.effective_socket_mark(), "SOCKS5")
             .await?;
-        if self.relay.batch.is_some() {
-            return Ok(self.pending_response_result());
-        }
         if let Some(response) = self.poll_response()? {
             return Ok(response);
         }
@@ -58,7 +62,7 @@ impl Socks5UdpAssociateSession {
             .relay
             .batch
             .as_ref()
-            .is_some_and(|batch| !batch.is_empty())
+            .is_some_and(|batch| batch.len() != 0)
         {
             return Ok(true);
         }

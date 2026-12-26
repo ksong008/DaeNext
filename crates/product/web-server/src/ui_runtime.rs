@@ -67,6 +67,7 @@ pub struct ProductUiRuntime {
     reclaim_headerless_drain_epoch: AtomicU64,
     headerless_reclaim_activity: Mutex<ProductUiHeaderlessReclaimActivity>,
     reclaim: Arc<ProductUiReclaim>,
+    maintenance: std::sync::OnceLock<std::task::Waker>,
 }
 
 impl Default for ProductUiRuntime {
@@ -121,6 +122,7 @@ impl ProductUiRuntime {
             reclaim_headerless_drain_epoch: AtomicU64::new(0),
             headerless_reclaim_activity: Mutex::new(ProductUiHeaderlessReclaimActivity::default()),
             reclaim: Arc::new(ProductUiReclaim::new(hooks)),
+            maintenance: std::sync::OnceLock::new(),
         }
     }
 
@@ -133,12 +135,16 @@ impl ProductUiRuntime {
 
     pub fn touch(&self, user_id: i64, request: &HttpRequest) -> io::Result<()> {
         let page_id = page_id_from_request(request)?;
-        self.touch_page(user_id, page_id, Instant::now())
+        self.touch_page(user_id, page_id, Instant::now())?;
+        self.wake_maintenance();
+        Ok(())
     }
 
     pub fn close_hint(&self, user_id: i64, request: &HttpRequest) -> io::Result<bool> {
         let page_id = page_id_from_request(request)?;
-        self.close_page(user_id, page_id, Instant::now())
+        let closed = self.close_page(user_id, page_id, Instant::now())?;
+        self.wake_maintenance();
+        Ok(closed)
     }
 
     pub fn open_stream(
@@ -164,6 +170,37 @@ impl ProductUiRuntime {
             runtime: Arc::clone(self),
             key: Some(key),
         }))
+    }
+
+    pub fn set_maintenance_waker(&self, waker: std::task::Waker) {
+        let _ = self.maintenance.set(waker);
+    }
+
+    fn wake_maintenance(&self) {
+        if let Some(waker) = self.maintenance.get() {
+            waker.wake_by_ref();
+        }
+    }
+
+    /// A timed-out but outstanding epoch must not re-arm an expired timer.
+    /// Its last acknowledgement or an ownership transition will wake us.
+    pub fn next_maintenance(&self, metrics: &ProductHttpMetrics) -> Option<Instant> {
+        let expiry = self.next_expiry();
+        let reclaim = if let Some(deadline) = self.reclaim.pending_deadline() {
+            deadline
+        } else if self.owner_drained(metrics) {
+            if self.reclaim.owner_retry_pending()
+                || self.reclaim_drain_epoch.load(Ordering::Acquire)
+                    < self.drain_epoch.load(Ordering::Acquire)
+            {
+                Some(Instant::now())
+            } else {
+                self.headerless_deadline()
+            }
+        } else {
+            None
+        };
+        expiry.into_iter().chain(reclaim).min()
     }
 
     pub fn sweep(&self) {
@@ -277,6 +314,7 @@ impl Drop for ProductUiStreamLease {
     fn drop(&mut self) {
         if let Some(key) = self.key.take() {
             self.runtime.close_stream(&key, Instant::now());
+            self.runtime.wake_maintenance();
         }
     }
 }
@@ -309,7 +347,11 @@ impl Drop for ProductUiRequestLease {
                 .headerless_drain_epoch
                 .fetch_add(1, Ordering::Release);
         }
-        self.runtime.sweep();
+        if self.runtime.maintenance.get().is_some() {
+            self.runtime.wake_maintenance();
+        } else {
+            self.runtime.sweep();
+        }
     }
 }
 

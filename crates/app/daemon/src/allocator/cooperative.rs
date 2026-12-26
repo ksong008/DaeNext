@@ -55,6 +55,7 @@ struct AllocatorWorkerState {
     acknowledged_epoch: AtomicU64,
     failed_epoch: AtomicU64,
     recovered_epoch: AtomicU64,
+    wake: std::sync::OnceLock<std::task::Waker>,
 }
 
 impl AllocatorWorkerState {
@@ -66,6 +67,7 @@ impl AllocatorWorkerState {
             acknowledged_epoch: AtomicU64::new(epoch),
             failed_epoch: AtomicU64::new(0),
             recovered_epoch: AtomicU64::new(0),
+            wake: std::sync::OnceLock::new(),
         }
     }
 
@@ -120,6 +122,16 @@ pub(crate) struct AllocatorReclaimWorker {
 }
 
 impl AllocatorReclaimWorker {
+    pub(crate) fn set_waker(&mut self, wake: std::task::Waker) {
+        // Serialize with the worker snapshot. An epoch requested before
+        // registration is caught by poll, any later one sees this waker.
+        let reclaim = worker_reclaim();
+        let guard = reclaim.workers.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = self.state.wake.set(wake);
+        drop(guard);
+        self.poll();
+    }
+
     pub(crate) fn poll(&mut self) {
         self.state.poll(worker_reclaim());
     }
@@ -238,6 +250,15 @@ fn allocator_flush_registered_worker_caches_blocking() -> (bool, Value) {
             active
         })
         .unwrap_or_default();
+    for (i, worker) in workers.iter().enumerate() {
+        if let Some(wake) = worker.wake.get()
+            && !workers[..i]
+                .iter()
+                .any(|prior| prior.wake.get().is_some_and(|other| other.will_wake(wake)))
+        {
+            wake.wake_by_ref();
+        }
+    }
     let runtimes = reclaim
         .runtimes
         .lock()

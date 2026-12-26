@@ -103,6 +103,17 @@ impl ProductUiRuntime {
         }
     }
 
+    pub(super) fn next_expiry(&self) -> Option<Instant> {
+        self.state
+            .lock()
+            .ok()?
+            .sessions
+            .values()
+            .filter(|s| s.active_streams == 0)
+            .map(|s| s.lease_deadline)
+            .min()
+    }
+
     pub(super) fn sweep_at(&self, now: Instant) {
         let Ok(mut state) = self.state.lock() else {
             return;

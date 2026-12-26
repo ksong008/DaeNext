@@ -136,10 +136,10 @@ fn direct_udp_drops_datagrams_from_a_different_wire_source() {
 
 impl DirectUdpSession {
     pub(super) async fn send(&self, payload: &[u8], target: SocketAddr) -> Result<(), String> {
-        self.send_batch(&[UdpSendMessage {
+        self.send_batch(&mut [payload], |payload| UdpSendMessage {
             payload,
             peer: Some(target),
-        }])
+        })
         .await
         .remove(0)
     }

@@ -76,29 +76,73 @@ impl Ss2022UdpCodec {
         packet_nonce: Option<&[u8]>,
         out: &mut Vec<u8>,
     ) -> Result<(), OutboundError> {
-        if self.conf.packet_cipher {
-            *out = self
-                .encode_client_packet(&target.authority(), payload, timestamp, packet_nonce)?
-                .wire;
-            return Ok(());
-        }
+        out.clear();
+        self.append_client_wire(target, payload, timestamp, packet_nonce, out)
+    }
+
+    /// Roll back the bytes on failure, never the packet counter.
+    pub fn append_client_wire(
+        &mut self,
+        target: &Socks5Address,
+        payload: &[u8],
+        timestamp: u64,
+        packet_nonce: Option<&[u8]>,
+        out: &mut Vec<u8>,
+    ) -> Result<(), OutboundError> {
         let packet_id = self.next_packet_id;
         self.next_packet_id += 1;
-        encode_separate_client_wire(
-            out,
-            &self.psk_list,
-            &self.client_header_cipher,
-            self.client_payload_cipher.as_ref().ok_or_else(|| {
-                OutboundError::BadShadowsocks(
-                    "SS2022 client payload cipher is not initialized".to_owned(),
-                )
-            })?,
-            self.session_id,
-            packet_id,
-            target,
-            payload,
-            timestamp,
-        )
+        let start = out.len();
+        let result = if self.conf.packet_cipher {
+            self.append_merged_client(out, packet_id, target, payload, timestamp, packet_nonce)
+        } else {
+            encode_separate_client_wire(
+                out,
+                &self.psk_list,
+                &self.client_header_cipher,
+                self.client_payload_cipher.as_ref().ok_or_else(|| {
+                    OutboundError::BadShadowsocks(
+                        "SS2022 client payload cipher is not initialized".to_owned(),
+                    )
+                })?,
+                self.session_id,
+                packet_id,
+                target,
+                payload,
+                timestamp,
+            )
+        };
+        result.inspect_err(|_| out.truncate(start))
+    }
+
+    fn append_merged_client(
+        &self,
+        out: &mut Vec<u8>,
+        packet_id: u64,
+        target: &Socks5Address,
+        payload: &[u8],
+        timestamp: u64,
+        packet_nonce: Option<&[u8]>,
+    ) -> Result<(), OutboundError> {
+        use chacha20poly1305::aead::AeadInPlace;
+        let nonce = checked_packet_nonce(&self.conf, packet_nonce)?;
+        let cipher = XChaCha20Poly1305::new_from_slice(&self.upsk).map_err(|_| {
+            OutboundError::BadShadowsocks("bad SS2022 XChaCha packet key".to_owned())
+        })?;
+        out.reserve(nonce.len() + 16 + 11 + target.encoded_len() + payload.len() + 16);
+        out.extend_from_slice(nonce);
+        let offset = out.len();
+        out.extend_from_slice(&self.session_id);
+        out.extend_from_slice(&packet_id.to_be_bytes());
+        append_client_message(out, target, payload, timestamp)?;
+        let tag = cipher
+            .encrypt_in_place_detached(
+                chacha20poly1305::XNonce::from_slice(nonce),
+                &[],
+                &mut out[offset..],
+            )
+            .map_err(|_| OutboundError::BadShadowsocks("SS2022 UDP encrypt failed".to_owned()))?;
+        out.extend_from_slice(&tag);
+        Ok(())
     }
 
     pub fn encode_client_packet(

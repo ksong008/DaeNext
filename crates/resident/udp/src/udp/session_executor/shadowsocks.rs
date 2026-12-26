@@ -79,15 +79,21 @@ impl ShadowsocksAeadDatagramSession {
             .fill(salt)
             .map_err(|error| format!("generate Shadowsocks UDP wire randomness: {error}"))?;
         let target = shadowsocks_udp_target(original_dst);
+        if self.relay.batch_limit != 0 {
+            self.relay.ensure_open(binding).await?;
+            self.relay.enqueue(|out| {
+                codec
+                    .append_packet(salt, &target, payload, out)
+                    .map_err(|err| format!("encode Shadowsocks UDP packet: {err}"))
+            })?;
+            return Ok(self.pending_response_result());
+        }
         codec
             .encode_packet_into(salt, &target, payload, &mut self.request)
             .map_err(|err| format!("encode Shadowsocks UDP packet: {err}"))?;
         self.relay
             .send(binding, &self.request, "Shadowsocks")
             .await?;
-        if self.relay.batch.is_some() {
-            return Ok(self.pending_response_result());
-        }
         if let Some(response) = self.poll_response()? {
             return Ok(response);
         }
@@ -255,25 +261,24 @@ impl Shadowsocks2022DatagramSession {
                 .fill(&mut packet_nonce[..self.packet_nonce_len])
                 .map_err(|error| format!("generate Shadowsocks UDP wire randomness: {error}"))?;
         }
+        let target = shadowsocks_udp_target(original_dst);
+        let timestamp = ss2022_udp_unix_timestamp_now();
+        let nonce = (self.packet_nonce_len != 0).then_some(&packet_nonce[..self.packet_nonce_len]);
+        if self.relay.batch_limit != 0 {
+            self.relay.ensure_open(binding).await?;
+            self.relay.enqueue(|out| {
+                codec
+                    .append_client_wire(&target, payload, timestamp, nonce, out)
+                    .map_err(|err| format!("encode Shadowsocks 2022 UDP packet: {err}"))
+            })?;
+            return Ok(self.pending_response_result());
+        }
         codec
-            .encode_client_wire_into(
-                &shadowsocks_udp_target(original_dst),
-                payload,
-                ss2022_udp_unix_timestamp_now(),
-                if self.packet_nonce_len > 0 {
-                    Some(&packet_nonce[..self.packet_nonce_len])
-                } else {
-                    None
-                },
-                &mut self.request,
-            )
+            .encode_client_wire_into(&target, payload, timestamp, nonce, &mut self.request)
             .map_err(|err| format!("encode Shadowsocks 2022 UDP packet: {err}"))?;
         self.relay
             .send(binding, &self.request, "Shadowsocks 2022")
             .await?;
-        if self.relay.batch.is_some() {
-            return Ok(self.pending_response_result());
-        }
         if let Some(response) = self.poll_response()? {
             return Ok(response);
         }

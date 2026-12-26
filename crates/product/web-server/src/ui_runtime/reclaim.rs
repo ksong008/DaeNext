@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::Waker;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -32,6 +33,7 @@ pub(super) struct ProductUiReclaim {
 #[derive(Debug, Default)]
 struct ProductUiReclaimState {
     requested_at: Option<Instant>,
+    wakers: Vec<(Waker, usize)>,
     last_result: Option<Value>,
 }
 
@@ -73,6 +75,17 @@ impl ProductUiReclaim {
         state.requested_at = Some(Instant::now());
         self.requested_total.fetch_add(1, Ordering::Relaxed);
         self.desired_epoch.store(epoch, Ordering::Release);
+        // Workers sharing an HTTP queue share a single broadcast. Never
+        // invoke a wake callback with the reclaim state locked.
+        let wakers = state
+            .wakers
+            .iter()
+            .map(|(w, _)| w.clone())
+            .collect::<Vec<_>>();
+        drop(state);
+        for waker in wakers {
+            waker.wake();
+        }
         true
     }
 
@@ -84,6 +97,7 @@ impl ProductUiReclaim {
         ProductUiReclaimWorker {
             reclaim: Arc::clone(self),
             last_epoch,
+            waker: None,
             binding,
             flush_attempts: 0,
             next_flush_attempt: None,
@@ -203,6 +217,24 @@ impl ProductUiReclaim {
         }));
         self.completed_total.fetch_add(1, Ordering::Relaxed);
         self.completed_epoch.store(epoch, Ordering::Release);
+        drop(state);
+        runtime.wake_maintenance();
+    }
+
+    pub(super) fn pending_deadline(&self) -> Option<Option<Instant>> {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let epoch = self.desired_epoch.load(Ordering::Acquire);
+        if epoch == self.completed_epoch.load(Ordering::Acquire) {
+            return None;
+        }
+        if epoch == self.partial_epoch.load(Ordering::Acquire) {
+            return Some(None);
+        }
+        Some(
+            state
+                .requested_at
+                .map(|at| at + PRODUCT_UI_RECLAIM_ACK_TIMEOUT),
+        )
     }
 
     pub(super) fn owner_retry_pending(&self) -> bool {
@@ -233,12 +265,35 @@ impl ProductUiReclaim {
 pub struct ProductUiReclaimWorker {
     reclaim: Arc<ProductUiReclaim>,
     last_epoch: u64,
+    waker: Option<Waker>,
     binding: Result<Option<u32>, String>,
     flush_attempts: u8,
     next_flush_attempt: Option<Instant>,
 }
 
 impl ProductUiReclaimWorker {
+    pub fn set_waker(&mut self, waker: Waker) {
+        let mut state = self.reclaim.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(old) = self.waker.take() {
+            state.remove_waker(&old);
+        }
+        if let Some((_, count)) = state.wakers.iter_mut().find(|(w, _)| w.will_wake(&waker)) {
+            *count += 1;
+        } else {
+            state.wakers.push((waker.clone(), 1));
+        }
+        self.waker = Some(waker);
+    }
+
+    /// Check the published epoch again immediately before sleeping. Retry
+    /// deadlines override pending work, otherwise a failing flush spins.
+    pub fn next_poll(&self) -> Option<Instant> {
+        self.next_flush_attempt.or_else(|| {
+            (self.reclaim.desired_epoch.load(Ordering::Acquire) > self.last_epoch)
+                .then(Instant::now)
+        })
+    }
+
     pub fn poll(&mut self, runtime: &ProductUiRuntime, metrics: &ProductHttpMetrics) {
         self.poll_at(runtime, metrics, Instant::now());
     }
@@ -277,13 +332,27 @@ impl ProductUiReclaimWorker {
     }
 }
 
+impl ProductUiReclaimState {
+    fn remove_waker(&mut self, waker: &Waker) {
+        self.wakers.retain_mut(|(w, n)| {
+            if w.will_wake(waker) {
+                *n -= 1;
+            }
+            *n != 0
+        });
+    }
+}
+
 impl Drop for ProductUiReclaimWorker {
     fn drop(&mut self) {
-        let _state = self
+        let mut state = self
             .reclaim
             .state
             .lock()
             .unwrap_or_else(|error| error.into_inner());
+        if let Some(waker) = self.waker.take() {
+            state.remove_waker(&waker);
+        }
         let desired = self.reclaim.desired_epoch.load(Ordering::Acquire);
         if desired > self.last_epoch {
             let _ = self.reclaim.expected_workers.try_update(
@@ -293,5 +362,12 @@ impl Drop for ProductUiReclaimWorker {
             );
         }
         self.reclaim.active_workers.fetch_sub(1, Ordering::AcqRel);
+        if desired > self.last_epoch {
+            let remaining = state.wakers.first().map(|(w, _)| w.clone());
+            drop(state);
+            if let Some(waker) = remaining {
+                waker.wake();
+            }
+        }
     }
 }

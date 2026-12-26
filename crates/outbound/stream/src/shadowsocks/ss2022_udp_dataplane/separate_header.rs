@@ -57,7 +57,6 @@ pub(super) fn encode_separate_client_wire(
     let header = separate_header(session_id, packet_id);
     let encrypted_header = header_cipher.encrypt_block(&header)?;
     let identities = encode_udp_identity_headers(psk_list, &header)?;
-    out.clear();
     out.reserve(
         encrypted_header.len() + identities.len() + 11 + target.encoded_len() + payload.len() + 16,
     );

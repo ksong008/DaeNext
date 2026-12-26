@@ -1,13 +1,12 @@
 use super::*;
 
-async fn relay_to(receiver: &tokio::net::UdpSocket) -> DatagramRelay {
+async fn relay_to(receiver: &tokio::net::UdpSocket, batch_limit: usize) -> DatagramRelay {
     let mut relay = DatagramRelay::default();
     relay
         .open_candidates(vec![receiver.local_addr().unwrap()], 0, "test")
         .await
         .unwrap();
-    relay.batch = Some(Vec::new());
-    relay.batch_limit = 32;
+    relay.batch_limit = batch_limit;
     relay
 }
 
@@ -19,8 +18,7 @@ async fn profile_batch_limits_are_enforced_and_scalar_builds_do_not_queue() {
         (ResidentRuntimeProfile::HighPerformance, 32),
     ] {
         let receiver = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let mut relay = relay_to(&receiver).await;
-        relay.batch = None;
+        let mut relay = relay_to(&receiver, 0).await;
         let batched = relay.begin_batch(profile.udp_syscall_batch_limit());
         assert_eq!(batched, !cfg!(feature = "test-scalar-udp-send"));
         if batched {
@@ -45,7 +43,7 @@ async fn profile_batch_limits_are_enforced_and_scalar_builds_do_not_queue() {
 #[tokio::test]
 async fn batch_preserves_datagram_order_and_sends_only_after_flush() {
     let receiver = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let mut relay = relay_to(&receiver).await;
+    let mut relay = relay_to(&receiver, 32).await;
     for sequence in 0..32 {
         relay
             .send_packet(&[sequence; 1200], 0, "test")
@@ -77,7 +75,7 @@ async fn batch_preserves_datagram_order_and_sends_only_after_flush() {
 #[tokio::test]
 async fn partially_sent_batch_does_not_replay_accepted_prefix_and_recovers_after_invalid_packet() {
     let receiver = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let mut relay = relay_to(&receiver).await;
+    let mut relay = relay_to(&receiver, 32).await;
     for payload in [b"first".as_slice(), &vec![0; 70000], b"last".as_slice()] {
         relay.send_packet(payload, 0, "test").await.unwrap();
     }
@@ -97,4 +95,41 @@ async fn partially_sent_batch_does_not_replay_accepted_prefix_and_recovers_after
         receiver.try_recv(&mut out).unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock
     );
+}
+
+#[test]
+fn compact_batch_append_rolls_back_and_decays_large_capacity() {
+    let mut relay = DatagramRelay::default();
+    relay.batch_limit = 8;
+    for i in 1..=3 {
+        let dst = SocketAddr::from(([127, 0, 0, 1], 2000 + i));
+        let result = relay.enqueue(|out| {
+            udp_packet::append_socket_addr(dst, b"payload", out).unwrap();
+            if i == 2 {
+                return Err("abort".to_owned());
+            }
+            Ok(())
+        });
+        assert_eq!(result.is_ok(), i != 2);
+    }
+    let batch = relay.batch.as_mut().unwrap();
+    assert_eq!(batch.len(), 2);
+    for (i, port) in [2001, 2003].into_iter().enumerate() {
+        let dst = SocketAddr::from(([127, 0, 0, 1], port));
+        assert_eq!(
+            batch.packet(i),
+            udp_packet::wrap_socket_addr(dst, b"payload").unwrap()
+        );
+    }
+    batch.bytes.resize(90_000, 0);
+    batch.reset();
+    for _ in 0..7 {
+        batch.reset();
+    }
+    assert!(batch.bytes.capacity() >= 90_000);
+    batch.reset();
+    assert!(batch.bytes.capacity() <= 16 * 1024);
+    batch.bytes.resize(300_000, 0);
+    batch.reset();
+    assert_eq!(batch.bytes.capacity(), 0);
 }

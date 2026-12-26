@@ -53,7 +53,8 @@ async fn reply_batch_sends_ready_datagrams_in_one_syscall() {
         .collect::<Vec<_>>();
     let metrics = ResidentDataplaneMetrics::default();
 
-    let results = send_udp_reply_batch(&mut cache, &metrics, &requests).await;
+    let mut results = Vec::new();
+    send_udp_reply_batch(&mut cache, &metrics, &requests, &mut results).await;
     assert!(results.into_iter().all(|result| result.is_ok()));
     let mut received = Vec::new();
     for _ in 0..2 {
@@ -111,7 +112,8 @@ async fn expired_reply_does_not_discard_a_ready_datagram_from_the_same_socket() 
     ];
     let metrics = ResidentDataplaneMetrics::default();
 
-    let results = send_udp_reply_batch(&mut cache, &metrics, &requests).await;
+    let mut results = Vec::new();
+    send_udp_reply_batch(&mut cache, &metrics, &requests, &mut results).await;
     assert!(matches!(results[0], Err(UdpReplyError::ResponseTimedOut)));
     assert!(results[1].is_ok());
     let mut received = [0_u8; 16];
@@ -165,4 +167,73 @@ async fn immediate_reply_requires_a_drained_lane_and_a_live_cache_entry() {
         handle.try_send_detached(dst, peer, vec![5], true),
         Err(UdpReplyError::DispatcherClosed)
     ));
+}
+
+#[tokio::test]
+async fn interleaved_destinations_preserve_order_deadlines_and_result_indices() {
+    let receiver = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let peer = receiver.local_addr().unwrap();
+    let mut cache = UdpReplySocketCache::new(2);
+    let mut targets = Vec::new();
+    for _ in 0..2 {
+        let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let dst = socket.local_addr().unwrap();
+        targets.push(dst);
+        cache.insert(dst, Arc::new(socket));
+    }
+    let metrics = Arc::new(ResidentDataplaneMetrics::default());
+    let admission = ResidentUdpPayloadAdmission::new(32, 1024);
+    let mut results = vec![Ok(())];
+    for size in [32, 3] {
+        let now = time::Instant::now();
+        let requests = (0..size)
+            .map(|i| UdpReplyRequest {
+                work: ResidentUdpWorkGuard::new(Arc::clone(&metrics), ResidentUdpWorkStage::Reply),
+                original_dst: targets[i % 2],
+                peer,
+                _payload_admission: admission.try_acquire(1).unwrap(),
+                payload: vec![i as u8],
+                deadline: if i == 3 {
+                    now
+                } else {
+                    now + Duration::from_secs(2)
+                },
+                response: None,
+                download_bytes_on_success: 0,
+            })
+            .collect::<Vec<_>>();
+        send_udp_reply_batch(&mut cache, &metrics, &requests, &mut results).await;
+        assert_eq!(results.len(), size);
+        for (i, result) in results.iter().enumerate() {
+            if i == 3 {
+                assert!(matches!(result, Err(UdpReplyError::ResponseTimedOut)));
+            } else {
+                assert!(result.is_ok());
+            }
+        }
+        let mut received = [Vec::new(), Vec::new()];
+        for _ in results.iter().filter(|r| r.is_ok()) {
+            let mut buf = [0; 2];
+            let (n, source) = time::timeout(Duration::from_secs(1), receiver.recv_from(&mut buf))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(n, 1);
+            received[targets.iter().position(|s| *s == source).unwrap()].push(buf[0]);
+        }
+        for (index, group) in received.iter().enumerate() {
+            assert_eq!(
+                *group,
+                (index..size)
+                    .step_by(2)
+                    .filter(|i| *i != 3)
+                    .map(|i| i as u8)
+                    .collect::<Vec<_>>()
+            );
+        }
+        assert_eq!(
+            receiver.try_recv(&mut [0; 1]).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+    }
 }

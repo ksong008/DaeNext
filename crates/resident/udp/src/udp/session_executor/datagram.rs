@@ -7,7 +7,7 @@ use transport::try_socket_addr_candidates;
 
 #[derive(Default)]
 pub(super) struct DatagramRelay {
-    pub(super) batch: Option<Vec<PooledBuffer>>,
+    pub(super) batch: Option<Box<super::datagram_batch::DatagramBatch>>,
     pub(super) batch_limit: usize,
     pub(super) socket: Option<Arc<tokio::net::UdpSocket>>,
     pub(super) remote_candidates: Vec<SocketAddr>,
@@ -67,17 +67,11 @@ impl DatagramRelay {
         mark: u32,
         label: &str,
     ) -> Result<(), String> {
-        if let Some(batch) = &mut self.batch {
-            if batch.len() >= self.batch_limit {
-                return Err(format!(
-                    "UDP outbound batch exceeds {} packets",
-                    self.batch_limit
-                ));
-            }
-            let mut buffer = PooledBuffer::with_capacity(request.len());
-            buffer.extend_from_slice(request);
-            batch.push(buffer);
-            return Ok(());
+        if self.batch_limit != 0 {
+            return self.enqueue(|out| {
+                out.extend_from_slice(request);
+                Ok(())
+            });
         }
         if self.socket.is_none() || self.remote_candidates.is_empty() {
             return Err(format!("{label} UDP relay is not initialized"));
@@ -210,13 +204,19 @@ impl DatagramRelay {
         if !self.has_response_buffer() {
             return false;
         }
+        if self.batch_limit == 0 {
+            self.batch = None;
+        }
         self.response_buf = Vec::new();
         self.response_buffer_reclaimed = true;
         self.response_buffer_last_used = None;
         true
     }
 
-    async fn ensure_open(&mut self, binding: &ResidentProxyBinding) -> Result<(), String> {
+    pub(super) async fn ensure_open(
+        &mut self,
+        binding: &ResidentProxyBinding,
+    ) -> Result<(), String> {
         if self.socket.is_some() && !self.remote_candidates.is_empty() {
             return Ok(());
         }

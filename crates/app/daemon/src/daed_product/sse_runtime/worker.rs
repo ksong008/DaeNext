@@ -1,5 +1,27 @@
 use super::*;
 
+#[derive(Default)]
+struct SseMaintenance(tokio::sync::Notify);
+
+impl std::task::Wake for SseMaintenance {
+    fn wake(self: Arc<Self>) {
+        self.0.notify_one();
+    }
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.0.notify_one();
+    }
+}
+
+impl SseMaintenance {
+    async fn wait(&self, deadline: Option<Instant>) {
+        if let Some(at) = deadline {
+            let _ = tokio::time::timeout_at(at.into(), self.0.notified()).await;
+        } else {
+            self.0.notified().await;
+        }
+    }
+}
+
 pub(super) struct ProductSseWorkerHandle {
     join: Option<thread::JoinHandle<()>>,
     completed: std::sync::mpsc::Receiver<()>,
@@ -68,12 +90,23 @@ async fn run_product_sse_runtime(
     overview_full_cache: Arc<ProductRuntimeOverviewFullCache>,
 ) {
     let mut tasks = tokio::task::JoinSet::new();
-    let mut maintenance = tokio::time::interval(PRODUCT_HTTP_WORKER_RECV_TIMEOUT);
-    maintenance.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let maintenance = Arc::new(SseMaintenance::default());
+    let wake = std::task::Waker::from(Arc::clone(&maintenance));
+    allocator_worker.set_waker(wake.clone());
+    if let Some(worker) = reclaim_worker.as_mut() {
+        worker.set_waker(wake);
+    }
     let mut overview_interval = tokio::time::interval(Duration::from_secs(1));
     overview_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut overview_sequence = 0_u64;
     loop {
+        allocator_worker.poll();
+        if let (Some(app), Some(worker)) = (app.upgrade(), reclaim_worker.as_mut()) {
+            worker.poll(&app.ui_runtime, &metrics);
+        }
+        let next = reclaim_worker
+            .as_ref()
+            .and_then(ProductUiReclaimWorker::next_poll);
         tokio::select! {
             biased;
             changed = stop.changed() => {
@@ -114,12 +147,7 @@ async fn run_product_sse_runtime(
                     overview_full_cache.clear();
                 }
             }
-            _ = maintenance.tick() => {
-                allocator_worker.poll();
-                if let (Some(app), Some(worker)) = (app.upgrade(), reclaim_worker.as_mut()) {
-                    app.ui_runtime.maintain(&metrics, worker);
-                }
-            }
+            _ = maintenance.wait(next) => {}
             _ = overview_interval.tick(), if overview.receiver_count()>0 => {
                 if overview.receiver_count() > 0
                     && let Some(app) = app.upgrade()

@@ -11,14 +11,31 @@ pub struct Socks5UdpDatagram {
 }
 
 pub fn wrap(target: &Socks5Address, payload: &[u8]) -> Result<Vec<u8>, OutboundError> {
-    let mut out = Vec::with_capacity(3 + target.encoded_len() + payload.len());
-    out.extend_from_slice(&[0, 0, 0]);
-    target.write_to(&mut out)?;
-    out.extend_from_slice(payload);
+    let mut out = Vec::new();
+    append(target, payload, &mut out)?;
     Ok(out)
 }
 
+fn append(target: &Socks5Address, payload: &[u8], out: &mut Vec<u8>) -> Result<(), OutboundError> {
+    let start = out.len();
+    out.reserve(3 + target.encoded_len() + payload.len());
+    out.extend_from_slice(&[0, 0, 0]);
+    target.write_to(out).inspect_err(|_| out.truncate(start))?;
+    out.extend_from_slice(payload);
+    Ok(())
+}
+
 pub fn wrap_socket_addr(target: SocketAddr, payload: &[u8]) -> Result<Vec<u8>, OutboundError> {
+    let mut out = Vec::new();
+    append_socket_addr(target, payload, &mut out)?;
+    Ok(out)
+}
+
+pub fn append_socket_addr(
+    target: SocketAddr,
+    payload: &[u8],
+    out: &mut Vec<u8>,
+) -> Result<(), OutboundError> {
     let target = match target {
         SocketAddr::V4(target) => Socks5Address::Ipv4 {
             addr: *target.ip(),
@@ -29,7 +46,7 @@ pub fn wrap_socket_addr(target: SocketAddr, payload: &[u8]) -> Result<Vec<u8>, O
             port: target.port(),
         },
     };
-    wrap(&target, payload)
+    append(&target, payload, out)
 }
 
 pub fn wrap_target(target: &str, payload: &[u8]) -> Result<Vec<u8>, OutboundError> {

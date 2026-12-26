@@ -14,7 +14,7 @@ use core_types::PayloadByteReservation;
 
 #[path = "udp_io/syscall_batch.rs"]
 mod syscall_batch;
-pub use syscall_batch::{UdpBatchReceiver, UdpSendMessage, try_sendmmsg};
+pub use syscall_batch::{UdpBatchReceiver, UdpSendMessage, try_sendmmsg, try_sendmmsg_by};
 
 pub const UDP_RECV_DEFAULT_CAPACITY: usize = 2048;
 const UDP_RECV_MAX_RETAINED_CAPACITY: usize = 64 * 1024;

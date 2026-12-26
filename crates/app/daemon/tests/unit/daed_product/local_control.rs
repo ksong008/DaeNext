@@ -106,3 +106,63 @@ fn oversized_local_control_response_fails_as_compact_valid_json() {
     );
     assert!(bytes.len() as u64 <= LOCAL_CONTROL_MAX_RESPONSE_BYTES);
 }
+
+#[test]
+fn control_io_observes_shutdown_before_wait_and_during_stalled_read() {
+    let shutdown = ProductShutdown::default();
+    let stop = Arc::new(ControlStop::new().unwrap());
+    shutdown.register_wake_hook(stop.clone());
+    let (mut server, mut client) = UnixStream::pair().unwrap();
+    server.set_nonblocking(true).unwrap();
+    client.write_all(b"{").unwrap();
+    let waiter = Arc::clone(&stop);
+    let task = thread::spawn(move || read_local_control_request(&mut server, &waiter));
+    thread::sleep(Duration::from_millis(10));
+    shutdown.request(libc::SIGTERM);
+    assert_eq!(
+        task.join().unwrap().unwrap_err().kind(),
+        io::ErrorKind::ConnectionAborted
+    );
+    let (mut writer, _reader) = UnixStream::pair().unwrap();
+    writer.set_nonblocking(true).unwrap();
+    while writer.write(&[0; 4096]).is_ok() {}
+    assert_eq!(
+        write_local_control_response(&stop, &mut writer, json!({}))
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::ConnectionAborted
+    );
+    let late = Arc::new(ControlStop::new().unwrap());
+    shutdown.register_wake_hook(late.clone());
+    assert_eq!(
+        late.wait(&writer, libc::POLLOUT, None).unwrap_err().kind(),
+        io::ErrorKind::ConnectionAborted
+    );
+}
+
+#[test]
+fn control_stream_accepts_half_close_and_enforces_request_limit() {
+    let stop = ControlStop::new().unwrap();
+    for bytes in [
+        b"{\"op\":\"status\"}".to_vec(),
+        vec![b' '; LOCAL_CONTROL_MAX_REQUEST_BYTES as usize + 1],
+    ] {
+        let (mut server, mut client) = UnixStream::pair().unwrap();
+        server.set_nonblocking(true).unwrap();
+        client.write_all(&bytes).unwrap();
+        client.shutdown(std::net::Shutdown::Write).unwrap();
+        let value = read_local_control_request(&mut server, &stop);
+        if bytes.len() > LOCAL_CONTROL_MAX_REQUEST_BYTES as usize {
+            assert_eq!(value.unwrap_err().kind(), io::ErrorKind::InvalidData);
+        } else {
+            assert_eq!(value.unwrap()["op"], "status");
+            write_local_control_response(&stop, &mut server, json!({"ok":true})).unwrap();
+            let mut data = [0; 64];
+            let n = client.read(&mut data).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&data[..n]).unwrap()["ok"],
+                true
+            );
+        }
+    }
+}

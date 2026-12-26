@@ -16,6 +16,19 @@ pub(super) struct ProductUiHeaderlessReclaimActivity {
 }
 
 impl ProductUiRuntime {
+    pub(super) fn headerless_deadline(&self) -> Option<Instant> {
+        if self.reclaim_headerless_drain_epoch.load(Ordering::Acquire)
+            >= self.headerless_drain_epoch.load(Ordering::Acquire)
+        {
+            return None;
+        }
+        let activity = self.headerless_reclaim_activity.lock().ok()?;
+        let quiet = activity.idle_since? + PRODUCT_UI_HEADERLESS_RECLAIM_QUIET;
+        Some(activity.last_reclaim.map_or(quiet, |last| {
+            quiet.max(last + PRODUCT_UI_HEADERLESS_RECLAIM_COOLDOWN)
+        }))
+    }
+
     pub fn request_lease(self: &Arc<Self>, request: &HttpRequest) -> Option<ProductUiRequestLease> {
         let page_id = optional_page_id_from_request(request).ok().flatten();
         let headerless = page_id.is_none();
@@ -51,19 +64,10 @@ impl ProductUiRuntime {
             return;
         }
         let now = Instant::now();
-        let ready = self
-            .headerless_reclaim_activity
-            .lock()
-            .ok()
-            .is_some_and(|activity| {
-                activity.idle_since.is_some_and(|idle_since| {
-                    now.saturating_duration_since(idle_since) >= PRODUCT_UI_HEADERLESS_RECLAIM_QUIET
-                }) && activity.last_reclaim.is_none_or(|last_reclaim| {
-                    now.saturating_duration_since(last_reclaim)
-                        >= PRODUCT_UI_HEADERLESS_RECLAIM_COOLDOWN
-                })
-            });
-        if !ready {
+        if self
+            .headerless_deadline()
+            .is_none_or(|deadline| deadline > now)
+        {
             return;
         }
         let recorded_epoch = self.reclaim_headerless_drain_epoch.load(Ordering::Acquire);

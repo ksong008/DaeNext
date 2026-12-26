@@ -46,3 +46,33 @@ fn udp_scratch_matches_independent_aead_and_retains_packet_salt_keys() {
         );
     }
 }
+
+#[test]
+fn udp_append_preserves_prefix_on_bad_address_and_reuses_tail() {
+    let target = Socks5Address::parse("192.0.2.7:53").unwrap();
+    let invalid = Socks5Address::Domain {
+        hostname: "a".repeat(256),
+        port: 53,
+    };
+    for spec in AEAD_CIPHER_SPECS {
+        let codec = AeadUdpCodec::new(spec.cipher, "scratch-test").unwrap();
+        let mut out = vec![7; 11];
+        let mut expected = out.clone();
+        for i in 1..=3 {
+            let salt = vec![i; spec.salt_len];
+            if i == 2 {
+                assert!(
+                    codec
+                        .append_packet(&salt, &invalid, b"fail", &mut out)
+                        .is_err()
+                );
+            } else {
+                expected.extend(codec.encode_packet(&salt, &target, &[i; 113]).unwrap());
+                codec
+                    .append_packet(&salt, &target, &[i; 113], &mut out)
+                    .unwrap();
+            }
+            assert_eq!(out, expected);
+        }
+    }
+}

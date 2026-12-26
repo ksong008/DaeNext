@@ -78,3 +78,59 @@ fn admission_is_recorded_before_a_consumer_can_receive() {
         .unwrap();
     assert!(worker.join().unwrap());
 }
+
+#[test]
+fn maintenance_broadcast_survives_registration_gap_and_is_seen_by_all_workers() {
+    let queue = Arc::new(ProductHttpJobQueue::<usize>::new(2));
+    let wake = Waker::from(Arc::clone(&queue));
+    // Publish before either thread has reached its condition-variable wait.
+    wake.wake_by_ref();
+    let mut observed = [0; 2];
+    for worker in &mut observed {
+        assert!(matches!(
+            queue.receive_until(worker, Some(Instant::now() + Duration::from_millis(200))),
+            Err(ProductHttpQueueReceiveError::Timeout)
+        ));
+        assert_eq!(*worker, 1);
+    }
+    queue.try_submit(9, || {}).unwrap();
+    assert_eq!(queue.receive_until(&mut observed[0], None).unwrap(), 9);
+    queue.schedule_maintenance(Instant::now() + Duration::from_secs(60));
+    queue.maintenance_waker().wake();
+    queue.try_submit(10, || {}).unwrap();
+    assert!(matches!(
+        queue.receive_until(&mut observed[1], None),
+        Err(ProductHttpQueueReceiveError::Timeout)
+    ));
+    assert_eq!(queue.receive_until(&mut observed[0], None).unwrap(), 10);
+    queue.close();
+    assert!(matches!(
+        queue.receive_until(&mut observed[1], None),
+        Err(ProductHttpQueueReceiveError::Closed)
+    ));
+}
+
+#[test]
+fn indefinite_wait_wakes_for_earlier_timer_or_close() {
+    let queue = Arc::new(ProductHttpJobQueue::<usize>::new(1));
+    let (tx, rx) = mpsc::channel();
+    let waiter = Arc::clone(&queue);
+    let thread = thread::spawn(move || {
+        let mut observed = 0;
+        tx.send(waiter.receive_until(&mut observed, None)).unwrap();
+        tx.send(waiter.receive_until(&mut observed, None)).unwrap();
+    });
+    queue.schedule_maintenance(Instant::now() + Duration::from_secs(30));
+    queue.schedule_maintenance(Instant::now() + Duration::from_millis(10));
+    let first = rx.recv_timeout(Duration::from_secs(1));
+    queue.close();
+    assert!(matches!(
+        first,
+        Ok(Err(ProductHttpQueueReceiveError::Timeout))
+    ));
+    assert!(matches!(
+        rx.recv_timeout(Duration::from_secs(1)),
+        Ok(Err(ProductHttpQueueReceiveError::Closed))
+    ));
+    thread.join().unwrap();
+}

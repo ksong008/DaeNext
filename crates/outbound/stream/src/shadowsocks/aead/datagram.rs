@@ -32,13 +32,28 @@ impl AeadUdpCodec {
         payload: &[u8],
         out: &mut Vec<u8>,
     ) -> Result<(), OutboundError> {
-        let mut packet_cipher = self.packet_cipher(salt)?;
         out.clear();
+        self.append_packet(salt, target, payload, out)
+    }
+
+    /// Append one independently authenticated datagram. A failed append
+    /// leaves all earlier datagrams intact.
+    pub fn append_packet(
+        &self,
+        salt: &[u8],
+        target: &Socks5Address,
+        payload: &[u8],
+        out: &mut Vec<u8>,
+    ) -> Result<(), OutboundError> {
+        let mut packet_cipher = self.packet_cipher(salt)?;
+        let start = out.len();
         out.reserve(salt.len() + target.encoded_len() + payload.len() + TAG_LEN);
         out.extend_from_slice(salt);
-        target.write_to(out)?;
+        target.write_to(out).inspect_err(|_| out.truncate(start))?;
         out.extend_from_slice(payload);
-        let tag = packet_cipher.encrypt_in_place(&nonce_from_counter(0), &mut out[salt.len()..])?;
+        let tag = packet_cipher
+            .encrypt_in_place(&nonce_from_counter(0), &mut out[start + salt.len()..])
+            .inspect_err(|_| out.truncate(start))?;
         out.extend_from_slice(&tag);
         Ok(())
     }

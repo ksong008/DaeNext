@@ -241,15 +241,12 @@ async fn handle_udp_multiplex_requests(
     let writable = socket.writable().await;
     let sent = match writable {
         Ok(()) => {
-            let datagrams = prepared
-                .iter()
-                .map(|request| UdpSendMessage {
-                    payload: &request.payload,
-                    peer: None,
-                })
-                .collect::<Vec<_>>();
-            config.metrics.dns_udp_send_syscall(datagrams.len());
-            try_sendmmsg(socket.as_raw_fd(), &datagrams).unwrap_or(0)
+            config.metrics.dns_udp_send_syscall(prepared.len());
+            try_sendmmsg_by(socket.as_raw_fd(), prepared.len(), |i| UdpSendMessage {
+                payload: &prepared[i].payload,
+                peer: None,
+            })
+            .unwrap_or(0)
         }
         Err(_) => 0,
     };

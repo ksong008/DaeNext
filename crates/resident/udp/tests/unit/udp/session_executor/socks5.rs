@@ -100,7 +100,7 @@ async fn udp_associate_reuses_existing_control_and_relay() {
     let mut session = Socks5UdpAssociateSession::default();
     // The actor starts batching before the first UDP ASSOCIATE handshake.
     // Replacing the unopened relay must retain its batch and profile limit.
-    session.relay.batch = Some(Vec::with_capacity(16));
+    session.relay.batch = Some(Box::default());
     session.relay.batch_limit = 16;
     let target: SocketAddr = "192.0.2.1:5300".parse().unwrap();
     session.exchange(&binding, target, b"first").await.unwrap();
@@ -247,7 +247,7 @@ async fn dns_and_batch_check_control_even_when_send_wins_the_race() {
     assert!(session.begin_dns_send(target, b"dns").unwrap().is_none());
     assert!(session.control.is_none());
     let (mut session, binding, listener, _old) = closed_association().await;
-    session.relay.batch = Some(Vec::with_capacity(4));
+    session.relay.batch = Some(Box::default());
     session.relay.batch_limit = 4;
     let relay = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
         .await

@@ -188,3 +188,69 @@ fn headerless_control_requests_trigger_one_coalesced_idle_reclaim() {
     assert_eq!(snapshot["reclaim"]["completedTotal"], json!(1));
     assert_eq!(hooks.requested.load(Ordering::Relaxed), 1);
 }
+
+#[test]
+fn next_maintenance_ignores_live_stream_and_disarms_after_last_ack() {
+    let runtime = Arc::new(ProductUiRuntime::default());
+    let metrics = ProductHttpMetrics::default();
+    let mut first = runtime.register_reclaim_worker();
+    let mut second = runtime.register_reclaim_worker();
+    let page = request("aaaaaaaaaaaaaaaa");
+    let queue = Arc::new(crate::ProductHttpJobQueue::<usize>::new(1));
+    let wake = std::task::Waker::from(queue.clone());
+    first.set_waker(wake.clone());
+    second.set_waker(wake);
+    assert_eq!(runtime.next_maintenance(&metrics), None);
+    runtime.touch(1, &page).unwrap();
+    let expiry = runtime.next_maintenance(&metrics).unwrap();
+    assert!(expiry > Instant::now());
+    let lease = runtime.open_stream(1, &page).unwrap();
+    assert_eq!(runtime.next_maintenance(&metrics), None);
+    runtime.close_hint(1, &page).unwrap();
+    drop(lease);
+    runtime.maintain(&metrics, &mut first);
+    let deadline = runtime.next_maintenance(&metrics).unwrap();
+    assert!(deadline <= Instant::now() + Duration::from_secs(1));
+    assert!(first.next_poll().is_none());
+    assert!(second.next_poll().is_some());
+    let mut epoch = 0;
+    assert!(
+        queue
+            .receive_until(&mut epoch, Some(Instant::now()))
+            .is_err()
+    );
+    assert_eq!(epoch, 1);
+    second.poll(&runtime, &metrics);
+    assert!(second.next_poll().is_none());
+    assert!(runtime.next_maintenance(&metrics).is_none());
+    assert_eq!(runtime.snapshot()["reclaim"]["acknowledgedWorkers"], 2);
+}
+
+#[test]
+fn quiet_and_flush_retry_deadlines_are_finite() {
+    let hooks = Arc::new(TestReclaimHooks {
+        remaining_flush_errors: AtomicUsize::new(8),
+        ..Default::default()
+    });
+    let runtime = Arc::new(ProductUiRuntime::with_default_reclaim_hooks(hooks.clone()));
+    let metrics = ProductHttpMetrics::default();
+    let mut worker = runtime.register_reclaim_worker();
+    let start = Instant::now();
+    drop(runtime.request_lease(&headerless_request()));
+    assert!(
+        runtime.next_maintenance(&metrics).unwrap() >= start + PRODUCT_UI_HEADERLESS_RECLAIM_QUIET
+    );
+    runtime
+        .headerless_reclaim_activity
+        .lock()
+        .unwrap()
+        .idle_since = Some(start - Duration::from_secs(1));
+    runtime.maintain(&metrics, &mut worker);
+    let retry = worker.next_poll().unwrap();
+    assert!(retry >= start + Duration::from_millis(200));
+    worker.poll_at(&runtime, &metrics, retry);
+    worker.poll_at(&runtime, &metrics, retry + Duration::from_millis(200));
+    assert!(worker.next_poll().is_none());
+    assert_eq!(hooks.remaining_flush_errors.load(Ordering::Relaxed), 5);
+    assert_eq!(runtime.next_maintenance(&metrics), None);
+}
