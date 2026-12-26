@@ -20,7 +20,7 @@ storage.workspace = true
 config-apply.workspace = true
 subscription.workspace = true
 libc.workspace = true
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 socket2.workspace = true
