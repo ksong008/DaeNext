@@ -6,7 +6,7 @@ PATTERN='[\x{1F300}-\x{1FAFF}\x{2600}-\x{27BF}]'
 
 cd "$ROOT"
 
-if rg -nUP "$PATTERN" \
+if rg -n "$PATTERN" \
   --glob 'Makefile' \
   --glob '*.c' \
   --glob '*.h' \
