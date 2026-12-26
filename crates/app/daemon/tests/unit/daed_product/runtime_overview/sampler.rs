@@ -2,17 +2,13 @@ use super::*;
 
 #[test]
 fn fallback_view_uses_typed_runtime_traffic_counters() {
-    let view = fallback_runtime_sample_view(
-        Some(ResidentTrafficCounters {
-            upload_total: 101,
-            download_total: 202,
-            active_tcp_connections: 3,
-            active_udp_sessions: 4,
-            ..ResidentTrafficCounters::default()
-        }),
-        60,
-        10,
-    );
+    let view = fallback_runtime_sample_view(Some(ResidentTrafficCounters {
+        upload_total: 101,
+        download_total: 202,
+        active_tcp_connections: 3,
+        active_udp_sessions: 4,
+        ..ResidentTrafficCounters::default()
+    }));
 
     assert_eq!(view.sample_count, 0);
     assert_eq!(view.traffic.upload_total, 101);
@@ -21,7 +17,7 @@ fn fallback_view_uses_typed_runtime_traffic_counters() {
     assert_eq!(view.traffic.download_rate, 0);
     assert_eq!(view.traffic.active_connections, 3);
     assert_eq!(view.traffic.udp_sessions, 4);
-    assert_eq!(view.traffic.samples.len(), 1);
+    assert_eq!(view.samples.as_slice().len(), 1);
 }
 
 #[test]
@@ -51,8 +47,8 @@ fn reader_windows_do_not_mutate_shared_history() {
     let narrow = state.view(3_600, 2);
     let broad = state.view(3_600, 20);
 
-    assert_eq!(narrow.traffic.samples.len(), 2);
-    assert_eq!(broad.traffic.samples.len(), 20);
+    assert_eq!(narrow.samples.as_slice().len(), 2);
+    assert_eq!(broad.samples.as_slice().len(), 20);
     assert_eq!(state.history_len(), stored);
     assert_eq!(narrow.sample_count, broad.sample_count);
 }
@@ -214,7 +210,7 @@ fn sampler_history_obeys_internal_capacity_independent_of_readers() {
     }
 
     assert_eq!(state.history_len(), 5);
-    assert_eq!(state.view(3_600, 1_000).traffic.samples.len(), 5);
+    assert_eq!(state.view(3_600, 1_000).samples.as_slice().len(), 5);
 }
 
 #[cfg(target_os = "linux")]

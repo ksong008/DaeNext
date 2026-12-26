@@ -59,3 +59,54 @@ fn carry_saturates_without_changing_active_gauges() {
     assert_eq!(carried.active_tcp_connections, 7);
     assert_eq!(carried.active_udp_sessions, 8);
 }
+
+#[test]
+fn selected_traffic_points_preserve_order_cutoffs_and_integer_rounding() {
+    for times in [
+        &[][..],
+        &[1],
+        &[9, 4, 8, 7, 8, 1],
+        &[1, 2, 3, 4, 5, 6, 7, 8, 9],
+    ] {
+        let history: VecDeque<_> = times
+            .iter()
+            .enumerate()
+            .map(|(i, &timestamp)| RuntimeTrafficRateSample {
+                timestamp,
+                upload_rate: i as u64,
+                download_rate: u64::MAX - i as u64,
+            })
+            .collect();
+        for window in [0, 1, 3, 9, u64::MAX] {
+            let matching: Vec<_> = history
+                .iter()
+                .copied()
+                .filter(|s| s.timestamp >= 9u64.saturating_sub(window))
+                .collect();
+            for limit in [0, 1, 2, 3, 4, 9, usize::MAX] {
+                let selected = RuntimeTrafficWindow::select(&history, 9, window, limit);
+                let n = limit.max(1).min(matching.len());
+                let expected: Vec<_> = (0..n)
+                    .map(|i| {
+                        matching[if n == 1 {
+                            matching.len() - 1
+                        } else {
+                            i * (matching.len() - 1) / (n - 1)
+                        }]
+                    })
+                    .collect();
+                assert_eq!(selected.as_slice(), expected);
+                if limit <= 1 {
+                    assert!(matches!(selected, RuntimeTrafficWindow::Latest(_)));
+                }
+                for (point, value) in expected.iter().zip(selected.into_samples()) {
+                    assert_eq!(
+                        value,
+                        json!({"timestamp":product_iso8601_utc(point.timestamp),
+                        "uploadRate":point.upload_rate.to_string(),"downloadRate":point.download_rate.to_string()})
+                    );
+                }
+            }
+        }
+    }
+}
