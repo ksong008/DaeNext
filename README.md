@@ -278,8 +278,8 @@ require these tools when they invoke them.
 
 The `dae` CLI and native eBPF builds follow the toolchain pinned in
 `rust-toolchain.toml`. Run `rustup toolchain install` from the repository
-root to install it with its components. The workspace minimum Rust version
-remains 1.100. Builds require a native C/C++ toolchain. A production `daed`
+root to install it with its components. The workspace requires Rust 1.101
+or later. Builds require a native C/C++ toolchain. A production `daed`
 build with the default features additionally requires:
 
 - the pinned toolchain's `rust-src` component to build the embedded eBPF objects;
