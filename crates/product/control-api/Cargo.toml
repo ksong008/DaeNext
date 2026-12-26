@@ -1,0 +1,34 @@
+[package]
+name = "control-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+test-support = ["storage/test-support"]
+benchmark-support = ["config-apply/benchmark-support"]
+
+[dependencies]
+config.workspace = true
+dae-product-identity.workspace = true
+geo-update.workspace = true
+service-base.workspace = true
+web-server.workspace = true
+storage.workspace = true
+config-apply.workspace = true
+subscription.workspace = true
+libc.workspace = true
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde_json.workspace = true
+sha2.workspace = true
+socket2.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+netutil.workspace = true
+
+[dev-dependencies]
+argon2.workspace = true
+geo-update = { workspace = true, features = ["test-support"] }

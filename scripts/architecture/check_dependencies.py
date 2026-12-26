@@ -15,7 +15,7 @@ DEPENDENCY_KINDS = ("normal", "build", "dev")
 FORBIDDEN_DEFAULT_FEATURES = frozenset(
     {"test-support", "benchmark-support", "dns-runtime-tests"}
 )
-WORKSPACE_CRATE_PATH = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*::")
+WORKSPACE_CRATE_PATH = re.compile(r"(?<![\w:])(?:::)?([A-Za-z_][A-Za-z0-9_]*)\s*::")
 USE_STATEMENT = re.compile(
     r"(?m)^[ \t]*(?:(?:pub(?:\s*\([^)]*\))?)\s+)?use\s+(.*?);",
     re.DOTALL,
@@ -407,6 +407,47 @@ def validate_source_path_attributes(
     return errors
 
 
+def use_roots(tree: str) -> set[str]:
+    """Read only crate roots, including grouped imports like use {a, b::{c, d}}."""
+    tree = tree.strip()
+    if not tree.startswith("{"):
+        head = USE_PATH_HEAD.match(tree)
+        return {head[1]} if head else set()
+    roots = set()
+    start = 1
+    depth = 0
+    for index, token in enumerate(tree[1:-1], 1):
+        if token == "{":
+            depth += 1
+        elif token == "}":
+            depth -= 1
+        elif token == "," and depth == 0:
+            roots.update(use_roots(tree[start:index]))
+            start = index + 1
+    return roots | use_roots(tree[start:-1])
+
+
+def source_imports(source: str) -> dict[int, set[str]]:
+    """Find import and path roots in comment-free Rust source, keyed by line."""
+    imports_by_line: dict[int, set[str]] = defaultdict(set)
+    # Skip string values such as CLI contract examples. Preserve newlines
+    # for accurate diagnostics and keep #[path] checks on original text.
+    code = re.sub(r'"(?:[^"\\\n]|\\.)*"', '""', source)
+    for match in USE_STATEMENT.finditer(code):
+        imports_by_line[code.count("\n", 0, match.start()) + 1].update(
+            use_roots(match.group(1))
+        )
+    # In use foo::{stream::Item}, stream is a child of foo, not a crate.
+    paths = USE_STATEMENT.sub(lambda m: "\n" * m[0].count("\n"), code)
+    for line_number, line in enumerate(paths.splitlines(), start=1):
+        imports_by_line[line_number].update(WORKSPACE_CRATE_PATH.findall(line))
+    for match in EXTERN_CRATE_IMPORT.finditer(source):
+        imports_by_line[source.count("\n", 0, match.start()) + 1].add(
+            match.group(1)
+        )
+    return imports_by_line
+
+
 def validate_source_imports(
     packages: dict[str, dict[str, Any]],
     policy: dict[str, Any],
@@ -427,17 +468,7 @@ def validate_source_imports(
         for path, source_kind in source_files(package):
             source = remove_comments(path.read_text(encoding="utf-8"))
             errors.extend(validate_source_path_attributes(package, path, source))
-            imports_by_line: dict[int, set[str]] = defaultdict(set)
-            for line_number, line in enumerate(source.splitlines(), start=1):
-                imports_by_line[line_number].update(WORKSPACE_CRATE_PATH.findall(line))
-            for match in USE_STATEMENT.finditer(source):
-                imports_by_line[source.count("\n", 0, match.start()) + 1].update(
-                    USE_PATH_HEAD.findall(match.group(1))
-                )
-            for match in EXTERN_CRATE_IMPORT.finditer(source):
-                imports_by_line[source.count("\n", 0, match.start()) + 1].add(
-                    match.group(1)
-                )
+            imports_by_line = source_imports(source)
             for line_number, module_names in sorted(imports_by_line.items()):
                 for module_name in module_names:
                     target = module_to_package.get(module_name)

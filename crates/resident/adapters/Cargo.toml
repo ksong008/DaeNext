@@ -1,0 +1,14 @@
+[package]
+name = "adapters"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+test-support = ["proxy-model/test-support"]
+
+[dependencies]
+proxy-model.workspace = true
+serde_json.workspace = true

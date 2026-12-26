@@ -83,13 +83,13 @@
   },
   "role_product_imports": {
     "control-adapter": [
-      "dae_product_control"
+      "control_api"
     ],
     "runtime-adapter": [
-      "dae_product_control"
+      "control_api"
     ],
     "host-io": [
-      "dae_product_control"
+      "control_api"
     ]
   }
 }

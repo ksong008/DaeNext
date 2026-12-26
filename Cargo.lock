@@ -3,6 +3,14 @@
 version = 4
 
 [[package]]
+name = "adapters"
+version = "3.1.0"
+dependencies = [
+ "proxy-model",
+ "serde_json",
+]
+
+[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -504,10 +512,77 @@ dependencies = [
 ]
 
 [[package]]
+name = "config"
+version = "3.1.0"
+dependencies = [
+ "config-util",
+ "golden",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "config-apply"
+version = "3.1.0"
+dependencies = [
+ "config",
+ "datapath",
+ "fastrand",
+ "lifecycle",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "service-base",
+ "sha2",
+ "storage",
+ "tokio",
+]
+
+[[package]]
+name = "config-util"
+version = "3.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "golden",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "constant_time_eq"
 version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d52eff69cd5e647efe296129160853a42795992097e8af39800e1060caeea9b"
+
+[[package]]
+name = "control-api"
+version = "3.1.0"
+dependencies = [
+ "argon2",
+ "config",
+ "config-apply",
+ "dae-product-identity",
+ "geo-update",
+ "libc",
+ "netutil",
+ "rusqlite",
+ "serde_json",
+ "service-base",
+ "sha2",
+ "socket2",
+ "storage",
+ "subscription",
+ "tokio",
+ "web-server",
+]
+
+[[package]]
+name = "core-types"
+version = "3.1.0"
+dependencies = [
+ "golden",
+ "serde_json",
+]
 
 [[package]]
 name = "cpufeatures"
@@ -596,24 +671,24 @@ version = "3.1.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
+ "config",
+ "config-util",
+ "core-types",
  "dae-cli",
- "dae-config",
- "dae-config-util",
- "dae-core-types",
  "dae-daemon",
- "dae-datapath",
- "dae-dns",
  "dae-ebpf-support",
- "dae-geodata",
- "dae-golden",
- "dae-netutil",
- "dae-outbound",
- "dae-routing",
- "dae-runtime-control",
- "dae-sniffing",
- "dae-sysdump",
- "dae-trace",
+ "datapath",
+ "dns",
+ "geodata",
+ "golden",
+ "netutil",
+ "protocols",
+ "routing",
+ "runtime-control",
  "serde_json",
+ "sniffing",
+ "sysdump",
+ "trace",
 ]
 
 [[package]]
@@ -628,49 +703,21 @@ name = "dae-cli"
 version = "3.1.0"
 dependencies = [
  "blake3",
- "dae-config",
- "dae-core-types",
- "dae-datapath",
- "dae-dns",
+ "config",
+ "core-types",
  "dae-ebpf-support",
- "dae-golden",
- "dae-netutil",
- "dae-outbound-core",
- "dae-outbound-quic",
- "dae-outbound-stream",
- "dae-routing",
- "dae-runtime-control",
- "dae-sniffing",
+ "datapath",
+ "dialer",
+ "dns",
+ "golden",
  "libc",
+ "netutil",
+ "quic",
+ "routing",
+ "runtime-control",
  "serde_json",
-]
-
-[[package]]
-name = "dae-config"
-version = "3.1.0"
-dependencies = [
- "dae-config-util",
- "dae-golden",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "dae-config-util"
-version = "3.1.0"
-dependencies = [
- "base64 0.22.1",
- "dae-golden",
- "serde_json",
- "url",
-]
-
-[[package]]
-name = "dae-core-types"
-version = "3.1.0"
-dependencies = [
- "dae-golden",
- "serde_json",
+ "sniffing",
+ "stream",
 ]
 
 [[package]]
@@ -680,66 +727,40 @@ dependencies = [
  "base64 0.22.1",
  "brotli",
  "bytes",
- "dae-config",
- "dae-core-types",
- "dae-datapath",
- "dae-dns",
+ "config",
+ "control-api",
+ "core-types",
  "dae-ebpf-loader",
  "dae-ebpf-support",
- "dae-geodata",
- "dae-netutil",
- "dae-outbound",
- "dae-outbound-core",
- "dae-outbound-stream",
- "dae-product-control",
- "dae-product-geodata",
- "dae-resident-dataplane",
- "dae-routing",
- "dae-runtime-control",
- "dae-sniffing",
- "dae-tls",
+ "datapath",
+ "dataplane",
+ "dialer",
+ "dns",
  "fastrand",
  "flate2",
+ "geo-update",
+ "geodata",
  "http",
  "libc",
+ "netutil",
+ "protocols",
  "quinn-udp",
  "regex",
+ "routing",
+ "runtime-control",
  "rusqlite",
  "rustls",
  "serde",
  "serde_json",
  "sha2",
+ "sniffing",
+ "stream",
  "tikv-jemalloc-ctl",
  "tikv-jemalloc-sys",
  "tikv-jemallocator",
+ "tls",
  "tokio",
  "tokio-rustls",
- "url",
-]
-
-[[package]]
-name = "dae-datapath"
-version = "3.1.0"
-dependencies = [
- "base64 0.22.1",
- "dae-core-types",
- "dae-ebpf-support",
- "dae-golden",
- "dae-netutil",
- "libc",
- "serde_json",
-]
-
-[[package]]
-name = "dae-dns"
-version = "3.1.0"
-dependencies = [
- "base64 0.22.1",
- "dae-core-types",
- "dae-golden",
- "dae-routing",
- "hashbrown 0.15.5",
- "serde_json",
  "url",
 ]
 
@@ -756,8 +777,8 @@ version = "3.1.0"
 dependencies = [
  "dae-build-support",
  "dae-ebpf-support",
- "dae-runtime-control",
  "libc",
+ "runtime-control",
  "serde_json",
 ]
 
@@ -776,207 +797,10 @@ dependencies = [
  "aya",
  "aya-obj",
  "dae-ebpf-abi",
- "dae-golden",
+ "golden",
  "libc",
  "serde_json",
  "socket2",
-]
-
-[[package]]
-name = "dae-geodata"
-version = "3.1.0"
-dependencies = [
- "dae-golden",
- "serde_json",
-]
-
-[[package]]
-name = "dae-golden"
-version = "3.1.0"
-dependencies = [
- "serde_json",
-]
-
-[[package]]
-name = "dae-netutil"
-version = "3.1.0"
-dependencies = [
- "dae-golden",
- "getrandom 0.3.4",
- "libc",
- "serde_json",
-]
-
-[[package]]
-name = "dae-outbound"
-version = "3.1.0"
-dependencies = [
- "aes",
- "aes-gcm",
- "base64 0.22.1",
- "blake3",
- "brotli",
- "bytes",
- "chacha20poly1305",
- "dae-core-types",
- "dae-golden",
- "dae-netutil",
- "dae-outbound-core",
- "dae-outbound-quic",
- "dae-outbound-stream",
- "dae-tls",
- "fastrand",
- "getrandom 0.3.4",
- "ghash",
- "h3",
- "h3-quinn",
- "hkdf",
- "http",
- "md-5",
- "percent-encoding",
- "quinn",
- "quinn-proto",
- "regex",
- "rustls",
- "serde",
- "serde_json",
- "sha1",
- "sha2",
- "sha3",
- "tokio",
- "url",
- "x25519-dalek",
-]
-
-[[package]]
-name = "dae-outbound-core"
-version = "3.1.0"
-dependencies = [
- "base64 0.22.1",
- "dae-core-types",
- "dae-netutil",
- "fastrand",
- "regex",
- "serde",
- "serde_json",
- "sha1",
- "sha2",
- "url",
-]
-
-[[package]]
-name = "dae-outbound-quic"
-version = "3.1.0"
-dependencies = [
- "brotli",
- "bytes",
- "chacha20poly1305",
- "dae-netutil",
- "dae-outbound-core",
- "dae-tls",
- "enum_dispatch",
- "fastrand",
- "h3",
- "h3-quinn",
- "hkdf",
- "http",
- "quinn",
- "quinn-proto",
- "rcgen",
- "rustls",
- "sha1",
- "sha2",
- "tokio",
-]
-
-[[package]]
-name = "dae-outbound-stream"
-version = "3.1.0"
-dependencies = [
- "aes",
- "aes-gcm",
- "aws-lc-rs",
- "base64 0.22.1",
- "blake3",
- "bytes",
- "chacha20poly1305",
- "dae-core-types",
- "dae-netutil",
- "dae-outbound-core",
- "fastrand",
- "futures-util",
- "getrandom 0.3.4",
- "hkdf",
- "md-5",
- "percent-encoding",
- "serde",
- "serde_json",
- "sha1",
- "sha2",
- "sha3",
- "tokio",
- "tokio-util",
- "url",
- "x25519-dalek",
- "zeroize",
-]
-
-[[package]]
-name = "dae-product-control"
-version = "3.1.0"
-dependencies = [
- "argon2",
- "dae-config",
- "dae-netutil",
- "dae-product-core",
- "dae-product-geodata",
- "dae-product-http",
- "dae-product-identity",
- "dae-product-persistence",
- "dae-product-runtime",
- "dae-product-subscription",
- "libc",
- "rusqlite",
- "serde_json",
- "sha2",
- "socket2",
- "tokio",
-]
-
-[[package]]
-name = "dae-product-core"
-version = "3.1.0"
-dependencies = [
- "dae-config",
- "libc",
- "serde_json",
-]
-
-[[package]]
-name = "dae-product-geodata"
-version = "3.1.0"
-dependencies = [
- "dae-geodata",
- "dae-product-core",
- "dae-product-persistence",
- "fastrand",
- "libc",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "url",
-]
-
-[[package]]
-name = "dae-product-http"
-version = "3.1.0"
-dependencies = [
- "dae-product-core",
- "fastrand",
- "libc",
- "serde_json",
- "url",
 ]
 
 [[package]]
@@ -991,359 +815,68 @@ dependencies = [
 ]
 
 [[package]]
-name = "dae-product-persistence"
-version = "3.1.0"
-dependencies = [
- "dae-config",
- "dae-product-core",
- "fastrand",
- "libc",
- "regex",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "dae-product-runtime"
-version = "3.1.0"
-dependencies = [
- "dae-config",
- "dae-datapath",
- "dae-product-core",
- "dae-product-persistence",
- "dae-resident-core",
- "fastrand",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "tokio",
-]
-
-[[package]]
-name = "dae-product-subscription"
-version = "3.1.0"
-dependencies = [
- "base64 0.22.1",
- "brotli",
- "dae-outbound-core",
- "dae-outbound-stream",
- "dae-product-core",
- "dae-product-persistence",
- "dae-tls",
- "fastrand",
- "flate2",
- "regex",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "url",
-]
-
-[[package]]
-name = "dae-resident-core"
-version = "3.1.0"
-dependencies = [
- "arc-swap",
- "dae-core-types",
- "dae-netutil",
- "libc",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "dae-resident-dataplane"
-version = "3.1.0"
-dependencies = [
- "base64 0.22.1",
- "bytes",
- "dae-config",
- "dae-core-types",
- "dae-datapath",
- "dae-dns",
- "dae-ebpf-support",
- "dae-geodata",
- "dae-outbound",
- "dae-outbound-core",
- "dae-outbound-quic",
- "dae-outbound-stream",
- "dae-resident-core",
- "dae-resident-dns",
- "dae-resident-plan",
- "dae-resident-runtime",
- "dae-resident-tcp",
- "dae-resident-transport",
- "dae-resident-udp",
- "dae-routing",
- "dae-runtime-control",
- "dae-sniffing",
- "dae-tls",
- "fastrand",
- "futures-util",
- "h2",
- "h3",
- "h3-quinn",
- "http",
- "libc",
- "quinn",
- "quinn-udp",
- "regex",
- "rustls",
- "serde_json",
- "sha2",
- "tokio",
- "tokio-rustls",
- "url",
-]
-
-[[package]]
-name = "dae-resident-dns"
-version = "3.1.0"
-dependencies = [
- "bytes",
- "dae-config",
- "dae-datapath",
- "dae-dns",
- "dae-outbound",
- "dae-outbound-core",
- "dae-outbound-quic",
- "dae-resident-core",
- "dae-resident-plan",
- "dae-resident-transport",
- "dae-routing",
- "dae-runtime-control",
- "dae-tls",
- "fastrand",
- "futures-util",
- "h2",
- "h3",
- "h3-quinn",
- "http",
- "quinn",
- "rustls",
- "serde_json",
- "sha2",
- "tokio",
- "tokio-rustls",
-]
-
-[[package]]
-name = "dae-resident-model"
-version = "3.1.0"
-dependencies = [
- "dae-core-types",
- "dae-outbound-core",
- "dae-outbound-quic",
- "dae-outbound-stream",
- "dae-resident-core",
- "fastrand",
- "serde_json",
- "sha2",
- "url",
-]
-
-[[package]]
-name = "dae-resident-plan"
-version = "3.1.0"
-dependencies = [
- "dae-resident-model",
- "serde_json",
-]
-
-[[package]]
-name = "dae-resident-runtime"
-version = "3.1.0"
-dependencies = [
- "dae-resident-core",
- "futures-util",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "dae-resident-tcp"
-version = "3.1.0"
-dependencies = [
- "bytes",
- "dae-core-types",
- "dae-datapath",
- "dae-ebpf-support",
- "dae-outbound",
- "dae-outbound-core",
- "dae-outbound-quic",
- "dae-outbound-stream",
- "dae-resident-core",
- "dae-resident-plan",
- "dae-resident-transport",
- "dae-routing",
- "dae-runtime-control",
- "dae-sniffing",
- "dae-tls",
- "fastrand",
- "futures-util",
- "h2",
- "h3",
- "http",
- "libc",
- "quinn",
- "serde_json",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "dae-resident-transport"
-version = "3.1.0"
-dependencies = [
- "aws-lc-rs",
- "base64 0.22.1",
- "blake2",
- "brotli",
- "bytes",
- "dae-datapath",
- "dae-dns",
- "dae-outbound",
- "dae-outbound-core",
- "dae-outbound-quic",
- "dae-outbound-stream",
- "dae-resident-core",
- "dae-resident-model",
- "dae-runtime-control",
- "dae-tls",
- "fastrand",
- "futures-util",
- "getrandom 0.3.4",
- "h2",
- "h3",
- "h3-quinn",
- "http",
- "libc",
- "quinn",
- "quinn-udp",
- "rustls",
- "serde",
- "serde_json",
- "sha2",
- "tls-parser",
- "tokio",
- "tokio-rustls",
- "tokio-util",
- "url",
- "zeroize",
-]
-
-[[package]]
-name = "dae-resident-udp"
-version = "3.1.0"
-dependencies = [
- "bytes",
- "dae-core-types",
- "dae-datapath",
- "dae-ebpf-support",
- "dae-outbound",
- "dae-outbound-core",
- "dae-outbound-quic",
- "dae-outbound-stream",
- "dae-resident-core",
- "dae-resident-plan",
- "dae-resident-transport",
- "dae-runtime-control",
- "fastrand",
- "getrandom 0.3.4",
- "h2",
- "h3",
- "h3-quinn",
- "http",
- "libc",
- "quinn",
- "serde_json",
- "sha2",
- "smallvec",
- "tokio",
- "tokio-rustls",
-]
-
-[[package]]
-name = "dae-routing"
-version = "3.1.0"
-dependencies = [
- "aho-corasick",
- "dae-core-types",
- "dae-geodata",
- "dae-golden",
- "dae-sniffing",
- "hashbrown 0.15.5",
- "regex",
- "serde_json",
-]
-
-[[package]]
-name = "dae-runtime-control"
-version = "3.1.0"
-dependencies = [
- "blake3",
- "dae-core-types",
- "dae-ebpf-support",
- "dae-golden",
- "dae-routing",
- "libc",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "dae-sniffing"
-version = "3.1.0"
-dependencies = [
- "aes",
- "aes-gcm",
- "dae-config-util",
- "dae-golden",
- "hkdf",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "dae-sysdump"
-version = "3.1.0"
-dependencies = [
- "dae-golden",
- "serde_json",
-]
-
-[[package]]
-name = "dae-tls"
-version = "3.1.0"
-dependencies = [
- "arc-swap",
- "rcgen",
- "rustls",
- "serde",
- "serde_json",
- "sha2",
- "tokio",
- "tokio-rustls",
-]
-
-[[package]]
-name = "dae-trace"
-version = "3.1.0"
-dependencies = [
- "dae-golden",
- "serde_json",
-]
-
-[[package]]
 name = "data-encoding"
 version = "2.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
+
+[[package]]
+name = "datapath"
+version = "3.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "core-types",
+ "dae-ebpf-support",
+ "golden",
+ "libc",
+ "netutil",
+ "serde_json",
+]
+
+[[package]]
+name = "dataplane"
+version = "3.1.0"
+dependencies = [
+ "adapters",
+ "base64 0.22.1",
+ "bytes",
+ "config",
+ "core-types",
+ "dae-ebpf-support",
+ "datapath",
+ "dialer",
+ "dns",
+ "executor",
+ "fastrand",
+ "futures-util",
+ "geodata",
+ "h2",
+ "h3",
+ "h3-quinn",
+ "http",
+ "libc",
+ "lifecycle",
+ "protocols",
+ "quic",
+ "quinn",
+ "quinn-udp",
+ "regex",
+ "resolver",
+ "routing",
+ "runtime-control",
+ "rustls",
+ "serde_json",
+ "sha2",
+ "sniffing",
+ "stream",
+ "tcp",
+ "tls",
+ "tokio",
+ "tokio-rustls",
+ "transport",
+ "udp",
+ "url",
+]
 
 [[package]]
 name = "der-parser"
@@ -1366,6 +899,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 
 [[package]]
+name = "dialer"
+version = "3.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "core-types",
+ "fastrand",
+ "netutil",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "url",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1385,6 +934,19 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.117",
+]
+
+[[package]]
+name = "dns"
+version = "3.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "core-types",
+ "golden",
+ "hashbrown 0.15.5",
+ "routing",
+ "serde_json",
+ "url",
 ]
 
 [[package]]
@@ -1410,6 +972,16 @@ name = "equivalent"
 version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f"
+
+[[package]]
+name = "executor"
+version = "3.1.0"
+dependencies = [
+ "futures-util",
+ "lifecycle",
+ "serde_json",
+ "tokio",
+]
 
 [[package]]
 name = "fallible-iterator"
@@ -1583,6 +1155,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "geo-update"
+version = "3.1.0"
+dependencies = [
+ "fastrand",
+ "geodata",
+ "libc",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "service-base",
+ "sha2",
+ "storage",
+ "url",
+]
+
+[[package]]
+name = "geodata"
+version = "3.1.0"
+dependencies = [
+ "golden",
+ "serde_json",
+]
+
+[[package]]
 name = "getrandom"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1630,6 +1226,13 @@ dependencies = [
  "opaque-debug",
  "polyval",
  "zeroize",
+]
+
+[[package]]
+name = "golden"
+version = "3.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
@@ -1929,6 +1532,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "lifecycle"
+version = "3.1.0"
+dependencies = [
+ "arc-swap",
+ "core-types",
+ "libc",
+ "netutil",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "litemap"
 version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1987,6 +1603,16 @@ dependencies = [
  "libc",
  "wasi",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "netutil"
+version = "3.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "golden",
+ "libc",
+ "serde_json",
 ]
 
 [[package]]
@@ -2271,6 +1897,87 @@ dependencies = [
 ]
 
 [[package]]
+name = "protocols"
+version = "3.1.0"
+dependencies = [
+ "aes",
+ "aes-gcm",
+ "base64 0.22.1",
+ "blake3",
+ "brotli",
+ "bytes",
+ "chacha20poly1305",
+ "core-types",
+ "dialer",
+ "fastrand",
+ "getrandom 0.3.4",
+ "ghash",
+ "golden",
+ "h3",
+ "h3-quinn",
+ "hkdf",
+ "http",
+ "md-5",
+ "netutil",
+ "percent-encoding",
+ "quic",
+ "quinn",
+ "quinn-proto",
+ "regex",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "sha3",
+ "stream",
+ "tls",
+ "tokio",
+ "url",
+ "x25519-dalek",
+]
+
+[[package]]
+name = "proxy-model"
+version = "3.1.0"
+dependencies = [
+ "core-types",
+ "dialer",
+ "fastrand",
+ "lifecycle",
+ "quic",
+ "serde_json",
+ "sha2",
+ "stream",
+ "url",
+]
+
+[[package]]
+name = "quic"
+version = "3.1.0"
+dependencies = [
+ "brotli",
+ "bytes",
+ "chacha20poly1305",
+ "dialer",
+ "enum_dispatch",
+ "fastrand",
+ "h3",
+ "h3-quinn",
+ "hkdf",
+ "http",
+ "netutil",
+ "quinn",
+ "quinn-proto",
+ "rcgen",
+ "rustls",
+ "sha1",
+ "sha2",
+ "tls",
+ "tokio",
+]
+
+[[package]]
 name = "quinn"
 version = "0.11.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2435,6 +2142,37 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dc897dd8d9e8bd1ed8cdad82b5966c3e0ecae09fb1907d58efaa013543185d0a"
 
 [[package]]
+name = "resolver"
+version = "3.1.0"
+dependencies = [
+ "adapters",
+ "bytes",
+ "config",
+ "datapath",
+ "dialer",
+ "dns",
+ "fastrand",
+ "futures-util",
+ "h2",
+ "h3",
+ "h3-quinn",
+ "http",
+ "lifecycle",
+ "protocols",
+ "quic",
+ "quinn",
+ "routing",
+ "runtime-control",
+ "rustls",
+ "serde_json",
+ "sha2",
+ "tls",
+ "tokio",
+ "tokio-rustls",
+ "transport",
+]
+
+[[package]]
 name = "ring"
 version = "0.17.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2446,6 +2184,34 @@ dependencies = [
  "libc",
  "untrusted 0.9.0",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "routing"
+version = "3.1.0"
+dependencies = [
+ "aho-corasick",
+ "core-types",
+ "geodata",
+ "golden",
+ "hashbrown 0.15.5",
+ "regex",
+ "serde_json",
+ "sniffing",
+]
+
+[[package]]
+name = "runtime-control"
+version = "3.1.0"
+dependencies = [
+ "blake3",
+ "core-types",
+ "dae-ebpf-support",
+ "golden",
+ "libc",
+ "routing",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -2590,6 +2356,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "service-base"
+version = "3.1.0"
+dependencies = [
+ "config",
+ "libc",
+ "serde_json",
+]
+
+[[package]]
 name = "sha1"
 version = "0.10.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2652,6 +2427,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "67b1b7a3b5fe4f1376887184045fcf45c69e92af734b7aaddc05fb777b6fbd03"
 
 [[package]]
+name = "sniffing"
+version = "3.1.0"
+dependencies = [
+ "aes",
+ "aes-gcm",
+ "config-util",
+ "golden",
+ "hkdf",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "socket2"
 version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2666,6 +2454,74 @@ name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
+
+[[package]]
+name = "storage"
+version = "3.1.0"
+dependencies = [
+ "config",
+ "fastrand",
+ "libc",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "service-base",
+ "sha2",
+]
+
+[[package]]
+name = "stream"
+version = "3.1.0"
+dependencies = [
+ "aes",
+ "aes-gcm",
+ "aws-lc-rs",
+ "base64 0.22.1",
+ "blake3",
+ "bytes",
+ "chacha20poly1305",
+ "core-types",
+ "dialer",
+ "fastrand",
+ "futures-util",
+ "getrandom 0.3.4",
+ "hkdf",
+ "md-5",
+ "netutil",
+ "percent-encoding",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "sha3",
+ "tokio",
+ "tokio-util",
+ "url",
+ "x25519-dalek",
+ "zeroize",
+]
+
+[[package]]
+name = "subscription"
+version = "3.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "brotli",
+ "dialer",
+ "fastrand",
+ "flate2",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "service-base",
+ "sha2",
+ "storage",
+ "stream",
+ "tls",
+ "url",
+]
 
 [[package]]
 name = "subtle"
@@ -2704,6 +2560,45 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.117",
+]
+
+[[package]]
+name = "sysdump"
+version = "3.1.0"
+dependencies = [
+ "golden",
+ "serde_json",
+]
+
+[[package]]
+name = "tcp"
+version = "3.1.0"
+dependencies = [
+ "adapters",
+ "bytes",
+ "core-types",
+ "dae-ebpf-support",
+ "datapath",
+ "dialer",
+ "fastrand",
+ "futures-util",
+ "h2",
+ "h3",
+ "http",
+ "libc",
+ "lifecycle",
+ "protocols",
+ "quic",
+ "quinn",
+ "routing",
+ "runtime-control",
+ "serde_json",
+ "sniffing",
+ "stream",
+ "tls",
+ "tokio",
+ "transport",
+ "url",
 ]
 
 [[package]]
@@ -2813,6 +2708,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1f3ccbac311fea05f86f61904b462b55fb3df8837a366dfc601a0161d0532f20"
 
 [[package]]
+name = "tls"
+version = "3.1.0"
+dependencies = [
+ "arc-swap",
+ "rcgen",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tokio-rustls",
+]
+
+[[package]]
 name = "tls-parser"
 version = "0.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2906,6 +2815,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "trace"
+version = "3.1.0"
+dependencies = [
+ "golden",
+ "serde_json",
+]
+
+[[package]]
 name = "tracing"
 version = "0.1.44"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2925,10 +2842,82 @@ dependencies = [
 ]
 
 [[package]]
+name = "transport"
+version = "3.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.22.1",
+ "blake2",
+ "brotli",
+ "bytes",
+ "datapath",
+ "dialer",
+ "dns",
+ "fastrand",
+ "futures-util",
+ "getrandom 0.3.4",
+ "h2",
+ "h3",
+ "h3-quinn",
+ "http",
+ "libc",
+ "lifecycle",
+ "protocols",
+ "proxy-model",
+ "quic",
+ "quinn",
+ "quinn-udp",
+ "runtime-control",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "stream",
+ "tls",
+ "tls-parser",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
+ "url",
+ "zeroize",
+]
+
+[[package]]
 name = "typenum"
 version = "1.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "40ce102ab67701b8526c123c1bab5cbe42d7040ccfd0f64af1a385808d2f43de"
+
+[[package]]
+name = "udp"
+version = "3.1.0"
+dependencies = [
+ "adapters",
+ "bytes",
+ "core-types",
+ "dae-ebpf-support",
+ "datapath",
+ "dialer",
+ "fastrand",
+ "getrandom 0.3.4",
+ "h2",
+ "h3",
+ "h3-quinn",
+ "http",
+ "libc",
+ "lifecycle",
+ "protocols",
+ "quic",
+ "quinn",
+ "runtime-control",
+ "serde_json",
+ "sha2",
+ "smallvec",
+ "stream",
+ "tokio",
+ "tokio-rustls",
+ "transport",
+]
 
 [[package]]
 name = "unicode-ident"
@@ -3046,6 +3035,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c4e0100b01e9f0d03189a92b96772a1fb998639d981193d7dbab487302513441"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "web-server"
+version = "3.1.0"
+dependencies = [
+ "fastrand",
+ "libc",
+ "serde_json",
+ "service-base",
+ "url",
 ]
 
 [[package]]

@@ -1,0 +1,723 @@
+use super::*;
+use std::future::poll_fn;
+use std::pin::Pin;
+use std::task::Poll;
+use stream::vless::VlessEncryptedStream;
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
+use transport::{VlessCarrierIo, open_vless_carrier};
+
+mod io;
+use self::io::{
+    httpupgrade_handshake_async, read_vless_grpc_payload, read_vless_h2_payload,
+    read_vless_standard_stream_underlay, websocket_handshake_async, write_vless_stream_bytes,
+    write_vless_websocket_frame,
+};
+
+#[derive(Clone, Copy)]
+pub(super) enum VlessStandardUdpWrapperKind {
+    PlainTcp,
+    TlsTcp,
+    WebSocketPlain,
+    WebSocketTls,
+    HttpUpgradePlain,
+    HttpUpgradeTls,
+    GrpcTls,
+    H2Tls,
+}
+
+pub(super) enum VlessStandardUdpUnderlay {
+    PlainTcp {
+        stream: UdpSharedIo<tokio::net::TcpStream>,
+    },
+    TlsTcp {
+        client: UdpSharedIo<AsyncResidentTlsClient>,
+        tls_underlay: &'static str,
+    },
+    EncryptedPlainTcp {
+        stream: UdpSharedIo<VlessEncryptedStream<tokio::net::TcpStream>>,
+    },
+    EncryptedTlsTcp {
+        client: UdpSharedIo<VlessEncryptedStream<Box<dyn VlessCarrierIo>>>,
+        tls_underlay: &'static str,
+    },
+    WebSocketPlain {
+        stream: UdpSharedIo<tokio::net::TcpStream>,
+        state: AsyncWebSocketPayloadState,
+    },
+    WebSocketTls {
+        client: UdpSharedIo<AsyncResidentTlsClient>,
+        state: AsyncWebSocketPayloadState,
+        tls_underlay: &'static str,
+    },
+    EncryptedWebSocketPlain {
+        stream: UdpSharedIo<VlessEncryptedStream<SpawnedLogicalStream>>,
+    },
+    EncryptedWebSocketTls {
+        stream: UdpSharedIo<VlessEncryptedStream<SpawnedLogicalStream>>,
+        tls_underlay: &'static str,
+    },
+    HttpUpgradePlain {
+        stream: UdpSharedIo<Box<dyn AsyncReadWrite + Unpin + Send>>,
+    },
+    HttpUpgradeTls {
+        client: UdpSharedIo<Box<dyn AsyncReadWrite + Unpin + Send>>,
+        tls_underlay: &'static str,
+    },
+    EncryptedHttpUpgradePlain {
+        stream: UdpSharedIo<VlessEncryptedStream<Box<dyn AsyncReadWrite + Unpin + Send>>>,
+    },
+    EncryptedHttpUpgradeTls {
+        client: UdpSharedIo<VlessEncryptedStream<Box<dyn AsyncReadWrite + Unpin + Send>>>,
+        tls_underlay: &'static str,
+    },
+    GrpcTls {
+        send_stream: Arc<tokio::sync::Mutex<h2::SendStream<Bytes>>>,
+        response: GrpcH2Response,
+        _carrier_lease: H2CarrierLease,
+        response_buf: GrpcHunkReadBuffer,
+        tls_underlay: &'static str,
+    },
+    EncryptedGrpcTls {
+        stream: UdpSharedIo<VlessEncryptedStream<SpawnedLogicalStream>>,
+        tls_underlay: &'static str,
+    },
+    H2Tls {
+        send_stream: Arc<tokio::sync::Mutex<h2::SendStream<Bytes>>>,
+        recv_stream: h2::RecvStream,
+        _carrier_lease: H2CarrierLease,
+        tls_underlay: &'static str,
+    },
+}
+
+impl VlessStandardUdpUnderlay {
+    pub(super) async fn open(
+        wrapper: VlessStandardUdpWrapperKind,
+        binding: &ResidentProxyBinding,
+        initial_packet: &[u8],
+        hysteria_owner: Option<&Hysteria2OwnerRegistryHandle>,
+    ) -> Result<Self, String> {
+        let proxy = binding.plan();
+        match wrapper {
+            VlessStandardUdpWrapperKind::PlainTcp => {
+                let mut stream = open_proxy_tcp_stream_with_binding(binding, proxy.mptcp).await?;
+                if let Some(encryption) = proxy.vless_encryption()? {
+                    let mut stream = VlessEncryptedStream::handshake(stream, encryption)
+                        .await
+                        .map_err(|err| format!("VLESS Encryption UDP handshake: {err}"))?;
+                    write_vless_stream_bytes(
+                        &mut stream,
+                        initial_packet,
+                        "write VLESS encrypted plain UDP-over-stream first packet",
+                    )
+                    .await?;
+                    Ok(Self::EncryptedPlainTcp {
+                        stream: stream.into(),
+                    })
+                } else {
+                    write_vless_stream_bytes(
+                        &mut stream,
+                        initial_packet,
+                        "write VLESS plain UDP-over-stream first packet",
+                    )
+                    .await?;
+                    Ok(Self::PlainTcp {
+                        stream: stream.into(),
+                    })
+                }
+            }
+            VlessStandardUdpWrapperKind::TlsTcp => {
+                if let Some(encryption) = proxy.vless_encryption()? {
+                    let (client, tls_underlay) = open_vless_carrier(
+                        binding,
+                        proxy.mptcp,
+                        hysteria_owner.map(|owner| (owner, QuicEndpointCallerClass::UdpData)),
+                    )
+                    .await?;
+                    let mut client = VlessEncryptedStream::handshake(client, encryption)
+                        .await
+                        .map_err(|err| format!("VLESS Encryption TLS UDP handshake: {err}"))?;
+                    write_vless_stream_bytes(
+                        &mut client,
+                        initial_packet,
+                        "write VLESS encrypted TLS UDP-over-stream first packet",
+                    )
+                    .await?;
+                    Ok(Self::EncryptedTlsTcp {
+                        client: client.into(),
+                        tls_underlay,
+                    })
+                } else {
+                    let mut client =
+                        open_async_resident_tls_client_with_binding(binding, proxy.mptcp).await?;
+                    let tls_underlay = async_resident_tls_underlay_name(&client);
+                    write_vless_stream_bytes(
+                        &mut client,
+                        initial_packet,
+                        "write VLESS TLS UDP-over-stream first packet",
+                    )
+                    .await?;
+                    Ok(Self::TlsTcp {
+                        client: client.into(),
+                        tls_underlay,
+                    })
+                }
+            }
+            VlessStandardUdpWrapperKind::WebSocketPlain => {
+                let mut stream = open_proxy_tcp_stream_with_binding(binding, proxy.mptcp).await?;
+                let ws_leftover = websocket_handshake_async(
+                    &mut stream,
+                    &proxy.stream_host,
+                    &proxy.stream_path,
+                    "VLESS WebSocket UDP",
+                )
+                .await?;
+                if let Some(encryption) = proxy.vless_encryption()? {
+                    let logical = spawn_websocket_payload_stream(stream, ws_leftover);
+                    let mut encrypted = VlessEncryptedStream::handshake(logical, encryption)
+                        .await
+                        .map_err(|err| {
+                            format!("VLESS Encryption WebSocket UDP handshake: {err}")
+                        })?;
+                    write_vless_stream_bytes(
+                        &mut encrypted,
+                        initial_packet,
+                        "write VLESS encrypted WebSocket UDP first packet",
+                    )
+                    .await?;
+                    Ok(Self::EncryptedWebSocketPlain {
+                        stream: encrypted.into(),
+                    })
+                } else {
+                    let mut state = AsyncWebSocketPayloadState::default();
+                    state.inject_leftover(ws_leftover)?;
+                    write_vless_websocket_frame(
+                        &mut stream,
+                        initial_packet,
+                        "write VLESS WebSocket UDP first packet",
+                    )
+                    .await?;
+                    Ok(Self::WebSocketPlain {
+                        stream: stream.into(),
+                        state,
+                    })
+                }
+            }
+            VlessStandardUdpWrapperKind::WebSocketTls => {
+                let mut client =
+                    open_async_resident_tls_client_with_binding(binding, proxy.mptcp).await?;
+                let tls_underlay = async_resident_tls_underlay_name(&client);
+                let ws_leftover = websocket_handshake_async(
+                    &mut client,
+                    &proxy.stream_host,
+                    &proxy.stream_path,
+                    "VLESS TLS WebSocket UDP",
+                )
+                .await?;
+                if let Some(encryption) = proxy.vless_encryption()? {
+                    let logical = spawn_websocket_payload_stream(client, ws_leftover);
+                    let mut encrypted = VlessEncryptedStream::handshake(logical, encryption)
+                        .await
+                        .map_err(|err| {
+                            format!("VLESS Encryption TLS WebSocket UDP handshake: {err}")
+                        })?;
+                    write_vless_stream_bytes(
+                        &mut encrypted,
+                        initial_packet,
+                        "write VLESS encrypted TLS WebSocket UDP first packet",
+                    )
+                    .await?;
+                    Ok(Self::EncryptedWebSocketTls {
+                        stream: encrypted.into(),
+                        tls_underlay,
+                    })
+                } else {
+                    let mut state = AsyncWebSocketPayloadState::default();
+                    state.inject_leftover(ws_leftover)?;
+                    write_vless_websocket_frame(
+                        &mut client,
+                        initial_packet,
+                        "write VLESS TLS WebSocket UDP first packet",
+                    )
+                    .await?;
+                    Ok(Self::WebSocketTls {
+                        client: client.into(),
+                        state,
+                        tls_underlay,
+                    })
+                }
+            }
+            VlessStandardUdpWrapperKind::HttpUpgradePlain => {
+                let mut stream = open_proxy_tcp_stream_with_binding(binding, proxy.mptcp).await?;
+                let leftover = httpupgrade_handshake_async(
+                    &mut stream,
+                    &proxy.stream_host,
+                    &proxy.stream_path,
+                    "VLESS HTTPUpgrade UDP",
+                )
+                .await?;
+                let mut stream = AsyncPrefixedStream::new(leftover, stream);
+                if let Some(encryption) = proxy.vless_encryption()? {
+                    let mut encrypted = VlessEncryptedStream::handshake(
+                        Box::new(stream) as Box<dyn AsyncReadWrite + Unpin + Send>,
+                        encryption,
+                    )
+                    .await
+                    .map_err(|err| format!("VLESS Encryption HTTPUpgrade UDP handshake: {err}"))?;
+                    write_vless_stream_bytes(
+                        &mut encrypted,
+                        initial_packet,
+                        "write VLESS encrypted HTTPUpgrade UDP first packet",
+                    )
+                    .await?;
+                    Ok(Self::EncryptedHttpUpgradePlain {
+                        stream: encrypted.into(),
+                    })
+                } else {
+                    write_vless_stream_bytes(
+                        &mut stream,
+                        initial_packet,
+                        "write VLESS HTTPUpgrade UDP first packet",
+                    )
+                    .await?;
+                    Ok(Self::HttpUpgradePlain {
+                        stream: (Box::new(stream) as Box<dyn AsyncReadWrite + Unpin + Send>).into(),
+                    })
+                }
+            }
+            VlessStandardUdpWrapperKind::HttpUpgradeTls => {
+                let mut client =
+                    open_async_resident_tls_client_with_binding(binding, proxy.mptcp).await?;
+                let tls_underlay = async_resident_tls_underlay_name(&client);
+                let leftover = httpupgrade_handshake_async(
+                    &mut client,
+                    &proxy.stream_host,
+                    &proxy.stream_path,
+                    "VLESS TLS HTTPUpgrade UDP",
+                )
+                .await?;
+                let mut client = AsyncPrefixedStream::new(leftover, client);
+                if let Some(encryption) = proxy.vless_encryption()? {
+                    let mut encrypted = VlessEncryptedStream::handshake(
+                        Box::new(client) as Box<dyn AsyncReadWrite + Unpin + Send>,
+                        encryption,
+                    )
+                    .await
+                    .map_err(|err| {
+                        format!("VLESS Encryption TLS HTTPUpgrade UDP handshake: {err}")
+                    })?;
+                    write_vless_stream_bytes(
+                        &mut encrypted,
+                        initial_packet,
+                        "write VLESS encrypted TLS HTTPUpgrade UDP first packet",
+                    )
+                    .await?;
+                    Ok(Self::EncryptedHttpUpgradeTls {
+                        client: encrypted.into(),
+                        tls_underlay,
+                    })
+                } else {
+                    write_vless_stream_bytes(
+                        &mut client,
+                        initial_packet,
+                        "write VLESS TLS HTTPUpgrade UDP first packet",
+                    )
+                    .await?;
+                    Ok(Self::HttpUpgradeTls {
+                        client: (Box::new(client) as Box<dyn AsyncReadWrite + Unpin + Send>).into(),
+                        tls_underlay,
+                    })
+                }
+            }
+            VlessStandardUdpWrapperKind::GrpcTls => {
+                let (send_stream, response, carrier_lease) = open_grpc_h2_stream(
+                    binding,
+                    if proxy.vless_encryption()?.is_some() {
+                        &[]
+                    } else {
+                        initial_packet
+                    },
+                )
+                .await?;
+                let tls_underlay = carrier_lease.tls_underlay();
+                if let Some(encryption) = proxy.vless_encryption()? {
+                    let logical =
+                        spawn_grpc_h2_payload_stream(send_stream, response, carrier_lease);
+                    let mut encrypted = VlessEncryptedStream::handshake(logical, encryption)
+                        .await
+                        .map_err(|err| format!("VLESS Encryption gRPC UDP handshake: {err}"))?;
+                    write_vless_stream_bytes(
+                        &mut encrypted,
+                        initial_packet,
+                        "write VLESS encrypted gRPC UDP first packet",
+                    )
+                    .await?;
+                    Ok(Self::EncryptedGrpcTls {
+                        stream: encrypted.into(),
+                        tls_underlay,
+                    })
+                } else {
+                    let grpc_mode = response.grpc_mode();
+                    Ok(Self::GrpcTls {
+                        send_stream: Arc::new(tokio::sync::Mutex::new(send_stream)),
+                        response,
+                        _carrier_lease: carrier_lease,
+                        response_buf: GrpcHunkReadBuffer::with_mode(grpc_mode),
+                        tls_underlay,
+                    })
+                }
+            }
+            VlessStandardUdpWrapperKind::H2Tls => {
+                let (send_stream, recv_stream, carrier_lease) =
+                    open_h2_body_stream(binding, initial_packet, "VLESS H2 UDP").await?;
+                let tls_underlay = carrier_lease.tls_underlay();
+                Ok(Self::H2Tls {
+                    send_stream: Arc::new(tokio::sync::Mutex::new(send_stream)),
+                    recv_stream,
+                    _carrier_lease: carrier_lease,
+                    tls_underlay,
+                })
+            }
+        }
+    }
+
+    pub(super) fn begin_dns_send(
+        &mut self,
+        mut packet: Vec<u8>,
+    ) -> Result<ProxyDnsUdpSend, String> {
+        Ok(match self {
+            Self::PlainTcp { stream, .. } => {
+                ProxyDnsUdpSend::stream(stream.share()?, packet, false)
+            }
+            Self::TlsTcp { client, .. } => ProxyDnsUdpSend::stream(client.share()?, packet, false),
+            Self::EncryptedPlainTcp { stream, .. } => {
+                ProxyDnsUdpSend::stream(stream.share()?, packet, false)
+            }
+            Self::EncryptedTlsTcp { client, .. } => {
+                ProxyDnsUdpSend::stream(client.share()?, packet, false)
+            }
+            Self::WebSocketPlain { stream, .. } => {
+                packet = websocket_client_binary_frame_with_random_mask(&packet)
+                    .map_err(|error| format!("frame DNS UDP WebSocket packet: {error}"))?;
+                ProxyDnsUdpSend::stream(stream.share()?, packet, false)
+            }
+            Self::WebSocketTls { client, .. } => {
+                packet = websocket_client_binary_frame_with_random_mask(&packet)
+                    .map_err(|error| format!("frame DNS UDP WebSocket packet: {error}"))?;
+                ProxyDnsUdpSend::stream(client.share()?, packet, false)
+            }
+            Self::EncryptedWebSocketPlain { stream, .. } => {
+                ProxyDnsUdpSend::stream(stream.share()?, packet, false)
+            }
+            Self::EncryptedWebSocketTls { stream, .. } => {
+                ProxyDnsUdpSend::stream(stream.share()?, packet, false)
+            }
+            Self::HttpUpgradePlain { stream, .. } => {
+                ProxyDnsUdpSend::stream(stream.share()?, packet, false)
+            }
+            Self::HttpUpgradeTls { client, .. } => {
+                ProxyDnsUdpSend::stream(client.share()?, packet, false)
+            }
+            Self::EncryptedHttpUpgradePlain { stream, .. } => {
+                ProxyDnsUdpSend::stream(stream.share()?, packet, false)
+            }
+            Self::EncryptedHttpUpgradeTls { client, .. } => {
+                ProxyDnsUdpSend::stream(client.share()?, packet, false)
+            }
+            Self::EncryptedGrpcTls { stream, .. } => {
+                ProxyDnsUdpSend::stream(stream.share()?, packet, false)
+            }
+            Self::GrpcTls {
+                send_stream,
+                response,
+                ..
+            } => {
+                let send_stream = Arc::clone(send_stream);
+                let mode = response.grpc_mode();
+                ProxyDnsUdpSend::new(true, async move {
+                    send_grpc_data(&mut *send_stream.lock().await, &packet, false, mode).await
+                })
+            }
+            Self::H2Tls { send_stream, .. } => {
+                let send_stream = Arc::clone(send_stream);
+                ProxyDnsUdpSend::new(true, async move {
+                    send_h2_data_with_context(
+                        &mut *send_stream.lock().await,
+                        Bytes::from(packet),
+                        false,
+                        "DNS UDP H2",
+                    )
+                    .await
+                })
+            }
+        })
+    }
+
+    pub(super) async fn write_packet(&mut self, payload: &[u8]) -> Result<(), String> {
+        match self {
+            Self::PlainTcp { stream } => {
+                write_vless_stream_bytes(
+                    stream,
+                    payload,
+                    "write VLESS plain UDP-over-stream packet",
+                )
+                .await
+            }
+            Self::TlsTcp { client, .. } => {
+                write_vless_stream_bytes(client, payload, "write VLESS TLS UDP-over-stream packet")
+                    .await
+            }
+            Self::EncryptedPlainTcp { stream } => {
+                write_vless_stream_bytes(
+                    stream,
+                    payload,
+                    "write VLESS encrypted plain UDP-over-stream packet",
+                )
+                .await
+            }
+            Self::EncryptedTlsTcp { client, .. } => {
+                write_vless_stream_bytes(
+                    client,
+                    payload,
+                    "write VLESS encrypted TLS UDP-over-stream packet",
+                )
+                .await
+            }
+            Self::WebSocketPlain { stream, .. } => {
+                write_vless_websocket_frame(stream, payload, "write VLESS WebSocket UDP packet")
+                    .await
+            }
+            Self::WebSocketTls { client, .. } => {
+                write_vless_websocket_frame(client, payload, "write VLESS TLS WebSocket UDP packet")
+                    .await
+            }
+            Self::EncryptedWebSocketPlain { stream } => {
+                write_vless_stream_bytes(
+                    stream,
+                    payload,
+                    "write VLESS encrypted WebSocket UDP packet",
+                )
+                .await
+            }
+            Self::EncryptedWebSocketTls { stream, .. } => {
+                write_vless_stream_bytes(
+                    stream,
+                    payload,
+                    "write VLESS encrypted TLS WebSocket UDP packet",
+                )
+                .await
+            }
+            Self::HttpUpgradePlain { stream } => {
+                write_vless_stream_bytes(stream, payload, "write VLESS HTTPUpgrade UDP packet")
+                    .await
+            }
+            Self::HttpUpgradeTls { client, .. } => {
+                write_vless_stream_bytes(client, payload, "write VLESS TLS HTTPUpgrade UDP packet")
+                    .await
+            }
+            Self::EncryptedHttpUpgradePlain { stream } => {
+                write_vless_stream_bytes(
+                    stream,
+                    payload,
+                    "write VLESS encrypted HTTPUpgrade UDP packet",
+                )
+                .await
+            }
+            Self::EncryptedHttpUpgradeTls { client, .. } => {
+                write_vless_stream_bytes(
+                    client,
+                    payload,
+                    "write VLESS encrypted TLS HTTPUpgrade UDP packet",
+                )
+                .await
+            }
+            Self::GrpcTls {
+                send_stream,
+                response,
+                ..
+            } => {
+                send_grpc_data(
+                    &mut *send_stream.lock().await,
+                    payload,
+                    false,
+                    response.grpc_mode(),
+                )
+                .await
+            }
+            Self::EncryptedGrpcTls { stream, .. } => {
+                write_vless_stream_bytes(stream, payload, "write VLESS encrypted gRPC UDP packet")
+                    .await
+            }
+            Self::H2Tls { send_stream, .. } => {
+                send_h2_data_with_context(
+                    &mut *send_stream.lock().await,
+                    Bytes::copy_from_slice(payload),
+                    false,
+                    "VLESS H2 UDP",
+                )
+                .await
+            }
+        }
+    }
+
+    // Consume the borrowed transport data before releasing the read buffer.
+    // Only the returned datagram and any incomplete tail need their own storage.
+    pub(super) async fn read_response_chunk<T>(
+        &mut self,
+        mode: UdpStreamReadMode,
+        consume: impl FnMut(&[u8]) -> T,
+    ) -> Result<Option<T>, String> {
+        match self {
+            Self::GrpcTls { .. } => Ok(read_vless_grpc_payload(self, mode)
+                .await?
+                .as_deref()
+                .map(consume)),
+            Self::H2Tls { recv_stream, .. } => Ok(read_vless_h2_payload(recv_stream, mode)
+                .await?
+                .as_deref()
+                .map(consume)),
+            _ => read_vless_standard_stream_underlay(self, mode, consume).await,
+        }
+    }
+
+    pub(super) fn evidence_fields(&self) -> (&'static str, &'static str, Option<&'static str>) {
+        match self {
+            Self::PlainTcp { .. } => ("tokio-stream-session", "tcp-stream-reused", None),
+            Self::TlsTcp { tls_underlay, .. } => (
+                "tokio-stream-session",
+                "tls-tcp-stream-reused",
+                Some(*tls_underlay),
+            ),
+            Self::EncryptedPlainTcp { .. } => (
+                "tokio-encrypted-stream-session",
+                "vless-encryption-tcp-stream-reused",
+                None,
+            ),
+            Self::EncryptedTlsTcp { tls_underlay, .. } => (
+                "tokio-encrypted-stream-session",
+                "vless-encryption-tls-stream-reused",
+                Some(*tls_underlay),
+            ),
+            Self::WebSocketPlain { .. } => (
+                "tokio-wrapper-stream-session",
+                "websocket-tunnel-reused",
+                None,
+            ),
+            Self::WebSocketTls { tls_underlay, .. } => (
+                "tokio-wrapper-stream-session",
+                "tls-websocket-tunnel-reused",
+                Some(*tls_underlay),
+            ),
+            Self::EncryptedWebSocketPlain { .. } => (
+                "tokio-encrypted-websocket-stream-session",
+                "vless-encryption-websocket-tunnel-reused",
+                None,
+            ),
+            Self::EncryptedWebSocketTls { tls_underlay, .. } => (
+                "tokio-encrypted-websocket-stream-session",
+                "vless-encryption-tls-websocket-tunnel-reused",
+                Some(*tls_underlay),
+            ),
+            Self::HttpUpgradePlain { .. } => (
+                "tokio-wrapper-stream-session",
+                "httpupgrade-tunnel-reused",
+                None,
+            ),
+            Self::HttpUpgradeTls { tls_underlay, .. } => (
+                "tokio-wrapper-stream-session",
+                "tls-httpupgrade-tunnel-reused",
+                Some(*tls_underlay),
+            ),
+            Self::EncryptedHttpUpgradePlain { .. } => (
+                "tokio-encrypted-httpupgrade-stream-session",
+                "vless-encryption-httpupgrade-tunnel-reused",
+                None,
+            ),
+            Self::EncryptedHttpUpgradeTls { tls_underlay, .. } => (
+                "tokio-encrypted-httpupgrade-stream-session",
+                "vless-encryption-tls-httpupgrade-tunnel-reused",
+                Some(*tls_underlay),
+            ),
+            Self::GrpcTls { tls_underlay, .. } => (
+                "tokio-h2-wrapper-stream-session",
+                "tls-grpc-h2-stream-reused",
+                Some(*tls_underlay),
+            ),
+            Self::EncryptedGrpcTls { tls_underlay, .. } => (
+                "tokio-encrypted-grpc-h2-stream-session",
+                "vless-encryption-tls-grpc-h2-stream-reused",
+                Some(*tls_underlay),
+            ),
+            Self::H2Tls { tls_underlay, .. } => (
+                "tokio-h2-wrapper-stream-session",
+                "tls-h2-stream-reused",
+                Some(*tls_underlay),
+            ),
+        }
+    }
+
+    pub(super) async fn shutdown(&mut self) {
+        match self {
+            Self::PlainTcp { stream } | Self::WebSocketPlain { stream, .. } => {
+                let _ = stream.shutdown().await;
+            }
+            Self::HttpUpgradePlain { stream } => {
+                let _ = stream.shutdown().await;
+            }
+            Self::TlsTcp { client, .. } | Self::WebSocketTls { client, .. } => {
+                let _ = client.shutdown().await;
+            }
+            Self::HttpUpgradeTls { client, .. } => {
+                let _ = client.shutdown().await;
+            }
+            Self::EncryptedPlainTcp { stream } => {
+                let _ = stream.shutdown().await;
+            }
+            Self::EncryptedTlsTcp { client, .. } => {
+                let _ = client.shutdown().await;
+            }
+            Self::EncryptedWebSocketPlain { stream } => {
+                let _ = stream.shutdown().await;
+            }
+            Self::EncryptedHttpUpgradePlain { stream } => {
+                let _ = stream.shutdown().await;
+            }
+            Self::EncryptedWebSocketTls { stream, .. } => {
+                let _ = stream.shutdown().await;
+            }
+            Self::EncryptedGrpcTls { stream, .. } => {
+                let _ = stream.shutdown().await;
+            }
+            Self::EncryptedHttpUpgradeTls { client, .. } => {
+                let _ = client.shutdown().await;
+            }
+            Self::GrpcTls {
+                send_stream,
+                response,
+                ..
+            } => {
+                let _ = send_grpc_data(
+                    &mut *send_stream.lock().await,
+                    &[],
+                    true,
+                    response.grpc_mode(),
+                )
+                .await;
+            }
+            Self::H2Tls { send_stream, .. } => {
+                let _ = send_h2_data_with_context(
+                    &mut *send_stream.lock().await,
+                    Bytes::new(),
+                    true,
+                    "VLESS H2 UDP",
+                )
+                .await;
+            }
+        }
+    }
+}
+
+pub(super) trait AsyncReadWrite: AsyncRead + AsyncWrite {}
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/udp/session_executor/vless_standard/underlay.rs"]
+mod tests;

@@ -1,0 +1,11 @@
+[package]
+name = "service-base"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+config.workspace = true
+libc.workspace = true
+serde_json.workspace = true

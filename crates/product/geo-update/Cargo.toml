@@ -1,0 +1,21 @@
+[package]
+name = "geo-update"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+geodata.workspace = true
+service-base.workspace = true
+storage.workspace = true
+fastrand.workspace = true
+libc.workspace = true
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+url.workspace = true

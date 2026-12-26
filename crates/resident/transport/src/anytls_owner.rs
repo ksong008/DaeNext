@@ -1,0 +1,670 @@
+mod identity;
+mod padding;
+mod stream;
+
+use identity::AnyTlsOwnerKey;
+#[cfg(any(test, feature = "test-support"))]
+pub use identity::anytls_owner_key_digest_for_test;
+use padding::AnyTlsPhysicalPadding;
+use stream::{open_anytls_logical_stream, run_anytls_active_stream, wait_anytls_idle_command};
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
+use std::thread::JoinHandle;
+use std::time::Instant;
+
+use ::stream::anytls::{AnyTlsPaddingScheme, contract as anytls_contract, link as anytls_link};
+use bytes::BytesMut;
+use runtime_control::{AbsoluteDeadline, OwnerGeneration};
+use serde_json::{Value, json};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf};
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinSet;
+use tokio::time;
+
+use crate::owner_metrics::update_high_water;
+use crate::{
+    AnyTlsFrameReader, AsyncResidentTlsClient, async_resident_tls_underlay_name,
+    open_async_resident_tls_client_with_binding,
+};
+#[cfg(test)]
+use ::lifecycle::ResidentRuntimeProfile;
+use ::lifecycle::{
+    ANYTLS_LOCAL_CLOSE_DRAIN_TIMEOUT, AnyTlsOwnerResourceProfile,
+    RESIDENT_ANYTLS_RELAY_BUFFER_SIZE, RESIDENT_RUNTIME_RESOURCE_DRAIN_GRACE, ResidentStopSignal,
+    SharedResidentStopSignal, run_until_resident_stop,
+};
+use proxy_model::{ResidentProxyBinding, ResidentProxyProtocolPlan};
+
+mod registry;
+use self::registry::run_anytls_owner_registry;
+mod physical;
+use self::physical::run_anytls_physical;
+
+/// Base delay for the AnyTLS acquisition retry backoff.
+///
+/// Retries are caused by transient conditions (idle session commands,
+/// active physical-session conflicts, idle heartbeat failures). Without a
+/// backoff the acquire loop hammers the TLS endpoint with connection
+/// attempts; the deadline only bounds the total window, not the churn rate.
+const ANYTLS_ACQUIRE_RETRY_BACKOFF_BASE_MS: u64 = 50;
+/// Exponential cap: 50ms * 2^6 = 3.2s before jitter.
+const ANYTLS_ACQUIRE_RETRY_BACKOFF_MAX_EXPONENT: u32 = 6;
+
+/// Exponential backoff with uniform jitter for AnyTLS acquire retries.
+///
+/// Returns a duration in `[base, 2*base)` where `base = 50ms * 2^min(n, 6)`,
+/// i.e. 50-100ms on the first retry up to 3.2-6.4s once capped. The jitter
+/// avoids thundering-herd synchronisation across sessions retrying together.
+fn anytls_acquire_retry_backoff(retry_count: u32) -> std::time::Duration {
+    let exponent = retry_count.min(ANYTLS_ACQUIRE_RETRY_BACKOFF_MAX_EXPONENT);
+    let base_ms = ANYTLS_ACQUIRE_RETRY_BACKOFF_BASE_MS.saturating_mul(1_u64 << exponent);
+    let jitter_ms = fastrand::u64(..base_ms);
+    std::time::Duration::from_millis(base_ms.saturating_add(jitter_ms))
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/anytls_owner/backoff.rs"]
+mod backoff_tests;
+const ANYTLS_DATA_FLUSH_BYTES: usize = 128 * 1024;
+const ANYTLS_DATA_FLUSH_DELAY: std::time::Duration = std::time::Duration::from_millis(1);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum AnyTlsPhysicalState {
+    Building,
+    Active,
+    Idle,
+}
+
+struct AnyTlsPhysicalSlot {
+    state: AnyTlsPhysicalState,
+    sender: mpsc::Sender<AnyTlsPhysicalCommand>,
+}
+
+struct AnyTlsOwnerPool {
+    physical: HashMap<u64, AnyTlsPhysicalSlot>,
+    padding_scheme: Arc<AnyTlsPaddingScheme>,
+}
+
+impl Default for AnyTlsOwnerPool {
+    fn default() -> Self {
+        Self {
+            physical: HashMap::new(),
+            padding_scheme: default_anytls_padding_scheme(),
+        }
+    }
+}
+
+fn default_anytls_padding_scheme() -> Arc<AnyTlsPaddingScheme> {
+    static SCHEME: std::sync::OnceLock<Arc<AnyTlsPaddingScheme>> = std::sync::OnceLock::new();
+    Arc::clone(SCHEME.get_or_init(|| Arc::new(AnyTlsPaddingScheme::official_default())))
+}
+
+struct AnyTlsOwnerIndex {
+    pools: HashMap<AnyTlsOwnerKey, AnyTlsOwnerPool>,
+    next_instance_id: u64,
+    draining: bool,
+}
+
+impl AnyTlsOwnerIndex {
+    fn new() -> Self {
+        Self {
+            pools: HashMap::new(),
+            next_instance_id: 1,
+            draining: false,
+        }
+    }
+
+    fn physical_count(&self) -> usize {
+        self.pools.values().map(|pool| pool.physical.len()).sum()
+    }
+
+    fn allocate_instance_id(&mut self) -> u64 {
+        let instance_id = self.next_instance_id.max(1);
+        self.next_instance_id = self.next_instance_id.wrapping_add(1).max(1);
+        instance_id
+    }
+}
+
+#[derive(Default)]
+struct AnyTlsOwnerMetrics {
+    active_physical: AtomicUsize,
+    high_water_physical: AtomicUsize,
+    idle_physical: AtomicUsize,
+    high_water_idle: AtomicUsize,
+    active_logical: AtomicUsize,
+    high_water_logical: AtomicUsize,
+    current_logical_buffer_bytes: AtomicUsize,
+    high_water_logical_buffer_bytes: AtomicUsize,
+    active_builds: AtomicUsize,
+    cumulative_builds: AtomicU64,
+    cumulative_build_failures: AtomicU64,
+    cumulative_reuses: AtomicU64,
+    cumulative_sid_allocations: AtomicU64,
+    cumulative_idle_probes: AtomicU64,
+    cumulative_idle_probe_failures: AtomicU64,
+    cumulative_idle_expirations: AtomicU64,
+    cumulative_padding_updates: AtomicU64,
+    cumulative_padding_update_rejections: AtomicU64,
+    cumulative_padding_waste_frames: AtomicU64,
+    cumulative_padding_waste_bytes: AtomicU64,
+    peer_version: AtomicU64,
+    late_frames: AtomicU64,
+    unknown_frames: AtomicU64,
+    owner_limit_rejections: AtomicU64,
+    physical_limit_rejections: AtomicU64,
+    command_queue_rejections: AtomicU64,
+    shutdown_timed_out: AtomicBool,
+}
+
+impl AnyTlsOwnerMetrics {
+    fn physical_opened(&self) {
+        let current = self.active_physical.fetch_add(1, Ordering::Relaxed) + 1;
+        update_high_water(&self.high_water_physical, current);
+    }
+
+    fn physical_closed(&self) {
+        self.active_physical.fetch_sub(1, Ordering::Relaxed);
+    }
+
+    fn logical_opened(&self, charged_buffer_bytes: usize) {
+        let current = self.active_logical.fetch_add(1, Ordering::Relaxed) + 1;
+        update_high_water(&self.high_water_logical, current);
+        let current_bytes = self
+            .current_logical_buffer_bytes
+            .fetch_add(charged_buffer_bytes, Ordering::Relaxed)
+            .saturating_add(charged_buffer_bytes);
+        update_high_water(&self.high_water_logical_buffer_bytes, current_bytes);
+    }
+
+    fn logical_closed(&self, charged_buffer_bytes: usize) {
+        self.active_logical.fetch_sub(1, Ordering::Relaxed);
+        self.current_logical_buffer_bytes
+            .fetch_sub(charged_buffer_bytes, Ordering::Relaxed);
+    }
+
+    fn idle_opened(&self) {
+        let current = self.idle_physical.fetch_add(1, Ordering::Relaxed) + 1;
+        update_high_water(&self.high_water_idle, current);
+    }
+
+    fn idle_closed(&self) {
+        self.idle_physical.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+enum AnyTlsAcquireFailure {
+    Retry(String),
+    Terminal(String),
+}
+
+struct AnyTlsAcquireCommand {
+    key: AnyTlsOwnerKey,
+    binding: ResidentProxyBinding,
+    target: String,
+    initial_payload: Option<AnyTlsInitialPayload>,
+    deadline: AbsoluteDeadline,
+    response: oneshot::Sender<Result<AnyTlsLogicalStreamLease, AnyTlsAcquireFailure>>,
+}
+
+#[derive(Clone)]
+struct AnyTlsInitialPayload(Arc<[u8]>);
+
+impl AnyTlsInitialPayload {
+    fn new(payload: Vec<u8>, resources: AnyTlsOwnerResourceProfile) -> Result<Self, String> {
+        let maximum = resources.logical_buffer_bytes().min(u16::MAX as usize);
+        if payload.len() > maximum {
+            return Err(format!(
+                "AnyTLS initial logical payload exceeds the bounded frame budget: {} > {} bytes",
+                payload.len(),
+                maximum
+            ));
+        }
+        Ok(Self(payload.into()))
+    }
+
+    fn as_ref(&self) -> &[u8] {
+        self.0.as_ref()
+    }
+}
+
+enum AnyTlsOwnerCommand {
+    Acquire(AnyTlsAcquireCommand),
+}
+
+enum AnyTlsPhysicalCommand {
+    Open {
+        target: String,
+        initial_payload: Option<AnyTlsInitialPayload>,
+        deadline: AbsoluteDeadline,
+        response: oneshot::Sender<Result<AnyTlsLogicalStreamLease, AnyTlsAcquireFailure>>,
+    },
+    Close,
+}
+
+enum AnyTlsPhysicalEvent {
+    Active {
+        key: AnyTlsOwnerKey,
+        instance_id: u64,
+    },
+    Idle {
+        key: AnyTlsOwnerKey,
+        instance_id: u64,
+    },
+    PaddingUpdated {
+        key: AnyTlsOwnerKey,
+        instance_id: u64,
+        scheme: Arc<AnyTlsPaddingScheme>,
+    },
+}
+
+struct AnyTlsPhysicalCompletion {
+    key: AnyTlsOwnerKey,
+    instance_id: u64,
+}
+
+#[derive(Clone)]
+pub struct AnyTlsOwnerRegistryHandle {
+    generation: OwnerGeneration,
+    sender: mpsc::Sender<AnyTlsOwnerCommand>,
+    index: Arc<Mutex<AnyTlsOwnerIndex>>,
+    resources: AnyTlsOwnerResourceProfile,
+    metrics: Arc<AnyTlsOwnerMetrics>,
+}
+
+impl AnyTlsOwnerRegistryHandle {
+    pub async fn acquire(
+        &self,
+        binding: ResidentProxyBinding,
+        target: String,
+        deadline: AbsoluteDeadline,
+    ) -> Result<AnyTlsLogicalStreamLease, String> {
+        self.acquire_inner(binding, target, None, deadline).await
+    }
+
+    pub async fn acquire_with_initial_payload(
+        &self,
+        binding: ResidentProxyBinding,
+        target: String,
+        initial_payload: Vec<u8>,
+        deadline: AbsoluteDeadline,
+    ) -> Result<AnyTlsLogicalStreamLease, String> {
+        let initial_payload = AnyTlsInitialPayload::new(initial_payload, self.resources)?;
+        self.acquire_inner(binding, target, Some(initial_payload), deadline)
+            .await
+    }
+
+    async fn acquire_inner(
+        &self,
+        binding: ResidentProxyBinding,
+        target: String,
+        initial_payload: Option<AnyTlsInitialPayload>,
+        deadline: AbsoluteDeadline,
+    ) -> Result<AnyTlsLogicalStreamLease, String> {
+        let key = AnyTlsOwnerKey::for_binding(&binding);
+        if key.generation != self.generation {
+            return Err(format!(
+                "AnyTLS owner generation mismatch: requested={} active={}",
+                key.generation.get(),
+                self.generation.get()
+            ));
+        }
+        let mut last_retry_error = None::<String>;
+        let mut retry_count = 0_u32;
+        loop {
+            let remaining = deadline.remaining_at(Instant::now()).ok_or_else(|| {
+                last_retry_error.map_or_else(
+                    || "AnyTLS owner acquisition deadline elapsed".to_owned(),
+                    |error| {
+                        format!("AnyTLS owner acquisition deadline elapsed after retry: {error}")
+                    },
+                )
+            })?;
+            let (response, receiver) = oneshot::channel();
+            let command = AnyTlsOwnerCommand::Acquire(AnyTlsAcquireCommand {
+                key,
+                binding: binding.clone(),
+                target: target.clone(),
+                initial_payload: initial_payload.clone(),
+                deadline,
+                response,
+            });
+            self.sender.try_send(command).map_err(|_| {
+                self.metrics
+                    .command_queue_rejections
+                    .fetch_add(1, Ordering::Relaxed);
+                "AnyTLS owner command queue is unavailable".to_owned()
+            })?;
+            match time::timeout(remaining, receiver)
+                .await
+                .map_err(|_| "AnyTLS owner acquisition timeout".to_owned())?
+                .map_err(|_| "AnyTLS owner runtime stopped during acquisition".to_owned())?
+            {
+                Ok(lease) => return Ok(lease),
+                Err(AnyTlsAcquireFailure::Retry(error)) => {
+                    last_retry_error = Some(error.clone());
+                    retry_count = retry_count.saturating_add(1);
+                    let backoff = anytls_acquire_retry_backoff(retry_count);
+                    let Some(remaining) = deadline.remaining_at(Instant::now()) else {
+                        return Err(format!(
+                            "AnyTLS owner acquisition deadline elapsed after retry: {error}"
+                        ));
+                    };
+                    tokio::time::sleep(backoff.min(remaining)).await;
+                }
+                Err(AnyTlsAcquireFailure::Terminal(error)) => return Err(error),
+            }
+        }
+    }
+
+    pub fn metrics_snapshot(&self) -> Value {
+        // Poisoned locks are recovered via into_inner: the critical section
+        // below is pure state access, so a single panic must not permanently
+        // wedge the owner registry.
+        let index = self
+            .index
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let physical_count = index.physical_count();
+        let owner_padding_scheme_bytes = index
+            .pools
+            .values()
+            .map(|pool| pool.padding_scheme.raw().len())
+            .sum::<usize>();
+        let owner_state_bytes_lower_bound = index
+            .pools
+            .len()
+            .saturating_mul(
+                std::mem::size_of::<AnyTlsOwnerKey>()
+                    .saturating_add(std::mem::size_of::<AnyTlsOwnerPool>()),
+            )
+            .saturating_add(
+                physical_count.saturating_mul(std::mem::size_of::<AnyTlsPhysicalSlot>()),
+            )
+            .saturating_add(owner_padding_scheme_bytes);
+        json!({
+            "schemaVersion": 1,
+            "owner": "resident-anytls-owner-registry",
+            "generation": self.generation.get(),
+            "mode": "bounded-idle-reuse",
+            "concurrentLogicalMultiplexing": false,
+            "draining": index.draining,
+            "registeredKeys": index.pools.len(),
+            "registeredPhysicalSessions": physical_count,
+            "ownerStateBytesLowerBound": owner_state_bytes_lower_bound,
+            "ownerPaddingSchemeBytes": owner_padding_scheme_bytes,
+            "activePhysicalSessions": self.metrics.active_physical.load(Ordering::Relaxed),
+            "highWaterPhysicalSessions": self.metrics.high_water_physical.load(Ordering::Relaxed),
+            "idlePhysicalSessions": self.metrics.idle_physical.load(Ordering::Relaxed),
+            "highWaterIdleSessions": self.metrics.high_water_idle.load(Ordering::Relaxed),
+            "activeLogicalStreams": self.metrics.active_logical.load(Ordering::Relaxed),
+            "highWaterLogicalStreams": self.metrics.high_water_logical.load(Ordering::Relaxed),
+            "currentLogicalBufferBytes": self.metrics.current_logical_buffer_bytes.load(Ordering::Relaxed),
+            "highWaterLogicalBufferBytes": self.metrics.high_water_logical_buffer_bytes.load(Ordering::Relaxed),
+            "activeBuilds": self.metrics.active_builds.load(Ordering::Relaxed),
+            "cumulativeBuilds": self.metrics.cumulative_builds.load(Ordering::Relaxed),
+            "cumulativeBuildFailures": self.metrics.cumulative_build_failures.load(Ordering::Relaxed),
+            "cumulativeReuses": self.metrics.cumulative_reuses.load(Ordering::Relaxed),
+            "cumulativeSidAllocations": self.metrics.cumulative_sid_allocations.load(Ordering::Relaxed),
+            "cumulativeIdleProbes": self.metrics.cumulative_idle_probes.load(Ordering::Relaxed),
+            "cumulativeIdleProbeFailures": self.metrics.cumulative_idle_probe_failures.load(Ordering::Relaxed),
+            "cumulativeIdleExpirations": self.metrics.cumulative_idle_expirations.load(Ordering::Relaxed),
+            "cumulativePaddingUpdates": self.metrics.cumulative_padding_updates.load(Ordering::Relaxed),
+            "cumulativePaddingUpdateRejections": self.metrics.cumulative_padding_update_rejections.load(Ordering::Relaxed),
+            "cumulativePaddingWasteFrames": self.metrics.cumulative_padding_waste_frames.load(Ordering::Relaxed),
+            "cumulativePaddingWasteBytes": self.metrics.cumulative_padding_waste_bytes.load(Ordering::Relaxed),
+            "peerVersion": self.metrics.peer_version.load(Ordering::Relaxed),
+            "lateFrames": self.metrics.late_frames.load(Ordering::Relaxed),
+            "unknownFrames": self.metrics.unknown_frames.load(Ordering::Relaxed),
+            "ownerLimitRejections": self.metrics.owner_limit_rejections.load(Ordering::Relaxed),
+            "physicalLimitRejections": self.metrics.physical_limit_rejections.load(Ordering::Relaxed),
+            "commandQueueRejections": self.metrics.command_queue_rejections.load(Ordering::Relaxed),
+            "shutdownTimedOut": self.metrics.shutdown_timed_out.load(Ordering::Relaxed),
+            "admissionEnforced": true,
+            "budget": {
+                "owners": self.resources.owner_limit(),
+                "physicalSessions": self.resources.physical_session_limit(),
+                "physicalSessionsPerOwner": self.resources.physical_sessions_per_owner(),
+                "idleSessionsPerOwner": self.resources.idle_session_limit(),
+                "commandQueueDepth": self.resources.command_queue_depth(),
+                "physicalControlQueueDepth": self.resources.physical_control_queue_depth(),
+                "logicalBufferBytesPerDirection": self.resources.logical_buffer_bytes(),
+                "idleSessionTimeoutMs": self.resources.idle_session_timeout().as_millis(),
+                "idleProbeThresholdMs": self.resources.idle_probe_threshold().as_millis(),
+                "idleProbeTimeoutMs": self.resources.idle_probe_timeout().as_millis(),
+                "sidQuarantineLimit": self.resources.sid_quarantine_limit(),
+                "sidQuarantineTtlMs": self.resources.sid_quarantine_ttl().as_millis(),
+            },
+        })
+    }
+}
+
+pub struct AnyTlsLogicalStreamLease {
+    stream: DuplexStream,
+    sid: u32,
+    physical_instance_id: u64,
+    reused: bool,
+    tls_underlay: &'static str,
+    charged_buffer_bytes: usize,
+    metrics: Arc<AnyTlsOwnerMetrics>,
+}
+
+impl AnyTlsLogicalStreamLease {
+    pub fn sid(&self) -> u32 {
+        self.sid
+    }
+
+    pub fn physical_instance_id(&self) -> u64 {
+        self.physical_instance_id
+    }
+
+    pub fn reused(&self) -> bool {
+        self.reused
+    }
+
+    pub fn tls_underlay(&self) -> &'static str {
+        self.tls_underlay
+    }
+}
+
+impl Drop for AnyTlsLogicalStreamLease {
+    fn drop(&mut self) {
+        self.metrics.logical_closed(self.charged_buffer_bytes);
+    }
+}
+
+impl AsyncRead for AnyTlsLogicalStreamLease {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_read(context, buffer)
+    }
+}
+
+impl AsyncWrite for AnyTlsLogicalStreamLease {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffer: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.stream).poll_write(context, buffer)
+    }
+
+    fn poll_flush(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(context)
+    }
+
+    fn poll_shutdown(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(context)
+    }
+}
+
+struct AnyTlsPhysicalMetricGuard {
+    metrics: Arc<AnyTlsOwnerMetrics>,
+}
+
+impl AnyTlsPhysicalMetricGuard {
+    fn new(metrics: Arc<AnyTlsOwnerMetrics>) -> Self {
+        metrics.physical_opened();
+        Self { metrics }
+    }
+}
+
+impl Drop for AnyTlsPhysicalMetricGuard {
+    fn drop(&mut self) {
+        self.metrics.physical_closed();
+    }
+}
+
+struct AnyTlsSidAllocator {
+    next: u32,
+    quarantine: VecDeque<(u32, Instant)>,
+    quarantined: HashSet<u32>,
+}
+
+impl AnyTlsSidAllocator {
+    fn new() -> Self {
+        Self {
+            next: 0,
+            quarantine: VecDeque::new(),
+            quarantined: HashSet::new(),
+        }
+    }
+
+    fn allocate(&mut self, resources: AnyTlsOwnerResourceProfile) -> Result<u32, String> {
+        self.prune(resources);
+        for _ in 0..=self.quarantined.len().saturating_add(1) {
+            self.next = self.next.wrapping_add(1).max(1);
+            if !self.quarantined.contains(&self.next) {
+                return Ok(self.next);
+            }
+        }
+        Err("AnyTLS SID allocator has no collision-free identifier".to_owned())
+    }
+
+    fn retire(&mut self, sid: u32, resources: AnyTlsOwnerResourceProfile) {
+        self.prune(resources);
+        while self.quarantine.len() >= resources.sid_quarantine_limit().max(1) {
+            if let Some((expired, _)) = self.quarantine.pop_front() {
+                self.quarantined.remove(&expired);
+            }
+        }
+        self.quarantined.insert(sid);
+        self.quarantine.push_back((sid, Instant::now()));
+    }
+
+    fn is_quarantined(&mut self, sid: u32, resources: AnyTlsOwnerResourceProfile) -> bool {
+        self.prune(resources);
+        self.quarantined.contains(&sid)
+    }
+
+    fn prune(&mut self, resources: AnyTlsOwnerResourceProfile) {
+        let now = Instant::now();
+        while self.quarantine.front().is_some_and(|(_, retired_at)| {
+            now.saturating_duration_since(*retired_at) >= resources.sid_quarantine_ttl()
+        }) {
+            if let Some((sid, _)) = self.quarantine.pop_front() {
+                self.quarantined.remove(&sid);
+            }
+        }
+    }
+}
+
+pub fn start_anytls_owner_registry(
+    generation: u64,
+    stop: SharedResidentStopSignal,
+    stack_bytes: usize,
+) -> Result<(AnyTlsOwnerRegistryHandle, JoinHandle<()>), String> {
+    start_anytls_owner_registry_with_resources(
+        generation,
+        stop,
+        stack_bytes,
+        AnyTlsOwnerResourceProfile::selected(),
+    )
+}
+
+pub fn start_anytls_owner_registry_with_resources(
+    generation: u64,
+    stop: SharedResidentStopSignal,
+    stack_bytes: usize,
+    resources: AnyTlsOwnerResourceProfile,
+) -> Result<(AnyTlsOwnerRegistryHandle, JoinHandle<()>), String> {
+    let generation = OwnerGeneration::new(generation);
+    let (sender, receiver) = mpsc::channel(resources.command_queue_depth().max(1));
+    let index = Arc::new(Mutex::new(AnyTlsOwnerIndex::new()));
+    let metrics = Arc::new(AnyTlsOwnerMetrics::default());
+    let handle = AnyTlsOwnerRegistryHandle {
+        generation,
+        sender,
+        index: Arc::clone(&index),
+        resources,
+        metrics: Arc::clone(&metrics),
+    };
+    let (initialized, initialization) = std::sync::mpsc::sync_channel(1);
+    let thread = std::thread::Builder::new()
+        .name(format!("resident-anytls-owner-{}", generation.get()))
+        .stack_size(stack_bytes)
+        .spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_io()
+                .enable_time()
+                .build();
+            let runtime = match runtime {
+                Ok(runtime) => {
+                    let _ = initialized.send(Ok(()));
+                    runtime
+                }
+                Err(error) => {
+                    let _ =
+                        initialized.send(Err(format!("build AnyTLS owner Tokio runtime: {error}")));
+                    return;
+                }
+            };
+            runtime.block_on(run_anytls_owner_registry(
+                receiver, index, resources, metrics, stop,
+            ));
+        })
+        .map_err(|error| format!("spawn AnyTLS owner runtime: {error}"))?;
+    initialization
+        .recv()
+        .map_err(|_| "AnyTLS owner runtime stopped during initialization".to_owned())??;
+    Ok((handle, thread))
+}
+
+pub fn start_anytls_owner_registry_on(
+    runtime: &tokio::runtime::Handle,
+    generation: u64,
+    stop: SharedResidentStopSignal,
+) -> (AnyTlsOwnerRegistryHandle, tokio::task::JoinHandle<()>) {
+    let generation = OwnerGeneration::new(generation);
+    let resources = AnyTlsOwnerResourceProfile::selected();
+    let (sender, receiver) = mpsc::channel(resources.command_queue_depth().max(1));
+    let index = Arc::new(Mutex::new(AnyTlsOwnerIndex::new()));
+    let metrics = Arc::new(AnyTlsOwnerMetrics::default());
+    let handle = AnyTlsOwnerRegistryHandle {
+        generation,
+        sender,
+        index: Arc::clone(&index),
+        resources,
+        metrics: Arc::clone(&metrics),
+    };
+    let task = runtime.spawn(run_anytls_owner_registry(
+        receiver, index, resources, metrics, stop,
+    ));
+    (handle, task)
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/anytls_owner.rs"]
+mod tests;

@@ -3,8 +3,13 @@
 The [crate groups](../../crates/README.md) organize the source tree. Cargo
 package names identify policy entries. A shared folder does not grant an
 import. Resolve workspace paths with `workspace_paths.package_dirs` from
-Cargo metadata. The source report attributes historical flat paths to the
-current package when calculating line deltas across the directory move.
+Cargo metadata. Update the resident package set in `workspace_paths.py`
+when adding or moving a resident member. The generation and production
+panic checks verify this set against the actual workspace. Product checks
+use the explicit product package list in the same file.
+
+The source report maps historical flat and grouped paths to the current
+package when calculating line deltas across the directory move.
 
 `dependency_policy.json` is the allowlist for direct workspace-to-workspace
 dependencies. Every workspace package has a layer identity and separate
@@ -39,10 +44,10 @@ When a physical boundary changes, update the policy and the relevant boundary
 tests in the same change. The checker and its synthetic regression tests run
 from `scripts/release_gate.sh`.
 
-The product-control adapter exposes selected symbols in `domain_api.rs` rather
+The `control-api` adapter exposes selected symbols in `domain_api.rs` rather
 than entire product crates. The product boundary checker rejects whole-domain
 re-exports; adding a public domain symbol does not automatically expose it to
-the daemon. `OwnerGeneration` belongs to `dae-core-types`; runtime-control
+the daemon. `OwnerGeneration` belongs to `core-types`; runtime-control
 retains a compatibility re-export of that same type.
 
 ## Rust module layout and size

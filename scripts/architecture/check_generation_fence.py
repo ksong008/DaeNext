@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Require resident generation write coordination to use the core contract."""
+"""Require resident generation write coordination to use the lifecycle contract."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import pathlib
 import re
 import sys
 
-from workspace_paths import package_dirs
+from workspace_paths import resident_dirs
 
 
 DECLARATION = re.compile(
@@ -77,19 +77,17 @@ def validate(root: pathlib.Path) -> list[str]:
     crates_root = root / "crates"
     if not crates_root.is_dir():
         return ["resident generation gate: crates directory is missing"]
-    packages = package_dirs(root)
-    resident_source_roots = sorted(
-        root / path / "src" for name, path in packages.items() if name.startswith("dae-resident-")
-    )
-    if not resident_source_roots:
+    packages = resident_dirs(root)
+    if not packages:
         return ["resident generation gate: resident source directories are missing"]
-    if "dae-resident-core" not in packages:
-        errors.append("resident generation gate: dae-resident-core source directory is missing")
-    for crate_root in resident_source_roots:
+    if "lifecycle" not in packages:
+        errors.append("resident generation gate: lifecycle source directory is missing")
+    for package, directory in sorted(packages.items()):
+        crate_root = root / directory / "src"
         if not crate_root.is_dir():
             errors.append(f"resident source directory is missing: {crate_root}")
             continue
-        if crate_root.parent.name == "dae-resident-core":
+        if package == "lifecycle":
             continue
         for path in sorted(crate_root.rglob("*.rs")):
             if is_test_path(path):
@@ -103,7 +101,7 @@ def validate(root: pathlib.Path) -> list[str]:
                 if is_guard_name(name):
                     relative = path.relative_to(root)
                     errors.append(
-                        f"resident generation guard is declared outside dae-resident-core: "
+                        f"resident generation guard is declared outside lifecycle: "
                         f"{relative} ({name})"
                     )
             for match in COORDINATION_FIELD.finditer(source):
@@ -114,9 +112,9 @@ def validate(root: pathlib.Path) -> list[str]:
                     continue
                 relative = path.relative_to(root)
                 errors.append(
-                    "resident generation coordination storage is not core-owned: "
+                    "resident generation coordination storage is not owned by lifecycle: "
                     f"{relative} ({field_name}: {field_type.strip()}); "
-                    "use dae-resident-core generation contracts"
+                    "use lifecycle generation contracts"
                 )
     return errors
 
@@ -131,7 +129,7 @@ def main() -> int:
         for error in errors:
             print(f"- {error}", file=sys.stderr)
         return 1
-    print("generation fence gate: PASS (resident guard declarations are core-owned)")
+    print("generation fence gate: PASS (resident guard declarations are owned by lifecycle)")
     return 0
 
 

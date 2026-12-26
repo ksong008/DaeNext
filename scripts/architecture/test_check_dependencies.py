@@ -118,6 +118,26 @@ class ArchitectureDependencyCheckerTests(unittest.TestCase):
 
         self.assertTrue(any("violates layer direction" in error for error in errors))
 
+    def test_short_names_only_match_external_roots(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            for name in ("a", "tcp"):
+                (root / name / "src").mkdir(parents=True)
+            (root / "a/src/lib.rs").write_text(
+                'use crate::tcp::Local;\nuse super::{tcp::Local, udp};\n'
+                'use dep::{tcp, outer::{tcp::Thing}};\n'
+                'const NAME: &str = "tcp::text";\n'
+                'use {other::Item, ::tcp::Remote};\n'
+                'fn connect() { ::tcp::open(); }\n',
+                encoding="utf-8",
+            )
+            graph = metadata(("a", []), ("tcp", []))
+            for entry in graph["packages"]:
+                entry["manifest_path"] = str(root / entry["name"] / "Cargo.toml")
+            errors = CHECKER.validate(graph, policy(("a", [], [], []), ("tcp", [], [], [])))
+        self.assertEqual(len(errors), 2, errors)
+        self.assertTrue(all("imports tcp" in error for error in errors))
+
     def test_source_import_must_have_declared_edge(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)

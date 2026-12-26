@@ -1,0 +1,20 @@
+[package]
+name = "dae-ebpf-loader"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+native-ebpf = ["dae-ebpf-support/aya-loader"]
+
+[dependencies]
+runtime-control.workspace = true
+dae-ebpf-support.workspace = true
+libc.workspace = true
+serde_json.workspace = true
+
+[build-dependencies]
+dae-build-support.workspace = true

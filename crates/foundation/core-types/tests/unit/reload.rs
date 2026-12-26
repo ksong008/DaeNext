@@ -1,0 +1,25 @@
+use super::*;
+
+#[test]
+fn reload_bytes_match_golden_fixture() {
+    let fixture = golden::load_json("abi/consts/reserved_indices.json").unwrap();
+    let reload = &fixture["reload"];
+
+    assert_eq!(RELOAD_SEND, reload["send"]["byte"].as_u64().unwrap() as u8);
+    assert_eq!(
+        RELOAD_PROCESSING,
+        reload["processing"]["byte"].as_u64().unwrap() as u8
+    );
+    assert_eq!(RELOAD_DONE, reload["done"]["byte"].as_u64().unwrap() as u8);
+    assert_eq!(
+        RELOAD_ERROR,
+        reload["error"]["byte"].as_u64().unwrap() as u8
+    );
+    assert_eq!((RELOAD_SEND as char).to_string(), reload["send"]["char"]);
+    assert_eq!(
+        (RELOAD_PROCESSING as char).to_string(),
+        reload["processing"]["char"]
+    );
+    assert_eq!((RELOAD_DONE as char).to_string(), reload["done"]["char"]);
+    assert_eq!((RELOAD_ERROR as char).to_string(), reload["error"]["char"]);
+}

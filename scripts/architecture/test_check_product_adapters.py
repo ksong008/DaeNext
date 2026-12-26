@@ -27,11 +27,25 @@ class ProductAdapterGateTests(unittest.TestCase):
                 "tests": ["tests"],
             },
             "role_product_imports": {
-                "control-adapter": ["dae_product_control"],
-                "tests": ["dae_product_control"],
+                "control-adapter": ["control_api"],
+                "tests": ["control_api"],
             },
         }
         return root, policy
+
+    def test_external_and_local_paths_are_distinct(self) -> None:
+        source = (
+            "use ::config_apply::State;\n"
+            "use control_api::subscription::Service;\n"
+            "use crate::storage::Local;\n"
+            "extern crate web_server as web;\n"
+            "use geo_update as geo;\n"
+            "use {service_base as api, other::{storage, subscription}};"
+        )
+        self.assertEqual(
+            MODULE.product_crate_imports(source),
+            {"config_apply", "control_api", "web_server", "geo_update", "service_base"},
+        )
 
     def test_accepts_allowlisted_adapter(self) -> None:
         root, policy = self.fixture()
@@ -55,7 +69,7 @@ class ProductAdapterGateTests(unittest.TestCase):
         adapter.write_text("// adapter\n" * 21000, encoding="utf-8")
         self.assertEqual(MODULE.validate(root, policy), [])
         with adapter.open("a", encoding="utf-8") as source:
-            source.write("use dae_product_runtime::ProductRuntimeState;\n")
+            source.write("use config_apply::ProductRuntimeState;\n")
         errors = MODULE.validate(root, policy)
         self.assertTrue(any("not allowed for role" in error for error in errors))
 
@@ -65,7 +79,7 @@ class ProductAdapterGateTests(unittest.TestCase):
         nested.mkdir()
         (root / "crates").rename(nested / "crates")
         (nested / "crates/dae-daemon/src/daed_product/api_routes.rs").write_text(
-            "use dae_product_runtime::ProductRuntimeState;\n", encoding="utf-8"
+            "use config_apply::ProductRuntimeState;\n", encoding="utf-8"
         )
         errors = MODULE.validate(nested, policy)
         self.assertTrue(any("not allowed for role" in error for error in errors))
@@ -85,7 +99,7 @@ class ProductAdapterGateTests(unittest.TestCase):
     def test_rejects_product_import_outside_role_allowlist(self) -> None:
         root, policy = self.fixture()
         (root / "crates/dae-daemon/src/daed_product/api_routes.rs").write_text(
-            "use dae_product_runtime::ProductRuntimeState;\n", encoding="utf-8"
+            "use config_apply::ProductRuntimeState;\n", encoding="utf-8"
         )
         errors = MODULE.validate(root, policy)
         self.assertTrue(any("not allowed for role" in error for error in errors))
@@ -93,11 +107,11 @@ class ProductAdapterGateTests(unittest.TestCase):
     def test_accepts_absolute_and_extern_imports_in_role_allowlist(self) -> None:
         root, policy = self.fixture()
         (root / "crates/dae-daemon/src/daed_product/api_routes.rs").write_text(
-            "pub use dae_product_control::State;\n", encoding="utf-8"
+            "pub use control_api::State;\n", encoding="utf-8"
         )
         (root / "crates/dae-daemon/src/daed_product/api_routes").mkdir()
         (root / "crates/dae-daemon/src/daed_product/api_routes/router.rs").write_text(
-            "extern crate dae_product_control;\n", encoding="utf-8"
+            "extern crate control_api;\n", encoding="utf-8"
         )
         self.assertEqual(MODULE.validate(root, policy), [])
 

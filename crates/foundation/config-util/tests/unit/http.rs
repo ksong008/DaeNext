@@ -1,0 +1,14 @@
+use super::*;
+
+#[test]
+fn http_method_whitelist_matches_golden_fixture() {
+    let fixture = golden::load_json("config/utils/common.json").unwrap();
+    let methods = &fixture["http_methods"];
+
+    for method in methods["valid"].as_array().unwrap() {
+        assert!(is_valid_http_method(method.as_str().unwrap()));
+    }
+    for method in methods["invalid"].as_array().unwrap() {
+        assert!(!is_valid_http_method(method.as_str().unwrap()));
+    }
+}

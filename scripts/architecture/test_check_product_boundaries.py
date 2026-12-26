@@ -77,41 +77,41 @@ class ProductBoundaryGateTests(unittest.TestCase):
     def test_rejects_daemon_bypassing_resident_facade(self) -> None:
         root = self.fixture()
         source = root / "crates" / "dae-daemon" / "src" / "resident.rs"
-        source.write_text("use dae_resident_tcp::State;\n", encoding="utf-8")
+        source.write_text("use tcp::State;\n", encoding="utf-8")
         errors = MODULE.validate(root)
         self.assertTrue(any("bypasses resident facade" in error for error in errors))
 
     def test_rejects_bare_daemon_resident_import(self) -> None:
         root = self.fixture()
         source = root / "crates" / "dae-daemon" / "src" / "resident.rs"
-        source.write_text("use dae_resident_tcp;\n", encoding="utf-8")
+        source.write_text("use tcp;\n", encoding="utf-8")
         errors = MODULE.validate(root)
         self.assertTrue(any("bypasses resident facade" in error for error in errors))
 
     def test_rejects_daemon_bypassing_product_coordinator(self) -> None:
         root = self.fixture()
         source = root / "crates" / "dae-daemon" / "src" / "product.rs"
-        source.write_text("use dae_product_runtime::State;\n", encoding="utf-8")
+        source.write_text("use config_apply::State;\n", encoding="utf-8")
         errors = MODULE.validate(root)
         self.assertTrue(any("bypasses product coordinator" in error for error in errors))
 
     def test_rejects_unbounded_domain_exports(self) -> None:
         for declaration in (
-            "pub use dae_product_runtime as runtime;",
-            "pub use dae_product_runtime::*;",
-            "pub use dae_product_runtime::{State, *};",
-            "pub mod nested { pub use dae_product_core as core; }",
+            "pub use config_apply as runtime;",
+            "pub use config_apply::*;",
+            "pub use config_apply::{State, *};",
+            "pub mod nested { pub use service_base as core; }",
         ):
             with self.subTest(declaration=declaration):
                 root = self.fixture()
-                source = root / "crates/dae-product-control/src/lib.rs"
+                source = root / "crates/control-api/src/lib.rs"
                 source.write_text(declaration, encoding="utf-8")
                 self.assertTrue(any("unbounded" in error for error in MODULE.validate(root)))
 
     def test_accepts_curated_domain_exports(self) -> None:
         root = self.fixture()
-        source = root / "crates/dae-product-control/src/lib.rs"
-        source.write_text("pub mod runtime { pub use dae_product_runtime::{State, apply}; }", encoding="utf-8")
+        source = root / "crates/control-api/src/lib.rs"
+        source.write_text("pub mod runtime { pub use config_apply::{State, apply}; }", encoding="utf-8")
         self.assertEqual(MODULE.validate(root), [])
 
     def test_rejects_old_runtime_materialization_path(self) -> None:

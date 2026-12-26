@@ -1,0 +1,17 @@
+[package]
+name = "sniffing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+aes.workspace = true
+aes-gcm.workspace = true
+config-util.workspace = true
+hkdf.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+golden.workspace = true
+serde_json.workspace = true

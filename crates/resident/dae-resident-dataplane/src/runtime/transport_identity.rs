@@ -1,1 +1,0 @@
-pub(super) use dae_resident_transport::resident_transport_binding_identity_digest;

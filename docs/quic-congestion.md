@@ -47,7 +47,7 @@ Hysteria2 owner metrics before comparing runs. A server responding with
 ## Source and upgrade notes
 
 - The sampler and model under
-  `crates/outbound/dae-outbound-quic/src/congestion/bbr2/` derive from the Rust
+  `crates/outbound/quic/src/congestion/bbr2/` derive from the Rust
   `quiche 0.30.2` release, in `src/recovery/gcongestion`. The crate archive's
   SHA-256 is `33a0ad317bb10dfd300574a429f47c9b8e887fe26912721d86b0e0affe31b488`.
   The build needs neither the quiche crate nor its TLS backend. Preserve the
@@ -78,7 +78,7 @@ is excluded from the workspace. The release gate runs the independent Quinn
 suite with AWS-LC. The second command below checks its default features.
 
 ```sh
-cargo test --locked -p dae-outbound-quic --all-features --tests
+cargo test --locked -p quic --all-features --tests
 cargo test --locked --manifest-path vendor/quinn-proto/Cargo.toml --lib
 ```
 

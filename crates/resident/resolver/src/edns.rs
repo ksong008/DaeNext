@@ -1,0 +1,265 @@
+use dns::{DNS_HEADER_LEN, DnsPacketView};
+
+const OPT: u16 = 41;
+const DO: u16 = 0x8000;
+pub(crate) const UDP_LIMIT: u16 = 1232;
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Edns {
+    offset: usize,
+    size: u16,
+    pub version: u8,
+    pub extended_rcode: u8,
+    dnssec: bool,
+}
+
+impl Edns {
+    pub fn limit(opt: Option<Self>) -> usize {
+        usize::from(opt.map_or(512, |x| x.size.clamp(512, UDP_LIMIT)))
+    }
+
+    // OPT describes this exchange. Do not echo a client's options or reuse
+    // the upstream's advertised receive capacity on the downstream hop.
+    pub fn append(self, reply: &mut Vec<u8>, extended_rcode: u8) {
+        reply[10..12].copy_from_slice(&1u16.to_be_bytes());
+        reply.extend_from_slice(&[0, 0, OPT as u8]);
+        reply.extend_from_slice(&UDP_LIMIT.to_be_bytes());
+        reply.extend_from_slice(&[
+            extended_rcode,
+            0,
+            if self.dnssec { 0x80 } else { 0 },
+            0,
+            0,
+            0,
+        ]);
+    }
+}
+
+// A malformed EDNS request with an identifiable OPT gets a clean, empty
+// OPT in FORMERR (RFC 6891 section 6.1.1). Never echo the bad options.
+pub(crate) fn offer(view: &DnsPacketView<'_>) -> Result<Option<Edns>, Option<Edns>> {
+    let mut seen = None;
+    scan(view, &mut seen).map_err(|_| seen)?;
+    Ok(seen)
+}
+
+pub(crate) fn inspect(view: &DnsPacketView<'_>) -> Result<Option<Edns>, String> {
+    let mut seen = None;
+    scan(view, &mut seen)?;
+    Ok(seen)
+}
+
+fn scan(view: &DnsPacketView<'_>, opt: &mut Option<Edns>) -> Result<(), String> {
+    let packet = view.packet();
+    let field = |i| u16::from_be_bytes([packet[i], packet[i + 1]]);
+    let mut offset = view.answer_offset();
+    let before_additional = view.answer_count() + usize::from(field(8));
+    for index in 0..before_additional + usize::from(field(10)) {
+        let fixed = dns::scan_dns_name(packet, offset, packet.len(), true)
+            .map_err(|e| format!("invalid DNS record name: {e}"))?;
+        if fixed + 10 > packet.len() {
+            return Err("truncated DNS record header".into());
+        }
+        let end = fixed + 10 + usize::from(field(fixed + 8));
+        if end > packet.len() {
+            return Err("truncated DNS record data".into());
+        }
+        if field(fixed) == OPT {
+            if opt.is_some() {
+                return Err("DNS packet contains more than one OPT record".into());
+            }
+            if index < before_additional || packet[offset] != 0 {
+                return Err("invalid DNS OPT owner or section".into());
+            }
+            let version = packet[fixed + 5];
+            *opt = Some(Edns {
+                offset,
+                size: field(fixed + 2),
+                version,
+                extended_rcode: packet[fixed + 4],
+                dnssec: field(fixed + 6) & DO != 0,
+            });
+            if version == 0 {
+                let mut pos = fixed + 10;
+                while pos < end {
+                    if end - pos < 4 || usize::from(field(pos + 2)) > end - pos - 4 {
+                        return Err("truncated EDNS option".into());
+                    }
+                    pos += 4 + usize::from(field(pos + 2));
+                }
+            }
+        }
+        offset = end;
+    }
+    if offset != packet.len() {
+        return Err("trailing bytes after DNS sections".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn extended_rcode(response: &[u8]) -> Option<u8> {
+    if response.len() < DNS_HEADER_LEN || response[10..12] == [0, 0] {
+        return Some(0);
+    }
+    let view = DnsPacketView::parse(response).ok()?;
+    inspect(&view)
+        .ok()
+        .map(|opt| opt.map_or(0, |x| x.extended_rcode))
+}
+
+/// Terminate only layouts with one final, uncompressed OPT. Unknown
+/// extensions, signatures and additional records retain their wire semantics.
+pub(crate) fn upstream_query(
+    request: &DnsPacketView<'_>,
+    complete: bool,
+) -> Result<Option<Vec<u8>>, String> {
+    let p = request.packet();
+    let start = request.answer_offset();
+    if p[6..12] != [0, 0, 0, 0, 0, 1] || p.len() < start + 11 || p[start..start + 3] != [0, 0, 41] {
+        return Ok(None);
+    }
+    let Some(opt) = inspect(request)? else {
+        return Ok(None);
+    };
+    if opt.version != 0 || opt.extended_rcode != 0 {
+        return Ok(None);
+    }
+    let mut data = &p[start + 11..];
+    let mut stripped = Vec::new();
+    while !data.is_empty() {
+        let kind = u16::from_be_bytes([data[0], data[1]]);
+        let end = 4 + usize::from(u16::from_be_bytes([data[2], data[3]]));
+        if !matches!(kind, 10..=12) {
+            stripped.extend_from_slice(&data[..end]);
+        }
+        data = &data[end..];
+    }
+    let resize = complete && stripped.is_empty() && opt.size != UDP_LIMIT;
+    if !resize && p.len() == start + 11 + stripped.len() {
+        return Ok(None);
+    }
+    let mut query = p[..start + 11].to_vec();
+    if resize {
+        query[start + 3..start + 5].copy_from_slice(&UDP_LIMIT.to_be_bytes());
+    }
+    query[start + 9..start + 11].copy_from_slice(&(stripped.len() as u16).to_be_bytes());
+    query.extend_from_slice(&stripped);
+    Ok(Some(query))
+}
+
+/// A final OPT can be rebuilt without moving any compressed owner names.
+pub(crate) fn render_opt(request: &DnsPacketView<'_>, wire: &mut Vec<u8>) -> Result<(), String> {
+    let Some(offer) = inspect(request)? else {
+        return Ok(());
+    };
+    if dns::DnsRequestReuse::from_request(request).is_none() {
+        return Ok(());
+    }
+    let response = DnsPacketView::parse(wire).map_err(|e| e.to_string())?;
+    let received = inspect(&response)?;
+    let mut n = u16::from_be_bytes([wire[10], wire[11]]);
+    if let Some(opt) = received {
+        if opt.version != 0
+            || opt.offset
+                + 11
+                + usize::from(u16::from_be_bytes([
+                    wire[opt.offset + 9],
+                    wire[opt.offset + 10],
+                ]))
+                != wire.len()
+        {
+            return Err("cannot safely terminate a non-final upstream OPT".into());
+        }
+        wire.truncate(opt.offset);
+        n -= 1;
+    }
+    if wire.len() <= 65535 - 11 {
+        offer.append(wire, received.map_or(0, |opt| opt.extended_rcode));
+        wire[10..12].copy_from_slice(&(n + 1).to_be_bytes());
+    }
+    Ok(())
+}
+
+fn subnet(prefix: &::routing::IpPrefix) -> Vec<u8> {
+    use std::net::IpAddr;
+    let bits = prefix.bits();
+    let mut data = vec![0, if prefix.addr().is_ipv4() { 1 } else { 2 }, bits, 0];
+    match prefix.addr() {
+        IpAddr::V4(ip) => data.extend(ip.octets()),
+        IpAddr::V6(ip) => data.extend(ip.octets()),
+    }
+    data.truncate(4 + usize::from(bits).div_ceil(8));
+    if !bits.is_multiple_of(8)
+        && let Some(last) = data.last_mut()
+    {
+        *last &= 0xff << (8 - bits % 8);
+    }
+    data
+}
+
+/// Only a configured, static prefix may be disclosed to the upstream.
+/// Never forward client ECS in a policy which supplies its own prefix.
+pub(crate) fn ecs_query(
+    request: &DnsPacketView<'_>,
+    prefix: &::routing::IpPrefix,
+) -> Result<Vec<u8>, String> {
+    if dns::DnsRequestReuse::from_request(request).is_none() {
+        return Err("ECS policy requires a plain DNS question".into());
+    }
+    let mut wire = request.packet().to_vec();
+    if inspect(request)?.is_none() {
+        wire[11] = 1;
+        wire.extend([0, 0, 41, 4, 208, 0, 0, 0, 0, 0, 0]);
+    }
+    let option = subnet(prefix);
+    let n = wire.len();
+    wire[n - 2..].copy_from_slice(&((option.len() + 4) as u16).to_be_bytes());
+    wire.extend([0, 8]);
+    wire.extend((option.len() as u16).to_be_bytes());
+    wire.extend(option);
+    Ok(wire)
+}
+
+pub(crate) fn finish_ecs(
+    request: &DnsPacketView<'_>,
+    wire: &mut Vec<u8>,
+    prefix: &::routing::IpPrefix,
+) -> Result<(), String> {
+    let view = DnsPacketView::parse(wire).map_err(|e| e.to_string())?;
+    if let Some(opt) = inspect(&view)? {
+        if opt.version != 0
+            || opt.extended_rcode != 0
+            || opt.offset
+                + 11
+                + usize::from(u16::from_be_bytes([
+                    wire[opt.offset + 9],
+                    wire[opt.offset + 10],
+                ]))
+                != wire.len()
+        {
+            return Err("unsupported ECS response OPT".into());
+        }
+        let mut options = &wire[opt.offset + 11..];
+        let mut found = false;
+        while !options.is_empty() {
+            let end = 4 + usize::from(u16::from_be_bytes([options[2], options[3]]));
+            if options[..2] == [0, 8] {
+                let mut expected = subnet(prefix);
+                let value = &options[4..end];
+                if found || value.len() != expected.len() || value[3] > prefix.bits() {
+                    return Err("invalid ECS scope".into());
+                }
+                expected[3] = value[3];
+                if value != expected {
+                    return Err("ECS response subnet mismatch".into());
+                }
+                found = true;
+            }
+            options = &options[end..];
+        }
+        let n = u16::from_be_bytes([wire[10], wire[11]]);
+        wire.truncate(opt.offset);
+        wire[10..12].copy_from_slice(&(n - 1).to_be_bytes());
+    }
+    render_opt(request, wire)
+}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Enforce physical ownership of extracted product-control domains."""
+"""Enforce physical ownership of extracted product domains."""
 
 from __future__ import annotations
 
@@ -7,55 +7,47 @@ import pathlib
 import re
 import sys
 
-from workspace_paths import package_dirs
+from workspace_paths import PRODUCT_PACKAGES, package_dirs
+from check_product_adapters import PRODUCT_MODULES, product_crate_imports
 
 
 ROOT = pathlib.Path(__file__).parents[2]
-REQUIRED_CRATES = (
-    "dae-product-core",
-    "dae-product-control",
-    "dae-product-http",
-    "dae-product-identity",
-    "dae-product-persistence",
-    "dae-product-runtime",
-    "dae-product-subscription",
-    "dae-product-geodata",
-)
+REQUIRED_CRATES = PRODUCT_PACKAGES
 REQUIRED_OWNERSHIP_FILES = (
-    "dae-product-control/src/local_control_client.rs",
-    "dae-product-control/src/routes.rs",
-    "dae-product-control/src/durable_recovery.rs",
-    "dae-product-control/src/auth_crypto.rs",
-    "dae-product-control/src/bundle/export.rs",
-    "dae-product-control/src/bundle/import.rs",
-    "dae-product-http/src/job_queue.rs",
-    "dae-product-http/src/listener_readiness.rs",
-    "dae-product-runtime/src/active_resources.rs",
-    "dae-product-runtime/src/domain.rs",
-    "dae-product-runtime/src/global_config.rs",
-    "dae-product-runtime/src/benchmark.rs",
-    "dae-product-http/src/route_audit.rs",
-    "dae-product-core/src/package.rs",
+    "control-api/src/local_control_client.rs",
+    "control-api/src/routes.rs",
+    "control-api/src/durable_recovery.rs",
+    "control-api/src/auth_crypto.rs",
+    "control-api/src/bundle/export.rs",
+    "control-api/src/bundle/import.rs",
+    "web-server/src/job_queue.rs",
+    "web-server/src/listener_readiness.rs",
+    "config-apply/src/active_resources.rs",
+    "config-apply/src/domain.rs",
+    "config-apply/src/global_config.rs",
+    "config-apply/src/benchmark.rs",
+    "web-server/src/route_audit.rs",
+    "service-base/src/package.rs",
     "dae-product-identity/src/auth.rs",
-    "dae-product-persistence/src/json_storage.rs",
-    "dae-product-persistence/src/state.rs",
-    "dae-product-subscription/src/group_store.rs",
-    "dae-product-subscription/src/latency_storage.rs",
-    "dae-product-subscription/src/group_summary.rs",
-    "dae-product-subscription/src/group_summary_batch.rs",
-    "dae-product-subscription/src/node_view.rs",
-    "dae-product-subscription/src/scheduler.rs",
-    "dae-product-subscription/src/subscription_view.rs",
-    "dae-product-control/src/groups.rs",
-    "dae-product-control/src/groups.rs",
-    "dae-product-control/src/group_filter_preview.rs",
-    "dae-product-control/src/file_import.rs",
-    "dae-product-runtime/src/materialization.rs",
-    "dae-product-subscription/src/refresh_node_sync.rs",
-    "dae-product-subscription/src/refresh_transaction.rs",
-    "dae-product-control/src/section_parsers.rs",
-    "dae-product-control/src/sections.rs",
-    "dae-product-control/src/selection.rs",
+    "storage/src/json_storage.rs",
+    "storage/src/state.rs",
+    "subscription/src/group_store.rs",
+    "subscription/src/latency_storage.rs",
+    "subscription/src/group_summary.rs",
+    "subscription/src/group_summary_batch.rs",
+    "subscription/src/node_view.rs",
+    "subscription/src/scheduler.rs",
+    "subscription/src/subscription_view.rs",
+    "control-api/src/groups.rs",
+    "control-api/src/groups.rs",
+    "control-api/src/group_filter_preview.rs",
+    "control-api/src/file_import.rs",
+    "config-apply/src/materialization.rs",
+    "subscription/src/refresh_node_sync.rs",
+    "subscription/src/refresh_transaction.rs",
+    "control-api/src/section_parsers.rs",
+    "control-api/src/sections.rs",
+    "control-api/src/selection.rs",
 )
 FORBIDDEN_DAEMON_PATHS = (
     "control_runtime",
@@ -135,18 +127,22 @@ FORBIDDEN_DAEMON_DEFINITIONS = (
 DAEMON_CRATE_REFERENCE = re.compile(
     r"\b(?:dae_daemon\s*::|(?:pub\s+)?use\s+dae_daemon\b|extern\s+crate\s+dae_daemon\b)"
 )
+# Anchor at crate roots. Nested names such as crate::lifecycle are local modules.
 DAEMON_RESIDENT_INTERNAL_REFERENCE = re.compile(
-    r"\bdae_resident_(?:core|dns|plan|tcp|udp|transport)\s*(?:::|;)|"
-    r"\bdae_resident_dataplane\s*::(?!\s*facade\s*::)"
+    r"(?<![\w:-])(?:::)?(?:lifecycle|resolver|adapters|tcp|udp|transport)\s*::|"
+    r"\b(?:use|extern\s+crate)\s+(?:::)?(?:lifecycle|resolver|adapters|tcp|udp|transport|dataplane)\s*(?:;|as\b)|"
+    r"(?<![\w:-])(?:::)?dataplane\s*::(?!\s*facade\s*::)"
 )
-PRODUCT_CRATE_REFERENCE = re.compile(r"\bdae_product_[A-Za-z0-9_]+\b")
-DAEMON_PRODUCT_REFERENCE = re.compile(r"\b(dae_product_[A-Za-z0-9_]+)\b")
-
+PRODUCT_NAME = "(?:" + "|".join(sorted(PRODUCT_MODULES)) + ")"
+PRODUCT_EXTERN = re.compile(rf"\bextern\s+crate\s+{PRODUCT_NAME}\b")
+PRODUCT_MODULE = re.compile(rf"\bpub\s+mod\s+{PRODUCT_NAME}\b")
 
 # The coordinator may publish curated symbols, but cannot grant whole domains.
 UNBOUNDED_DOMAIN_EXPORT = re.compile(
-    r"\bpub\s+use\s+dae_product_\w+\s*(?:as\s+\w+\s*;|;|::\s*\*\s*;|::\s*\{[^;]*\*)"
+    rf"\bpub\s+use\s+(?:::)?{PRODUCT_NAME}\s*"
+    r"(?:as\s+\w+\s*;|;|::\s*\*\s*;|::\s*\{[^;]*\*)"
 )
+
 
 def rust_sources(root: pathlib.Path) -> list[pathlib.Path]:
     return sorted(root.rglob("*.rs"))
@@ -158,7 +154,7 @@ def validate(root: pathlib.Path) -> list[str]:
     if "dae-daemon" not in packages:
         return ["daemon source directory is missing"]
     daemon_root = root / packages["dae-daemon"] / "src"
-    product_roots: list[pathlib.Path] = []
+    product_roots: list[tuple[str, pathlib.Path]] = []
     for crate in REQUIRED_CRATES:
         if crate not in packages:
             errors.append(f"required product source directory is missing: {crate}")
@@ -167,7 +163,7 @@ def validate(root: pathlib.Path) -> list[str]:
         if not source.is_dir():
             errors.append(f"required product source directory is missing: {source.relative_to(root)}")
         else:
-            product_roots.append(source)
+            product_roots.append((crate, source))
 
     for relative in REQUIRED_OWNERSHIP_FILES:
         crate, local = relative.split("/", 1)
@@ -192,10 +188,10 @@ def validate(root: pathlib.Path) -> list[str]:
                     f"extracted product implementation returned to daemon: {path.relative_to(root)}"
                 )
 
-    for source_root in product_roots:
+    for crate, source_root in product_roots:
         for path in rust_sources(source_root):
             text = path.read_text(encoding="utf-8")
-            if source_root.parent.name == "dae-product-control" and UNBOUNDED_DOMAIN_EXPORT.search(text):
+            if crate == "control-api" and UNBOUNDED_DOMAIN_EXPORT.search(text):
                 errors.append(f"unbounded product domain export: {path.relative_to(root)}")
             if DAEMON_CRATE_REFERENCE.search(text):
                 errors.append(
@@ -215,20 +211,20 @@ def validate(root: pathlib.Path) -> list[str]:
                         f"extracted product function returned to daemon: "
                         f"{path.relative_to(root)} ({name})"
                     )
-            for imported in sorted(set(DAEMON_PRODUCT_REFERENCE.findall(text))):
-                if imported != "dae_product_control":
+            for imported in sorted(product_crate_imports(text)):
+                if imported != "control_api":
                     errors.append(
                         f"daemon bypasses product coordinator with {imported}: "
                         f"{path.relative_to(root)}"
                     )
             if path.parent == daemon_product and path.name == "daed_product.rs":
                 continue
-            if "extern crate dae_product_" in text:
+            if PRODUCT_EXTERN.search(text):
                 errors.append(
                     f"daemon bypasses product facade with extern crate: {path.relative_to(root)}"
                 )
             for line_number, line in enumerate(text.splitlines(), start=1):
-                if "pub mod dae_product_" in line and PRODUCT_CRATE_REFERENCE.search(line):
+                if PRODUCT_MODULE.search(line):
                     errors.append(
                         f"daemon shadows a product crate module: {path.relative_to(root)}:{line_number}"
                     )
