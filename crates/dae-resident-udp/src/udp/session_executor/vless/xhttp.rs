@@ -338,6 +338,14 @@ impl VlessXhttpH2UdpSession {
             )
             .await?;
             if let Some(read) = read {
+                if self.response_header_seen
+                    && let Some(payload) = crate::udp::session_executor::take_complete_packet(
+                        &mut self.response_plaintext,
+                        &read_buffer[..read],
+                    )
+                {
+                    return Ok(Some(self.response_result(payload)));
+                }
                 self.response_plaintext
                     .extend_from_slice(&read_buffer[..read]);
                 return self
@@ -410,6 +418,14 @@ impl VlessXhttpH2UdpSession {
         };
         match data {
             Some(bytes) => {
+                if self.response_header_seen
+                    && let Some(payload) = crate::udp::session_executor::take_complete_packet(
+                        &mut self.response_plaintext,
+                        &bytes,
+                    )
+                {
+                    return Ok(Some(self.response_result(payload)));
+                }
                 self.response_plaintext.extend_from_slice(&bytes);
                 self.try_pop_response_payload()
                     .map(|payload| payload.map(|payload| self.response_result(payload)))
@@ -457,6 +473,14 @@ impl VlessXhttpH2UdpSession {
             };
             match data {
                 Ok(Some(data)) => {
+                    if self.response_header_seen
+                        && let Some(payload) = crate::udp::session_executor::take_complete_packet(
+                            &mut self.response_plaintext,
+                            &data,
+                        )
+                    {
+                        return Ok(Some(self.response_result(payload)));
+                    }
                     self.response_plaintext.extend_from_slice(&data);
                     if let Some(payload) = self.try_pop_response_payload()? {
                         return Ok(Some(self.response_result(payload)));

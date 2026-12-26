@@ -136,7 +136,11 @@ async fn h3_download_flushes_before_waiting_for_the_next_response() {
     });
     let response = time::timeout(
         Duration::from_secs(1),
-        read_download_flushing_pending(async { Ok(Some(receive.await.unwrap())) }, &mut writer),
+        read_download_flushing_pending(
+            async { Ok(Some(receive.await.unwrap())) },
+            &mut writer,
+            || {},
+        ),
     )
     .await
     .expect("buffered data must reach the peer before waiting for its response")
@@ -160,6 +164,7 @@ async fn h3_download_preserves_buffered_bytes_across_backpressure_and_terminal_r
             let ready = read_download_flushing_pending(
                 std::future::ready(Ok(Some(Bytes::copy_from_slice(chunk)))),
                 &mut writer,
+                || panic!("ready data must not force an early flush"),
             )
             .await
             .unwrap()
@@ -171,11 +176,140 @@ async fn h3_download_preserves_buffered_bytes_across_backpressure_and_terminal_r
         } else {
             Ok(None)
         };
-        let result =
-            read_download_flushing_pending(std::future::ready(terminal.clone()), &mut writer).await;
+        let result = read_download_flushing_pending(
+            std::future::ready(terminal.clone()),
+            &mut writer,
+            || {},
+        )
+        .await;
         assert_eq!(result, terminal);
         // Drop without shutdown: the terminal read must already have flushed.
         drop(writer);
         assert_eq!(output.await.unwrap(), expected);
     }
+}
+
+#[tokio::test]
+async fn h2_ready_pair_preserves_order_under_partial_writes() {
+    let (mut tx, mut rx) = tokio::io::duplex(3);
+    let data = Some(Ok(Some(Bytes::from_static(b"second"))));
+    let send = write_h2_pair(&mut tx, b"first", data);
+    let mut buf = [0u8; 11];
+    let (sent, received) = tokio::join!(send, rx.read_exact(&mut buf));
+    assert_eq!(sent.unwrap(), (11, None));
+    received.unwrap();
+    assert_eq!(&buf, b"firstsecond");
+}
+
+#[tokio::test]
+async fn h2_last_payload_precedes_eof_or_error() {
+    for (next, expected) in [
+        (None, None),
+        (Some(Ok(None)), Some(Ok(()))),
+        (Some(Err("reset".to_owned())), Some(Err("reset".to_owned()))),
+    ] {
+        let mut written = Vec::new();
+        let (count, end) = write_h2_pair(&mut written, b"tail", next).await.unwrap();
+        assert_eq!(written, b"tail");
+        assert_eq!(count, 4);
+        assert_eq!(end, expected);
+    }
+}
+
+#[tokio::test]
+async fn stream_upload_grows_after_full_read_and_keeps_a_short_tail_responsive() {
+    let mut input = ScriptedReader::new([
+        ScriptedRead::Data(Bytes::from(vec![1; XHTTP_UPLOAD_READ_CHUNK])),
+        ScriptedRead::Data(Bytes::from(vec![2; XHTTP_UPLOAD_READ_CHUNK * 2])),
+        ScriptedRead::Data(Bytes::from_static(b"end")),
+        ScriptedRead::Pending,
+    ]);
+    let mut reader = StreamUploadReader::new(false);
+    reader.limit = 2 * XHTTP_UPLOAD_READ_CHUNK;
+    let a = reader.read_chunk(&mut input).await.unwrap().unwrap();
+    let b = reader.read_chunk(&mut input).await.unwrap().unwrap();
+    let c = reader
+        .read_chunk(&mut input)
+        .now_or_never()
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(a.len(), XHTTP_UPLOAD_READ_CHUNK);
+    assert_eq!(b.len(), 2 * XHTTP_UPLOAD_READ_CHUNK);
+    assert_eq!(c.as_ref(), b"end");
+    assert!(a.iter().all(|&x| x == 1) && b.iter().all(|&x| x == 2));
+    assert_eq!(reader.next, XHTTP_UPLOAD_READ_CHUNK);
+}
+
+#[tokio::test]
+async fn stream_upload_default_size_is_stable_for_other_transports() {
+    let mut input = ScriptedReader::new([
+        ScriptedRead::Data(Bytes::from(vec![1; 3 * XHTTP_UPLOAD_READ_CHUNK])),
+        ScriptedRead::Eof,
+    ]);
+    let mut reader = StreamUploadReader::new(false);
+    for _ in 0..3 {
+        assert_eq!(
+            reader.read_chunk(&mut input).await.unwrap().unwrap().len(),
+            XHTTP_UPLOAD_READ_CHUNK
+        );
+    }
+    assert!(reader.read_chunk(&mut input).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn h3_pending_bytes_are_counted_before_flush_can_block_or_fail() {
+    let metrics = ResidentDataplaneMetrics::default();
+    let (progress, _) = resident_duplex_progress();
+    let (sink, peer) = tokio::io::duplex(1);
+    let mut writer = BufWriter::with_capacity(XHTTP_H3_DOWNLOAD_WRITE_BUFFER, sink);
+    let mut batch = DownloadBatch {
+        progress: progress.clone(),
+        metrics: &metrics,
+        pending: 0,
+    };
+    for data in [b"abc", b"def"] {
+        batch.write(&mut writer, data, "test").await.unwrap();
+        batch.pending += data.len();
+    }
+    let pending = std::future::pending::<Result<Option<Bytes>, String>>();
+    assert!(
+        read_download_flushing_pending(pending, &mut writer, || batch.publish())
+            .now_or_never()
+            .is_none()
+    );
+    assert_eq!(metrics.traffic_counters().download_total, 6);
+    assert_eq!(progress.snapshot().direct_to_client, 6);
+    drop(peer);
+    batch.publish();
+    assert!(writer.flush().await.is_err());
+    assert_eq!(metrics.traffic_counters().download_total, 6);
+}
+
+#[tokio::test]
+async fn h3_capacity_flush_failure_keeps_only_accepted_bytes() {
+    let (sink, peer) = tokio::io::duplex(1);
+    drop(peer);
+    let mut writer = BufWriter::with_capacity(XHTTP_H3_DOWNLOAD_WRITE_BUFFER, sink);
+    let metrics = ResidentDataplaneMetrics::default();
+    let (progress, _) = resident_duplex_progress();
+    let mut batch = DownloadBatch {
+        progress,
+        metrics: &metrics,
+        pending: 0,
+    };
+    batch.write(&mut writer, b"ok", "test").await.unwrap();
+    batch.pending += 2;
+    assert!(
+        batch
+            .write(
+                &mut writer,
+                &vec![9; XHTTP_H3_DOWNLOAD_WRITE_BUFFER],
+                "test"
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(metrics.traffic_counters().download_total, 2);
+    assert_eq!(batch.pending, 0);
 }

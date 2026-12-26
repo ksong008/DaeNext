@@ -186,8 +186,20 @@ pub async fn handle_proxy_tcp_connection_async(
             )
             .await
         } else {
-            relay_tcp_over_vless_plain_async(inbound, &mut client, stop, initial_payload, metrics)
-                .await
+            let gather_ready = matches!(
+                execution.security,
+                ResidentSecurityUnderlayPlan::RealityFingerprint
+                    | ResidentSecurityUnderlayPlan::RealityBoring
+            );
+            relay_vless_stream(
+                inbound,
+                &mut client,
+                stop,
+                initial_payload,
+                metrics,
+                gather_ready,
+            )
+            .await
         }
     } else {
         client

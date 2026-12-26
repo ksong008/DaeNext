@@ -348,20 +348,23 @@ pub fn parse_doh_http_response(request: &[u8], raw: &[u8]) -> Result<Vec<u8>, St
     validate_doh_response(status_code, status, content_type.as_bytes())
         .map_err(|e| e.to_string())?;
     let encoded = &raw[header_end + 4..];
-    let body = match http1_response_body_boundary(headers)? {
-        Http1ResponseBodyBoundary::Chunked => decode_http_chunked_body(encoded)?,
-        Http1ResponseBodyBoundary::ContentLength(length) => encoded
-            .get(..length)
-            .ok_or("DoH body shorter than content-length")?
-            .to_vec(),
+    match http1_response_body_boundary(headers)? {
+        Http1ResponseBodyBoundary::Chunked => {
+            restore_owned_dns_response_id(request, decode_http_chunked_body(encoded)?)
+        }
+        Http1ResponseBodyBoundary::ContentLength(length) => {
+            let body = encoded
+                .get(..length)
+                .ok_or("DoH body shorter than content-length")?;
+            restore_dns_response_id(request, body)
+        }
         Http1ResponseBodyBoundary::CloseDelimited => {
             if encoded.len() > DNS_DOH_RESPONSE_READ_LIMIT {
                 return Err("decoded DoH body exceeds DNS wire limit".to_owned());
             }
-            encoded.to_vec()
+            restore_dns_response_id(request, encoded)
         }
-    };
-    restore_dns_response_id(request, &body)
+    }
 }
 
 fn find_http_header_end(raw: &[u8]) -> Option<usize> {
@@ -375,6 +378,22 @@ pub fn restore_dns_response_id(request: &[u8], response: &[u8]) -> Result<Vec<u8
     let request_id = u16::from_be_bytes([request[0], request[1]]);
     restore_packed_response_request_id(response, request_id)
         .ok_or_else(|| "DNS response is too short to restore request id".to_owned())
+}
+
+// Only an exclusively owned response can be rewritten without copying.
+// Shared response views and receive scratch buffers stay on the borrowed path.
+pub(super) fn restore_owned_dns_response_id(
+    request: &[u8],
+    mut response: Vec<u8>,
+) -> Result<Vec<u8>, String> {
+    let id = request
+        .first_chunk::<2>()
+        .ok_or("DNS request is too short to restore response id")?;
+    let header = response
+        .first_chunk_mut::<2>()
+        .ok_or("DNS response is too short to restore request id")?;
+    *header = *id;
+    Ok(response)
 }
 
 pub fn dns_response_truncated(response: &[u8]) -> bool {

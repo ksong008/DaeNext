@@ -559,22 +559,23 @@ impl VlessStandardUdpUnderlay {
         }
     }
 
-    pub(super) async fn poll_response_chunk(&mut self) -> Result<Option<Vec<u8>>, String> {
-        self.read_response_chunk(UdpStreamReadMode::ReadyOnly).await
-    }
-
-    pub(super) async fn wait_response_chunk(&mut self) -> Result<Option<Vec<u8>>, String> {
-        self.read_response_chunk(UdpStreamReadMode::Wait).await
-    }
-
-    async fn read_response_chunk(
+    // Consume the borrowed transport data before releasing the read buffer.
+    // Only the returned datagram and any incomplete tail need their own storage.
+    pub(super) async fn read_response_chunk<T>(
         &mut self,
         mode: UdpStreamReadMode,
-    ) -> Result<Option<Vec<u8>>, String> {
+        consume: impl FnMut(&[u8]) -> T,
+    ) -> Result<Option<T>, String> {
         match self {
-            Self::GrpcTls { .. } => read_vless_grpc_payload(self, mode).await,
-            Self::H2Tls { recv_stream, .. } => read_vless_h2_payload(recv_stream, mode).await,
-            _ => read_vless_standard_stream_underlay(self, mode).await,
+            Self::GrpcTls { .. } => Ok(read_vless_grpc_payload(self, mode)
+                .await?
+                .as_deref()
+                .map(consume)),
+            Self::H2Tls { recv_stream, .. } => Ok(read_vless_h2_payload(recv_stream, mode)
+                .await?
+                .as_deref()
+                .map(consume)),
+            _ => read_vless_standard_stream_underlay(self, mode, consume).await,
         }
     }
 

@@ -23,10 +23,8 @@ jobs:
       - name: Check host cgroup v2 access
         run: sudo scripts/run_isolated_native_ebpf_gate.sh --preflight
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: "1.100.0"
-          components: rust-src
+      - name: Install the project Rust toolchain
+        run: rustup toolchain install --no-self-update
 
       - name: Install native build and network tools
         run: |

@@ -22,7 +22,8 @@ pub(super) struct Emergency {
     // higher values are distinct outages, also used for cache/flight isolation.
     state: AtomicU64,
     wake: Notify,
-    pub publication: RwLock<()>,
+    // Per-outage DNS response commits only. This is local to a single DNS plan.
+    response_commit: RwLock<()>,
 }
 
 impl Emergency {
@@ -98,13 +99,23 @@ impl Emergency {
             action: ResidentDnsRequestAction::Upstream(upstream),
             state: AtomicU64::new(0),
             wake: Notify::new(),
-            publication: RwLock::new(()),
+            response_commit: RwLock::new(()),
         })))
     }
 
     pub fn epoch(&self) -> Option<u64> {
         let n = self.state.load(Acquire);
         (n > PROBING).then_some(n)
+    }
+
+    /// Hold through the cache commit, never across the upstream exchange.
+    /// Recovery takes the write side, so the epoch cannot end after validation.
+    pub(super) async fn begin_response_commit(
+        &self,
+        epoch: u64,
+    ) -> Option<tokio::sync::RwLockReadGuard<'_, ()>> {
+        let guard = self.response_commit.read().await;
+        (self.epoch() == Some(epoch)).then_some(guard)
     }
 
     pub fn failed(&self) {
@@ -125,7 +136,7 @@ impl Emergency {
             return;
         }
         if n > PROBING {
-            let _guard = self.publication.write().await;
+            let _guard = self.response_commit.write().await;
             let _ = self.state.compare_exchange(n, 0, AcqRel, Acquire);
         } else {
             let _ = self.state.compare_exchange(n, 0, AcqRel, Acquire);

@@ -477,12 +477,12 @@ impl ResidentGenerationDrain {
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let mut retained = Vec::with_capacity(state.retired.len());
             let mut released_count = 0_u64;
             let mut detached_count = 0_u64;
             let mut natural_count = 0_u64;
             let mut deadline_forced_count = 0_u64;
-            for mut retired in state.retired.drain(..) {
+            // Keep the pending queue in place across polls. Release controls outside the lock.
+            released.extend(state.retired.extract_if(.., |retired| {
                 if retired.detach_heavy_generation_if_unowned() {
                     detached_count = detached_count.saturating_add(1);
                 }
@@ -491,17 +491,15 @@ impl ResidentGenerationDrain {
                     if retired.stop_reason.is_none() {
                         natural_count = natural_count.saturating_add(1);
                     }
-                    released.push(retired);
-                    continue;
+                    return true;
                 }
                 if now >= retired.deadline && retired.stop_reason.is_none() {
                     retired.stop_reason = Some(ResidentGenerationStopReason::MaximumAge);
                     deadline_forced_count = deadline_forced_count.saturating_add(1);
                     forced.push(retired.force_stop_target());
                 }
-                retained.push(retired);
-            }
-            state.retired = retained;
+                false
+            }));
             state.detached_total = state.detached_total.saturating_add(detached_count);
             state.released_total = state.released_total.saturating_add(released_count);
             state.natural_total = state.natural_total.saturating_add(natural_count);

@@ -235,3 +235,40 @@ fn resident_events_bounded_writer_records_metrics_and_dispatches_to_sink_without
     set_event_log_sink(None);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn tcp_completion_prefilter_respects_route_context_and_legacy_sinks() {
+    let _guard = event_test_guard();
+    set_event_log_policies(
+        None,
+        Some(Arc::new(|metadata| ResidentEventLogDecision {
+            persist: !metadata.has_route_log_context(),
+            level: Some("info".to_owned()),
+            max_entries: 2,
+            max_bytes: 4096,
+        })),
+    );
+    for (kind, name) in [
+        (
+            ResidentEventKind::TcpConnectionFinished,
+            "tcp_connection_finished",
+        ),
+        (
+            ResidentEventKind::TcpConnectionBlocked,
+            "tcp_connection_blocked",
+        ),
+    ] {
+        let metadata = ResidentEventMetadata::new(kind);
+        assert_eq!(metadata.name(), name);
+        assert!(admit_event(metadata).is_some());
+        assert!(admit_event(metadata.with_route_log_context()).is_none());
+    }
+    set_event_log_policies(None, None);
+    assert!(matches!(
+        admit_event(
+            ResidentEventMetadata::new(ResidentEventKind::TcpConnectionFinished)
+                .with_route_log_context()
+        ),
+        Some(ResidentEventAdmission::Legacy)
+    ));
+}

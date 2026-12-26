@@ -8,9 +8,25 @@ pub async fn handle_direct_tcp_connection_async(
     original_dst: SocketAddr,
     selection: TcpDirectSelection,
     stop: SharedResidentStopSignal,
-    mut sniff: TcpSniffReport,
+    sniff: TcpSniffReport,
     metrics: &ResidentDataplaneMetrics,
 ) -> Result<Value, String> {
+    let build =
+        relay_direct_with_event(inbound, peer, original_dst, selection, stop, sniff, metrics)
+            .await?;
+    Ok(build())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn relay_direct_with_event(
+    inbound: &mut TokioTcpStream,
+    peer: SocketAddr,
+    original_dst: SocketAddr,
+    selection: TcpDirectSelection,
+    stop: SharedResidentStopSignal,
+    mut sniff: TcpSniffReport,
+    metrics: &ResidentDataplaneMetrics,
+) -> Result<impl FnOnce() -> Value + use<>, String> {
     let direct = open_direct_tcp_connection_async(
         selection.route.dial_target.clone(),
         selection.route.final_mark,
@@ -27,16 +43,18 @@ pub async fn handle_direct_tcp_connection_async(
     let initial_payload = sniff.take_payload();
     let stats =
         relay_tcp_direct_async(inbound, &mut direct_stream, stop, initial_payload, metrics).await?;
-    Ok(direct_tcp_finished_event(
-        peer,
-        original_dst,
-        &selection,
-        &sniff,
-        target,
-        &report,
-        &stats,
-        "async-direct",
-    ))
+    Ok(move || {
+        direct_tcp_finished_event(
+            peer,
+            original_dst,
+            &selection,
+            &sniff,
+            target,
+            &report,
+            &stats,
+            "async-direct",
+        )
+    })
 }
 
 // Direct finished events preserve all route, sniff, dial, and relay statistics fields.

@@ -1,6 +1,8 @@
 #[cfg(feature = "aya-loader")]
 use super::*;
 #[cfg(feature = "aya-loader")]
+use crate::native_bpf_test_support::build_aya_compatible_bpf_object;
+#[cfg(feature = "aya-loader")]
 #[test]
 pub(super) fn aya_userspace_load_report_records_catalog_and_command_boundaries() {
     let object = PathBuf::from("/tmp/bpf_bpfel.param.o");
@@ -438,65 +440,6 @@ pub(super) fn tcx_optional_attach_unsupported(err: &str) -> bool {
     err.contains("operation not supported")
         || err.contains("not supported")
         || err.contains("not implemented")
-}
-
-#[cfg(feature = "aya-loader")]
-pub(super) fn build_aya_compatible_bpf_object(root: &std::path::Path, output: &std::path::Path) {
-    if let Some(object) = std::env::var_os("DAE_TEST_NATIVE_BPF_OBJECT") {
-        std::fs::copy(&object, output).expect("copy explicitly supplied native BPF test object");
-        return;
-    }
-    let workspace_root = root;
-    let target_dir = std::env::temp_dir().join(format!(
-        "dae-ebpf-support-test-target-{}",
-        std::process::id()
-    ));
-    let toolchain =
-        std::env::var("DAE_RUST_NATIVE_BPF_TOOLCHAIN").unwrap_or_else(|_| "1.100.0".to_owned());
-    let status = std::process::Command::new("rustup")
-        .arg("run")
-        .arg(toolchain)
-        .arg("cargo")
-        .current_dir(workspace_root)
-        .env("CARGO_TARGET_DIR", &target_dir)
-        .env("RUSTC_BOOTSTRAP", "1")
-        .env_remove("CARGO")
-        .env_remove("CARGO_ENCODED_RUSTFLAGS")
-        .env_remove("RUSTC")
-        .env_remove("RUSTDOC")
-        .env_remove("RUSTFLAGS")
-        .arg("build")
-        .arg("--locked")
-        .arg("-Z")
-        .arg("build-std=core")
-        .arg("--manifest-path")
-        .arg(workspace_root.join("Cargo.toml"))
-        .arg("-p")
-        .arg("dae-ebpf-program")
-        .arg("--target")
-        .arg("bpfel-unknown-none")
-        .arg("--release")
-        .output()
-        .unwrap_or_else(|err| panic!("failed to build Rust native eBPF test object: {err}"));
-    if !status.status.success() {
-        panic!(
-            "Rust native eBPF test object build failed: status={} stdout={} stderr={}",
-            status.status,
-            String::from_utf8_lossy(&status.stdout),
-            String::from_utf8_lossy(&status.stderr)
-        );
-    }
-    let built = target_dir
-        .join("bpfel-unknown-none")
-        .join("release")
-        .join("libdae_ebpf_program.so");
-    std::fs::copy(&built, output).unwrap_or_else(|err| {
-        panic!(
-            "failed to copy Rust native eBPF test object from {} to {}: {err}",
-            built.display(),
-            output.display()
-        )
-    });
 }
 
 #[cfg(feature = "aya-loader")]

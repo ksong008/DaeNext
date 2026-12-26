@@ -131,6 +131,12 @@ impl AnyTlsPacketStreamSession {
         {
             None => Ok(None),
             Some(read) => {
+                if let Some(payload) = crate::udp::session_executor::take_complete_packet(
+                    &mut self.response_plaintext,
+                    &buf[..read],
+                ) {
+                    return Ok(Some(self.response_result(payload)));
+                }
                 self.response_plaintext.extend_from_slice(&buf[..read]);
                 self.try_pop_response_payload()
                     .map(|payload| payload.map(|payload| self.response_result(payload)))

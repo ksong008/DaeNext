@@ -275,12 +275,13 @@ For troubleshooting, `ip` shows interfaces, routes, and network namespaces.
 Development network fixtures and legacy command-backend diagnostics still
 require these tools when they invoke them.
 
-The `dae` CLI uses Rust 1.100.0, pinned in `rust-toolchain.toml`, and requires a
-native C/C++ toolchain. The eBPF program and shared ABI use the same Rust 1.100
-minimum. A production `daed` build with the default features additionally requires:
+The `dae` CLI and native eBPF builds follow the toolchain pinned in
+`rust-toolchain.toml`. Run `rustup toolchain install` from the repository
+root to install it with its components. The workspace minimum Rust version
+remains 1.100. Builds require a native C/C++ toolchain. A production `daed`
+build with the default features additionally requires:
 
-- the `rust-src` component for Rust 1.100.0, used to build the embedded eBPF
-  objects with the same stable compiler as user space;
+- the pinned toolchain's `rust-src` component to build the embedded eBPF objects;
 - `bpf-linker`, `clang`, LLVM, and libelf development headers;
 - CMake, Perl, `pkg-config`, and a C/C++ compiler for BoringSSL and native
   dependencies.
@@ -288,7 +289,7 @@ minimum. A production `daed` build with the default features additionally requir
 The BPF target does not ship a precompiled `core`. Its build needs the unstable
 `-Z build-std=core` option, and Aya uses experimental BPF inline assembly.
 The nested eBPF build sets `RUSTC_BOOTSTRAP=1` for that command only, so the
-official Rust 1.100.0 compiler can use those interfaces. This does not make the
+pinned Rust compiler can use those interfaces. This does not make the
 interfaces stable. Ordinary user-space builds do not enable bootstrap. MIPS
 release targets that build `std` from source also enable it for that command.
 
@@ -416,8 +417,8 @@ Keep `RUSTFLAGS` and `CARGO_ENCODED_RUSTFLAGS` unset for both steps.
 | `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1` | Selects the default release codegen-unit count. Override only for a controlled comparison build. |
 | `RUSTFLAGS="-C target-cpu=..."` | Selects the minimum CPU instruction baseline. It affects compatibility and must match the artifact label. |
 | `DAE_DAEMON_VERSION` | Overrides the complete version text embedded in `daed --version`; product builds normally set this automatically. |
-| `DAE_RUST_NATIVE_BPF_TOOLCHAIN` | Selects the compiler for the embedded eBPF objects; the default is the official `1.100.0` toolchain. The nested build enables bootstrap for `build-std` and BPF assembly. |
-| `DAE_RUST_BUILD_STD_TOOLCHAIN` | Selects the compiler for the release workflow's musl standard-library builds; it defaults to the official `1.100.0` toolchain and enables bootstrap for that command only. |
+| `DAE_RUST_NATIVE_BPF_TOOLCHAIN` | Overrides the active Rust toolchain for the embedded eBPF objects. By default the nested build reuses the outer Cargo. An explicit `DAE_RUST_NATIVE_BPF_CARGO` takes precedence. |
+| `DAE_RUST_BUILD_STD_TOOLCHAIN` | Overrides the project toolchain for the release workflow's musl standard-library builds. Bootstrap is enabled only for that build. |
 | `DAE_RUST_NATIVE_BPF_OBJECT` | Reuses a prebuilt generic native eBPF object instead of rebuilding it. The object is still validated before embedding. |
 | `DAE_RUST_NATIVE_BPF_PNAME_CORE_OBJECT` | Reuses the corresponding prebuilt process-name CO-RE eBPF object. |
 

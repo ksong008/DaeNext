@@ -1,9 +1,9 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
-use tokio::sync::watch;
+use tokio::time::Instant as RelayInstant;
 
 use super::*;
 
@@ -21,28 +21,28 @@ pub struct ResidentDuplexProgress {
 }
 
 pub struct ResidentDuplexActivity {
-    receiver: watch::Receiver<u64>,
+    started: RelayInstant,
 }
 
 struct ResidentDuplexProgressInner {
     upload_bytes: AtomicUsize,
     download_bytes: AtomicUsize,
-    activity_pending: AtomicBool,
-    activity: watch::Sender<u64>,
+    started: RelayInstant,
+    last_activity_ns: AtomicU64,
 }
 
 pub fn resident_duplex_progress() -> (ResidentDuplexProgress, ResidentDuplexActivity) {
-    let (activity, receiver) = watch::channel(0_u64);
+    let started = RelayInstant::now();
     (
         ResidentDuplexProgress {
             inner: Arc::new(ResidentDuplexProgressInner {
                 upload_bytes: AtomicUsize::new(0),
                 download_bytes: AtomicUsize::new(0),
-                activity_pending: AtomicBool::new(false),
-                activity,
+                started,
+                last_activity_ns: AtomicU64::new(0),
             }),
         },
-        ResidentDuplexActivity { receiver },
+        ResidentDuplexActivity { started },
     )
 }
 
@@ -66,22 +66,22 @@ impl ResidentDuplexProgress {
         }
     }
 
+    // Both directions already run in the relay task. A timestamp lets its
+    // timer check for progress lazily without notifying the task from itself.
     fn note_activity(&self) {
-        if !self.inner.activity_pending.load(Ordering::Acquire)
-            && self
-                .inner
-                .activity_pending
-                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
-                .is_ok()
-        {
-            self.inner
-                .activity
-                .send_modify(|sequence| *sequence = sequence.wrapping_add(1));
-        }
+        let elapsed = self.inner.started.elapsed().as_nanos() as u64;
+        self.inner
+            .last_activity_ns
+            .fetch_max(elapsed, Ordering::Relaxed);
     }
+}
 
-    fn acknowledge_activity(&self) {
-        self.inner.activity_pending.store(false, Ordering::Release);
+impl ResidentDuplexActivity {
+    fn last_activity(&self, progress: &ResidentDuplexProgress) -> RelayInstant {
+        self.started
+            + std::time::Duration::from_nanos(
+                progress.inner.last_activity_ns.load(Ordering::Relaxed),
+            )
     }
 }
 
@@ -111,57 +111,43 @@ pub async fn run_resident_duplex_relay_borrowed(
     mut download: ResidentDuplexDirection<'_>,
     stop: SharedResidentStopSignal,
     progress: &ResidentDuplexProgress,
-    mut activity: ResidentDuplexActivity,
+    activity: ResidentDuplexActivity,
     idle_error: &'static str,
     half_close_drain_timeout: Option<std::time::Duration>,
 ) -> Result<DirectTcpRelayStats, String> {
     let mut upload_done = false;
     let mut stop_listener = stop.listener();
-    let idle_deadline = resident_relay_idle_deadline(RESIDENT_TCP_IDLE_TIMEOUT);
-    let close_drain_deadline =
-        resident_relay_idle_deadline(half_close_drain_timeout.unwrap_or(RESIDENT_TCP_IDLE_TIMEOUT));
+    let mut timeout = RESIDENT_TCP_IDLE_TIMEOUT;
+    let mut since = RelayInstant::now();
+    let idle_deadline = tokio::time::sleep_until(since + timeout);
     tokio::pin!(idle_deadline);
-    tokio::pin!(close_drain_deadline);
-
     loop {
         tokio::select! {
             _ = stop_listener.cancelled() => return Ok(progress.snapshot()),
             result = &mut upload, if !upload_done => {
                 result?;
                 upload_done = true;
-                reset_resident_relay_idle_deadline(
-                    idle_deadline.as_mut(),
-                    RESIDENT_TCP_IDLE_TIMEOUT,
-                );
-                if let Some(timeout) = half_close_drain_timeout {
-                    reset_resident_relay_idle_deadline(close_drain_deadline.as_mut(), timeout);
+                if let Some(drain) = half_close_drain_timeout {
+                    timeout = timeout.min(drain);
                 }
+                since = RelayInstant::now();
+                idle_deadline.as_mut().reset(since + timeout);
             }
             result = &mut download => {
                 result?;
                 return Ok(progress.snapshot());
             }
-            changed = activity.receiver.changed() => {
-                if changed.is_ok() {
-                    progress.acknowledge_activity();
-                    reset_resident_relay_idle_deadline(
-                        idle_deadline.as_mut(),
-                        RESIDENT_TCP_IDLE_TIMEOUT,
-                    );
-                    if upload_done
-                        && let Some(timeout) = half_close_drain_timeout
-                    {
-                        reset_resident_relay_idle_deadline(
-                            close_drain_deadline.as_mut(),
-                            timeout,
-                        );
-                    }
+            _ = &mut idle_deadline => {
+                let deadline = since.max(activity.last_activity(progress)) + timeout;
+                if deadline > RelayInstant::now() {
+                    idle_deadline.as_mut().reset(deadline);
+                    continue;
                 }
+                if upload_done && half_close_drain_timeout.is_some_and(|t| t <= RESIDENT_TCP_IDLE_TIMEOUT) {
+                    return Ok(progress.snapshot());
+                }
+                return Err(idle_error.to_owned());
             }
-            _ = &mut close_drain_deadline, if upload_done && half_close_drain_timeout.is_some() => {
-                return Ok(progress.snapshot());
-            }
-            _ = &mut idle_deadline => return Err(idle_error.to_owned()),
         }
     }
 }

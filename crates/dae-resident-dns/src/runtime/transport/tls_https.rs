@@ -8,7 +8,8 @@ use super::route::{
 use super::wire::{
     doh_request_target, http1_doh_keep_alive_request_bytes, http1_doh_request_bytes,
     parse_doh_http_response, read_doh_http1_close_response_async,
-    read_http1_response_message_capped_async, restore_dns_response_id, validate_doh_content_length,
+    read_http1_response_message_capped_async, restore_owned_dns_response_id,
+    validate_doh_content_length,
 };
 use dae_outbound_quic::system_ca::{SystemCaIdentity, system_ca_snapshot};
 use dae_tls::BoringTlsOrigin;
@@ -370,9 +371,9 @@ async fn forward_dns_https_over_h2_async(
         let content_type = response
             .headers()
             .get(http::header::CONTENT_TYPE)
-            .map(|value| value.as_bytes().to_vec())
+            .map(|value| value.as_bytes())
             .unwrap_or_default();
-        validate_doh_response(status.as_u16(), status.as_str(), &content_type)
+        validate_doh_response(status.as_u16(), status.as_str(), content_type)
             .map_err(|err| err.to_string())?;
         let mut body = response.into_body();
         let mut out = Vec::new();
@@ -391,7 +392,7 @@ async fn forward_dns_https_over_h2_async(
                 .release_capacity(chunk.len())
                 .map_err(|error| format!("release DoH HTTP/2 receive capacity: {error}"))?;
         }
-        restore_dns_response_id(payload, &out).map_err(DnsH2ExchangeError::from)
+        restore_owned_dns_response_id(payload, out).map_err(DnsH2ExchangeError::from)
     })
     .await
     .map_err(|_| DnsH2ExchangeError::from("DNS HTTPS HTTP/2 exchange timeout".to_owned()))?
