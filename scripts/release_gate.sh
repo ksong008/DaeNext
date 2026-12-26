@@ -40,7 +40,13 @@ run_step "optional daed PGO build tests" python3 scripts/test_build_daed_pgo.py
 run_step "independent default product check" cargo check -p daemon --bin daed "${cargo_profile_args[@]}"
 run_step "native BPF object contracts" scripts/check_native_bpf_objects.sh
 run_step "workspace check" cargo check --workspace --all-targets "${cargo_profile_args[@]}"
-run_step "workspace library tests" cargo test --workspace --lib "${cargo_profile_args[@]}" -- --test-threads=1
+# Give loopback tests their own network stack. Cargo and build scripts
+# continue to run as the original user, with normal dependency access.
+library_runner=()
+if [[ "${DAENEXT_ISOLATE_NETWORK_TESTS:-0}" == 1 ]]; then
+  library_runner=(env "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=$PWD/scripts/run_isolated_library_test.sh")
+fi
+run_step "workspace library tests" "${library_runner[@]}" cargo test --workspace --lib "${cargo_profile_args[@]}" -- --test-threads=1
 run_step "isolated QUIC library tests" cargo test -p quic --lib "${cargo_profile_args[@]}" -- --test-threads=1
 # The patched Quinn crate has its own lockfile and is outside the workspace.
 run_step "Quinn packet feedback and recovery" cargo test --locked \
@@ -55,7 +61,7 @@ run_step "dataplane facade integration tests" cargo test -p dataplane --test dat
 # Keep both graphs separate from the production feature check above.
 dns_test_args=(-p dataplane -p resolver --lib --features dataplane/dns-runtime-tests,resolver/dns-runtime-tests)
 run_step "DNS runtime test inventory" python3 scripts/check_dns_test_inventory.py --profile "$release_gate_profile"
-run_step "DNS runtime tests" cargo test "${dns_test_args[@]}" "${cargo_profile_args[@]}" -- --test-threads=1
+run_step "DNS runtime tests" "${library_runner[@]}" cargo test "${dns_test_args[@]}" "${cargo_profile_args[@]}" -- --test-threads=1
 run_step "resident dataplane architecture tests" cargo test -p dataplane --test architecture_boundaries "${cargo_profile_args[@]}"
 run_step "resident transport architecture tests" cargo test -p transport --test architecture_boundaries "${cargo_profile_args[@]}"
 run_step "service contract tests" cargo test -p daemon --test service_contract "${cargo_profile_args[@]}"

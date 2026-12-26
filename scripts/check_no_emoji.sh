@@ -18,4 +18,11 @@ if rg -nUP "$PATTERN" \
   .; then
   echo "emoji characters are not allowed in code/config files"
   exit 1
+else
+  status=$?
+  # Only a completed search with no matches satisfies this check.
+  if (( status != 1 )); then
+    echo "repository text scan failed (ripgrep status $status)" >&2
+    exit "$status"
+  fi
 fi
