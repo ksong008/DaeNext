@@ -17,10 +17,11 @@ import json
 import pathlib
 import sys
 
+from scripts.architecture.workspace_paths import resident_dirs
+
 metadata = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
-for package in sorted(metadata["packages"], key=lambda package: package["name"]):
-    if package["name"].startswith("dae-resident-"):
-        print(package["name"])
+for name in sorted(resident_dirs(pathlib.Path.cwd(), metadata)):
+    print(name)
 PY
 )
 if ((${#packages[@]} == 0)); then
@@ -48,14 +49,12 @@ import json
 import pathlib
 import sys
 
-from scripts.architecture.workspace_paths import package_dirs
+from scripts.architecture.workspace_paths import resident_dirs
 
 audit_path = pathlib.Path(sys.argv[1])
 baseline_path = pathlib.Path(sys.argv[2])
-packages = package_dirs(pathlib.Path.cwd(), json.loads(pathlib.Path(sys.argv[3]).read_text()))
-resident_roots = {
-    path for name, path in packages.items() if name.startswith("dae-resident-")
-}
+metadata = json.loads(pathlib.Path(sys.argv[3]).read_text(encoding="utf-8"))
+resident_roots = set(resident_dirs(pathlib.Path.cwd(), metadata).values())
 if not resident_roots:
     raise SystemExit("no resident source roots in workspace metadata")
 

@@ -1,0 +1,21 @@
+[package]
+name = "proxy-model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+test-support = []
+
+[dependencies]
+dialer.workspace = true
+quic.workspace = true
+stream.workspace = true
+lifecycle.workspace = true
+core-types.workspace = true
+fastrand.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+url.workspace = true

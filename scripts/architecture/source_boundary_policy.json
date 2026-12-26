@@ -1,27 +1,27 @@
 {
   "version": 2,
   "required_packages": [
-    "dae-product-control",
-    "dae-product-core",
+    "control-api",
+    "service-base",
     "dae-product-identity",
-    "dae-product-geodata",
-    "dae-product-http",
-    "dae-product-persistence",
-    "dae-product-runtime",
-    "dae-product-subscription",
+    "geo-update",
+    "web-server",
+    "storage",
+    "config-apply",
+    "subscription",
     "dae-daemon",
-    "dae-outbound",
-    "dae-outbound-core",
-    "dae-outbound-quic",
-    "dae-outbound-stream",
-    "dae-resident-dataplane",
-    "dae-resident-transport",
-    "dae-resident-tcp",
-    "dae-resident-udp",
-    "dae-resident-dns"
+    "protocols",
+    "dialer",
+    "quic",
+    "stream",
+    "dataplane",
+    "transport",
+    "tcp",
+    "udp",
+    "resolver"
   ],
   "subtrees": [
-    "crates/app/dae-daemon/src/daed_product",
-    "crates/app/dae-daemon/src/production_runtime_owner"
+    "crates/app/daemon/src/daed_product",
+    "crates/app/daemon/src/production_runtime_owner"
   ]
 }

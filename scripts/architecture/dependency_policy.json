@@ -131,34 +131,34 @@
   },
   "forbidden_same_layer": ["resident-domain", "product-domain"],
   "forbidden": {
-    "dae-outbound-core": ["dae-outbound", "dae-outbound-quic", "dae-outbound-stream"],
-    "dae-outbound-stream": ["dae-outbound-quic"],
-    "dae-outbound-quic": ["dae-outbound-stream"],
-    "dae-resident-dns": ["dae-resident-tcp", "dae-resident-udp"],
-    "dae-resident-tcp": ["dae-resident-dns", "dae-resident-udp"],
-    "dae-resident-udp": ["dae-resident-dns", "dae-resident-tcp"]
+    "dialer": ["protocols", "quic", "stream"],
+    "stream": ["quic"],
+    "quic": ["stream"],
+    "resolver": ["tcp", "udp"],
+    "tcp": ["resolver", "udp"],
+    "udp": ["resolver", "tcp"]
   },
   "packages": {
     "dae-bench": {
       "layer": "product",
       "normal": [
         "dae-cli",
-        "dae-config",
-        "dae-config-util",
-        "dae-core-types",
+        "config",
+        "config-util",
+        "core-types",
         "dae-daemon",
-        "dae-datapath",
-        "dae-dns",
+        "datapath",
+        "dns",
         "dae-ebpf-support",
-        "dae-geodata",
-        "dae-golden",
-        "dae-netutil",
-        "dae-outbound",
-        "dae-routing",
-        "dae-runtime-control",
-        "dae-sniffing",
-        "dae-sysdump",
-        "dae-trace"
+        "geodata",
+        "golden",
+        "netutil",
+        "protocols",
+        "routing",
+        "runtime-control",
+        "sniffing",
+        "sysdump",
+        "trace"
       ],
       "build": [],
       "dev": []
@@ -172,80 +172,80 @@
     "dae-cli": {
       "layer": "product",
       "normal": [
-        "dae-config",
-        "dae-core-types",
-        "dae-datapath",
-        "dae-dns",
+        "config",
+        "core-types",
+        "datapath",
+        "dns",
         "dae-ebpf-support",
-        "dae-netutil",
-        "dae-outbound-core",
-        "dae-outbound-quic",
-        "dae-outbound-stream",
-        "dae-routing",
-        "dae-runtime-control",
-        "dae-sniffing"
+        "netutil",
+        "dialer",
+        "quic",
+        "stream",
+        "routing",
+        "runtime-control",
+        "sniffing"
       ],
       "build": [],
-      "dev": ["dae-golden"]
+      "dev": ["golden"]
     },
-    "dae-config": {
+    "config": {
       "layer": "platform",
-      "normal": ["dae-config-util"],
+      "normal": ["config-util"],
       "build": [],
-      "dev": ["dae-golden"]
+      "dev": ["golden"]
     },
-    "dae-config-util": {
+    "config-util": {
       "layer": "foundation",
       "normal": [],
       "build": [],
-      "dev": ["dae-golden"]
+      "dev": ["golden"]
     },
-    "dae-core-types": {
+    "core-types": {
       "layer": "foundation",
       "normal": [],
       "build": [],
-      "dev": ["dae-golden"]
+      "dev": ["golden"]
     },
     "dae-daemon": {
       "layer": "product",
       "normal": [
-        "dae-config",
-        "dae-core-types",
-        "dae-datapath",
-        "dae-dns",
+        "config",
+        "core-types",
+        "datapath",
+        "dns",
         "dae-ebpf-loader",
         "dae-ebpf-support",
-        "dae-geodata",
-        "dae-netutil",
-        "dae-outbound-core",
-        "dae-outbound-stream",
-        "dae-product-control",
-        "dae-resident-dataplane",
-        "dae-routing",
-        "dae-runtime-control",
-        "dae-sniffing",
-        "dae-tls"
+        "geodata",
+        "netutil",
+        "dialer",
+        "stream",
+        "control-api",
+        "dataplane",
+        "routing",
+        "runtime-control",
+        "sniffing",
+        "tls"
       ],
       "build": [],
       "dev": [
-        "dae-datapath",
-        "dae-outbound",
-        "dae-product-geodata",
-        "dae-product-control",
-        "dae-resident-dataplane"
+        "datapath",
+        "protocols",
+        "geo-update",
+        "control-api",
+        "dataplane"
       ]
     },
-    "dae-datapath": {
+    "datapath": {
       "layer": "platform",
-      "normal": ["dae-core-types", "dae-netutil"],
+      "normal": ["core-types", "netutil"],
       "build": [],
-      "dev": ["dae-ebpf-support", "dae-golden"]
+      "dev": ["dae-ebpf-support", "golden"]
     },
-    "dae-dns": {
+    "dns": {
       "layer": "platform",
-      "normal": ["dae-core-types", "dae-routing"],
+      "normal": ["core-types", "routing"],
       "build": [],
-      "dev": ["dae-golden"]
+      "dev": ["golden"]
     },
     "dae-ebpf-abi": {
       "layer": "foundation",
@@ -255,7 +255,7 @@
     },
     "dae-ebpf-loader": {
       "layer": "platform",
-      "normal": ["dae-ebpf-support", "dae-runtime-control"],
+      "normal": ["dae-ebpf-support", "runtime-control"],
       "build": ["dae-build-support"],
       "dev": []
     },
@@ -269,54 +269,54 @@
       "layer": "platform",
       "normal": ["dae-ebpf-abi"],
       "build": [],
-      "dev": ["dae-golden"]
+      "dev": ["golden"]
     },
-    "dae-geodata": {
+    "geodata": {
       "layer": "foundation",
       "normal": [],
       "build": [],
-      "dev": ["dae-golden"]
+      "dev": ["golden"]
     },
-    "dae-golden": {
+    "golden": {
       "layer": "foundation",
       "normal": [],
       "build": [],
       "dev": []
     },
-    "dae-netutil": {
+    "netutil": {
       "layer": "foundation",
       "normal": [],
       "build": [],
-      "dev": ["dae-golden"]
+      "dev": ["golden"]
     },
-    "dae-outbound": {
+    "protocols": {
       "layer": "resident-shared",
       "normal": [
-        "dae-core-types",
-        "dae-netutil",
-        "dae-outbound-core",
-        "dae-outbound-quic",
-        "dae-outbound-stream",
-        "dae-tls"
+        "core-types",
+        "netutil",
+        "dialer",
+        "quic",
+        "stream",
+        "tls"
       ],
       "build": [],
-      "dev": ["dae-golden", "dae-outbound-quic"]
+      "dev": ["golden", "quic"]
     },
-    "dae-outbound-core": {
+    "dialer": {
       "layer": "outbound-core",
-      "normal": ["dae-core-types", "dae-netutil"],
+      "normal": ["core-types", "netutil"],
       "build": [],
       "dev": []
     },
-    "dae-outbound-quic": {
+    "quic": {
       "layer": "outbound-quic",
-      "normal": ["dae-outbound-core", "dae-tls", "dae-netutil"],
+      "normal": ["dialer", "tls", "netutil"],
       "build": [],
       "dev": []
     },
-    "dae-outbound-stream": {
+    "stream": {
       "layer": "outbound-stream",
-      "normal": ["dae-outbound-core", "dae-core-types", "dae-netutil"],
+      "normal": ["dialer", "core-types", "netutil"],
       "build": [],
       "dev": []
     },
@@ -326,236 +326,236 @@
       "build": [],
       "dev": []
     },
-    "dae-product-geodata": {
+    "geo-update": {
       "layer": "product-domain",
-      "normal": ["dae-geodata", "dae-product-core", "dae-product-persistence"],
+      "normal": ["geodata", "service-base", "storage"],
       "build": [],
       "dev": []
     },
-    "dae-product-core": {
+    "service-base": {
       "layer": "product-core",
-      "normal": ["dae-config"],
+      "normal": ["config"],
       "build": [],
       "dev": []
     },
-    "dae-product-control": {
+    "control-api": {
       "layer": "product-coordinator",
       "normal": [
-        "dae-config",
-        "dae-netutil",
+        "config",
+        "netutil",
         "dae-product-identity",
-        "dae-product-core",
-        "dae-product-geodata",
-        "dae-product-http",
-        "dae-product-persistence",
-        "dae-product-runtime",
-        "dae-product-subscription"
+        "service-base",
+        "geo-update",
+        "web-server",
+        "storage",
+        "config-apply",
+        "subscription"
       ],
       "build": [],
-      "dev": ["dae-product-geodata"]
+      "dev": ["geo-update"]
     },
-    "dae-product-http": {
+    "web-server": {
       "layer": "product-interface",
-      "normal": ["dae-product-core"],
+      "normal": ["service-base"],
       "build": [],
       "dev": []
     },
-    "dae-product-persistence": {
+    "storage": {
       "layer": "product-persistence",
-      "normal": ["dae-config", "dae-product-core"],
+      "normal": ["config", "service-base"],
       "build": [],
       "dev": []
     },
-    "dae-product-runtime": {
+    "config-apply": {
       "layer": "product-domain",
-      "normal": ["dae-config", "dae-datapath", "dae-product-core", "dae-product-persistence", "dae-resident-core"],
+      "normal": ["config", "datapath", "service-base", "storage", "lifecycle"],
       "build": [],
       "dev": []
     },
-    "dae-product-subscription": {
+    "subscription": {
       "layer": "product-domain",
       "normal": [
-        "dae-outbound-core",
-        "dae-outbound-stream",
-        "dae-product-core",
-        "dae-product-persistence",
-        "dae-tls"
+        "dialer",
+        "stream",
+        "service-base",
+        "storage",
+        "tls"
       ],
       "build": [],
       "dev": []
     },
-    "dae-resident-core": {
+    "lifecycle": {
       "layer": "resident-shared",
-      "normal": ["dae-core-types", "dae-netutil"],
+      "normal": ["core-types", "netutil"],
       "build": [],
       "dev": []
     },
-    "dae-resident-dataplane": {
+    "dataplane": {
       "layer": "resident-coordinator",
       "normal": [
-        "dae-config",
-        "dae-core-types",
-        "dae-datapath",
-        "dae-dns",
+        "config",
+        "core-types",
+        "datapath",
+        "dns",
         "dae-ebpf-support",
-        "dae-geodata",
-        "dae-outbound-core",
-        "dae-outbound-quic",
-        "dae-outbound-stream",
-        "dae-resident-core",
-        "dae-resident-dns",
-        "dae-resident-plan",
-        "dae-resident-runtime",
-        "dae-resident-tcp",
-        "dae-resident-transport",
-        "dae-resident-udp",
-        "dae-routing",
-        "dae-runtime-control",
-        "dae-sniffing",
-        "dae-tls"
+        "geodata",
+        "dialer",
+        "quic",
+        "stream",
+        "lifecycle",
+        "resolver",
+        "adapters",
+        "executor",
+        "tcp",
+        "transport",
+        "udp",
+        "routing",
+        "runtime-control",
+        "sniffing",
+        "tls"
       ],
       "build": [],
       "dev": [
-        "dae-datapath",
-        "dae-outbound",
-        "dae-resident-core",
-        "dae-resident-dns",
-        "dae-resident-plan",
-        "dae-resident-tcp",
-        "dae-resident-transport",
-        "dae-resident-udp"
+        "datapath",
+        "protocols",
+        "lifecycle",
+        "resolver",
+        "adapters",
+        "tcp",
+        "transport",
+        "udp"
       ]
     },
-    "dae-resident-dns": {
+    "resolver": {
       "layer": "resident-domain",
       "normal": [
-        "dae-config",
-        "dae-datapath",
-        "dae-dns",
-        "dae-outbound-core",
-        "dae-outbound-quic",
-        "dae-resident-core",
-        "dae-resident-plan",
-        "dae-resident-transport",
-        "dae-routing",
-        "dae-runtime-control",
-        "dae-tls"
+        "config",
+        "datapath",
+        "dns",
+        "dialer",
+        "quic",
+        "lifecycle",
+        "adapters",
+        "transport",
+        "routing",
+        "runtime-control",
+        "tls"
       ],
       "build": [],
-      "dev": ["dae-datapath", "dae-outbound"]
+      "dev": ["datapath", "protocols"]
     },
-    "dae-resident-model": {
+    "proxy-model": {
       "layer": "resident-shared",
       "normal": [
-        "dae-outbound-core",
-        "dae-outbound-quic",
-        "dae-outbound-stream",
-        "dae-resident-core",
-        "dae-core-types"
+        "dialer",
+        "quic",
+        "stream",
+        "lifecycle",
+        "core-types"
       ],
       "build": [],
       "dev": []
     },
-    "dae-resident-plan": {
+    "adapters": {
       "layer": "resident-shared",
-      "normal": ["dae-resident-model"],
+      "normal": ["proxy-model"],
       "build": [],
       "dev": []
     },
-    "dae-resident-runtime": {
+    "executor": {
       "layer": "resident-coordinator",
-      "normal": ["dae-resident-core"],
+      "normal": ["lifecycle"],
       "build": [],
       "dev": []
     },
-    "dae-resident-tcp": {
+    "tcp": {
       "layer": "resident-domain",
       "normal": [
-        "dae-core-types",
-        "dae-datapath",
+        "core-types",
+        "datapath",
         "dae-ebpf-support",
-        "dae-outbound-core",
-        "dae-outbound-quic",
-        "dae-outbound-stream",
-        "dae-resident-core",
-        "dae-resident-plan",
-        "dae-resident-transport",
-        "dae-routing",
-        "dae-runtime-control",
-        "dae-sniffing",
-        "dae-tls"
+        "dialer",
+        "quic",
+        "stream",
+        "lifecycle",
+        "adapters",
+        "transport",
+        "routing",
+        "runtime-control",
+        "sniffing",
+        "tls"
       ],
       "build": [],
-      "dev": ["dae-outbound", "dae-resident-plan", "dae-resident-transport"]
+      "dev": ["protocols", "adapters", "transport"]
     },
-    "dae-resident-transport": {
+    "transport": {
       "layer": "resident-transport",
       "normal": [
-        "dae-datapath",
-        "dae-dns",
-        "dae-outbound-core",
-        "dae-outbound-quic",
-        "dae-outbound-stream",
-        "dae-resident-core",
-        "dae-resident-model",
-        "dae-runtime-control",
-        "dae-tls"
+        "datapath",
+        "dns",
+        "dialer",
+        "quic",
+        "stream",
+        "lifecycle",
+        "proxy-model",
+        "runtime-control",
+        "tls"
       ],
       "build": [],
-      "dev": ["dae-outbound", "dae-resident-core", "dae-resident-model"]
+      "dev": ["protocols", "lifecycle", "proxy-model"]
     },
-    "dae-resident-udp": {
+    "udp": {
       "layer": "resident-domain",
       "normal": [
-        "dae-core-types",
-        "dae-datapath",
+        "core-types",
+        "datapath",
         "dae-ebpf-support",
-        "dae-outbound-core",
-        "dae-outbound-quic",
-        "dae-outbound-stream",
-        "dae-resident-core",
-        "dae-resident-plan",
-        "dae-resident-transport",
-        "dae-runtime-control"
+        "dialer",
+        "quic",
+        "stream",
+        "lifecycle",
+        "adapters",
+        "transport",
+        "runtime-control"
       ],
       "build": [],
-      "dev": ["dae-outbound", "dae-resident-core", "dae-resident-plan", "dae-resident-transport"]
+      "dev": ["protocols", "lifecycle", "adapters", "transport"]
     },
-    "dae-routing": {
+    "routing": {
       "layer": "platform",
-      "normal": ["dae-core-types"],
+      "normal": ["core-types"],
       "build": [],
-      "dev": ["dae-geodata", "dae-golden", "dae-sniffing"]
+      "dev": ["geodata", "golden", "sniffing"]
     },
-    "dae-runtime-control": {
+    "runtime-control": {
       "layer": "platform",
-      "normal": ["dae-core-types", "dae-ebpf-support", "dae-routing"],
+      "normal": ["core-types", "dae-ebpf-support", "routing"],
       "build": [],
-      "dev": ["dae-golden"]
+      "dev": ["golden"]
     },
-    "dae-sniffing": {
+    "sniffing": {
       "layer": "platform",
-      "normal": ["dae-config-util"],
+      "normal": ["config-util"],
       "build": [],
-      "dev": ["dae-golden"]
+      "dev": ["golden"]
     },
-    "dae-sysdump": {
+    "sysdump": {
       "layer": "foundation",
       "normal": [],
       "build": [],
-      "dev": ["dae-golden"]
+      "dev": ["golden"]
     },
-    "dae-tls": {
+    "tls": {
       "layer": "foundation",
       "normal": [],
       "build": [],
       "dev": []
     },
-    "dae-trace": {
+    "trace": {
       "layer": "foundation",
       "normal": [],
       "build": [],
-      "dev": ["dae-golden"]
+      "dev": ["golden"]
     }
   }
 }

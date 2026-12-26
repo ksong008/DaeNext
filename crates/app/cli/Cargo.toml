@@ -1,0 +1,27 @@
+[package]
+name = "dae-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+blake3.workspace = true
+config.workspace = true
+runtime-control.workspace = true
+core-types.workspace = true
+datapath.workspace = true
+dns.workspace = true
+dae-ebpf-support.workspace = true
+netutil.workspace = true
+dialer.workspace = true
+quic.workspace = true
+stream.workspace = true
+routing.workspace = true
+sniffing.workspace = true
+libc.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+golden.workspace = true

@@ -1,0 +1,42 @@
+[package]
+name = "resolver"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+test-support = []
+test-scalar-udp-send = ["datapath/test-scalar-udp-send"]
+dns-runtime-tests = ["lifecycle/test-support", "adapters/test-support"]
+
+[dependencies]
+config.workspace = true
+datapath.workspace = true
+dns.workspace = true
+dialer.workspace = true
+quic.workspace = true
+lifecycle.workspace = true
+adapters.workspace = true
+transport.workspace = true
+routing.workspace = true
+runtime-control.workspace = true
+tls.workspace = true
+boring.workspace = true
+bytes.workspace = true
+fastrand.workspace = true
+futures-util.workspace = true
+h2.workspace = true
+h3.workspace = true
+h3-quinn.workspace = true
+http.workspace = true
+quinn.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+tokio-boring.workspace = true
+
+[dev-dependencies]
+datapath = { workspace = true, features = ["test-support"] }
+protocols = { workspace = true, features = ["test-support"] }

@@ -1,0 +1,117 @@
+[package]
+name = "dae-daemon"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# Default Rust-native daemon builds include the native Aya/eBPF loader and use
+# the allocator selected by live RSS A/B.
+default = [
+    "product-api",
+    "resident-runtime",
+    "service-contract",
+    "native-ebpf",
+    "allocator-jemalloc",
+    "test-boringssl-tcp-tls",
+    "test-boringssl-quic",
+]
+product-api = [
+    "resident-runtime",
+    "service-contract",
+    "dep:rusqlite",
+]
+resident-runtime = ["service-contract"]
+service-contract = []
+native-ebpf = ["dae-ebpf-loader/native-ebpf", "dae-ebpf-support/aya-loader"]
+allocator-system = []
+allocator-jemalloc = [
+    "dep:tikv-jemallocator",
+    "dep:tikv-jemalloc-ctl",
+    "dep:tikv-jemalloc-sys",
+]
+benchmark-support = ["dataplane/benchmark-support", "control-api/benchmark-support"]
+# Diagnostic-only compile switches used by the transparent-UDP four-quadrant
+# A/B. Production builds leave both unset and use bounded syscall batching.
+test-scalar-udp-recv = [
+    "datapath/test-scalar-udp-recv",
+    "dataplane/test-scalar-udp-recv",
+]
+test-scalar-udp-send = [
+    "datapath/test-scalar-udp-send",
+    "dataplane/test-scalar-udp-send",
+]
+# Build-only provider gate for the staged BoringSSL TCP TLS A/B. This is not a
+# product schema or runtime fallback: a binary has exactly one admitted
+# provider for each TLS shape.
+test-boringssl-tcp-tls = ["dataplane/test-boringssl-tcp-tls"]
+test-boringssl-tls-profile = [
+    "test-boringssl-tcp-tls",
+    "dataplane/test-boringssl-tls-profile",
+]
+test-boringssl-unbuffered-bio = [
+    "test-boringssl-tcp-tls",
+    "dataplane/test-boringssl-unbuffered-bio",
+]
+test-boringssl-quic = [
+    "protocols/test-boringssl-quic",
+    "dataplane/test-boringssl-quic",
+]
+test-anytls-legacy-frame-reader = ["dataplane/test-anytls-legacy-frame-reader"]
+
+[[bin]]
+name = "daed"
+path = "src/bin/daed.rs"
+required-features = ["product-api"]
+
+[[bin]]
+name = "daed-contract-runner"
+path = "src/bin/daed-contract-runner.rs"
+required-features = ["service-contract"]
+
+[dependencies]
+dae-ebpf-loader.workspace = true
+config.workspace = true
+runtime-control.workspace = true
+core-types.workspace = true
+datapath.workspace = true
+dns.workspace = true
+dae-ebpf-support.workspace = true
+geodata.workspace = true
+netutil.workspace = true
+dialer.workspace = true
+stream.workspace = true
+dataplane.workspace = true
+control-api.workspace = true
+routing.workspace = true
+sniffing.workspace = true
+tls.workspace = true
+boring.workspace = true
+brotli.workspace = true
+base64.workspace = true
+bytes.workspace = true
+fastrand.workspace = true
+flate2.workspace = true
+http.workspace = true
+libc.workspace = true
+quinn-udp.workspace = true
+rusqlite = { version = "0.32", features = ["bundled"], optional = true }
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+tokio-boring.workspace = true
+tikv-jemallocator = { workspace = true, optional = true }
+tikv-jemalloc-ctl = { workspace = true, optional = true }
+tikv-jemalloc-sys = { workspace = true, optional = true }
+url.workspace = true
+
+[dev-dependencies]
+datapath = { workspace = true, features = ["test-support"] }
+protocols = { workspace = true, features = ["test-support"] }
+geo-update = { workspace = true, features = ["test-support"] }
+control-api = { workspace = true, features = ["test-support"] }
+dataplane = { workspace = true, features = ["test-support"] }

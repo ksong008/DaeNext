@@ -1,0 +1,369 @@
+use super::*;
+use crate::MeekTransportResourceProfile;
+#[cfg(test)]
+use crate::ResidentRuntimeProfile;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum MeekResponseFraming {
+    ContentLength(usize),
+    Chunked,
+    CloseDelimited,
+}
+
+#[derive(Debug)]
+struct MeekResponseHead {
+    framing: MeekResponseFraming,
+    reusable: bool,
+}
+
+struct MeekHttpResponse {
+    body: Vec<u8>,
+    reusable: bool,
+}
+
+struct MeekBodyReader<'a, R> {
+    client: &'a mut R,
+    buffered: VecDeque<u8>,
+    deadline: runtime_control::AbsoluteDeadline,
+    wire_bytes: usize,
+    wire_limit: usize,
+}
+
+pub async fn meek_round_trip_async(
+    binding: &ResidentProxyBinding,
+    options: &MeekRoundTripOptions,
+    body: &[u8],
+) -> Result<Vec<u8>, String> {
+    let resources = MeekTransportResourceProfile::selected();
+    if body.len() > ::stream::shared_transport::contract::MEEK_MAX_WRITE {
+        return Err(format!(
+            "Meek polling request body exceeds the selected limit ({})",
+            ::stream::shared_transport::contract::MEEK_MAX_WRITE
+        ));
+    }
+    let request = meek_http_request(options, body)
+        .map_err(|err| format!("build Meek polling request: {err}"))?;
+    let request_header_bytes = request.len().saturating_sub(body.len());
+    if request_header_bytes > resources.response_header_bytes() {
+        return Err(format!(
+            "Meek polling request header exceeds the selected limit ({})",
+            resources.response_header_bytes()
+        ));
+    }
+
+    let deadline =
+        runtime_control::AbsoluteDeadline::from_now(Instant::now(), RESIDENT_CONNECT_TIMEOUT);
+    let mut lease = acquire_meek_transport(binding.clone(), deadline).await?;
+
+    let result = async {
+        let remaining = meek_deadline_remaining(deadline, "write Meek polling request")?;
+        time::timeout(
+            remaining,
+            lease
+                .client_mut()
+                .write_plain_all(&request, "write Meek polling request"),
+        )
+        .await
+        .map_err(|_| "write Meek polling request deadline elapsed".to_owned())??;
+        read_meek_http_response_async(lease.client_mut(), deadline, resources).await
+    }
+    .await;
+    match result {
+        Ok(response) if response.reusable => {
+            lease.recycle();
+            Ok(response.body)
+        }
+        Ok(response) => {
+            if let Some(remaining) = deadline.remaining_at(Instant::now()) {
+                let _ = time::timeout(remaining, lease.client_mut().shutdown()).await;
+            }
+            Ok(response.body)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn meek_deadline_remaining(
+    deadline: runtime_control::AbsoluteDeadline,
+    operation: &str,
+) -> Result<Duration, String> {
+    deadline
+        .remaining_at(Instant::now())
+        .ok_or_else(|| format!("{operation} deadline elapsed"))
+}
+
+async fn read_meek_http_response_async<R>(
+    client: &mut R,
+    deadline: runtime_control::AbsoluteDeadline,
+    resources: MeekTransportResourceProfile,
+) -> Result<MeekHttpResponse, String>
+where
+    R: AsyncRead + Unpin,
+{
+    let mut data = Vec::new();
+    let mut buf = [0_u8; 1024];
+    let head_end = loop {
+        let read = read_meek_bytes(client, &mut buf, deadline, "read Meek response head").await?;
+        if read == 0 {
+            return Err("Meek response closed before header".to_owned());
+        }
+        data.extend_from_slice(&buf[..read]);
+        if let Some(index) = data.windows(4).position(|window| window == b"\r\n\r\n") {
+            let head_end = index + 4;
+            if head_end > resources.response_header_bytes() {
+                return Err(format!(
+                    "Meek response header exceeds the selected limit ({})",
+                    resources.response_header_bytes()
+                ));
+            }
+            break head_end;
+        }
+        if data.len() > resources.response_header_bytes() {
+            return Err(format!(
+                "Meek response header exceeds the selected limit ({})",
+                resources.response_header_bytes()
+            ));
+        }
+    };
+    let head = MeekResponseHead::parse(&data[..head_end], resources.response_body_bytes())?;
+    let wire_bytes = data.len();
+    let body_prefix = data.split_off(head_end);
+    let reader = MeekBodyReader {
+        client,
+        buffered: VecDeque::from(body_prefix),
+        deadline,
+        wire_bytes,
+        wire_limit: resources.response_wire_bytes(),
+    };
+    let body = match head.framing {
+        MeekResponseFraming::ContentLength(length) => reader.read_content_length(length).await,
+        MeekResponseFraming::Chunked => reader.read_chunked(resources.response_body_bytes()).await,
+        MeekResponseFraming::CloseDelimited => {
+            reader
+                .read_close_delimited(resources.response_body_bytes())
+                .await
+        }
+    }?;
+    Ok(MeekHttpResponse {
+        body,
+        reusable: head.reusable && !matches!(head.framing, MeekResponseFraming::CloseDelimited),
+    })
+}
+
+async fn read_meek_bytes<R>(
+    client: &mut R,
+    buf: &mut [u8],
+    deadline: runtime_control::AbsoluteDeadline,
+    operation: &str,
+) -> Result<usize, String>
+where
+    R: AsyncRead + Unpin,
+{
+    let remaining = meek_deadline_remaining(deadline, operation)?;
+    time::timeout(remaining, client.read(buf))
+        .await
+        .map_err(|_| format!("{operation} deadline elapsed"))?
+        .map_err(|error| format!("{operation}: {error}"))
+}
+
+impl MeekResponseHead {
+    fn parse(head: &[u8], body_limit: usize) -> Result<Self, String> {
+        validate_http_status(head, 200)
+            .map_err(|error| format!("validate Meek response: {error}"))?;
+        let text = std::str::from_utf8(head)
+            .map_err(|error| format!("Meek response head utf8: {error}"))?;
+        let http11 = text
+            .split("\r\n")
+            .next()
+            .is_some_and(|status| status.starts_with("HTTP/1.1 "));
+        let mut content_length = None;
+        let mut transfer_encodings = Vec::new();
+        let mut connection_close = false;
+        for line in text.split("\r\n").skip(1) {
+            let Some((name, value)) = line.split_once(':') else {
+                continue;
+            };
+            if name.eq_ignore_ascii_case("content-length") {
+                if content_length.is_some() {
+                    return Err("Meek response contains duplicate Content-Length".to_owned());
+                }
+                let parsed = value
+                    .trim()
+                    .parse::<usize>()
+                    .map_err(|error| format!("parse Meek response Content-Length: {error}"))?;
+                if parsed > body_limit {
+                    return Err(format!(
+                        "Meek response body exceeds the selected limit ({body_limit})"
+                    ));
+                }
+                content_length = Some(parsed);
+            } else if name.eq_ignore_ascii_case("transfer-encoding") {
+                transfer_encodings.extend(
+                    value
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|encoding| !encoding.is_empty())
+                        .map(str::to_ascii_lowercase),
+                );
+            } else if name.eq_ignore_ascii_case("connection") {
+                connection_close |= value
+                    .split(',')
+                    .map(str::trim)
+                    .any(|token| token.eq_ignore_ascii_case("close"));
+            }
+        }
+        if !transfer_encodings.is_empty() {
+            if content_length.is_some() {
+                return Err(
+                    "Meek response cannot combine Transfer-Encoding and Content-Length".to_owned(),
+                );
+            }
+            if transfer_encodings.as_slice() != ["chunked"] {
+                return Err("Meek response uses an unsupported Transfer-Encoding".to_owned());
+            }
+            return Ok(Self {
+                framing: MeekResponseFraming::Chunked,
+                reusable: http11 && !connection_close,
+            });
+        }
+        Ok(Self {
+            framing: content_length.map_or(
+                MeekResponseFraming::CloseDelimited,
+                MeekResponseFraming::ContentLength,
+            ),
+            reusable: http11 && !connection_close && content_length.is_some(),
+        })
+    }
+}
+
+impl<R> MeekBodyReader<'_, R>
+where
+    R: AsyncRead + Unpin,
+{
+    async fn fill(&mut self, operation: &str) -> Result<usize, String> {
+        let mut buf = [0_u8; 1024];
+        let read = read_meek_bytes(self.client, &mut buf, self.deadline, operation).await?;
+        self.wire_bytes = self.wire_bytes.saturating_add(read);
+        if self.wire_bytes > self.wire_limit {
+            return Err(format!(
+                "Meek response wire bytes exceed the selected limit ({})",
+                self.wire_limit
+            ));
+        }
+        self.buffered.extend(&buf[..read]);
+        Ok(read)
+    }
+
+    async fn read_content_length(mut self, length: usize) -> Result<Vec<u8>, String> {
+        if self.buffered.len() > length {
+            return Err("Meek response contains bytes beyond Content-Length".to_owned());
+        }
+        let mut body = Vec::with_capacity(length);
+        body.extend(self.buffered.drain(..));
+        while body.len() < length {
+            let read = self.fill("read Meek response body").await?;
+            if read == 0 {
+                return Err("Meek response closed before Content-Length was satisfied".to_owned());
+            }
+            let remaining = length - body.len();
+            if self.buffered.len() > remaining {
+                return Err("Meek response contains bytes beyond Content-Length".to_owned());
+            }
+            body.extend(self.buffered.drain(..));
+        }
+        Ok(body)
+    }
+
+    async fn read_close_delimited(mut self, body_limit: usize) -> Result<Vec<u8>, String> {
+        let mut body = Vec::new();
+        loop {
+            if body.len().saturating_add(self.buffered.len()) > body_limit {
+                return Err(format!(
+                    "Meek response body exceeds the selected limit ({body_limit})"
+                ));
+            }
+            body.extend(self.buffered.drain(..));
+            if self.fill("read close-delimited Meek response body").await? == 0 {
+                return Ok(body);
+            }
+        }
+    }
+
+    async fn read_chunked(mut self, body_limit: usize) -> Result<Vec<u8>, String> {
+        let mut body = Vec::new();
+        loop {
+            let size_line = self.read_line("read Meek chunk size").await?;
+            let size_text = size_line
+                .split_once(';')
+                .map_or(size_line.as_str(), |(size, _)| size)
+                .trim();
+            let size = usize::from_str_radix(size_text, 16)
+                .map_err(|error| format!("parse Meek response chunk size: {error}"))?;
+            if size == 0 {
+                loop {
+                    if self.read_line("read Meek chunk trailer").await?.is_empty() {
+                        if !self.buffered.is_empty() {
+                            return Err(
+                                "Meek response contains bytes beyond chunked framing".to_owned()
+                            );
+                        }
+                        return Ok(body);
+                    }
+                }
+            }
+            if body.len().saturating_add(size) > body_limit {
+                return Err(format!(
+                    "Meek response body exceeds the selected limit ({body_limit})"
+                ));
+            }
+            self.read_exact_into(&mut body, size).await?;
+            let ending = self.read_exact(2, "read Meek chunk terminator").await?;
+            if ending.as_slice() != b"\r\n" {
+                return Err("Meek response chunk is missing its terminating CRLF".to_owned());
+            }
+        }
+    }
+
+    async fn read_line(&mut self, operation: &str) -> Result<String, String> {
+        loop {
+            let contiguous = self.buffered.make_contiguous();
+            if let Some(index) = contiguous.windows(2).position(|window| window == b"\r\n") {
+                let line = self.buffered.drain(..index).collect::<Vec<_>>();
+                self.buffered.drain(..2);
+                return String::from_utf8(line)
+                    .map_err(|error| format!("{operation} is not valid UTF-8: {error}"));
+            }
+            if self.buffered.len() > 1024 {
+                return Err(format!("{operation} exceeds the line limit (1024)"));
+            }
+            if self.fill(operation).await? == 0 {
+                return Err(format!("{operation} closed before CRLF"));
+            }
+        }
+    }
+
+    async fn read_exact_into(&mut self, output: &mut Vec<u8>, length: usize) -> Result<(), String> {
+        let bytes = self.read_exact(length, "read Meek chunk data").await?;
+        output.extend_from_slice(&bytes);
+        Ok(())
+    }
+
+    async fn read_exact(&mut self, length: usize, operation: &str) -> Result<Vec<u8>, String> {
+        while self.buffered.len() < length {
+            if self.fill(operation).await? == 0 {
+                return Err(format!("{operation} closed before completion"));
+            }
+        }
+        Ok(self.buffered.drain(..length).collect())
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/vless_handlers/meek/helpers.rs"]
+mod test_helpers;
+#[cfg(test)]
+use self::test_helpers::read_meek_http_response_body_async;
+
+#[cfg(test)]
+#[path = "../../tests/unit/vless_handlers/meek.rs"]
+mod tests;

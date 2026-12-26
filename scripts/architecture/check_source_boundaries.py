@@ -105,6 +105,38 @@ def changes(root: Path, base: str, sizes: dict[Path, int]) -> dict[Path, int] | 
     return delta
 
 
+# Old Git bases can contain flat or grouped full package names. Ordinary
+# renames only drop a prefix. Keep the non-mechanical translations explicit.
+RENAMED_PACKAGES = {
+    "dae-product-core": "service-base",
+    "dae-product-control": "control-api",
+    "dae-product-http": "web-server",
+    "dae-product-geodata": "geo-update",
+    "dae-product-persistence": "storage",
+    "dae-product-runtime": "config-apply",
+    "dae-resident-core": "lifecycle",
+    "dae-resident-dns": "resolver",
+    "dae-resident-model": "proxy-model",
+    "dae-resident-plan": "adapters",
+    "dae-resident-runtime": "executor",
+    "dae-outbound": "protocols",
+    "dae-outbound-core": "dialer",
+}
+
+
+def historical_root(path: Path, packages: dict[str, Path]) -> tuple[Path, Path]:
+    parts = path.parts
+    depth = 3 if len(parts) > 3 and parts[2].startswith("dae-") else 2
+    previous = Path(*parts[:depth])
+    name = previous.name
+    if name not in packages:
+        for prefix in ("dae-resident-", "dae-product-", "dae-outbound-", "dae-"):
+            if name.startswith(prefix):
+                name = RENAMED_PACKAGES.get(name, name.removeprefix(prefix))
+                break
+    return previous, packages.get(name, previous)
+
+
 def summarize(
     sizes: dict[Path, int], subtrees: set[Path], packages: dict[str, Path]
 ) -> dict[Path, Counter[str]]:
@@ -114,10 +146,7 @@ def summarize(
         # Match package roots, never a module with a package-like name.
         package = next((parent for parent in path.parents if parent in roots), None)
         if package is None:
-            # A move from the old flat layout contributes to the same package
-            # and owner subtree. Keep reporting deleted or unregistered files.
-            previous = Path(*path.parts[:2])
-            package = packages.get(previous.name, previous)
+            previous, package = historical_root(path, packages)
             path = package / path.relative_to(previous)
         kind = "tests" if is_test_path(path) else "production"
         totals[package][kind] += lines
@@ -140,9 +169,10 @@ def report(root: Path, subtrees: set[Path], base: str, packages: dict[str, Path]
     else:
         print(f"Source growth against {base} includes working tree changes.")
     print(f"{'Rust lines':<49} {'non-test':>9} {'tests':>9}   change (non-test / tests)")
+    by_root = {path: name for name, path in packages.items()}
     for path in sorted(totals.keys() | growth.keys() | subtrees):
         values = totals.get(path, Counter())
-        label = f"  {path}" if path in subtrees else path.name
+        label = f"  {path}" if path in subtrees else by_root.get(path, str(path))
         row = f"{label:<49} {values['production']:>9} {values['tests']:>9}"
         if delta is not None:
             change = growth.get(path, Counter())
