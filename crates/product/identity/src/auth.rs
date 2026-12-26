@@ -232,6 +232,7 @@ fn hash_password_legacy_shake256(salt: &[u8], password: &str) -> String {
     hex_encode(&hash)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn legacy_password_hash_for_test(salt: &[u8], password: &str) -> String {
     hash_password_legacy_shake256(salt, password)
 }

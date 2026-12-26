@@ -8,7 +8,7 @@ repository.workspace = true
 
 [features]
 default = []
-test-support = ["storage/test-support"]
+test-support = ["identity/test-support", "storage/test-support"]
 benchmark-support = ["config-apply/benchmark-support"]
 
 [dependencies]
