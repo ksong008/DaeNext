@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use dae_ebpf_support::{
+use ::support::{
     DaeParamInput, TcAttachDirection, TcAttachTarget, TcBpfAttachSpec, TcCommandSpec,
     write_param_aware_object,
 };

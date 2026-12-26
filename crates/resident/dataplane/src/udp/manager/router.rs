@@ -4,8 +4,8 @@ use std::os::fd::OwnedFd;
 use ::dns::DNS_DEFAULT_PORT;
 use ::routing::userspace::MatchOutcome;
 use ::routing::{Query, RoutingMatcher};
+use ::support::{BpfRoutingResult, RuntimeMapLookupHandle, open_map_fd};
 use core_types::OutboundIndex;
-use dae_ebpf_support::{BpfRoutingResult, RuntimeMapLookupHandle, open_map_fd};
 use datapath::{
     OUTBOUND_BLOCK, OUTBOUND_CONTROL_PLANE_ROUTING, OUTBOUND_DIRECT, TcpDialMode,
     outbound_is_reserved,

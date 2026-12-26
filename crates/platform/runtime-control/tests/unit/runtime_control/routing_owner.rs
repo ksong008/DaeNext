@@ -151,7 +151,7 @@ pub(super) fn routing_native_plan_rejects_invalid_fallback_and_lpm_template() {
         RoutingNativePlanError::InvalidLpmTemplate {
             field: "key_size",
             got: 1,
-            want: std::mem::size_of::<dae_ebpf_support::BpfLpmKey>() as u32,
+            want: std::mem::size_of::<::support::BpfLpmKey>() as u32,
         }
     );
 }

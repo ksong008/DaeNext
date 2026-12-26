@@ -35,12 +35,12 @@ class GenerationFenceChecksTest(unittest.TestCase):
                 (folder / "src").rename(folder / "moved")
                 self.assertTrue(any("missing" in e for e in validate(root)))
 
-    def test_short_directory_for_stable_cargo_name(self) -> None:
+    def test_directory_must_match_package_name(self) -> None:
         root = Path("/project")
         folder = Path("crates/app/daemon")
-        record = dict(id="a", name="dae-daemon", manifest_path=str(root / folder / "Cargo.toml"))
+        record = dict(id="a", name="daemon", manifest_path=str(root / folder / "Cargo.toml"))
         info = dict(packages=[record], workspace_members=["a"])
-        self.assertEqual(package_dirs(root, info), {"dae-daemon": folder})
+        self.assertEqual(package_dirs(root, info), {"daemon": folder})
         for path in ("crates/app/other", "crates/app/../app/daemon", "elsewhere/app/daemon"):
             record["manifest_path"] = str(root / path / "Cargo.toml")
             with self.assertRaises(ValueError):

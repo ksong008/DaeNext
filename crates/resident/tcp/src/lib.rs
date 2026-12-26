@@ -38,10 +38,10 @@ use ::stream::{
         VMessAeadTcpClientSessionStart, aead_tcp_response_reader_from_buffer,
     },
 };
+use ::support::BpfRoutingResult;
 use bytes::Bytes;
 #[cfg(test)]
 use core_types::OutboundIndex;
-use dae_ebpf_support::BpfRoutingResult;
 use datapath::TcpDirectDialReport;
 #[cfg(test)]
 use datapath::{OUTBOUND_BLOCK, OUTBOUND_DIRECT};

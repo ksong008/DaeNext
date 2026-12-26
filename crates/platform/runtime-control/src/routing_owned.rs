@@ -1,6 +1,6 @@
 use std::io;
 
-use dae_ebpf_support::apply_routing_maps_with_lpm_build_by_id;
+use ::support::apply_routing_maps_with_lpm_build_by_id;
 
 use crate::routing_native::{
     LpmMapTemplate, RoutingNativeBuildPlan, RoutingNativeFallback, RoutingNativePlanError,

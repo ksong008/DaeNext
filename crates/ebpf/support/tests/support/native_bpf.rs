@@ -35,7 +35,7 @@ pub(crate) fn build_aya_compatible_bpf_object(root: &Path, output: &Path) {
         .arg("--manifest-path")
         .arg(workspace_root.join("Cargo.toml"))
         .arg("-p")
-        .arg("dae-ebpf-program")
+        .arg("program")
         .arg("--target")
         .arg("bpfel-unknown-none")
         .arg("--release")

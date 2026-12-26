@@ -5,12 +5,12 @@ use std::os::fd::OwnedFd;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ::support::{BpfRoutingResult, RuntimeMapLookupHandle, open_map_fd};
 use ::transport::{
     AnyTlsOwnerRegistryHandle, Hysteria2OwnerRegistryHandle, JuicityOwnerRegistryHandle,
     TuicOwnerRegistryHandle,
 };
 use adapters::{ResidentProxyBinding, effective_so_mark_from_dae};
-use dae_ebpf_support::{BpfRoutingResult, RuntimeMapLookupHandle, open_map_fd};
 use datapath::{
     OUTBOUND_BLOCK, OUTBOUND_CONTROL_PLANE_ROUTING, OUTBOUND_DIRECT, TcpDialMode,
     choose_dial_target, outbound_is_reserved,

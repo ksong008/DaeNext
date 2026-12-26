@@ -326,7 +326,7 @@ cargo test --locked -p dataplane --test dataplane_facade
 Run the service contract tests:
 
 ```bash
-cargo test -p dae-daemon --test service_contract
+cargo test -p daemon --test service_contract
 ```
 
 Build the Rust `dae` binary:
@@ -357,7 +357,7 @@ temporary Cargo path override for `aya-obj` 0.6.0, which lacks x86 bindings.
 The helper adapts the 32-bit little-endian Linux bindings, checks BPF field
 offsets at compile time and leaves the Cargo registry untouched.
 
-The default `dae-daemon` feature set enables the product API, resident runtime,
+The default `daemon` feature set enables the product API, resident runtime,
 native Aya/eBPF loader, jemalloc, and Craftls. TCP TLS and QUIC use the patched
 Rustls implementation with AWS-LC cryptography.
 
@@ -563,7 +563,7 @@ reference checkout described in [the Craftls experiments](experiments/craftls-po
 Inspect the effective feature graph when changing a build configuration:
 
 ```bash
-cargo tree -p dae-daemon -e features
+cargo tree -p daemon -e features
 ```
 
 GitHub CI and release workflows run only on manual dispatch. The same test gates

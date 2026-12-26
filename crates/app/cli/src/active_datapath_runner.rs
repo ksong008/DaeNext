@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use dae_ebpf_support::{
+use ::support::{
     DaeParamInput, FeatureGateReport, PinnedMapAction, TPROXY_MARK, Version, build_dae_param,
     map_catalog, pinned_map_action, pinned_reuse_maps,
 };

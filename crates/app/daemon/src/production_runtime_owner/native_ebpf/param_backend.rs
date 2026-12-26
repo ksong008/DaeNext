@@ -31,7 +31,7 @@ pub(crate) fn prepare_native_param_object(
         };
     }
     let map_profile = selected_native_map_profile();
-    let mut param = dae_ebpf_support::build_dae_param_with_protection(
+    let mut param = ::support::build_dae_param_with_protection(
         DaeParamInput {
             tproxy_port: options.tproxy_port,
             control_plane_pid: std::process::id(),

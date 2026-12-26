@@ -17,7 +17,7 @@ PRODUCT_SERVER = pathlib.Path("src/daed_product/cli_commands/server.rs")
 
 def validate(root: pathlib.Path) -> list[str]:
     errors: list[str] = []
-    daemon = package_dirs(root).get("dae-daemon")
+    daemon = package_dirs(root).get("daemon")
     if daemon is None:
         return ["daemon package is missing"]
     resident_path = root / daemon / RESIDENT_SERVICE

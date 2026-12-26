@@ -1,5 +1,5 @@
 [package]
-name = "dae-ebpf-program"
+name = "program"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,6 +7,8 @@ license.workspace = true
 repository.workspace = true
 
 [lib]
+# The nested loader build expects libdae_ebpf_program.so.
+name = "dae_ebpf_program"
 crate-type = ["cdylib"]
 
 [features]
@@ -17,4 +19,4 @@ trace-program = []
 
 [dependencies]
 aya-ebpf.workspace = true
-dae-ebpf-abi.workspace = true
+abi.workspace = true

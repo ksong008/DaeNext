@@ -4,7 +4,7 @@ use ::lifecycle::ResidentDataplaneMetrics;
 use ::sniffing::{
     PACKET_SNIFFER_MAX_BUFFERED_BYTES, QuicInitialSni, QuicInitialSniffer, SniffingError,
 };
-use dae_ebpf_support::BpfRoutingResult;
+use ::support::BpfRoutingResult;
 use datapath::OUTBOUND_CONTROL_PLANE_ROUTING;
 
 use super::router::ResidentUdpRouter;

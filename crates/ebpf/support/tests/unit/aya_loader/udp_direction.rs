@@ -277,7 +277,7 @@ fn udp_datapath_cost_by_direction_and_rule_depth() {
                             }
                         } else {
                             BpfMatchSet {
-                                kind: dae_ebpf_abi::MATCH_TYPE_PORT,
+                                kind: ::abi::MATCH_TYPE_PORT,
                                 outbound: 1,
                                 ..Default::default()
                             }
@@ -476,9 +476,8 @@ fn cached_udp_policy_observes_updates_and_packet_dependencies() {
 
         // Never wrap onto a live generation when all tags have been used.
         let mut exhausted = BpfMatchSet::default();
-        exhausted.value[..4]
-            .copy_from_slice(&dae_ebpf_abi::ROUTING_POLICY_MAX_GENERATION.to_ne_bytes());
-        write(dae_ebpf_abi::ROUTING_POLICY_SLOT, exhausted);
+        exhausted.value[..4].copy_from_slice(&::abi::ROUTING_POLICY_MAX_GENERATION.to_ne_bytes());
+        write(::abi::ROUTING_POLICY_SLOT, exhausted);
         publish(block);
         assert_eq!(invoke(&data), 2);
         write(0, fallback);
@@ -663,11 +662,11 @@ fn dynamic_policy_uses_all_twelve_slot_bits() {
     let name = "tproxy_lan_ingress_l2";
     load(&mut loaded, name);
     let (pkt, _, key) = flow(false);
-    assert_eq!(dae_ebpf_abi::MAX_LPM_NUM, 2056);
+    assert_eq!(::abi::MAX_LPM_NUM, 2056);
     let outer = map_fd(&loaded, "lpm_array_map");
     let routes = map_fd(&loaded, "routing_map");
     let mut rule = BpfMatchSet {
-        kind: dae_ebpf_abi::MATCH_TYPE_IP_SET,
+        kind: ::abi::MATCH_TYPE_IP_SET,
         outbound: 1,
         ..Default::default()
     };
@@ -678,7 +677,7 @@ fn dynamic_policy_uses_all_twelve_slot_bits() {
     };
     update_map_elem_bytes(routes, &1u32.to_ne_bytes(), bytes(&fallback)).unwrap();
     for (i, slot) in [7u32, 2047, 2048, 2055, 2056].into_iter().enumerate() {
-        let args = [11u32, 20, 4, dae_ebpf_abi::MAX_LPM_SIZE, 1];
+        let args = [11u32, 20, 4, ::abi::MAX_LPM_SIZE, 1];
         // SAFETY: the array holds the initialized map creation fields.
         let fd = unsafe {
             libc::syscall(

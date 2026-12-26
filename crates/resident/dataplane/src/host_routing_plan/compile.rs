@@ -73,7 +73,7 @@ fn add_function_match_sets(
             let mut prefixes = prefixes;
             prefixes.sort_unstable_by_key(|prefix| (prefix.addr(), prefix.bits()));
             prefixes.dedup();
-            if prefixes.len() > dae_ebpf_support::abi::MAX_LPM_SIZE as usize {
+            if prefixes.len() > ::support::abi::MAX_LPM_SIZE as usize {
                 return Err(PolicyError::new(
                     PolicyErrorKind::Limit,
                     format!("resident LPM prefix limit exceeded: {}", prefixes.len()),

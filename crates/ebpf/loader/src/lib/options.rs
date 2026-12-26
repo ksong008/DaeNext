@@ -118,10 +118,10 @@ pub(super) struct TcAttachPinOptions {
     pub(super) program_name: String,
     pub(super) iface: String,
     pub(super) netns: Option<String>,
-    pub(super) direction: dae_ebpf_support::TcAttachDirection,
+    pub(super) direction: ::support::TcAttachDirection,
     pub(super) priority: u16,
     pub(super) handle: u32,
-    pub(super) backend: dae_ebpf_support::AttachBackend,
+    pub(super) backend: ::support::AttachBackend,
     pub(super) filter_name: Option<String>,
 }
 

@@ -1,22 +1,26 @@
 [package]
-name = "dae-bench"
+name = "bench"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[[bin]]
+name = "dae-bench"
+path = "src/main.rs"
+
 [dependencies]
 base64.workspace = true
 bytes.workspace = true
-dae-cli.workspace = true
+cli.workspace = true
 config.workspace = true
 config-util.workspace = true
 runtime-control.workspace = true
 core-types.workspace = true
-dae-daemon = { workspace = true, features = ["benchmark-support", "native-ebpf", "product-api"] }
+daemon = { workspace = true, features = ["benchmark-support", "native-ebpf", "product-api"] }
 datapath.workspace = true
 dns.workspace = true
-dae-ebpf-support.workspace = true
+support.workspace = true
 geodata.workspace = true
 netutil.workspace = true
 golden.workspace = true

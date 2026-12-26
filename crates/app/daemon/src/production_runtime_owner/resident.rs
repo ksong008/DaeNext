@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::thread;
 
 use ::config::Config;
-use dae_ebpf_support::{
+use ::support::{
     AttachBackend, LiveLoadedTproxyListenSocketMap, RuntimeMapCapacity, RuntimeMapSnapshot,
     dae_cgroup_attach_matrix, map_capacity_by_id, map_capacity_fast_by_id, map_catalog, map_ids,
     runtime_map_name_matches,

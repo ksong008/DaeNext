@@ -25,7 +25,7 @@ fn bench_cli_validate_minimal_config(iters: u64, warmup: u64) -> Result<Measurem
     let measurement = measure(
         || {
             let result =
-                dae_cli::validate_config_file(black_box(&path)).expect("cli validate config");
+                ::cli::validate_config_file(black_box(&path)).expect("cli validate config");
             black_box(result as u64)
         },
         iters,
@@ -37,7 +37,7 @@ fn bench_cli_validate_minimal_config(iters: u64, warmup: u64) -> Result<Measurem
 fn bench_cli_export_outline(iters: u64, warmup: u64) -> Result<Measurement, String> {
     Ok(measure(
         || {
-            let outline = dae_cli::export_outline_json(black_box("unknown"));
+            let outline = ::cli::export_outline_json(black_box("unknown"));
             black_box(outline.len() as u64)
         },
         iters,

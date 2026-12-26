@@ -28,7 +28,7 @@ REQUIRED_OWNERSHIP_FILES = (
     "config-apply/src/benchmark.rs",
     "web-server/src/route_audit.rs",
     "service-base/src/package.rs",
-    "dae-product-identity/src/auth.rs",
+    "identity/src/auth.rs",
     "storage/src/json_storage.rs",
     "storage/src/state.rs",
     "subscription/src/group_store.rs",
@@ -125,7 +125,7 @@ FORBIDDEN_DAEMON_DEFINITIONS = (
     "subscription_node_row_value",
 )
 DAEMON_CRATE_REFERENCE = re.compile(
-    r"\b(?:dae_daemon\s*::|(?:pub\s+)?use\s+dae_daemon\b|extern\s+crate\s+dae_daemon\b)"
+    r"(?<![\w:-])(?:(?:::)?daemon\s*::|use\s+(?:::)?daemon\b|extern\s+crate\s+daemon\b)"
 )
 # Anchor at crate roots. Nested names such as crate::lifecycle are local modules.
 DAEMON_RESIDENT_INTERNAL_REFERENCE = re.compile(
@@ -151,9 +151,9 @@ def rust_sources(root: pathlib.Path) -> list[pathlib.Path]:
 def validate(root: pathlib.Path) -> list[str]:
     errors: list[str] = []
     packages = package_dirs(root)
-    if "dae-daemon" not in packages:
+    if "daemon" not in packages:
         return ["daemon source directory is missing"]
-    daemon_root = root / packages["dae-daemon"] / "src"
+    daemon_root = root / packages["daemon"] / "src"
     product_roots: list[tuple[str, pathlib.Path]] = []
     for crate in REQUIRED_CRATES:
         if crate not in packages:

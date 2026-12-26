@@ -12,7 +12,7 @@ benchmark-support = ["config-apply/benchmark-support"]
 
 [dependencies]
 config.workspace = true
-dae-product-identity.workspace = true
+identity.workspace = true
 geo-update.workspace = true
 service-base.workspace = true
 web-server.workspace = true

@@ -28,7 +28,7 @@ class ProductBoundaryGateTests(unittest.TestCase):
             path = root / "crates" / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("pub struct Owner;\n", encoding="utf-8")
-        (root / "crates" / "dae-daemon" / "src" / "daed_product").mkdir(
+        (root / "crates" / "daemon" / "src" / "daed_product").mkdir(
             parents=True
         )
         return root
@@ -54,7 +54,7 @@ class ProductBoundaryGateTests(unittest.TestCase):
 
     def test_rejects_returned_daemon_implementation(self) -> None:
         root = self.fixture()
-        returned = root / "crates" / "dae-daemon" / "src" / "daed_product" / "auth_runtime"
+        returned = root / "crates" / "daemon" / "src" / "daed_product" / "auth_runtime"
         returned.mkdir()
         (returned / "mod.rs").write_text("pub struct Returned;\n", encoding="utf-8")
         errors = MODULE.validate(root)
@@ -62,7 +62,7 @@ class ProductBoundaryGateTests(unittest.TestCase):
 
     def test_rejects_returned_daemon_function(self) -> None:
         root = self.fixture()
-        returned = root / "crates" / "dae-daemon" / "src" / "daed_product" / "adapter.rs"
+        returned = root / "crates" / "daemon" / "src" / "daed_product" / "adapter.rs"
         returned.write_text("fn list_subscriptions_value() {}\n", encoding="utf-8")
         errors = MODULE.validate(root)
         self.assertTrue(any("function returned to daemon" in error for error in errors))
@@ -70,27 +70,37 @@ class ProductBoundaryGateTests(unittest.TestCase):
     def test_rejects_product_to_daemon_reference(self) -> None:
         root = self.fixture()
         source = root / "crates" / MODULE.REQUIRED_CRATES[0] / "src" / "lib.rs"
-        source.write_text("use dae_daemon::daed_product::State;\n", encoding="utf-8")
+        source.write_text("use daemon::daed_product::State;\n", encoding="utf-8")
         errors = MODULE.validate(root)
         self.assertTrue(any("references daemon" in error for error in errors))
 
+    def test_daemon_paths_distinguish_external_and_local_imports(self) -> None:
+        root = self.fixture()
+        source = root / "crates" / MODULE.REQUIRED_CRATES[0] / "src" / "lib.rs"
+        source.write_text("use crate::daemon::State;\n", encoding="utf-8")
+        self.assertEqual(MODULE.validate(root), [])
+        for line in ("use ::daemon as service;", "pub use ::daemon;", "fn f() { ::daemon::run(); }"):
+            with self.subTest(line=line):
+                source.write_text(line, encoding="utf-8")
+                self.assertTrue(any("references daemon" in error for error in MODULE.validate(root)))
+
     def test_rejects_daemon_bypassing_resident_facade(self) -> None:
         root = self.fixture()
-        source = root / "crates" / "dae-daemon" / "src" / "resident.rs"
+        source = root / "crates" / "daemon" / "src" / "resident.rs"
         source.write_text("use tcp::State;\n", encoding="utf-8")
         errors = MODULE.validate(root)
         self.assertTrue(any("bypasses resident facade" in error for error in errors))
 
     def test_rejects_bare_daemon_resident_import(self) -> None:
         root = self.fixture()
-        source = root / "crates" / "dae-daemon" / "src" / "resident.rs"
+        source = root / "crates" / "daemon" / "src" / "resident.rs"
         source.write_text("use tcp;\n", encoding="utf-8")
         errors = MODULE.validate(root)
         self.assertTrue(any("bypasses resident facade" in error for error in errors))
 
     def test_rejects_daemon_bypassing_product_coordinator(self) -> None:
         root = self.fixture()
-        source = root / "crates" / "dae-daemon" / "src" / "product.rs"
+        source = root / "crates" / "daemon" / "src" / "product.rs"
         source.write_text("use config_apply::State;\n", encoding="utf-8")
         errors = MODULE.validate(root)
         self.assertTrue(any("bypasses product coordinator" in error for error in errors))
@@ -119,7 +129,7 @@ class ProductBoundaryGateTests(unittest.TestCase):
         returned = (
             root
             / "crates"
-            / "dae-daemon"
+            / "daemon"
             / "src"
             / "daed_product"
             / "runtime_materialization"

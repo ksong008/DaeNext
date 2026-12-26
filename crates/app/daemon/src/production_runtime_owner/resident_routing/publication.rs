@@ -2,7 +2,7 @@
 //! rollback FDs. Packet readers and session generations never own map FDs.
 use super::{maps, types::ResidentRoutingPlan as Plan};
 use crate::production_runtime_owner::native_ebpf::NativeEbpfRuntimeState;
-use dae_ebpf_support::{ValidatedRuntimeMapHandle as Map, abi::*};
+use ::support::{ValidatedRuntimeMapHandle as Map, abi::*};
 use dataplane::facade::{PolicyError, PolicyErrorKind};
 use std::{collections::BTreeSet, sync::Arc};
 

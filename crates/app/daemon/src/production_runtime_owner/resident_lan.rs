@@ -1,9 +1,7 @@
 use std::path::Path;
 
 use ::config::Config;
-use dae_ebpf_support::{
-    TcAttachDirection, TcAttachLayer, TcAttachTarget, TcBpfAttachSpec, TcCommandSpec,
-};
+use ::support::{TcAttachDirection, TcAttachLayer, TcAttachTarget, TcBpfAttachSpec, TcCommandSpec};
 use datapath::{ACTIVE_TCP_LAN_FILTER_PREF, ACTIVE_TCP_LAN_SECTION};
 use serde_json::{Value, json};
 

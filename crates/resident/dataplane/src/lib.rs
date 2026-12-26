@@ -10,7 +10,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ::config::Config;
-use dae_ebpf_support::LiveLoadedTproxyListenSocketMap;
+use ::support::LiveLoadedTproxyListenSocketMap;
 use dialer::{
     NetworkType, SourceShapeRegistryRow, source_shape_registry_contract, source_shape_registry_rows,
 };

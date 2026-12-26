@@ -3,6 +3,13 @@
 version = 4
 
 [[package]]
+name = "abi"
+version = "3.1.0"
+dependencies = [
+ "aya",
+]
+
+[[package]]
 name = "adapters"
 version = "3.1.0"
 dependencies = [
@@ -320,6 +327,32 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
+name = "bench"
+version = "3.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "bytes",
+ "cli",
+ "config",
+ "config-util",
+ "core-types",
+ "daemon",
+ "datapath",
+ "dns",
+ "geodata",
+ "golden",
+ "netutil",
+ "protocols",
+ "routing",
+ "runtime-control",
+ "serde_json",
+ "sniffing",
+ "support",
+ "sysdump",
+ "trace",
+]
+
+[[package]]
 name = "bit-vec"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -385,6 +418,13 @@ checksum = "3a32acac15fe1967bc3986b2a6347dffc965602354ea6f450ad07e8bfd253583"
 dependencies = [
  "alloc-no-stdlib",
  "alloc-stdlib",
+]
+
+[[package]]
+name = "build"
+version = "3.1.0"
+dependencies = [
+ "object 0.36.7",
 ]
 
 [[package]]
@@ -503,6 +543,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "cli"
+version = "3.1.0"
+dependencies = [
+ "blake3",
+ "config",
+ "core-types",
+ "datapath",
+ "dialer",
+ "dns",
+ "golden",
+ "libc",
+ "netutil",
+ "quic",
+ "routing",
+ "runtime-control",
+ "serde_json",
+ "sniffing",
+ "stream",
+ "support",
+]
+
+[[package]]
 name = "cmake"
 version = "0.1.58"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -561,8 +623,8 @@ dependencies = [
  "argon2",
  "config",
  "config-apply",
- "dae-product-identity",
  "geo-update",
+ "identity",
  "libc",
  "netutil",
  "rusqlite",
@@ -666,62 +728,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "dae-bench"
-version = "3.1.0"
-dependencies = [
- "base64 0.22.1",
- "bytes",
- "config",
- "config-util",
- "core-types",
- "dae-cli",
- "dae-daemon",
- "dae-ebpf-support",
- "datapath",
- "dns",
- "geodata",
- "golden",
- "netutil",
- "protocols",
- "routing",
- "runtime-control",
- "serde_json",
- "sniffing",
- "sysdump",
- "trace",
-]
-
-[[package]]
-name = "dae-build-support"
-version = "3.1.0"
-dependencies = [
- "object 0.36.7",
-]
-
-[[package]]
-name = "dae-cli"
-version = "3.1.0"
-dependencies = [
- "blake3",
- "config",
- "core-types",
- "dae-ebpf-support",
- "datapath",
- "dialer",
- "dns",
- "golden",
- "libc",
- "netutil",
- "quic",
- "routing",
- "runtime-control",
- "serde_json",
- "sniffing",
- "stream",
-]
-
-[[package]]
-name = "dae-daemon"
+name = "daemon"
 version = "3.1.0"
 dependencies = [
  "base64 0.22.1",
@@ -730,8 +737,6 @@ dependencies = [
  "config",
  "control-api",
  "core-types",
- "dae-ebpf-loader",
- "dae-ebpf-support",
  "datapath",
  "dataplane",
  "dialer",
@@ -742,6 +747,7 @@ dependencies = [
  "geodata",
  "http",
  "libc",
+ "loader",
  "netutil",
  "protocols",
  "quinn-udp",
@@ -755,6 +761,7 @@ dependencies = [
  "sha2",
  "sniffing",
  "stream",
+ "support",
  "tikv-jemalloc-ctl",
  "tikv-jemalloc-sys",
  "tikv-jemallocator",
@@ -762,56 +769,6 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "url",
-]
-
-[[package]]
-name = "dae-ebpf-abi"
-version = "3.1.0"
-dependencies = [
- "aya",
-]
-
-[[package]]
-name = "dae-ebpf-loader"
-version = "3.1.0"
-dependencies = [
- "dae-build-support",
- "dae-ebpf-support",
- "libc",
- "runtime-control",
- "serde_json",
-]
-
-[[package]]
-name = "dae-ebpf-program"
-version = "3.1.0"
-dependencies = [
- "aya-ebpf",
- "dae-ebpf-abi",
-]
-
-[[package]]
-name = "dae-ebpf-support"
-version = "3.1.0"
-dependencies = [
- "aya",
- "aya-obj",
- "dae-ebpf-abi",
- "golden",
- "libc",
- "serde_json",
- "socket2",
-]
-
-[[package]]
-name = "dae-product-identity"
-version = "3.1.0"
-dependencies = [
- "argon2",
- "base64 0.22.1",
- "serde_json",
- "sha2",
- "sha3",
 ]
 
 [[package]]
@@ -826,11 +783,11 @@ version = "3.1.0"
 dependencies = [
  "base64 0.22.1",
  "core-types",
- "dae-ebpf-support",
  "golden",
  "libc",
  "netutil",
  "serde_json",
+ "support",
 ]
 
 [[package]]
@@ -842,7 +799,6 @@ dependencies = [
  "bytes",
  "config",
  "core-types",
- "dae-ebpf-support",
  "datapath",
  "dialer",
  "dns",
@@ -869,6 +825,7 @@ dependencies = [
  "sha2",
  "sniffing",
  "stream",
+ "support",
  "tcp",
  "tls",
  "tokio",
@@ -1432,6 +1389,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "identity"
+version = "3.1.0"
+dependencies = [
+ "argon2",
+ "base64 0.22.1",
+ "serde_json",
+ "sha2",
+ "sha3",
+]
+
+[[package]]
 name = "idna"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1549,6 +1517,17 @@ name = "litemap"
 version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92daf443525c4cce67b150400bc2316076100ce0b3686209eb8cf3c31612e6f0"
+
+[[package]]
+name = "loader"
+version = "3.1.0"
+dependencies = [
+ "build",
+ "libc",
+ "runtime-control",
+ "serde_json",
+ "support",
+]
 
 [[package]]
 name = "log"
@@ -1897,6 +1876,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "program"
+version = "3.1.0"
+dependencies = [
+ "abi",
+ "aya-ebpf",
+]
+
+[[package]]
 name = "protocols"
 version = "3.1.0"
 dependencies = [
@@ -2206,11 +2193,11 @@ version = "3.1.0"
 dependencies = [
  "blake3",
  "core-types",
- "dae-ebpf-support",
  "golden",
  "libc",
  "routing",
  "serde_json",
+ "support",
  "tokio",
 ]
 
@@ -2530,6 +2517,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
+name = "support"
+version = "3.1.0"
+dependencies = [
+ "abi",
+ "aya",
+ "aya-obj",
+ "golden",
+ "libc",
+ "serde_json",
+ "socket2",
+]
+
+[[package]]
 name = "syn"
 version = "1.0.109"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2577,7 +2577,6 @@ dependencies = [
  "adapters",
  "bytes",
  "core-types",
- "dae-ebpf-support",
  "datapath",
  "dialer",
  "fastrand",
@@ -2595,6 +2594,7 @@ dependencies = [
  "serde_json",
  "sniffing",
  "stream",
+ "support",
  "tls",
  "tokio",
  "transport",
@@ -2895,7 +2895,6 @@ dependencies = [
  "adapters",
  "bytes",
  "core-types",
- "dae-ebpf-support",
  "datapath",
  "dialer",
  "fastrand",
@@ -2914,6 +2913,7 @@ dependencies = [
  "sha2",
  "smallvec",
  "stream",
+ "support",
  "tokio",
  "tokio-rustls",
  "transport",

@@ -8,7 +8,7 @@ use std::path::Path;
 use ::routing::RoutingMatcher;
 use ::sniffing::QuicInitialSniffer;
 #[cfg(test)]
-use dae_ebpf_support::BpfRoutingResult;
+use ::support::BpfRoutingResult;
 #[cfg(not(test))]
 use datapath::TcpDialMode;
 #[cfg(test)]

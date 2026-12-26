@@ -11,7 +11,7 @@ default = []
 [dependencies]
 blake3.workspace = true
 core-types.workspace = true
-dae-ebpf-support.workspace = true
+support.workspace = true
 routing.workspace = true
 libc.workspace = true
 tokio.workspace = true

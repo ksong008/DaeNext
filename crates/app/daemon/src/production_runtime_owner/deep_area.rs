@@ -14,7 +14,7 @@ const DEEP_AREA_SURFACES: &[DeepAreaSurface] = &[
     DeepAreaSurface {
         id: "tcp-active-datapath",
         name: "TCP Active Datapath",
-        primary_crates: &["datapath", "dae-daemon", "sniffing", "protocols"],
+        primary_crates: &["datapath", "daemon", "sniffing", "protocols"],
         accepted_native_assets: &[
             "route_dial_tcp_plan",
             "tcp_direct_relay",
@@ -35,7 +35,7 @@ const DEEP_AREA_SURFACES: &[DeepAreaSurface] = &[
     DeepAreaSurface {
         id: "udp-active-datapath",
         name: "UDP Active Datapath",
-        primary_crates: &["datapath", "dae-daemon", "dns", "protocols"],
+        primary_crates: &["datapath", "daemon", "dns", "protocols"],
         accepted_native_assets: &[
             "udp_endpoint_pool_model",
             "udp_direct_packet_conn",
@@ -56,7 +56,7 @@ const DEEP_AREA_SURFACES: &[DeepAreaSurface] = &[
     DeepAreaSurface {
         id: "outbound-protocol-stack",
         name: "Outbound Protocol Stack",
-        primary_crates: &["protocols", "datapath", "dae-daemon"],
+        primary_crates: &["protocols", "datapath", "daemon"],
         accepted_native_assets: &[
             "direct_block_reserved_outbounds",
             "group_filter_policy_health_latency_models",
@@ -78,12 +78,7 @@ const DEEP_AREA_SURFACES: &[DeepAreaSurface] = &[
     DeepAreaSurface {
         id: "ebpf-backend-host-ops",
         name: "eBPF Backend / Host Ops",
-        primary_crates: &[
-            "dae-ebpf-support",
-            "dae-ebpf-loader",
-            "netutil",
-            "dae-daemon",
-        ],
+        primary_crates: &["support", "loader", "netutil", "daemon"],
         accepted_native_assets: &[
             "bpf_abi_contract",
             "param_object_rewrite",

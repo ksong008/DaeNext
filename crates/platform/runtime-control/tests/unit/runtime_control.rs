@@ -1,8 +1,8 @@
 use serde_json::Value;
 
 use crate::*;
+use ::support::{BpfMatchSet, ConnectivityEvent, ConnectivityKey, RoutingMapEntry};
 use core_types::OutboundIndex;
-use dae_ebpf_support::{BpfMatchSet, ConnectivityEvent, ConnectivityKey, RoutingMapEntry};
 use routing::IpPrefix;
 
 #[path = "runtime_control/domain_routing.rs"]

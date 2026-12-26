@@ -1,5 +1,5 @@
 [package]
-name = "dae-cli"
+name = "cli"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,7 +13,7 @@ runtime-control.workspace = true
 core-types.workspace = true
 datapath.workspace = true
 dns.workspace = true
-dae-ebpf-support.workspace = true
+support.workspace = true
 netutil.workspace = true
 dialer.workspace = true
 quic.workspace = true

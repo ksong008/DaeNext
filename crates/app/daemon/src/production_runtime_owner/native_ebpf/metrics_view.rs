@@ -5,7 +5,7 @@ impl NativeEbpfRuntimeReadHandle {
         #[cfg(feature = "native-ebpf")]
         {
             let metrics = self.udp_state_metrics_map_id.map(|map_id| {
-                dae_ebpf_support::read_aya_udp_state_metrics_by_id(map_id).map(|metrics| {
+                ::support::read_aya_udp_state_metrics_by_id(map_id).map(|metrics| {
                     json!({
                         "stateCreatedTotal": metrics.state_created_total,
                         "stateRefreshTotal": metrics.state_refresh_total,
@@ -22,7 +22,7 @@ impl NativeEbpfRuntimeReadHandle {
             // best-effort so a transient fd failure does not fail the whole
             // metrics report.
             let tproxy_metrics = self.tproxy_metrics_map_id.map(|map_id| {
-                match dae_ebpf_support::read_aya_tproxy_metrics_by_id(map_id) {
+                match ::support::read_aya_tproxy_metrics_by_id(map_id) {
                     Ok(metrics) => json!({
                         "skAssignFailureTotal": metrics.sk_assign_failure_total,
                         "listenerNotReadyTotal": metrics.listener_not_ready_total,
@@ -94,7 +94,7 @@ impl NativeEbpfRuntimeReadHandle {
 
 #[cfg(feature = "native-ebpf")]
 fn pressure_snapshot(id: u32) -> Option<Value> {
-    use dae_ebpf_support::{ValidatedRuntimeMapHandle, abi::BpfUdpPressure};
+    use ::support::{ValidatedRuntimeMapHandle, abi::BpfUdpPressure};
     let map = ValidatedRuntimeMapHandle::open_by_id(id).ok()?;
     let read = |row: u32| {
         let mut bytes = [0u8; size_of::<BpfUdpPressure>()];

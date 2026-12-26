@@ -4,6 +4,7 @@ mod auth;
 
 pub use auth::*;
 
+// Stable identifiers in the daemon identity response, independent of Cargo names.
 pub const PRODUCT_IDENTITY_CRATE_NAME: &str = "dae-product-identity";
 pub const DAEMON_CRATE_NAME: &str = "dae-daemon";
 pub const PRODUCT_BINARY_NAME: &str = "daed";

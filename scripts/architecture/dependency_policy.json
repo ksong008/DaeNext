@@ -139,17 +139,17 @@
     "udp": ["resolver", "tcp"]
   },
   "packages": {
-    "dae-bench": {
+    "bench": {
       "layer": "product",
       "normal": [
-        "dae-cli",
+        "cli",
         "config",
         "config-util",
         "core-types",
-        "dae-daemon",
+        "daemon",
         "datapath",
         "dns",
-        "dae-ebpf-support",
+        "support",
         "geodata",
         "golden",
         "netutil",
@@ -163,20 +163,20 @@
       "build": [],
       "dev": []
     },
-    "dae-build-support": {
+    "build": {
       "layer": "foundation",
       "normal": [],
       "build": [],
       "dev": []
     },
-    "dae-cli": {
+    "cli": {
       "layer": "product",
       "normal": [
         "config",
         "core-types",
         "datapath",
         "dns",
-        "dae-ebpf-support",
+        "support",
         "netutil",
         "dialer",
         "quic",
@@ -206,15 +206,15 @@
       "build": [],
       "dev": ["golden"]
     },
-    "dae-daemon": {
+    "daemon": {
       "layer": "product",
       "normal": [
         "config",
         "core-types",
         "datapath",
         "dns",
-        "dae-ebpf-loader",
-        "dae-ebpf-support",
+        "loader",
+        "support",
         "geodata",
         "netutil",
         "dialer",
@@ -239,7 +239,7 @@
       "layer": "platform",
       "normal": ["core-types", "netutil"],
       "build": [],
-      "dev": ["dae-ebpf-support", "golden"]
+      "dev": ["support", "golden"]
     },
     "dns": {
       "layer": "platform",
@@ -247,27 +247,27 @@
       "build": [],
       "dev": ["golden"]
     },
-    "dae-ebpf-abi": {
+    "abi": {
       "layer": "foundation",
       "normal": [],
       "build": [],
       "dev": []
     },
-    "dae-ebpf-loader": {
+    "loader": {
       "layer": "platform",
-      "normal": ["dae-ebpf-support", "runtime-control"],
-      "build": ["dae-build-support"],
+      "normal": ["support", "runtime-control"],
+      "build": ["build"],
       "dev": []
     },
-    "dae-ebpf-program": {
+    "program": {
       "layer": "platform",
-      "normal": ["dae-ebpf-abi"],
+      "normal": ["abi"],
       "build": [],
       "dev": []
     },
-    "dae-ebpf-support": {
+    "support": {
       "layer": "platform",
-      "normal": ["dae-ebpf-abi"],
+      "normal": ["abi"],
       "build": [],
       "dev": ["golden"]
     },
@@ -320,7 +320,7 @@
       "build": [],
       "dev": []
     },
-    "dae-product-identity": {
+    "identity": {
       "layer": "foundation",
       "normal": [],
       "build": [],
@@ -343,7 +343,7 @@
       "normal": [
         "config",
         "netutil",
-        "dae-product-identity",
+        "identity",
         "service-base",
         "geo-update",
         "web-server",
@@ -397,7 +397,7 @@
         "core-types",
         "datapath",
         "dns",
-        "dae-ebpf-support",
+        "support",
         "geodata",
         "dialer",
         "quic",
@@ -473,7 +473,7 @@
       "normal": [
         "core-types",
         "datapath",
-        "dae-ebpf-support",
+        "support",
         "dialer",
         "quic",
         "stream",
@@ -509,7 +509,7 @@
       "normal": [
         "core-types",
         "datapath",
-        "dae-ebpf-support",
+        "support",
         "dialer",
         "quic",
         "stream",
@@ -529,7 +529,7 @@
     },
     "runtime-control": {
       "layer": "platform",
-      "normal": ["core-types", "dae-ebpf-support", "routing"],
+      "normal": ["core-types", "support", "routing"],
       "build": [],
       "dev": ["golden"]
     },

@@ -26,8 +26,8 @@ fn parse_tc_binding(step: &Value, attach: &Value) -> Result<ResidentTcBinding, S
     let role = required_str(step, "role").and_then(ResidentDatapathBindingRole::parse)?;
     let backend = required_str(attach, "backend").and_then(ResidentTcBindingBackend::parse)?;
     let direction = match required_str(attach, "direction")? {
-        "ingress" => dae_ebpf_support::TcAttachDirection::Ingress,
-        "egress" => dae_ebpf_support::TcAttachDirection::Egress,
+        "ingress" => ::support::TcAttachDirection::Ingress,
+        "egress" => ::support::TcAttachDirection::Egress,
         other => return Err(format!("invalid resident TC binding direction {other:?}")),
     };
     let program_id = required_u32(attach, "program_id")?;

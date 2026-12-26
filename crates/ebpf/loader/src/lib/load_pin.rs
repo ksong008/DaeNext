@@ -45,10 +45,10 @@ impl EmbeddedPnameObject {
 
 #[cfg(feature = "native-ebpf")]
 pub(super) fn run_load_pin(options: BpfLoaderLoadPinOptions) -> LoaderOutput {
-    use dae_ebpf_support::aya_loader::{
+    use ::support::aya_loader::{
         discover_aya_pname_offsets, load_aya_userspace_object_bytes_with_pname_btf,
     };
-    use dae_ebpf_support::{
+    use ::support::{
         AyaUserspaceBytesLoaderOptions, DaeParamInput, build_dae_param,
         pin_aya_loaded_object_for_native_runtime,
     };
@@ -92,7 +92,7 @@ pub(super) fn run_load_pin(options: BpfLoaderLoadPinOptions) -> LoaderOutput {
     });
     let map_pin_root = options.pin_root.join("maps");
     let redirect_generation =
-        dae_ebpf_support::redirect_runtime_generation(param.control_plane_pid, param.dae0_ifindex);
+        ::support::redirect_runtime_generation(param.control_plane_pid, param.dae0_ifindex);
     let mut loaded = match load_aya_userspace_object_bytes_with_pname_btf(
         AyaUserspaceBytesLoaderOptions {
             object_label: object.label(),
@@ -100,7 +100,7 @@ pub(super) fn run_load_pin(options: BpfLoaderLoadPinOptions) -> LoaderOutput {
             param: Some(param),
             map_pin_path: Some(&map_pin_root),
             allow_unsupported_maps: true,
-            allowed_unsupported_map_names: dae_ebpf_support::DEFAULT_ALLOWED_UNSUPPORTED_MAP_NAMES,
+            allowed_unsupported_map_names: ::support::DEFAULT_ALLOWED_UNSUPPORTED_MAP_NAMES,
             max_entries_overrides: &[],
             prepin_lpm_array_map: false,
             target_btf_required: object.target_btf_required(),
@@ -161,7 +161,7 @@ pub(super) fn run_load_pin(options: BpfLoaderLoadPinOptions) -> LoaderOutput {
                 "abi_version": param.abi_version,
                 "udp_state_saturation_policy": param.udp_state_saturation_policy,
                 "udp_state_idle_timeout_ns": param.udp_state_idle_timeout_ns.to_string(),
-                "redirect_track_abi_version": dae_ebpf_support::REDIRECT_TRACK_ABI_VERSION,
+                "redirect_track_abi_version": ::support::REDIRECT_TRACK_ABI_VERSION,
                 "redirect_track_generation": redirect_generation.to_string(),
             },
             "native_runtime_pinning_ready": true,
