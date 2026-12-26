@@ -140,6 +140,9 @@ jobs:
             libelf-dev \
             llvm \
             perl \
+            iproute2 \
+            ripgrep \
+            util-linux \
             pkg-config
 
       - name: Install cargo-audit
@@ -148,6 +151,7 @@ jobs:
       - name: Release gate
         env:
           DAENEXT_RELEASE_GATE_AUDIT: "1"
+          DAENEXT_ISOLATE_NETWORK_TESTS: "1"
         run: |
           scripts/release_gate.sh
           git diff --exit-code -- Cargo.lock
