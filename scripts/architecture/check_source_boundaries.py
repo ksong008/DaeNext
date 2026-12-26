@@ -10,6 +10,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
+from workspace_paths import package_dirs
+
 
 def is_test_path(path: Path) -> bool:
     return (
@@ -21,7 +23,9 @@ def is_test_path(path: Path) -> bool:
     )
 
 
-def validate(root: Path, policy: dict[str, Any]) -> list[str]:
+def validate(root: Path, policy: dict[str, Any], packages: dict[str, Path] | None = None) -> list[str]:
+    if packages is None:
+        packages = package_dirs(root)
     errors: list[str] = []
     for legacy in sorted((root / "crates").rglob("mod.rs")):
         parent = legacy.parent
@@ -40,7 +44,10 @@ def validate(root: Path, policy: dict[str, Any]) -> list[str]:
                 if not entry or path.name != entry or entry == "..":
                     errors.append(f"invalid package name: {entry!r}")
                     continue
-                path = Path("crates") / entry / "src"
+                if entry not in packages:
+                    errors.append(f"{entry}: package is missing")
+                    continue
+                path = packages[entry] / "src"
             elif ".." in path.parts or not entry.startswith("crates/"):
                 errors.append(f"{entry}: subtree must be a repository-relative crates path")
                 continue
@@ -98,11 +105,21 @@ def changes(root: Path, base: str, sizes: dict[Path, int]) -> dict[Path, int] | 
     return delta
 
 
-def summarize(sizes: dict[Path, int], subtrees: set[Path]) -> dict[Path, Counter[str]]:
+def summarize(
+    sizes: dict[Path, int], subtrees: set[Path], packages: dict[str, Path]
+) -> dict[Path, Counter[str]]:
     totals: dict[Path, Counter[str]] = defaultdict(Counter)
+    roots = set(packages.values())
     for path, lines in sizes.items():
+        # Match package roots, never a module with a package-like name.
+        package = next((parent for parent in path.parents if parent in roots), None)
+        if package is None:
+            # A move from the old flat layout contributes to the same package
+            # and owner subtree. Keep reporting deleted or unregistered files.
+            previous = Path(*path.parts[:2])
+            package = packages.get(previous.name, previous)
+            path = package / path.relative_to(previous)
         kind = "tests" if is_test_path(path) else "production"
-        package = Path(*path.parts[:2])
         totals[package][kind] += lines
         for subtree in subtrees:
             if path.is_relative_to(subtree):
@@ -110,14 +127,14 @@ def summarize(sizes: dict[Path, int], subtrees: set[Path]) -> dict[Path, Counter
     return totals
 
 
-def report(root: Path, subtrees: set[Path], base: str) -> None:
+def report(root: Path, subtrees: set[Path], base: str, packages: dict[str, Path]) -> None:
     sizes = {
         path.relative_to(root): len(path.read_text(encoding="utf-8").splitlines())
         for path in sorted((root / "crates").rglob("*.rs"))
     }
-    totals = summarize(sizes, subtrees)
+    totals = summarize(sizes, subtrees, packages)
     delta = changes(root, base, sizes)
-    growth = summarize(delta or {}, subtrees)
+    growth = summarize(delta or {}, subtrees, packages)
     if delta is None:
         print(f"Source growth unavailable for {base}. Reporting current sizes only.")
     else:
@@ -153,13 +170,14 @@ def main() -> int:
     args = parser.parse_args()
     root = args.root.resolve()
     policy = json.loads(args.policy.read_text(encoding="utf-8"))
-    errors = validate(root, policy)
+    packages = package_dirs(root)
+    errors = validate(root, policy, packages)
     if errors:
         print("source boundary gate: FAILED", file=sys.stderr)
         for error in errors:
             print(f"- {error}", file=sys.stderr)
         return 1
-    report(root, set(map(Path, policy["subtrees"])), args.base)
+    report(root, set(map(Path, policy["subtrees"])), args.base, packages)
     print("source boundary gate: PASS (layout enforced, size advisory)")
     return 0
 

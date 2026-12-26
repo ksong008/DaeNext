@@ -7,6 +7,8 @@ import pathlib
 import re
 import sys
 
+from workspace_paths import package_dirs
+
 
 ROOT = pathlib.Path(__file__).parents[2]
 REQUIRED_CRATES = (
@@ -20,40 +22,40 @@ REQUIRED_CRATES = (
     "dae-product-geodata",
 )
 REQUIRED_OWNERSHIP_FILES = (
-    "crates/dae-product-control/src/local_control_client.rs",
-    "crates/dae-product-control/src/routes.rs",
-    "crates/dae-product-control/src/durable_recovery.rs",
-    "crates/dae-product-control/src/auth_crypto.rs",
-    "crates/dae-product-control/src/bundle/export.rs",
-    "crates/dae-product-control/src/bundle/import.rs",
-    "crates/dae-product-http/src/job_queue.rs",
-    "crates/dae-product-http/src/listener_readiness.rs",
-    "crates/dae-product-runtime/src/active_resources.rs",
-    "crates/dae-product-runtime/src/domain.rs",
-    "crates/dae-product-runtime/src/global_config.rs",
-    "crates/dae-product-runtime/src/benchmark.rs",
-    "crates/dae-product-http/src/route_audit.rs",
-    "crates/dae-product-core/src/package.rs",
-    "crates/dae-product-identity/src/auth.rs",
-    "crates/dae-product-persistence/src/json_storage.rs",
-    "crates/dae-product-persistence/src/state.rs",
-    "crates/dae-product-subscription/src/group_store.rs",
-    "crates/dae-product-subscription/src/latency_storage.rs",
-    "crates/dae-product-subscription/src/group_summary.rs",
-    "crates/dae-product-subscription/src/group_summary_batch.rs",
-    "crates/dae-product-subscription/src/node_view.rs",
-    "crates/dae-product-subscription/src/scheduler.rs",
-    "crates/dae-product-subscription/src/subscription_view.rs",
-    "crates/dae-product-control/src/groups.rs",
-    "crates/dae-product-control/src/groups.rs",
-    "crates/dae-product-control/src/group_filter_preview.rs",
-    "crates/dae-product-control/src/file_import.rs",
-    "crates/dae-product-runtime/src/materialization.rs",
-    "crates/dae-product-subscription/src/refresh_node_sync.rs",
-    "crates/dae-product-subscription/src/refresh_transaction.rs",
-    "crates/dae-product-control/src/section_parsers.rs",
-    "crates/dae-product-control/src/sections.rs",
-    "crates/dae-product-control/src/selection.rs",
+    "dae-product-control/src/local_control_client.rs",
+    "dae-product-control/src/routes.rs",
+    "dae-product-control/src/durable_recovery.rs",
+    "dae-product-control/src/auth_crypto.rs",
+    "dae-product-control/src/bundle/export.rs",
+    "dae-product-control/src/bundle/import.rs",
+    "dae-product-http/src/job_queue.rs",
+    "dae-product-http/src/listener_readiness.rs",
+    "dae-product-runtime/src/active_resources.rs",
+    "dae-product-runtime/src/domain.rs",
+    "dae-product-runtime/src/global_config.rs",
+    "dae-product-runtime/src/benchmark.rs",
+    "dae-product-http/src/route_audit.rs",
+    "dae-product-core/src/package.rs",
+    "dae-product-identity/src/auth.rs",
+    "dae-product-persistence/src/json_storage.rs",
+    "dae-product-persistence/src/state.rs",
+    "dae-product-subscription/src/group_store.rs",
+    "dae-product-subscription/src/latency_storage.rs",
+    "dae-product-subscription/src/group_summary.rs",
+    "dae-product-subscription/src/group_summary_batch.rs",
+    "dae-product-subscription/src/node_view.rs",
+    "dae-product-subscription/src/scheduler.rs",
+    "dae-product-subscription/src/subscription_view.rs",
+    "dae-product-control/src/groups.rs",
+    "dae-product-control/src/groups.rs",
+    "dae-product-control/src/group_filter_preview.rs",
+    "dae-product-control/src/file_import.rs",
+    "dae-product-runtime/src/materialization.rs",
+    "dae-product-subscription/src/refresh_node_sync.rs",
+    "dae-product-subscription/src/refresh_transaction.rs",
+    "dae-product-control/src/section_parsers.rs",
+    "dae-product-control/src/sections.rs",
+    "dae-product-control/src/selection.rs",
 )
 FORBIDDEN_DAEMON_PATHS = (
     "control_runtime",
@@ -152,20 +154,31 @@ def rust_sources(root: pathlib.Path) -> list[pathlib.Path]:
 
 def validate(root: pathlib.Path) -> list[str]:
     errors: list[str] = []
+    packages = package_dirs(root)
+    if "dae-daemon" not in packages:
+        return ["daemon source directory is missing"]
+    daemon_root = root / packages["dae-daemon"] / "src"
     product_roots: list[pathlib.Path] = []
     for crate in REQUIRED_CRATES:
-        source = root / "crates" / crate / "src"
+        if crate not in packages:
+            errors.append(f"required product source directory is missing: {crate}")
+            continue
+        source = root / packages[crate] / "src"
         if not source.is_dir():
             errors.append(f"required product source directory is missing: {source.relative_to(root)}")
         else:
             product_roots.append(source)
 
     for relative in REQUIRED_OWNERSHIP_FILES:
-        path = root / relative
+        crate, local = relative.split("/", 1)
+        if crate not in packages:
+            errors.append(f"required product package is missing: {crate}")
+            continue
+        path = root / packages[crate] / local
         if not path.is_file():
             errors.append(f"required product owner file is missing: {relative}")
 
-    daemon_product = root / "crates" / "dae-daemon" / "src" / "daed_product"
+    daemon_product = daemon_root / "daed_product"
     if not daemon_product.is_dir():
         errors.append(
             f"daemon product adapter directory is missing: {daemon_product.relative_to(root)}"
@@ -189,7 +202,6 @@ def validate(root: pathlib.Path) -> list[str]:
                     f"product crate references daemon implementation: {path.relative_to(root)}"
                 )
 
-    daemon_root = root / "crates" / "dae-daemon" / "src"
     if daemon_root.is_dir():
         for path in rust_sources(daemon_root):
             text = path.read_text(encoding="utf-8")

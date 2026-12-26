@@ -1,5 +1,11 @@
 # Architecture dependency gate
 
+The [crate groups](../../crates/README.md) organize the source tree. Cargo
+package names identify policy entries. A shared folder does not grant an
+import. Resolve workspace paths with `workspace_paths.package_dirs` from
+Cargo metadata. The source report attributes historical flat paths to the
+current package when calculating line deltas across the directory move.
+
 `dependency_policy.json` is the allowlist for direct workspace-to-workspace
 dependencies. Every workspace package has a layer identity and separate
 `normal`, `build`, and `dev` dependency sets. The policy is default-deny:

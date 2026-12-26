@@ -1,48 +1,48 @@
 [workspace]
 members = [
-    "crates/dae-cli",
-    "crates/dae-config",
-    "crates/dae-config-util",
-    "crates/dae-daemon",
-    "crates/dae-product-identity",
-    "crates/dae-product-core",
-    "crates/dae-product-control",
-    "crates/dae-product-http",
-    "crates/dae-product-persistence",
-    "crates/dae-product-runtime",
-    "crates/dae-product-subscription",
-    "crates/dae-product-geodata",
-    "crates/dae-runtime-control",
-    "crates/dae-core-types",
-    "crates/dae-bench",
-    "crates/dae-build-support",
-    "crates/dae-ebpf-loader",
-    "crates/dae-ebpf-abi",
-    "crates/dae-datapath",
-    "crates/dae-dns",
-    "crates/dae-ebpf-program",
-    "crates/dae-ebpf-support",
-    "crates/dae-geodata",
-    "crates/dae-golden",
-    "crates/dae-netutil",
-    "crates/dae-outbound",
-    "crates/dae-outbound-core",
-    "crates/dae-outbound-quic",
-    "crates/dae-outbound-stream",
-    "crates/dae-resident-core",
-    "crates/dae-resident-dns",
-    "crates/dae-resident-dataplane",
-    "crates/dae-resident-model",
-    "crates/dae-resident-plan",
-    "crates/dae-resident-runtime",
-    "crates/dae-resident-tcp",
-    "crates/dae-resident-transport",
-    "crates/dae-resident-udp",
-    "crates/dae-routing",
-    "crates/dae-sysdump",
-    "crates/dae-sniffing",
-    "crates/dae-tls",
-    "crates/dae-trace",
+    "crates/app/dae-bench",
+    "crates/app/dae-cli",
+    "crates/app/dae-daemon",
+    "crates/ebpf/dae-build-support",
+    "crates/ebpf/dae-ebpf-abi",
+    "crates/ebpf/dae-ebpf-loader",
+    "crates/ebpf/dae-ebpf-program",
+    "crates/ebpf/dae-ebpf-support",
+    "crates/foundation/dae-config-util",
+    "crates/foundation/dae-core-types",
+    "crates/foundation/dae-geodata",
+    "crates/foundation/dae-golden",
+    "crates/foundation/dae-netutil",
+    "crates/foundation/dae-sysdump",
+    "crates/foundation/dae-tls",
+    "crates/foundation/dae-trace",
+    "crates/outbound/dae-outbound",
+    "crates/outbound/dae-outbound-core",
+    "crates/outbound/dae-outbound-quic",
+    "crates/outbound/dae-outbound-stream",
+    "crates/platform/dae-config",
+    "crates/platform/dae-datapath",
+    "crates/platform/dae-dns",
+    "crates/platform/dae-routing",
+    "crates/platform/dae-runtime-control",
+    "crates/platform/dae-sniffing",
+    "crates/product/dae-product-control",
+    "crates/product/dae-product-core",
+    "crates/product/dae-product-geodata",
+    "crates/product/dae-product-http",
+    "crates/product/dae-product-identity",
+    "crates/product/dae-product-persistence",
+    "crates/product/dae-product-runtime",
+    "crates/product/dae-product-subscription",
+    "crates/resident/dae-resident-core",
+    "crates/resident/dae-resident-dataplane",
+    "crates/resident/dae-resident-dns",
+    "crates/resident/dae-resident-model",
+    "crates/resident/dae-resident-plan",
+    "crates/resident/dae-resident-runtime",
+    "crates/resident/dae-resident-tcp",
+    "crates/resident/dae-resident-transport",
+    "crates/resident/dae-resident-udp",
 ]
 exclude = [
     "vendor/quinn-proto",
@@ -103,47 +103,47 @@ boring-v4-compat = { package = "boring", path = "vendor/boring-v4-compat" }
 brotli = "8"
 bytes = "1"
 chacha20poly1305 = "0.10"
-dae-cli = { path = "crates/dae-cli" }
-dae-build-support = { path = "crates/dae-build-support" }
-dae-config-util = { path = "crates/dae-config-util" }
-dae-config = { path = "crates/dae-config" }
-dae-daemon = { path = "crates/dae-daemon", default-features = false }
-dae-ebpf-loader = { path = "crates/dae-ebpf-loader" }
-dae-ebpf-abi = { path = "crates/dae-ebpf-abi" }
-dae-runtime-control = { path = "crates/dae-runtime-control" }
-dae-core-types = { path = "crates/dae-core-types" }
-dae-datapath = { path = "crates/dae-datapath" }
-dae-dns = { path = "crates/dae-dns" }
-dae-ebpf-support = { path = "crates/dae-ebpf-support" }
-dae-geodata = { path = "crates/dae-geodata" }
-dae-golden = { path = "crates/dae-golden" }
-dae-netutil = { path = "crates/dae-netutil" }
-dae-outbound = { path = "crates/dae-outbound" }
-dae-outbound-core = { path = "crates/dae-outbound-core" }
-dae-outbound-quic = { path = "crates/dae-outbound-quic" }
-dae-outbound-stream = { path = "crates/dae-outbound-stream" }
-dae-resident-core = { path = "crates/dae-resident-core" }
-dae-resident-dns = { path = "crates/dae-resident-dns" }
-dae-resident-dataplane = { path = "crates/dae-resident-dataplane", default-features = false }
-dae-resident-model = { path = "crates/dae-resident-model" }
-dae-resident-plan = { path = "crates/dae-resident-plan" }
-dae-resident-runtime = { path = "crates/dae-resident-runtime" }
-dae-resident-tcp = { path = "crates/dae-resident-tcp" }
-dae-resident-transport = { path = "crates/dae-resident-transport" }
-dae-resident-udp = { path = "crates/dae-resident-udp" }
-dae-product-identity = { path = "crates/dae-product-identity" }
-dae-product-core = { path = "crates/dae-product-core" }
-dae-product-control = { path = "crates/dae-product-control" }
-dae-product-http = { path = "crates/dae-product-http" }
-dae-product-persistence = { path = "crates/dae-product-persistence" }
-dae-product-runtime = { path = "crates/dae-product-runtime" }
-dae-product-subscription = { path = "crates/dae-product-subscription" }
-dae-product-geodata = { path = "crates/dae-product-geodata" }
-dae-routing = { path = "crates/dae-routing" }
-dae-sniffing = { path = "crates/dae-sniffing" }
-dae-sysdump = { path = "crates/dae-sysdump" }
-dae-tls = { path = "crates/dae-tls" }
-dae-trace = { path = "crates/dae-trace" }
+dae-cli = { path = "crates/app/dae-cli" }
+dae-build-support = { path = "crates/ebpf/dae-build-support" }
+dae-config-util = { path = "crates/foundation/dae-config-util" }
+dae-config = { path = "crates/platform/dae-config" }
+dae-daemon = { path = "crates/app/dae-daemon", default-features = false }
+dae-ebpf-loader = { path = "crates/ebpf/dae-ebpf-loader" }
+dae-ebpf-abi = { path = "crates/ebpf/dae-ebpf-abi" }
+dae-runtime-control = { path = "crates/platform/dae-runtime-control" }
+dae-core-types = { path = "crates/foundation/dae-core-types" }
+dae-datapath = { path = "crates/platform/dae-datapath" }
+dae-dns = { path = "crates/platform/dae-dns" }
+dae-ebpf-support = { path = "crates/ebpf/dae-ebpf-support" }
+dae-geodata = { path = "crates/foundation/dae-geodata" }
+dae-golden = { path = "crates/foundation/dae-golden" }
+dae-netutil = { path = "crates/foundation/dae-netutil" }
+dae-outbound = { path = "crates/outbound/dae-outbound" }
+dae-outbound-core = { path = "crates/outbound/dae-outbound-core" }
+dae-outbound-quic = { path = "crates/outbound/dae-outbound-quic" }
+dae-outbound-stream = { path = "crates/outbound/dae-outbound-stream" }
+dae-resident-core = { path = "crates/resident/dae-resident-core" }
+dae-resident-dns = { path = "crates/resident/dae-resident-dns" }
+dae-resident-dataplane = { path = "crates/resident/dae-resident-dataplane", default-features = false }
+dae-resident-model = { path = "crates/resident/dae-resident-model" }
+dae-resident-plan = { path = "crates/resident/dae-resident-plan" }
+dae-resident-runtime = { path = "crates/resident/dae-resident-runtime" }
+dae-resident-tcp = { path = "crates/resident/dae-resident-tcp" }
+dae-resident-transport = { path = "crates/resident/dae-resident-transport" }
+dae-resident-udp = { path = "crates/resident/dae-resident-udp" }
+dae-product-identity = { path = "crates/product/dae-product-identity" }
+dae-product-core = { path = "crates/product/dae-product-core" }
+dae-product-control = { path = "crates/product/dae-product-control" }
+dae-product-http = { path = "crates/product/dae-product-http" }
+dae-product-persistence = { path = "crates/product/dae-product-persistence" }
+dae-product-runtime = { path = "crates/product/dae-product-runtime" }
+dae-product-subscription = { path = "crates/product/dae-product-subscription" }
+dae-product-geodata = { path = "crates/product/dae-product-geodata" }
+dae-routing = { path = "crates/platform/dae-routing" }
+dae-sniffing = { path = "crates/platform/dae-sniffing" }
+dae-sysdump = { path = "crates/foundation/dae-sysdump" }
+dae-tls = { path = "crates/foundation/dae-tls" }
+dae-trace = { path = "crates/foundation/dae-trace" }
 h3 = { version = "0.0.8", features = ["i-implement-a-third-party-backend-and-opt-into-breaking-changes"] }
 h3-quinn = "0.0.10"
 h2 = "0.4.16"
