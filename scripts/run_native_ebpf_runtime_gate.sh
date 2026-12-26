@@ -20,6 +20,8 @@ run_root="${RUN_ROOT:-/tmp/dae-daemon-native-ebpf-runtime-gate-${run_id}}"
 config_file="${CONFIG_FILE:-/tmp/dae-native-ebpf-runtime-gate-${run_id}.dae}"
 cargo_target_dir="${CARGO_TARGET_DIR:-target}"
 rust_native_object="${RUST_NATIVE_OBJECT:-$cargo_target_dir/bpfel-unknown-none/release/libdae_ebpf_program.so}"
+# Pass an absolute path because cargo test runs from the package directory.
+[[ "$rust_native_object" = /* ]] || rust_native_object="$repo_root/$rust_native_object"
 cargo_log="${RUNTIME_GATE_LOG:-${CARGO_LOG:-/tmp/dae-native-ebpf-runtime-gate-${run_id}.log}}"
 cgroup_log="${CGROUP_LOG:-/tmp/dae-native-ebpf-cgroup-gate-${run_id}.log}"
 resource_log="${RUNTIME_RESOURCE_LOG:-/tmp/dae-native-ebpf-runtime-resources-${run_id}.env}"
