@@ -70,10 +70,11 @@ pub mod http {
 }
 /// Curated identity contracts consumed by the daemon host adapter.
 pub mod identity {
+    #[cfg(feature = "test-support")]
+    pub use ::identity::legacy_password_hash_for_test;
     pub use ::identity::{
         DAEMON_CRATE_NAME, DAEMON_MANIFEST, PRODUCT_BINARY_NAME, daemon_identity, hash_password,
-        hmac_sha256, legacy_password_hash_for_test, random_secret_hex, validate_password_strength,
-        verify_password_hash,
+        hmac_sha256, random_secret_hex, validate_password_strength, verify_password_hash,
     };
 }
 /// Curated persistence contracts consumed by the daemon host adapter.
