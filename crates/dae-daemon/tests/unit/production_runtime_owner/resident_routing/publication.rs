@@ -274,3 +274,62 @@ fn large_reordered_sets_match_by_complete_contents_and_preserve_slot_ownership()
         current.slots
     );
 }
+
+#[test]
+fn equivalent_policy_shares_the_new_matchers_sets_only_after_commit() {
+    let rules = "domain(full: one.invalid) -> direct\ndip(192.0.2.1) -> block";
+    let mut current = plan(rules);
+    let mut pending = EquivalentPlan::default();
+    for _ in 0..2 {
+        let old = Arc::downgrade(&current);
+        let mut candidate = plan(rules);
+        // Literal prefix sets can already be interned. Model the duplicate
+        // allocations of separately compiled, semantically identical plans.
+        Arc::make_mut(&mut candidate).lpm_sets[0] = Arc::from(current.lpm_sets[0].as_ref());
+        assert!(layout_matches(&current, &candidate));
+        assert!(matches!(
+            LpmDemand::compare(&current, &candidate),
+            LpmDemand::Unchanged(1)
+        ));
+        assert!(!Arc::ptr_eq(&current.lpm_sets[0], &candidate.lpm_sets[0]));
+        let staged = PreparedRouting(Preparation::Reuse {
+            pending: &mut pending,
+            plan: Arc::clone(&candidate),
+            domain_id: 13,
+        });
+        assert_eq!(staged.domain_id(), 13);
+        staged.publish().unwrap();
+        assert!(!Arc::ptr_eq(&current, &candidate));
+        pending.commit(&mut current);
+        assert!(Arc::ptr_eq(&current, &candidate));
+        assert!(old.upgrade().is_none());
+        assert!(pending.0.is_none());
+    }
+}
+
+#[test]
+fn abandoned_or_rolled_back_equivalent_policy_releases_the_candidate() {
+    let rules = "domain(suffix: example.org) -> block";
+    let mut current = plan(rules);
+    let original = Arc::clone(&current);
+    let mut pending = EquivalentPlan::default();
+    for publish in [false, true] {
+        let candidate = plan(rules);
+        let weak = Arc::downgrade(&candidate);
+        let staged = PreparedRouting(Preparation::Reuse {
+            pending: &mut pending,
+            plan: candidate,
+            domain_id: 7,
+        });
+        if publish {
+            staged.publish().unwrap();
+            assert!(weak.upgrade().is_some());
+            pending.rollback();
+        } else {
+            drop(staged);
+        }
+        pending.commit(&mut current);
+        assert!(Arc::ptr_eq(&current, &original));
+        assert!(weak.upgrade().is_none());
+    }
+}

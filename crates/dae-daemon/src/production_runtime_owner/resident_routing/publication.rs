@@ -19,6 +19,7 @@ pub(in crate::production_runtime_owner) struct RoutingOwner {
     tries: Map,
     current: Image,
     rollback: Option<Image>,
+    equivalent: EquivalentPlan,
     last_generation: u32,
     pending_cleanup: BTreeSet<u32>,
 }
@@ -38,6 +39,23 @@ struct DomainBank {
     id: u32,
     slot: u32,
     compact: bool,
+}
+
+// An unchanged kernel policy still needs to share the immutable sets of
+// the new userspace matcher. Keep the old plan until persistence succeeds.
+#[derive(Debug, Default)]
+struct EquivalentPlan(Option<Arc<Plan>>);
+
+impl EquivalentPlan {
+    fn commit(&mut self, current: &mut Arc<Plan>) {
+        if let Some(plan) = self.0.take() {
+            *current = plan;
+        }
+    }
+
+    fn rollback(&mut self) {
+        self.0 = None;
+    }
 }
 
 impl Image {
@@ -194,6 +212,7 @@ impl RoutingOwner {
                 },
             },
             rollback: None,
+            equivalent: EquivalentPlan::default(),
             last_generation: generation,
             pending_cleanup: BTreeSet::new(),
         })
@@ -275,6 +294,7 @@ impl RoutingOwner {
     }
 
     pub(in crate::production_runtime_owner) fn commit(&mut self) {
+        self.equivalent.commit(&mut self.current.plan);
         if let Some(image) = self.rollback.take() {
             self.retire(image);
         }
@@ -285,6 +305,7 @@ impl RoutingOwner {
         generation: u32,
     ) -> Result<(), String> {
         if generation == self.generation() {
+            self.equivalent.rollback();
             return Ok(());
         }
         let previous = self
@@ -305,7 +326,10 @@ impl RoutingOwner {
         config: &dae_config::Config,
         demand: &LpmDemand,
         prepared: &mut dae_resident_dataplane::facade::ResidentPreparedDataplane,
-    ) -> Result<Option<PreparedRouting<'_>>, PolicyError> {
+    ) -> Result<PreparedRouting<'_>, PolicyError> {
+        if self.rollback.is_some() || self.equivalent.0.is_some() {
+            return Err("uncommitted routing generation".into());
+        }
         let outbounds = self
             .outbounds
             .extend(config)
@@ -318,10 +342,13 @@ impl RoutingOwner {
             && self.current.plan.matches == plan.matches
             && matches!(demand, LpmDemand::Unchanged(_))
         {
-            return Ok(None);
-        }
-        if self.rollback.is_some() {
-            return Err("uncommitted routing generation".into());
+            // Layout, remapped matches, outbounds and ordered LPM sets
+            // were already compared. No additional Geo scan or map update.
+            return Ok(PreparedRouting(Preparation::Reuse {
+                pending: &mut self.equivalent,
+                plan,
+                domain_id: self.current.domain.id,
+            }));
         }
         let generation = self
             .last_generation
@@ -364,7 +391,7 @@ impl RoutingOwner {
         };
         // Until selection succeeds, staged slots are unreachable. On error
         // remove only the subset installed by this transaction.
-        let mut staged = PreparedRouting {
+        let mut staged = StagedImage {
             new_keys: outbounds.new_keys(&self.outbounds, config),
             seeded: 0,
             outbounds,
@@ -391,11 +418,43 @@ impl RoutingOwner {
             staged.installed.push(slot);
         }
         staged.next = Some(next);
-        Ok(Some(staged))
+        Ok(PreparedRouting(Preparation::Replace(staged)))
     }
 }
 
-pub(in crate::production_runtime_owner) struct PreparedRouting<'a> {
+pub(in crate::production_runtime_owner) struct PreparedRouting<'a>(Preparation<'a>);
+
+enum Preparation<'a> {
+    Reuse {
+        pending: &'a mut EquivalentPlan,
+        plan: Arc<Plan>,
+        domain_id: u32,
+    },
+    Replace(StagedImage<'a>),
+}
+
+impl PreparedRouting<'_> {
+    pub(in crate::production_runtime_owner) fn domain_id(&self) -> u32 {
+        match &self.0 {
+            Preparation::Reuse { domain_id, .. } => *domain_id,
+            Preparation::Replace(staged) => {
+                staged.staged_bank.unwrap_or(staged.owner.current.domain).id
+            }
+        }
+    }
+
+    pub(in crate::production_runtime_owner) fn publish(self) -> Result<(), PolicyError> {
+        match self.0 {
+            Preparation::Reuse { pending, plan, .. } => {
+                pending.0 = Some(plan);
+                Ok(())
+            }
+            Preparation::Replace(staged) => staged.publish(),
+        }
+    }
+}
+
+struct StagedImage<'a> {
     owner: &'a mut RoutingOwner,
     next: Option<Image>,
     staged_bank: Option<DomainBank>,
@@ -405,11 +464,8 @@ pub(in crate::production_runtime_owner) struct PreparedRouting<'a> {
     outbounds: Outbounds,
 }
 
-impl PreparedRouting<'_> {
-    pub(in crate::production_runtime_owner) fn domain_id(&self) -> u32 {
-        self.staged_bank.unwrap_or(self.owner.current.domain).id
-    }
-    pub(in crate::production_runtime_owner) fn publish(mut self) -> Result<(), PolicyError> {
+impl StagedImage<'_> {
+    fn publish(mut self) -> Result<(), PolicyError> {
         let next = self
             .next
             .take()
@@ -434,7 +490,7 @@ impl PreparedRouting<'_> {
     }
 }
 
-impl Drop for PreparedRouting<'_> {
+impl Drop for StagedImage<'_> {
     fn drop(&mut self) {
         for key in &self.new_keys[..self.seeded] {
             if let Err(error) = self.owner.connectivity.delete_elem_bytes(key)
