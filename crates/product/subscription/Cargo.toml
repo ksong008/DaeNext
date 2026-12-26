@@ -15,7 +15,7 @@ storage.workspace = true
 tls.workspace = true
 flate2.workspace = true
 fastrand.workspace = true
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite.workspace = true
 regex.workspace = true
 serde.workspace = true
 sha2.workspace = true
