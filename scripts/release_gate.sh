@@ -37,7 +37,7 @@ run_step "product adapter boundary checker tests" python3 scripts/architecture/t
 run_step "production dependency surface" scripts/check_production_deps.sh --all-features
 run_step "production feature checker tests" python3 scripts/architecture/test_check_release_features.py
 run_step "optional daed PGO build tests" python3 scripts/test_build_daed_pgo.py
-run_step "independent default product check" cargo check -p dae-daemon --bin daed "${cargo_profile_args[@]}"
+run_step "independent default product check" cargo check -p daemon --bin daed "${cargo_profile_args[@]}"
 run_step "native BPF object contracts" scripts/check_native_bpf_objects.sh
 run_step "workspace check" cargo check --workspace --all-targets "${cargo_profile_args[@]}"
 run_step "workspace library tests" cargo test --workspace --lib "${cargo_profile_args[@]}" -- --test-threads=1
@@ -47,7 +47,7 @@ run_step "Quinn packet feedback and recovery" cargo test --locked \
   --manifest-path vendor/quinn-proto/Cargo.toml --lib \
   --no-default-features --features rustls-aws-lc-rs,log,bloom -- --test-threads=1
 # Cargo's --lib selection omits the public contracts in each crate's tests/ directory.
-run_step "daemon identity integration test" cargo test -p dae-product-identity --test daemon_identity "${cargo_profile_args[@]}"
+run_step "daemon identity integration test" cargo test -p identity --test daemon_identity "${cargo_profile_args[@]}"
 run_step "QUIC protocol integration tests" cargo test -p quic --test quic_protocols "${cargo_profile_args[@]}"
 run_step "DNS response integration tests" cargo test -p resolver --test dns_responses "${cargo_profile_args[@]}"
 run_step "dataplane facade integration tests" cargo test -p dataplane --test dataplane_facade "${cargo_profile_args[@]}"
@@ -58,7 +58,7 @@ run_step "DNS runtime test inventory" python3 scripts/check_dns_test_inventory.p
 run_step "DNS runtime tests" cargo test "${dns_test_args[@]}" "${cargo_profile_args[@]}" -- --test-threads=1
 run_step "resident dataplane architecture tests" cargo test -p dataplane --test architecture_boundaries "${cargo_profile_args[@]}"
 run_step "resident transport architecture tests" cargo test -p transport --test architecture_boundaries "${cargo_profile_args[@]}"
-run_step "service contract tests" cargo test -p dae-daemon --test service_contract "${cargo_profile_args[@]}"
+run_step "service contract tests" cargo test -p daemon --test service_contract "${cargo_profile_args[@]}"
 run_step "workspace clippy" cargo clippy --workspace --all-targets "${cargo_profile_args[@]}" -- -D warnings
 run_step "DNS runtime clippy" cargo clippy "${dns_test_args[@]}" "${cargo_profile_args[@]}" --tests -- -D warnings
 run_step "resident production panic surface" scripts/check_resident_production_panics.sh

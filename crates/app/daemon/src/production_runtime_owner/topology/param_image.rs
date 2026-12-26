@@ -6,7 +6,7 @@ pub(crate) fn write_param_image(
     dae0peer_mac: [u8; 6],
     dae_netns_id: u32,
 ) -> Value {
-    let param = dae_ebpf_support::build_dae_param_with_protection(
+    let param = ::support::build_dae_param_with_protection(
         DaeParamInput {
             tproxy_port: options.tproxy_port,
             control_plane_pid: std::process::id(),
@@ -20,7 +20,7 @@ pub(crate) fn write_param_image(
         options.tproxy_port_protect,
     );
     let redirect_generation =
-        dae_ebpf_support::redirect_runtime_generation(param.control_plane_pid, param.dae0_ifindex);
+        ::support::redirect_runtime_generation(param.control_plane_pid, param.dae0_ifindex);
     match write_param_aware_object(&options.source_object, param_object, param) {
         Ok(report) => json!({
             "status": "pass",
@@ -42,7 +42,7 @@ pub(crate) fn write_param_image(
                 "abi_version": param.abi_version,
                 "udp_state_saturation_policy": param.udp_state_saturation_policy,
                 "udp_state_idle_timeout_ns": param.udp_state_idle_timeout_ns.to_string(),
-                "redirect_track_abi_version": dae_ebpf_support::REDIRECT_TRACK_ABI_VERSION,
+                "redirect_track_abi_version": ::support::REDIRECT_TRACK_ABI_VERSION,
                 "redirect_track_generation": redirect_generation.to_string(),
             },
             "location": {

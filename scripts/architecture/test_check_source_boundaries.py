@@ -153,14 +153,17 @@ class SourceBoundaryGateTests(unittest.TestCase):
         )
         self.assertEqual(counts, {folder: {"production": 1}, subtree: {"production": 1}})
 
-    def test_grouped_history_preserves_short_and_stable_package_owners(self) -> None:
+    def test_grouped_history_preserves_renamed_package_owners(self) -> None:
         packages = {
             "resolver": Path("crates/resident/resolver"),
             "dns": Path("crates/platform/dns"),
-            "dae-daemon": Path("crates/app/daemon"),
+            "daemon": Path("crates/app/daemon"),
+            "build": Path("crates/ebpf/build"),
+            "loader": Path("crates/ebpf/loader"),
         }
         for old, name in (("resident/dae-resident-dns", "resolver"),
-                          ("platform/dae-dns", "dns"), ("app/dae-daemon", "dae-daemon")):
+                          ("platform/dae-dns", "dns"), ("app/dae-daemon", "daemon"),
+                          ("ebpf/dae-build-support", "build"), ("ebpf/dae-ebpf-loader", "loader")):
             root = packages[name]
             sizes = {Path("crates") / old / "src/lib.rs": -7, root / "src/lib.rs": 7}
             self.assertEqual(MODULE.summarize(sizes, set(), packages), {root: {"production": 0}})

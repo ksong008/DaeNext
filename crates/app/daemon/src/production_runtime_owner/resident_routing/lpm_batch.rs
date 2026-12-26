@@ -1,5 +1,5 @@
 use super::maps::prefix_to_lpm_key;
-use dae_ebpf_support::ValidatedRuntimeMapHandle;
+use ::support::ValidatedRuntimeMapHandle;
 use routing::IpPrefix;
 use std::{io, mem::size_of};
 

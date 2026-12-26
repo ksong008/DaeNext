@@ -160,7 +160,7 @@ fn load_aya_userspace_object_from_source(
                 .iter()
                 .find(|s| s.name == name)
                 .ok_or_else(|| format!("missing UDP pressure source {name}"))?;
-            let mut value = [0u8; size_of::<dae_ebpf_abi::BpfUdpPressure>()];
+            let mut value = [0u8; size_of::<::abi::BpfUdpPressure>()];
             value[4..8].copy_from_slice(&spec.max_entries.to_ne_bytes());
             crate::runtime_maps::update_map_elem_bytes(
                 pressure.fd().as_fd().as_raw_fd(),

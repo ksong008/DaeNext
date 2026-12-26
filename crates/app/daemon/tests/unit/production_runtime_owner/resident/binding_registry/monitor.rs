@@ -10,7 +10,7 @@ fn registry() -> ResidentDatapathBindingRegistry {
             interface: "wan-fixture0".to_owned(),
             ifindex: 17,
             netns: None,
-            direction: dae_ebpf_support::TcAttachDirection::Ingress,
+            direction: ::support::TcAttachDirection::Ingress,
             program_id: 42,
             program_name: "fixture_ingress".to_owned(),
             program_tag: "0011223344556677".to_owned(),

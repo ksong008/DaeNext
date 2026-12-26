@@ -22,7 +22,7 @@ fn emit_product_build_identity() {
         .find(|candidate| {
             candidate.join("Cargo.toml").is_file() && candidate.join("crates").is_dir()
         })
-        .unwrap_or_else(|| panic!("cannot locate DaeNext workspace for dae-daemon"));
+        .unwrap_or_else(|| panic!("cannot locate DaeNext workspace for daemon"));
     emit_git_identity_rerun_paths(repo_root);
     let package_version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".to_owned());
     let commit = git_output(repo_root, &["rev-parse", "--short=12", "HEAD"])

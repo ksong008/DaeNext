@@ -15,7 +15,7 @@ DEPENDENCY_KINDS = ("normal", "build", "dev")
 FORBIDDEN_DEFAULT_FEATURES = frozenset(
     {"test-support", "benchmark-support", "dns-runtime-tests"}
 )
-WORKSPACE_CRATE_PATH = re.compile(r"(?<![\w:])(?:::)?([A-Za-z_][A-Za-z0-9_]*)\s*::")
+WORKSPACE_CRATE_PATH = re.compile(r"(?<![\w:.])(?:::)?([A-Za-z_][A-Za-z0-9_]*)\s*::")
 USE_STATEMENT = re.compile(
     r"(?m)^[ \t]*(?:(?:pub(?:\s*\([^)]*\))?)\s+)?use\s+(.*?);",
     re.DOTALL,

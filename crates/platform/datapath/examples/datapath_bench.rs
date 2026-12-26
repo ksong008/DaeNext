@@ -3,7 +3,7 @@ use std::time::Instant;
 use dae_datapath_bench::{bench_magic_network, bench_udp_trim};
 
 mod dae_datapath_bench {
-    use dae_ebpf_support::TPROXY_MARK;
+    use ::support::TPROXY_MARK;
     use datapath::{magic_network, udp_endpoint_pool_trim_target};
 
     pub fn bench_magic_network(iters: u64) {

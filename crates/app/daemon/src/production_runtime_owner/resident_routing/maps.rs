@@ -7,11 +7,11 @@ use std::{
 };
 
 use ::config::Config;
-use core_types::OutboundIndex;
-use dae_ebpf_support::{
+use ::support::{
     RuntimeMapInfo, RuntimeMapSnapshot, ValidatedRuntimeMapHandle,
     runtime_map_name_matches as support_runtime_map_name_matches,
 };
+use core_types::OutboundIndex;
 use dataplane::facade::{PolicyError, PolicyErrorKind};
 use routing::IpPrefix;
 use serde_json::{Value, json};
@@ -32,7 +32,7 @@ pub(super) fn update_lpm_array_map(
     previous: Option<&[SharedResidentIpPrefixSet]>,
 ) -> Result<(), String> {
     if lpm_array_map.info().map_type != 12
-        || lpm_array_map.info().max_entries != dae_ebpf_support::abi::MAX_LPM_NUM
+        || lpm_array_map.info().max_entries != ::support::abi::MAX_LPM_NUM
     {
         return Err("incompatible resident lpm_array_map capacity or type".into());
     }

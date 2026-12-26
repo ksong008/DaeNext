@@ -1,3 +1,3 @@
 fn main() {
-    dae_build_support::native_ebpf_build::build_for_crate("dae-ebpf-loader");
+    build::native_ebpf_build::build_for_crate("loader");
 }

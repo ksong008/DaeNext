@@ -1,4 +1,5 @@
 use super::*;
+use ::support::abi::MAX_LPM_NUM;
 
 type PolicyId = (u64, u32);
 
@@ -19,7 +20,7 @@ pub(super) fn reload_error(
         status,
         json!({
             "error":failure.to_string(),"reconciliationRequired":reconciliation_required,"errorCode":code,"retryable":status==503,
-            "capacity":dae_ebpf_support::abi::MAX_LPM_NUM,
+            "capacity":MAX_LPM_NUM,
             "active_slots":after.map(|(_,counts)|counts.0),
             "quarantined_slots":after.map(|(_,counts)|counts.1),
             "reused_slots":demand.map(|d|d.0),

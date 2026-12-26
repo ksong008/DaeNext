@@ -1,4 +1,4 @@
-use dae_ebpf_support::{TcAttachDirection, TcAttachTarget, TcCommandSpec};
+use ::support::{TcAttachDirection, TcAttachTarget, TcCommandSpec};
 use serde_json::{Value, json};
 
 use super::super::command::{CommandSpec, run_step};

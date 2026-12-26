@@ -33,7 +33,7 @@ def product_crate_imports(source: str) -> set[str]:
 def validate(root: pathlib.Path, policy: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     relative_root = pathlib.Path(policy.get("root", ""))
-    daemon = package_dirs(root).get("dae-daemon")
+    daemon = package_dirs(root).get("daemon")
     if daemon is None or not relative_root.is_relative_to("src") or ".." in relative_root.parts:
         return ["invalid or missing daemon adapter root"]
     adapter_root = root / daemon / relative_root

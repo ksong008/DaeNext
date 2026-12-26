@@ -1,6 +1,6 @@
 use std::hint::black_box;
 
-use dae_daemon::{
+use ::daemon::{
     daemon_runtime_native_owner_summary_json, datapath_outbound_ebpf_deep_area_summary_json,
     product_control_benchmark_fixture, product_global_normalize_benchmark_fixture,
     resident_proxy_ownership_benchmark_fixture, resident_tcp_selection_benchmark_fixture,

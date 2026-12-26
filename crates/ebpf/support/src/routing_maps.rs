@@ -2,7 +2,7 @@ use std::io;
 use std::mem::size_of;
 use std::os::fd::{FromRawFd, OwnedFd};
 
-use dae_ebpf_abi::{ROUTING_POLICY_DISABLED, ROUTING_POLICY_MAX_GENERATION, ROUTING_POLICY_SLOT};
+use ::abi::{ROUTING_POLICY_DISABLED, ROUTING_POLICY_MAX_GENERATION, ROUTING_POLICY_SLOT};
 
 use crate::{
     BPF_LPM_FULL_PREFIX_BITS, BpfDomainRouting, BpfLpmKey, BpfMatchSet, RuntimeMapUpdateDiffReport,

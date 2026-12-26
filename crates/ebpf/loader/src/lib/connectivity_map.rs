@@ -1,7 +1,7 @@
 use super::*;
 pub(super) fn run_connectivity_map_update(options: ConnectivityMapUpdateOptions) -> LoaderOutput {
-    let event = dae_ebpf_support::ConnectivityEvent {
-        key: dae_ebpf_support::ConnectivityKey {
+    let event = ::support::ConnectivityEvent {
+        key: ::support::ConnectivityKey {
             outbound: options.outbound,
             l4proto: options.l4_proto,
             ipversion: options.ip_version,
@@ -10,10 +10,10 @@ pub(super) fn run_connectivity_map_update(options: ConnectivityMapUpdateOptions)
         is_init: options.is_init,
         dryrun: options.dryrun,
     };
-    let plan = match dae_ebpf_support::update_connectivity_map_by_id(options.map_id, event) {
+    let plan = match ::support::update_connectivity_map_by_id(options.map_id, event) {
         Ok(plan) => plan,
         Err(err) => {
-            return LoaderOutput::error(dae_ebpf_support::format_bpf_io_error(
+            return LoaderOutput::error(::support::format_bpf_io_error(
                 "connectivity map update",
                 &err,
             ));
@@ -69,8 +69,8 @@ pub(super) fn handle_connectivity_map_serve_binary_request(
 ) -> [u8; 8] {
     let map_id = u32::from_le_bytes([request[0], request[1], request[2], request[3]]);
     let flags = request[7];
-    let event = dae_ebpf_support::ConnectivityEvent {
-        key: dae_ebpf_support::ConnectivityKey {
+    let event = ::support::ConnectivityEvent {
+        key: ::support::ConnectivityKey {
             outbound: request[4],
             l4proto: request[5],
             ipversion: request[6],
@@ -103,8 +103,8 @@ pub(super) fn handle_connectivity_map_serve_line(
         Ok(options) => options,
         Err(err) => return connectivity_map_error_response(err).to_string(),
     };
-    let event = dae_ebpf_support::ConnectivityEvent {
-        key: dae_ebpf_support::ConnectivityKey {
+    let event = ::support::ConnectivityEvent {
+        key: ::support::ConnectivityKey {
             outbound: options.outbound,
             l4proto: options.l4_proto,
             ipversion: options.ip_version,
@@ -126,7 +126,7 @@ pub(super) fn handle_connectivity_map_serve_line(
 
 pub(super) fn connectivity_map_owner_pass_response(
     map_id: u32,
-    event: dae_ebpf_support::ConnectivityEvent,
+    event: ::support::ConnectivityEvent,
     report: runtime_control::ConnectivityOwnerApplyReport,
 ) -> Value {
     json!({
@@ -154,7 +154,7 @@ pub(super) fn connectivity_map_owner_pass_response(
 
 pub(super) fn connectivity_map_pass_response(
     map_id: u32,
-    plan: dae_ebpf_support::ConnectivityWritePlan,
+    plan: ::support::ConnectivityWritePlan,
     dryrun: bool,
     is_init: bool,
 ) -> Value {

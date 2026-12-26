@@ -7,7 +7,7 @@ pub mod native_ebpf_build {
 
     const RUST_NATIVE_BPF_OBJECT_ENV: &str = "DAE_RUST_NATIVE_BPF_OBJECT";
     const RUST_NATIVE_BPF_PNAME_CORE_OBJECT_ENV: &str = "DAE_RUST_NATIVE_BPF_PNAME_CORE_OBJECT";
-    const RUST_NATIVE_BPF_PACKAGE: &str = "dae-ebpf-program";
+    const RUST_NATIVE_BPF_PACKAGE: &str = "program";
     const RUST_NATIVE_BPF_OUTPUT: &str = "libdae_ebpf_program.so";
     const DEFAULT_NATIVE_BPF_OBJECT: &str = "dae-native-bpf_bpfel.o";
     const PNAME_CORE_NATIVE_BPF_OBJECT: &str = "dae-native-bpf-pname-core_bpfel.o";

@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn probe_report_json(report: &dae_ebpf_support::AyaUserspaceLoadReport) -> Value {
+pub(super) fn probe_report_json(report: &::support::AyaUserspaceLoadReport) -> Value {
     report.capability_probe.map_or(Value::Null, |probe| {
         json!({
             "diagnosticOnly": true,
@@ -18,9 +18,7 @@ pub(super) fn probe_report_json(report: &dae_ebpf_support::AyaUserspaceLoadRepor
 }
 
 // Supplemental metadata never controls link deletion or backend selection.
-pub(super) fn link_metadata_json(
-    report: &dae_ebpf_support::aya_loader::AyaLinkMetadataReport,
-) -> Value {
+pub(super) fn link_metadata_json(report: &::support::aya_loader::AyaLinkMetadataReport) -> Value {
     json!({
         "diagnosticOnly": true,
         "links": report.links.iter().map(|link| json!({

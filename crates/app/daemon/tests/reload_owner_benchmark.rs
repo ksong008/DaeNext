@@ -6,7 +6,7 @@ fn reload_owner_benchmark_records_bounded_metrics() {
         "dae-reload-owner-benchmark-daemon-test-{}",
         std::process::id()
     ));
-    let report = dae_daemon::reload_owner_benchmark_report(&root, 2).unwrap();
+    let report = ::daemon::reload_owner_benchmark_report(&root, 2).unwrap();
     assert!(
         report["bounded_production_equivalent_benchmark_harness_executed"]
             .as_bool()
@@ -53,7 +53,7 @@ fn daemon_runner_reload_owner_benchmark_command_outputs_json() {
         "dae-reload-owner-benchmark-runner-test-{}",
         std::process::id()
     ));
-    let output = dae_daemon::run_with_args_and_version(
+    let output = ::daemon::run_with_args_and_version(
         [
             "reload-owner-benchmark".to_owned(),
             "--root".to_owned(),

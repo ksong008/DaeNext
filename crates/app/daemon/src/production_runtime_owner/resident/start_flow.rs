@@ -116,7 +116,7 @@ pub(super) fn start_with_topology(
         };
 
         let loaded_map_handoff = if ok {
-            match dae_ebpf_support::stage_live_loaded_tproxy_listen_socket_map_in_netns(
+            match ::support::stage_live_loaded_tproxy_listen_socket_map_in_netns(
                 &before_map_ids,
                 options.tproxy_port,
                 PRODUCTION_NETNS,
@@ -490,7 +490,7 @@ pub(super) fn start_with_topology(
             #[cfg(all(test, feature = "native-ebpf"))]
             let snapshot_fault = startup_listener_kernel_tests::before_snapshot(listener_map_id);
             let cookies = listener_map_id
-                .map(dae_ebpf_support::sockmap::listen_socket_cookie_snapshot)
+                .map(::support::sockmap::listen_socket_cookie_snapshot)
                 .transpose();
             #[cfg(all(test, feature = "native-ebpf"))]
             drop(snapshot_fault);

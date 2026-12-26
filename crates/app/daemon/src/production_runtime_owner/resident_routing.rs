@@ -4,7 +4,7 @@ use std::{
 };
 
 use ::config::Config;
-use dae_ebpf_support::{RuntimeMapSnapshot, ValidatedRuntimeMapHandle};
+use ::support::{RuntimeMapSnapshot, ValidatedRuntimeMapHandle};
 use serde_json::{Value, json};
 
 mod lpm_batch;
@@ -45,7 +45,7 @@ const OUTBOUND_CONNECTIVITY_KEY_SIZE: u32 = 3;
 const OUTBOUND_CONNECTIVITY_VALUE_SIZE: u32 = 4;
 const LPM_KEY_SIZE: u32 = 20;
 const LPM_VALUE_SIZE: u32 = 4;
-const LPM_MAX_ENTRIES: u32 = dae_ebpf_support::abi::MAX_LPM_SIZE;
+const LPM_MAX_ENTRIES: u32 = ::support::abi::MAX_LPM_SIZE;
 const BPF_MAP_CREATE: libc::c_uint = 0;
 const BPF_MAP_TYPE_LPM_TRIE: u32 = 11;
 const BPF_F_NO_PREALLOC: u32 = 1;
@@ -228,7 +228,7 @@ fn update_resident_routing_map_fd(
         // Failed partial writes must invalidate the old checksum. A retry or
         // rollback then rebuilds the maps rather than trusting stale metadata.
         apply_cache.applied.remove(&apply_key);
-        let policy = dae_ebpf_support::routing_maps::RoutingPolicyUpdate::begin(routing_map)
+        let policy = ::support::routing_maps::RoutingPolicyUpdate::begin(routing_map)
             .map_err(|err| err.to_string())?;
         if !plan.lpm_sets.is_empty() {
             let lpm_map = lpm_array.ok_or_else(|| {

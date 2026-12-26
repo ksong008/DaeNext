@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 
 use ::dns::{DNS_DEFAULT_PORT, DnsPacketView};
-use dae_ebpf_support::BpfRoutingResult;
+use ::support::BpfRoutingResult;
 use datapath::OUTBOUND_CONTROL_PLANE_ROUTING;
 
 pub(super) fn resident_udp_dns_fast_path_applies(original_dst: SocketAddr) -> bool {

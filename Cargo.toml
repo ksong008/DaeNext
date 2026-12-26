@@ -98,18 +98,18 @@ blake3 = { version = "1", default-features = false, features = ["std", "pure"] }
 brotli = "8"
 bytes = "1"
 chacha20poly1305 = "0.10"
-dae-cli = { path = "crates/app/cli" }
-dae-build-support = { path = "crates/ebpf/build" }
+cli = { path = "crates/app/cli" }
+build = { path = "crates/ebpf/build" }
 config-util = { path = "crates/foundation/config-util" }
 config = { path = "crates/platform/config" }
-dae-daemon = { path = "crates/app/daemon", default-features = false }
-dae-ebpf-loader = { path = "crates/ebpf/loader" }
-dae-ebpf-abi = { path = "crates/ebpf/abi" }
+daemon = { path = "crates/app/daemon", default-features = false }
+loader = { path = "crates/ebpf/loader" }
+abi = { path = "crates/ebpf/abi" }
 runtime-control = { path = "crates/platform/runtime-control" }
 core-types = { path = "crates/foundation/core-types" }
 datapath = { path = "crates/platform/datapath" }
 dns = { path = "crates/platform/dns" }
-dae-ebpf-support = { path = "crates/ebpf/support" }
+support = { path = "crates/ebpf/support" }
 geodata = { path = "crates/foundation/geodata" }
 golden = { path = "crates/foundation/golden" }
 netutil = { path = "crates/foundation/netutil" }
@@ -126,7 +126,7 @@ executor = { path = "crates/resident/executor" }
 tcp = { path = "crates/resident/tcp" }
 transport = { path = "crates/resident/transport" }
 udp = { path = "crates/resident/udp" }
-dae-product-identity = { path = "crates/product/identity" }
+identity = { path = "crates/product/identity" }
 service-base = { path = "crates/product/service-base" }
 control-api = { path = "crates/product/control-api" }
 web-server = { path = "crates/product/web-server" }

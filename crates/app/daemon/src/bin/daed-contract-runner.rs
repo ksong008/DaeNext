@@ -5,8 +5,8 @@ mod allocator;
 
 fn main() {
     let command = std::env::args_os().nth(1);
-    if dae_daemon::allocator_bootstrap_required_for_command(command.as_deref())
-        && let Err(err) = dae_daemon::ensure_allocator_startup_configuration()
+    if ::daemon::allocator_bootstrap_required_for_command(command.as_deref())
+        && let Err(err) = ::daemon::ensure_allocator_startup_configuration()
     {
         let _ = writeln!(
             io::stderr(),
@@ -14,8 +14,8 @@ fn main() {
         );
         std::process::exit(1);
     }
-    let version = dae_daemon::version_from_env();
-    let output = dae_daemon::run_with_args_and_version(std::env::args().skip(1), &version);
+    let version = ::daemon::version_from_env();
+    let output = ::daemon::run_with_args_and_version(std::env::args().skip(1), &version);
     if !output.stdout.is_empty() {
         print!("{}", output.stdout);
     }

@@ -5,8 +5,8 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 case "${1:-dae}" in
-  dae) package=dae-cli; binary=dae ;;
-  daed) package=dae-daemon; binary=daed ;;
+  dae) package=cli; binary=dae ;;
+  daed) package=daemon; binary=daed ;;
   *) echo 'Usage: build_release.sh [dae|daed] [Cargo feature options]' >&2; exit 2 ;;
 esac
 if (( $# )); then shift; fi

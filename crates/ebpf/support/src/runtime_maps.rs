@@ -1,4 +1,4 @@
-use dae_ebpf_abi::{BpfIpBytes, BpfRoutingResult, BpfTuplesKey};
+use ::abi::{BpfIpBytes, BpfRoutingResult, BpfTuplesKey};
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 mod batch;

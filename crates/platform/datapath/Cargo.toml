@@ -17,7 +17,7 @@ netutil.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
-dae-ebpf-support.workspace = true
+support.workspace = true
 base64.workspace = true
 golden.workspace = true
 serde_json.workspace = true

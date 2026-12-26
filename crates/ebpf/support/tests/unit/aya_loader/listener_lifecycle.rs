@@ -177,7 +177,7 @@ fn listener_unpublished_missing_and_assign_failed_packets_are_dropped_and_counte
     update_map_elem_bytes(
         map_fd(&loaded, "redirect_track"),
         bytes(&key),
-        bytes(&dae_ebpf_abi::BpfTcpRedirect {
+        bytes(&::abi::BpfTcpRedirect {
             entry,
             ..Default::default()
         }),

@@ -29,7 +29,7 @@ fn cold_map() -> OwnedFd {
 }
 fn slot(map: &OwnedFd, key: u32) -> Option<u64> {
     let mut value = [0; 8];
-    match dae_ebpf_support::lookup_map_elem_bytes(map.as_raw_fd(), &key.to_ne_bytes(), &mut value) {
+    match ::support::lookup_map_elem_bytes(map.as_raw_fd(), &key.to_ne_bytes(), &mut value) {
         Ok(()) => Some(u64::from_ne_bytes(value)),
         Err(error) if error.raw_os_error() == Some(libc::ENOENT) => None,
         Err(error) => panic!("lookup: {error}"),
@@ -77,7 +77,7 @@ fn receive_prepare(socket: &UnixStream) -> (Value, Vec<OwnedFd>) {
 fn real_open_handoff_publishes_only_after_adoption_and_reclaims_failures() {
     for scenario in ["success", "bad-ack", "closed", "timeout", "send-failure"] {
         let map = cold_map();
-        let map_id = dae_ebpf_support::map_info(map.as_raw_fd()).unwrap().id;
+        let map_id = ::support::map_info(map.as_raw_fd()).unwrap().id;
         let (a, mut b) = UnixStream::pair().unwrap();
         if scenario == "send-failure" {
             drop(b);
@@ -134,7 +134,7 @@ fn real_open_handoff_publishes_only_after_adoption_and_reclaims_failures() {
 #[ignore = "requires kernel SockMap access"]
 fn real_update_map_reports_only_keys_written_by_this_invocation() {
     let map = cold_map();
-    let map_id = dae_ebpf_support::map_info(map.as_raw_fd()).unwrap().id;
+    let map_id = ::support::map_info(map.as_raw_fd()).unwrap().id;
     let tcp = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let udp = std::net::UdpSocket::bind(("127.0.0.1", 0)).unwrap();
     for (outcome, expected_keys, ready_updated) in [

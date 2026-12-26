@@ -80,10 +80,10 @@ pub(super) fn tc_attach_pin_requires_full_spec() {
             program_name: "tproxy_lan_ingress_l2".to_owned(),
             iface: "eth0".to_owned(),
             netns: None,
-            direction: dae_ebpf_support::TcAttachDirection::Ingress,
+            direction: ::support::TcAttachDirection::Ingress,
             priority: 2,
             handle: 539164676,
-            backend: dae_ebpf_support::AttachBackend::TcNetlink,
+            backend: ::support::AttachBackend::TcNetlink,
             filter_name: Some("dae_lan_ingress_l2".to_owned()),
         }
     );

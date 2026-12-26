@@ -70,7 +70,7 @@ pub fn reload_owner_handoff_smoke_report(root: &Path) -> Result<Value, String> {
     })?;
     let scoped_resource_created = paths.scoped_resource_file.exists();
 
-    let (handoff, result) = dae_ebpf_support::ListenerHandoffSmoke::run();
+    let (handoff, result) = ::support::ListenerHandoffSmoke::run();
 
     if paths.scoped_resource_file.exists() {
         fs::remove_file(&paths.scoped_resource_file).map_err(|err| {
@@ -179,7 +179,7 @@ pub fn reload_owner_handoff_smoke_report(root: &Path) -> Result<Value, String> {
             "value_size": smoke.value_size,
             "max_entries": smoke.max_entries,
             "keys_updated": smoke.keys_updated,
-            "ready_key": dae_ebpf_support::LISTEN_SOCKET_KEY_READY,
+            "ready_key": ::support::LISTEN_SOCKET_KEY_READY,
             "tcp_listener_fd_recorded": smoke.tcp_listener_fd >= 0,
             "udp_socket_fd_recorded": smoke.udp_socket_fd >= 0,
         });

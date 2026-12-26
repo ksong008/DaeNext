@@ -1,6 +1,6 @@
 use std::os::fd::AsRawFd;
 
-use dae_ebpf_support::{RuntimeMapInfo, ValidatedRuntimeMapHandle, map_ids, map_info, open_map_fd};
+use ::support::{RuntimeMapInfo, ValidatedRuntimeMapHandle, map_ids, map_info, open_map_fd};
 use datapath::{active_tcp_routing_fallback_value, active_tcp_routing_map_contract};
 use serde_json::{Value, json};
 
@@ -51,8 +51,8 @@ fn update_routing_map_fd(
     }
     let key = contract.key.to_ne_bytes();
     let value = active_tcp_routing_fallback_value(&contract);
-    let policy = dae_ebpf_support::routing_maps::RoutingPolicyUpdate::begin(&map)
-        .map_err(|err| err.to_string())?;
+    let policy =
+        ::support::routing_maps::RoutingPolicyUpdate::begin(&map).map_err(|err| err.to_string())?;
     map.update_elem_bytes(&key, &value)
         .map_err(|err| err.to_string())?;
     policy.publish().map_err(|err| err.to_string())?;

@@ -108,6 +108,7 @@ def changes(root: Path, base: str, sizes: dict[Path, int]) -> dict[Path, int] | 
 # Old Git bases can contain flat or grouped full package names. Ordinary
 # renames only drop a prefix. Keep the non-mechanical translations explicit.
 RENAMED_PACKAGES = {
+    "dae-build-support": "build",
     "dae-product-core": "service-base",
     "dae-product-control": "control-api",
     "dae-product-http": "web-server",
@@ -130,7 +131,7 @@ def historical_root(path: Path, packages: dict[str, Path]) -> tuple[Path, Path]:
     previous = Path(*parts[:depth])
     name = previous.name
     if name not in packages:
-        for prefix in ("dae-resident-", "dae-product-", "dae-outbound-", "dae-"):
+        for prefix in ("dae-resident-", "dae-product-", "dae-outbound-", "dae-ebpf-", "dae-"):
             if name.startswith(prefix):
                 name = RENAMED_PACKAGES.get(name, name.removeprefix(prefix))
                 break

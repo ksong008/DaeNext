@@ -52,7 +52,7 @@ mod runtime_decision_tests;
 #[path = "../tests/unit/ebpf_support.rs"]
 mod tests;
 
-pub use abi::{
+pub use self::abi::{
     BASIC_FEATURE_VERSION, BPF_DAE_PARAM_ABI_VERSION, BPF_LOOP_FEATURE_VERSION,
     BPF_LPM_FULL_PREFIX_BITS, BPF_LPM_IPV4_MAPPED_PREFIX_BITS, BPF_LPM_MAC_OFFSET,
     BPF_TIMER_FEATURE_VERSION, BpfAbiContract, BpfDaeParam, BpfDomainRouting, BpfIpBytes,
@@ -65,6 +65,9 @@ pub use abi::{
     REDIRECT_TRACK_ABI_VERSION, SK_ASSIGN_FEATURE_VERSION, TASK_COMM_LEN, TPROXY_MARK,
     UDP_STATE_IDLE_TIMEOUT_NS_DEFAULT, UDP_STATE_SATURATION_POLICY_FAIL_CLOSED, bpf_abi_contract,
     redirect_runtime_generation,
+};
+pub use self::loader::{
+    LoaderBackend, LoaderContract, PinnedMapAction, loader_contract, pinned_map_action,
 };
 pub use admission::{
     NativeBackendAdmissionCheck, NativeBackendAdmissionEvidence, NativeBackendAdmissionReport,
@@ -148,9 +151,6 @@ pub use kernel_program_trace::{
     trace_config_rewrite_contract, trace_core_sideload_gate_report, trace_event_abi_contract,
     trace_kprobe_evidence_admitted, trace_kprobe_evidence_queue, trace_kprobe_program_specs,
     trace_target_discovery_contract,
-};
-pub use loader::{
-    LoaderBackend, LoaderContract, PinnedMapAction, loader_contract, pinned_map_action,
 };
 pub use map_diff::{RuntimeMapUpdateDiffReport, apply_runtime_map_update_diff};
 pub use maps::{

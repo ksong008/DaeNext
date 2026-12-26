@@ -4,7 +4,7 @@ use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use dae_ebpf_support::{
+use ::support::{
     AttachBackend, ListenerPublicationOutcome, LiveLoadedTproxyListenSocketMap, map_info,
     open_map_fd, update_listen_socket_map_by_id,
 };
@@ -288,7 +288,7 @@ fn validate_sockmap_with_reused_listener_fds(
 }
 
 fn listen_socket_cookie_snapshot(map_id: u32) -> std::io::Result<[Option<u64>; 5]> {
-    dae_ebpf_support::listen_socket_cookie_snapshot(map_id)
+    ::support::listen_socket_cookie_snapshot(map_id)
 }
 
 fn attach_continuity_value(

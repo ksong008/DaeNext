@@ -1,18 +1,17 @@
 use super::*;
 pub(super) fn run_contract() -> LoaderOutput {
-    let tc_matrix =
-        dae_ebpf_support::dae_tc_attach_matrix(dae_ebpf_support::DaeTcAttachMatrixInput {
-            object: "runtime-pinned-program".to_owned(),
-            lan_iface: "lan".to_owned(),
-            wan_iface: "wan".to_owned(),
-            host_iface: "dae0".to_owned(),
-            peer_iface: "dae0peer".to_owned(),
-            peer_netns: "daens".to_owned(),
-            section_prefix: dae_ebpf_support::TcAttachSectionPrefix::Classifier,
-            link_layer: dae_ebpf_support::TcAttachLayer::L2,
-            flip: 0,
-            is_reload: false,
-        });
+    let tc_matrix = ::support::dae_tc_attach_matrix(::support::DaeTcAttachMatrixInput {
+        object: "runtime-pinned-program".to_owned(),
+        lan_iface: "lan".to_owned(),
+        wan_iface: "wan".to_owned(),
+        host_iface: "dae0".to_owned(),
+        peer_iface: "dae0peer".to_owned(),
+        peer_netns: "daens".to_owned(),
+        section_prefix: ::support::TcAttachSectionPrefix::Classifier,
+        link_layer: ::support::TcAttachLayer::L2,
+        flip: 0,
+        is_reload: false,
+    });
     LoaderOutput::ok(format!(
         "{}\n",
         json!({
@@ -43,7 +42,7 @@ pub(super) fn run_contract() -> LoaderOutput {
                 "task_struct_mm_offset": "target BTF task_struct.mm byte offset for current_task argv[0] pname mode",
                 "mm_struct_arg_start_offset": "target BTF mm_struct.arg_start byte offset for current_task argv[0] pname mode"
             },
-            "maps": dae_ebpf_support::map_catalog().iter().map(|spec| json!({
+            "maps": ::support::map_catalog().iter().map(|spec| json!({
                 "name": spec.name,
                 "type": spec.map_type,
                 "key_size": spec.key_size,
@@ -62,7 +61,7 @@ pub(super) fn run_contract() -> LoaderOutput {
                 "handle": line.native.handle,
                 "tcx_order": line.native.tcx_order.as_str(),
             })).collect::<Vec<_>>(),
-            "cgroup_programs": dae_ebpf_support::dae_cgroup_attach_matrix().iter().map(|line| json!({
+            "cgroup_programs": ::support::dae_cgroup_attach_matrix().iter().map(|line| json!({
                 "role": line.role.section_tail(),
                 "section": line.section,
                 "program_name": line.program_name,
@@ -95,7 +94,7 @@ pub(super) fn run_cgroup_monitor_contract() -> LoaderOutput {
             "link_lifetime": "pinned under --link-root; native control-plane removes the pin root on close/reload cleanup",
             "program_source": "--program-root/<program_name> from Rust/Aya-loaded pinned programs",
             "cgroup_source": "--cgroup-path, normally the first cgroup2 mount from /proc/mounts",
-            "attach_matrix": dae_ebpf_support::dae_cgroup_attach_matrix().iter().map(|line| json!({
+            "attach_matrix": ::support::dae_cgroup_attach_matrix().iter().map(|line| json!({
                 "role": line.role.section_tail(),
                 "section": line.section,
                 "program_name": line.program_name,
@@ -109,15 +108,15 @@ pub(super) fn run_cgroup_monitor_contract() -> LoaderOutput {
 }
 
 pub(super) fn run_tc_attach_contract() -> LoaderOutput {
-    let matrix = dae_ebpf_support::dae_tc_attach_matrix(dae_ebpf_support::DaeTcAttachMatrixInput {
+    let matrix = ::support::dae_tc_attach_matrix(::support::DaeTcAttachMatrixInput {
         object: "runtime-pinned-program".to_owned(),
         lan_iface: "lan".to_owned(),
         wan_iface: "wan".to_owned(),
         host_iface: "dae0".to_owned(),
         peer_iface: "dae0peer".to_owned(),
         peer_netns: "daens".to_owned(),
-        section_prefix: dae_ebpf_support::TcAttachSectionPrefix::Tc,
-        link_layer: dae_ebpf_support::TcAttachLayer::L2,
+        section_prefix: ::support::TcAttachSectionPrefix::Tc,
+        link_layer: ::support::TcAttachLayer::L2,
         flip: 0,
         is_reload: false,
     });

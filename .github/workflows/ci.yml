@@ -176,7 +176,7 @@ jobs:
         env:
           DAE_VERSION: ${{ steps.identity.outputs.dae_version }}
         run: |
-          python3 scripts/architecture/check_release_features.py --product-only --package dae-cli
+          python3 scripts/architecture/check_release_features.py --product-only --package cli
           binary="$(bash scripts/build_release.sh dae)"
           echo "DAE_BINARY=$binary" >>"$GITHUB_ENV"
 

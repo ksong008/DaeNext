@@ -6,7 +6,7 @@ fn reload_owner_handoff_smoke_is_environment_aware() {
         "dae-reload-owner-handoff-daemon-test-{}",
         std::process::id()
     ));
-    let report = dae_daemon::reload_owner_handoff_smoke_report(&root).unwrap();
+    let report = ::daemon::reload_owner_handoff_smoke_report(&root).unwrap();
     assert!(
         report["reload_owner_handoff_harness_available"]
             .as_bool()
@@ -97,7 +97,7 @@ fn daemon_runner_reload_owner_handoff_command_outputs_json() {
         "dae-reload-owner-handoff-runner-test-{}",
         std::process::id()
     ));
-    let output = dae_daemon::run_with_args_and_version(
+    let output = ::daemon::run_with_args_and_version(
         [
             "reload-owner-handoff-smoke".to_owned(),
             "--root".to_owned(),

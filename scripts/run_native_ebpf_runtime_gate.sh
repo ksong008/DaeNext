@@ -56,7 +56,7 @@ mkdir -p "$run_root"
 echo "building native Aya loader object from crates/ebpf/program"
 echo "native object source: crates/ebpf/program"
 RUSTC_BOOTSTRAP=1 "${native_cargo[@]}" build --locked -Z build-std=core --manifest-path Cargo.toml \
-  -p dae-ebpf-program \
+  -p program \
   --target bpfel-unknown-none \
   --release
 if [[ ! -f "$rust_native_object" ]]; then
@@ -71,7 +71,7 @@ fi
 
 echo "running Aya cgroup attach/detach gate"
 if ! DAE_RUN_AYA_CGROUP_ATTACH_SMOKE=1 DAE_TEST_NATIVE_BPF_OBJECT="$rust_native_object" cargo test --locked --manifest-path Cargo.toml \
-  -p dae-ebpf-support \
+  -p support \
   --features aya-loader \
   aya_cgroup_attach_detach_smoke_is_env_gated \
   -- --nocapture >"$cgroup_log" 2>&1; then
@@ -89,7 +89,7 @@ echo "Aya cgroup attach/detach gate passed"
 echo "running L2, L3 and sk_lookup roles through the kernel verifier"
 tc_roles_log="${cgroup_log}.tc-roles"
 if ! DAE_RUN_AYA_LOAD_SMOKE=1 DAE_TEST_NATIVE_BPF_OBJECT="$rust_native_object" cargo test --locked --manifest-path Cargo.toml \
-  -p dae-ebpf-support --features aya-loader --lib \
+  -p support --features aya-loader --lib \
   aya_upgrade_all_datapath_roles_pass_the_kernel_verifier_is_env_gated \
   -- --nocapture >"$tc_roles_log" 2>&1; then
   tail -c 20000 "$tc_roles_log" >&2 || true
@@ -120,33 +120,33 @@ run_listener_lifecycle_test() {
   fi
 }
 run_listener_lifecycle_test retained-cleanup 6 \
-  dae-ebpf-support aya-loader retained_links::tests --ignored
+  support aya-loader retained_links::tests --ignored
 run_listener_lifecycle_test retained-netns 1 \
-  dae-ebpf-support aya-loader retained_netns_tests --ignored
+  support aya-loader retained_netns_tests --ignored
 run_listener_lifecycle_test listener-negative 4 \
-  dae-ebpf-support aya-loader listener_lifecycle_tests --ignored
+  support aya-loader listener_lifecycle_tests --ignored
 run_listener_lifecycle_test startup-routing 6 \
-  dae-daemon native-ebpf startup_routing_tests
+  daemon native-ebpf startup_routing_tests
 run_listener_lifecycle_test resident-startup 2 \
-  dae-daemon native-ebpf startup_routing_kernel_tests --ignored
+  daemon native-ebpf startup_routing_kernel_tests --ignored
 run_listener_lifecycle_test resident-listener-failure 1 \
-  dae-daemon native-ebpf startup_listener_kernel_tests --ignored
+  daemon native-ebpf startup_listener_kernel_tests --ignored
 run_listener_lifecycle_test udp-timer-capacity 1 \
-  dae-ebpf-support aya-loader udp_timer_capacity_tests --ignored
+  support aya-loader udp_timer_capacity_tests --ignored
 run_listener_lifecycle_test udp-direction 10 \
-  dae-ebpf-support aya-loader udp_direction_tests --ignored --skip udp_datapath_cost_by_direction_and_rule_depth
+  support aya-loader udp_direction_tests --ignored --skip udp_datapath_cost_by_direction_and_rule_depth
 run_listener_lifecycle_test redirect-pressure 13 \
-  dae-ebpf-support aya-loader redirect_pressure_tests --ignored
+  support aya-loader redirect_pressure_tests --ignored
 run_listener_lifecycle_test reload-owner 1 \
-  dae-daemon native-ebpf kernel_bounded_reload_owner_handoff --ignored
+  daemon native-ebpf kernel_bounded_reload_owner_handoff --ignored
 run_listener_lifecycle_test sockmap-publication 1 \
-  dae-ebpf-support aya-loader kernel_sockmap_staging_rollback_and_cookie_idempotence --ignored
+  support aya-loader kernel_sockmap_staging_rollback_and_cookie_idempotence --ignored
 run_listener_lifecycle_test sockmap-public-api 1 \
-  dae-ebpf-support aya-loader kernel_public_staging_and_parity_preserve_ready_and_socket_identity --ignored
+  support aya-loader kernel_public_staging_and_parity_preserve_ready_and_socket_identity --ignored
 run_listener_lifecycle_test listener-update-evidence 1 \
-  dae-ebpf-loader native-ebpf real_update_map_reports_only_keys_written_by_this_invocation --ignored
+  loader native-ebpf real_update_map_reports_only_keys_written_by_this_invocation --ignored
 run_listener_lifecycle_test listener-handoff 1 \
-  dae-ebpf-loader native-ebpf real_open_handoff_publishes_only_after_adoption_and_reclaims_failures --ignored
+  loader native-ebpf real_open_handoff_publishes_only_after_adoption_and_reclaims_failures --ignored
 
 process_tree_pids() {
   local root_pid="$1"
@@ -225,7 +225,7 @@ run_with_resource_sample() {
 echo "running native eBPF runtime gate: root=$run_root backend=$backend netns_link=$netns_link object=$native_object_mode timeout=$runtime_timeout"
 : >"$cargo_log"
 if ! cargo build --locked --manifest-path Cargo.toml \
-  -p dae-daemon \
+  -p daemon \
   --features native-ebpf \
   --bin daed-contract-runner \
   >>"$cargo_log" 2>&1; then

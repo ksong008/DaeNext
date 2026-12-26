@@ -19,7 +19,7 @@ pub(super) fn contract_declares_loader_only_scope() {
     );
     assert!(json["rust_aya_loader_object_supported"].as_bool().unwrap());
     let maps = json["maps"].as_array().unwrap();
-    let expected_maps = dae_ebpf_support::map_catalog();
+    let expected_maps = ::support::map_catalog();
     assert_eq!(maps.len(), expected_maps.len());
     assert_eq!(
         maps.iter()

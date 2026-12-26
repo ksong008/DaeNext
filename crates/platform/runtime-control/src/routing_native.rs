@@ -2,13 +2,13 @@ use std::fmt;
 use std::mem::size_of;
 use std::net::IpAddr;
 
-use core_types::OutboundIndex;
-use dae_ebpf_support::{
+use ::support::{
     BpfLpmKey, BpfMatchSet, LpmMapBuildSpec, LpmMapEntry, MATCH_TYPE_DOMAIN_SET, MATCH_TYPE_DSCP,
     MATCH_TYPE_FALLBACK, MATCH_TYPE_IP_SET, MATCH_TYPE_IP_VERSION, MATCH_TYPE_L4_PROTO,
     MATCH_TYPE_MAC, MATCH_TYPE_PORT, MATCH_TYPE_PROCESS_NAME, MATCH_TYPE_SOURCE_IP_SET,
     MATCH_TYPE_SOURCE_PORT, MAX_MATCH_SET_LEN, RoutingMapEntry,
 };
+use core_types::OutboundIndex;
 use routing::IpPrefix;
 
 pub const MAX_LPM_ARRAY_ENTRIES: usize = MAX_MATCH_SET_LEN + 8;
@@ -205,13 +205,13 @@ impl RoutingNativeBuildPlan {
             if let Some(entry) = spec
                 .entries
                 .iter()
-                .find(|entry| entry.key.prefix_len > dae_ebpf_support::BPF_LPM_FULL_PREFIX_BITS)
+                .find(|entry| entry.key.prefix_len > ::support::BPF_LPM_FULL_PREFIX_BITS)
             {
                 return Err(RoutingNativePlanError::InvalidLpmSpec {
                     index: spec.index,
                     field: "prefix_len",
                     got: u64::from(entry.key.prefix_len),
-                    want: u64::from(dae_ebpf_support::BPF_LPM_FULL_PREFIX_BITS),
+                    want: u64::from(::support::BPF_LPM_FULL_PREFIX_BITS),
                 });
             }
         }

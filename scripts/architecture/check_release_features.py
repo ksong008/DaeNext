@@ -67,7 +67,7 @@ def tree(cwd, roots, target, edges="normal,build", extra=()):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
-    parser.add_argument("--package", default="dae-daemon")
+    parser.add_argument("--package", default="daemon")
     parser.add_argument("--target", default=os.environ.get("CARGO_BUILD_TARGET"))
     parser.add_argument("--features")
     parser.add_argument("--no-default-features", action="store_true")

@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use dae_ebpf_support::{TcAttachDirection, TcAttachTarget, TcBpfAttachSpec, TcCommandSpec};
+use ::support::{TcAttachDirection, TcAttachTarget, TcBpfAttachSpec, TcCommandSpec};
 use serde_json::Value;
 
 use super::super::command::{CommandSpec, mac_string, path_string, run_observation_step, run_step};

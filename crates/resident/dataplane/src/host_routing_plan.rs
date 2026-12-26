@@ -10,8 +10,8 @@ use ::routing::{
     DomainKey, IpPrefix, RoutingMatchKind, RoutingMatchSet, RoutingSharedDomainSet,
     RoutingSharedLpmSet, SharedIpPrefixSet,
 };
+use ::support::MAX_MATCH_SET_LEN;
 use core_types::OutboundIndex;
-use dae_ebpf_support::MAX_MATCH_SET_LEN;
 use serde_json::{Value, json};
 
 use super::geodata::{

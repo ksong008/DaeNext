@@ -7,24 +7,11 @@ import subprocess
 from pathlib import Path
 
 
-# A short leaf normally equals the Cargo name. These packages keep their
-# established package identities for application and native build consumers.
-PACKAGED_PATHS = {
-    "dae-bench": "app/bench",
-    "dae-cli": "app/cli",
-    "dae-daemon": "app/daemon",
-    "dae-product-identity": "product/identity",
-    "dae-ebpf-abi": "ebpf/abi",
-    "dae-build-support": "ebpf/build",
-    "dae-ebpf-loader": "ebpf/loader",
-    "dae-ebpf-program": "ebpf/program",
-    "dae-ebpf-support": "ebpf/support",
-}
 PRODUCT_PACKAGES = (
     "service-base",
     "control-api",
     "web-server",
-    "dae-product-identity",
+    "identity",
     "storage",
     "config-apply",
     "subscription",
@@ -69,8 +56,7 @@ def package_dirs(root: Path, metadata: dict | None = None) -> dict[str, Path]:
         if (
             manifest.name != "Cargo.toml" or ".." in manifest.parts
             or len(path.parts) != 3 or path.parts[0] != "crates"
-            or (name in PACKAGED_PATHS and path != Path("crates") / PACKAGED_PATHS[name])
-            or (name not in PACKAGED_PATHS and path.name != name)
+            or path.name != name
         ):
             raise ValueError(f"unexpected workspace path for {name}: {path}")
         if name in paths or path in paths.values() or package["id"] in seen:

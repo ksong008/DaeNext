@@ -128,6 +128,7 @@ class ArchitectureDependencyCheckerTests(unittest.TestCase):
                 'use dep::{tcp, outer::{tcp::Thing}};\n'
                 'const NAME: &str = "tcp::text";\n'
                 'use {other::Item, ::tcp::Remote};\n'
+                'fn build() { fixture.tcp::<Args>(); }\n'
                 'fn connect() { ::tcp::open(); }\n',
                 encoding="utf-8",
             )

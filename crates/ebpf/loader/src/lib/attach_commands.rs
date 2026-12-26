@@ -2,13 +2,11 @@ use super::*;
 pub(crate) fn run_cgroup_monitor_attach_pin(
     options: CgroupMonitorAttachPinOptions,
 ) -> LoaderOutput {
-    let reports = match dae_ebpf_support::attach_pin_cgroup_monitor(
-        dae_ebpf_support::PinnedCgroupAttachOptions {
-            program_root: &options.program_root,
-            link_root: &options.link_root,
-            cgroup_path: &options.cgroup_path,
-        },
-    ) {
+    let reports = match ::support::attach_pin_cgroup_monitor(::support::PinnedCgroupAttachOptions {
+        program_root: &options.program_root,
+        link_root: &options.link_root,
+        cgroup_path: &options.cgroup_path,
+    }) {
         Ok(reports) => reports,
         Err(err) => return LoaderOutput::error(format!("cgroup monitor attach-pin failed: {err}")),
     };
@@ -38,8 +36,8 @@ pub(crate) fn run_cgroup_monitor_attach_pin(
 
 #[cfg(feature = "native-ebpf")]
 pub(crate) fn run_tc_attach_pin(options: TcAttachPinOptions) -> LoaderOutput {
-    let spec = dae_ebpf_support::TcNativeAttachSpec {
-        target: dae_ebpf_support::TcAttachTarget {
+    let spec = ::support::TcNativeAttachSpec {
+        target: ::support::TcAttachTarget {
             iface: options.iface.clone(),
             netns: options.netns.clone(),
             direction: options.direction,
@@ -49,24 +47,23 @@ pub(crate) fn run_tc_attach_pin(options: TcAttachPinOptions) -> LoaderOutput {
         program_name: options.program_name.clone(),
         priority: options.priority,
         handle: options.handle,
-        tcx_order: dae_ebpf_support::TcxAttachOrder::from_tc_priority(options.priority),
-        protocol: dae_ebpf_support::ETH_P_ALL,
+        tcx_order: ::support::TcxAttachOrder::from_tc_priority(options.priority),
+        protocol: ::support::ETH_P_ALL,
         direct_action: true,
         clsact_required: true,
         netns_enter_required: options.netns.is_some(),
         link_lifetime_owned_by_backend: true,
     };
-    let report = match dae_ebpf_support::attach_pin_aya_sched_classifier(
-        dae_ebpf_support::PinnedTcAttachOptions {
+    let report =
+        match ::support::attach_pin_aya_sched_classifier(::support::PinnedTcAttachOptions {
             program_root: &options.program_root,
             link_root: &options.link_root,
             spec: &spec,
             requested_backend: options.backend,
-        },
-    ) {
-        Ok(report) => report,
-        Err(err) => return LoaderOutput::error(format!("tc attach-pin failed: {err}")),
-    };
+        }) {
+            Ok(report) => report,
+            Err(err) => return LoaderOutput::error(format!("tc attach-pin failed: {err}")),
+        };
     LoaderOutput::ok(format!(
         "{}\n",
         json!({
@@ -122,13 +119,12 @@ pub(crate) fn run_tc_attach_pin(_options: TcAttachPinOptions) -> LoaderOutput {
 pub(crate) fn run_tproxy_listener_open_handoff(
     options: TproxyListenerOpenHandoffOptions,
 ) -> LoaderOutput {
-    let handoff =
-        match dae_ebpf_support::stage_tproxy_listener_set_by_id(options.map_id, options.port) {
-            Ok(handoff) => handoff,
-            Err(err) => {
-                return LoaderOutput::error(format!("tproxy listener open-handoff failed: {err}"));
-            }
-        };
+    let handoff = match ::support::stage_tproxy_listener_set_by_id(options.map_id, options.port) {
+        Ok(handoff) => handoff,
+        Err(err) => {
+            return LoaderOutput::error(format!("tproxy listener open-handoff failed: {err}"));
+        }
+    };
     let token = match listener_handoff_token() {
         Ok(token) => token,
         Err(error) => return LoaderOutput::error(error),
@@ -191,7 +187,7 @@ pub(crate) fn run_tproxy_listener_open_handoff(
 pub(crate) fn run_tproxy_listener_update_map(
     options: TproxyListenerUpdateMapOptions,
 ) -> LoaderOutput {
-    let update = match dae_ebpf_support::update_listen_socket_map_by_id(
+    let update = match ::support::update_listen_socket_map_by_id(
         options.map_id,
         options.tcp4_fd,
         options.tcp6_fd,
@@ -203,10 +199,9 @@ pub(crate) fn run_tproxy_listener_update_map(
             return LoaderOutput::error(format!("tproxy listener update-map failed: {err}"));
         }
     };
-    let wrote_publication =
-        update.publication == dae_ebpf_support::ListenerPublicationOutcome::Published;
+    let wrote_publication = update.publication == ::support::ListenerPublicationOutcome::Published;
     let keys_updated = if wrote_publication {
-        dae_ebpf_support::LISTEN_SOCKET_KEYS.to_vec()
+        ::support::LISTEN_SOCKET_KEYS.to_vec()
     } else {
         Vec::new()
     };
@@ -219,7 +214,7 @@ pub(crate) fn run_tproxy_listener_update_map(
             "map_id": update.map.id,
             "map_name": update.map.name,
             "keys_updated": keys_updated,
-            "keys_validated": dae_ebpf_support::LISTEN_SOCKET_KEYS,
+            "keys_validated": ::support::LISTEN_SOCKET_KEYS,
             "ready_key_updated": wrote_publication,
             "tcp4_fd": options.tcp4_fd,
             "tcp6_fd": options.tcp6_fd,

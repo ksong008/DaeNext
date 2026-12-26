@@ -20,6 +20,6 @@ mod utils;
 #[path = "../tests/unit/schema.rs"]
 mod tests;
 
+pub use self::build::{build_config, build_config_owned};
 pub use bootstrap::parse_dns_address;
-pub use build::{build_config, build_config_owned};
 pub use types::*;

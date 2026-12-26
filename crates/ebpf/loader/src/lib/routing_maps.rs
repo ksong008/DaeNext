@@ -4,7 +4,7 @@ pub fn run_routing_map_apply_json(input: &str) -> LoaderOutput {
         Ok(request) => request,
         Err(err) => return LoaderOutput::usage(err),
     };
-    match dae_ebpf_support::apply_routing_maps_with_lpm_build_by_id(
+    match ::support::apply_routing_maps_with_lpm_build_by_id(
         request.routing_map_id,
         request.lpm_array_map_id,
         &request.routing_entries,
@@ -24,10 +24,7 @@ pub fn run_routing_map_apply_json(input: &str) -> LoaderOutput {
                 "lpm_maps_created": report.lpm_maps_created,
             })
         )),
-        Err(err) => LoaderOutput::error(dae_ebpf_support::format_bpf_io_error(
-            "routing map apply",
-            &err,
-        )),
+        Err(err) => LoaderOutput::error(::support::format_bpf_io_error("routing map apply", &err)),
     }
 }
 
@@ -36,7 +33,7 @@ pub fn run_domain_routing_map_apply_json(input: &str) -> LoaderOutput {
         Ok(request) => request,
         Err(err) => return LoaderOutput::usage(err),
     };
-    match dae_ebpf_support::apply_domain_routing_map_by_id(
+    match ::support::apply_domain_routing_map_by_id(
         request.map_id,
         &request.updates,
         &request.deletes,
@@ -52,7 +49,7 @@ pub fn run_domain_routing_map_apply_json(input: &str) -> LoaderOutput {
                 "entries_deleted": report.entries_deleted,
             })
         )),
-        Err(err) => LoaderOutput::error(dae_ebpf_support::format_bpf_io_error(
+        Err(err) => LoaderOutput::error(::support::format_bpf_io_error(
             "domain routing map apply",
             &err,
         )),
@@ -133,15 +130,15 @@ pub(super) fn handle_domain_routing_map_owner_serve_line(
 pub(super) struct RoutingMapApplyRequest {
     pub(super) routing_map_id: u32,
     pub(super) lpm_array_map_id: u32,
-    pub(super) routing_entries: Vec<dae_ebpf_support::RoutingMapEntry>,
-    pub(super) lpm_entries: Vec<dae_ebpf_support::LpmArrayMapEntry>,
-    pub(super) lpm_maps: Vec<dae_ebpf_support::LpmMapBuildSpec>,
+    pub(super) routing_entries: Vec<::support::RoutingMapEntry>,
+    pub(super) lpm_entries: Vec<::support::LpmArrayMapEntry>,
+    pub(super) lpm_maps: Vec<::support::LpmMapBuildSpec>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct DomainRoutingMapApplyRequest {
     pub(super) map_id: u32,
-    pub(super) updates: Vec<dae_ebpf_support::DomainRoutingMapEntry>,
+    pub(super) updates: Vec<::support::DomainRoutingMapEntry>,
     pub(super) deletes: Vec<[u32; 4]>,
 }
 
@@ -308,13 +305,11 @@ pub(super) fn apply_domain_routing_map_owner_request(
     }
 }
 
-pub(super) fn parse_routing_map_entry(
-    value: &Value,
-) -> Result<dae_ebpf_support::RoutingMapEntry, String> {
+pub(super) fn parse_routing_map_entry(value: &Value) -> Result<::support::RoutingMapEntry, String> {
     let object = value
         .as_object()
         .ok_or_else(|| "bad routing entry: expected JSON object".to_owned())?;
-    Ok(dae_ebpf_support::RoutingMapEntry {
+    Ok(::support::RoutingMapEntry {
         index: json_u32(object.get("index"), "routing_entries[].index")?,
         value: parse_bpf_match_set(
             object
@@ -326,11 +321,11 @@ pub(super) fn parse_routing_map_entry(
 
 pub(super) fn parse_lpm_array_map_entry(
     value: &Value,
-) -> Result<dae_ebpf_support::LpmArrayMapEntry, String> {
+) -> Result<::support::LpmArrayMapEntry, String> {
     let object = value
         .as_object()
         .ok_or_else(|| "bad lpm entry: expected JSON object".to_owned())?;
-    Ok(dae_ebpf_support::LpmArrayMapEntry {
+    Ok(::support::LpmArrayMapEntry {
         index: json_u32(object.get("index"), "lpm_entries[].index")?,
         map_id: json_u32(object.get("map_id"), "lpm_entries[].map_id")?,
     })
@@ -338,7 +333,7 @@ pub(super) fn parse_lpm_array_map_entry(
 
 pub(super) fn parse_lpm_map_build_spec(
     value: &Value,
-) -> Result<dae_ebpf_support::LpmMapBuildSpec, String> {
+) -> Result<::support::LpmMapBuildSpec, String> {
     let object = value
         .as_object()
         .ok_or_else(|| "bad lpm map build spec: expected JSON object".to_owned())?;
@@ -346,7 +341,7 @@ pub(super) fn parse_lpm_map_build_spec(
         .iter()
         .map(parse_lpm_map_entry)
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(dae_ebpf_support::LpmMapBuildSpec {
+    Ok(::support::LpmMapBuildSpec {
         index: json_u32(object.get("index"), "lpm_maps[].index")?,
         flags: json_u32(object.get("flags"), "lpm_maps[].flags")?,
         max_entries: json_u32(object.get("max_entries"), "lpm_maps[].max_entries")?,
@@ -356,7 +351,7 @@ pub(super) fn parse_lpm_map_build_spec(
     })
 }
 
-pub(super) fn parse_lpm_map_entry(value: &Value) -> Result<dae_ebpf_support::LpmMapEntry, String> {
+pub(super) fn parse_lpm_map_entry(value: &Value) -> Result<::support::LpmMapEntry, String> {
     let object = value
         .as_object()
         .ok_or_else(|| "bad lpm map entry: expected JSON object".to_owned())?;
@@ -364,8 +359,8 @@ pub(super) fn parse_lpm_map_entry(value: &Value) -> Result<dae_ebpf_support::Lpm
         .get("key")
         .and_then(Value::as_object)
         .ok_or_else(|| "bad lpm map entry key: expected JSON object".to_owned())?;
-    Ok(dae_ebpf_support::LpmMapEntry {
-        key: dae_ebpf_support::BpfLpmKey {
+    Ok(::support::LpmMapEntry {
+        key: ::support::BpfLpmKey {
             prefix_len: json_u32(key.get("prefix_len"), "lpm_maps[].entries[].key.prefix_len")?,
             data: json_u32_array_4(key.get("data"), "lpm_maps[].entries[].key.data")?,
         },
@@ -375,23 +370,23 @@ pub(super) fn parse_lpm_map_entry(value: &Value) -> Result<dae_ebpf_support::Lpm
 
 pub(super) fn parse_domain_routing_map_entry(
     value: &Value,
-) -> Result<dae_ebpf_support::DomainRoutingMapEntry, String> {
+) -> Result<::support::DomainRoutingMapEntry, String> {
     let object = value
         .as_object()
         .ok_or_else(|| "bad domain routing entry: expected JSON object".to_owned())?;
-    Ok(dae_ebpf_support::DomainRoutingMapEntry {
+    Ok(::support::DomainRoutingMapEntry {
         key: json_u32_array_4(object.get("key"), "updates[].key")?,
-        value: dae_ebpf_support::BpfDomainRouting {
+        value: ::support::BpfDomainRouting {
             bitmap: json_u32_array_32(object.get("bitmap"), "updates[].bitmap")?,
         },
     })
 }
 
-pub(super) fn parse_bpf_match_set(value: &Value) -> Result<dae_ebpf_support::BpfMatchSet, String> {
+pub(super) fn parse_bpf_match_set(value: &Value) -> Result<::support::BpfMatchSet, String> {
     let object = value
         .as_object()
         .ok_or_else(|| "bad match set: expected JSON object".to_owned())?;
-    Ok(dae_ebpf_support::BpfMatchSet {
+    Ok(::support::BpfMatchSet {
         value: json_u8_array_16(object.get("value"), "match_set.value")?,
         not: u8::from(json_bool(object.get("not"), "match_set.not")?),
         kind: json_u8(

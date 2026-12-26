@@ -1,5 +1,5 @@
 [package]
-name = "dae-build-support"
+name = "build"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

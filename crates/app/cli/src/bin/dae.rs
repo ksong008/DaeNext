@@ -2,7 +2,7 @@ use std::io::{self, Write};
 
 fn main() {
     let version = dae_version();
-    let output = dae_cli::run_with_args_and_version(std::env::args().skip(1), &version);
+    let output = ::cli::run_with_args_and_version(std::env::args().skip(1), &version);
     if !output.stdout.is_empty() {
         print!("{}", output.stdout);
     }

@@ -1,16 +1,16 @@
 use std::io;
 use std::path::Path;
 
-use ::storage::{
-    ProductUserRecord, load_user_by_username_without_schema_check, load_user_token_identity,
-};
-use dae_product_identity::{
+use ::identity::{
     hash_password as identity_hash_password,
     password_hash_needs_migration as identity_needs_migration,
     random_secret_hex as identity_random_secret_hex,
     secure_random_index as identity_secure_random_index, sign_hs256_token,
     validate_password_strength as identity_validate_password_strength,
     verify_password_hash as identity_verify_password_hash,
+};
+use ::storage::{
+    ProductUserRecord, load_user_by_username_without_schema_check, load_user_token_identity,
 };
 use service_base::unix_now;
 
@@ -49,7 +49,7 @@ fn verify_token_with<T>(
     load_user: impl FnOnce(&Path, &str) -> io::Result<Option<T>>,
     secret: impl FnOnce(&T) -> &str,
 ) -> io::Result<Option<T>> {
-    let Some(parsed) = dae_product_identity::parse_hs256_token(token)? else {
+    let Some(parsed) = ::identity::parse_hs256_token(token)? else {
         return Ok(None);
     };
     let Some(user) = load_user(state, parsed.subject())? else {

@@ -30,10 +30,10 @@ use ::quic::{
         fragment_tuic_udp_packet,
     },
 };
+use ::support::open_transparent_udp_socket_bound_in_netns;
 use adapters::*;
 use bytes::Bytes;
 use core_types::Ss2022UdpReplayMetricsSnapshot;
-use dae_ebpf_support::open_transparent_udp_socket_bound_in_netns;
 use dialer::{anytls::link as anytls_link, vless::packet};
 use lifecycle::*;
 use serde_json::json;

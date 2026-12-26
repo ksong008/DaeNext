@@ -102,7 +102,7 @@ record_case invalid-vlan expected-failure-cleaned "status=$invalid_status"
 assert_clean
 
 cgroup_log="$output_root/cgroup-coexistence.log"
-DAE_RUN_CGROUP_COEXISTENCE_FIXTURE=1 cargo test --locked -p dae-ebpf-support \
+DAE_RUN_CGROUP_COEXISTENCE_FIXTURE=1 cargo test --locked -p support \
   --features aya-loader \
   cgroup_empty_multi_single_coexistence_fixture_is_env_gated_and_cleans_up \
   -- --nocapture >"$cgroup_log" 2>&1
@@ -110,7 +110,7 @@ record_case cgroup-empty-multi-single pass "empty/multi/single"
 assert_clean
 
 aya_log="$output_root/aya-attach-detach.log"
-DAE_RUN_AYA_CGROUP_ATTACH_SMOKE=1 cargo test --locked -p dae-ebpf-support \
+DAE_RUN_AYA_CGROUP_ATTACH_SMOKE=1 cargo test --locked -p support \
   --features aya-loader aya_cgroup_attach_detach_smoke_is_env_gated \
   -- --nocapture >"$aya_log" 2>&1
 if rg -q 'skip aya cgroup attach smoke' "$aya_log"; then

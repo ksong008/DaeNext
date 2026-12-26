@@ -522,7 +522,7 @@ fn concurrent_udp_redirect_creation_preserves_every_forward_and_reply() {
 #[ignore = "requires kernel BPF access and DAE_TEST_NATIVE_BPF_OBJECT"]
 fn visible_udp_redirect_can_be_initialized_from_either_direction() {
     use crate::runtime_maps::lookup_map_elem_bytes;
-    use dae_ebpf_abi::BpfUdpRedirect;
+    use ::abi::BpfUdpRedirect;
     for ipv6 in [false, true] {
         let loaded = udp_proxy();
         let (a, b, t) = super::udp_direction_tests::flow(ipv6);
@@ -569,7 +569,7 @@ fn visible_udp_redirect_can_be_initialized_from_either_direction() {
 #[ignore = "requires kernel BPF access and DAE_TEST_NATIVE_BPF_OBJECT"]
 fn active_udp_direction_hands_the_reply_to_its_own_timer() {
     use crate::runtime_maps::lookup_map_elem_bytes;
-    use dae_ebpf_abi::BpfUdpConnState;
+    use ::abi::BpfUdpConnState;
     use std::time::{Duration, Instant};
 
     for (name, ipv6) in [
@@ -635,7 +635,7 @@ fn active_udp_direction_hands_the_reply_to_its_own_timer() {
 #[test]
 #[ignore = "requires kernel BPF access and DAE_TEST_NATIVE_BPF_OBJECT"]
 fn recent_udp_forward_preserves_changed_link_metadata() {
-    use dae_ebpf_abi::BpfUdpRedirect;
+    use ::abi::BpfUdpRedirect;
     let loaded = udp_proxy();
     let (mut data, reply, tuple) = super::udp_direction_tests::flow(false);
     let key = crate::BpfRedirectKey {
@@ -671,7 +671,7 @@ fn recent_udp_forward_preserves_changed_link_metadata() {
 fn tcp_socket_survives_loss_of_both_handoffs() {
     use super::listener_lifecycle_tests::loaded_with_netns;
     use crate::runtime_maps::{delete_map_elem_bytes, lookup_map_elem_bytes};
-    use dae_ebpf_abi::{BpfTcpOwner, BpfTcpRedirect};
+    use ::abi::{BpfTcpOwner, BpfTcpRedirect};
     use std::mem::{offset_of, size_of};
     use std::net::{TcpListener, TcpStream};
     use std::os::fd::AsRawFd;

@@ -17,7 +17,7 @@ class ProductAdapterGateTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = pathlib.Path(temporary.name)
-        adapter = root / "crates" / "dae-daemon" / "src" / "daed_product"
+        adapter = root / "crates" / "daemon" / "src" / "daed_product"
         adapter.mkdir(parents=True)
         policy = {
             "root": "src/daed_product",
@@ -49,15 +49,15 @@ class ProductAdapterGateTests(unittest.TestCase):
 
     def test_accepts_allowlisted_adapter(self) -> None:
         root, policy = self.fixture()
-        (root / "crates/dae-daemon/src/daed_product/api_routes").mkdir()
-        (root / "crates/dae-daemon/src/daed_product/api_routes/router.rs").write_text(
+        (root / "crates/daemon/src/daed_product/api_routes").mkdir()
+        (root / "crates/daemon/src/daed_product/api_routes/router.rs").write_text(
             "one\ntwo\n", encoding="utf-8"
         )
         self.assertEqual(MODULE.validate(root, policy), [])
 
     def test_rejects_new_top_level_surface(self) -> None:
         root, policy = self.fixture()
-        (root / "crates/dae-daemon/src/daed_product/new_domain.rs").write_text(
+        (root / "crates/daemon/src/daed_product/new_domain.rs").write_text(
             "pub struct Returned;\n", encoding="utf-8"
         )
         errors = MODULE.validate(root, policy)
@@ -65,7 +65,7 @@ class ProductAdapterGateTests(unittest.TestCase):
 
     def test_size_does_not_affect_role_enforcement(self) -> None:
         root, policy = self.fixture()
-        adapter = root / "crates/dae-daemon/src/daed_product/api_routes.rs"
+        adapter = root / "crates/daemon/src/daed_product/api_routes.rs"
         adapter.write_text("// adapter\n" * 21000, encoding="utf-8")
         self.assertEqual(MODULE.validate(root, policy), [])
         with adapter.open("a", encoding="utf-8") as source:
@@ -78,7 +78,7 @@ class ProductAdapterGateTests(unittest.TestCase):
         nested = root / "tests"
         nested.mkdir()
         (root / "crates").rename(nested / "crates")
-        (nested / "crates/dae-daemon/src/daed_product/api_routes.rs").write_text(
+        (nested / "crates/daemon/src/daed_product/api_routes.rs").write_text(
             "use config_apply::ProductRuntimeState;\n", encoding="utf-8"
         )
         errors = MODULE.validate(nested, policy)
@@ -98,7 +98,7 @@ class ProductAdapterGateTests(unittest.TestCase):
 
     def test_rejects_product_import_outside_role_allowlist(self) -> None:
         root, policy = self.fixture()
-        (root / "crates/dae-daemon/src/daed_product/api_routes.rs").write_text(
+        (root / "crates/daemon/src/daed_product/api_routes.rs").write_text(
             "use config_apply::ProductRuntimeState;\n", encoding="utf-8"
         )
         errors = MODULE.validate(root, policy)
@@ -106,11 +106,11 @@ class ProductAdapterGateTests(unittest.TestCase):
 
     def test_accepts_absolute_and_extern_imports_in_role_allowlist(self) -> None:
         root, policy = self.fixture()
-        (root / "crates/dae-daemon/src/daed_product/api_routes.rs").write_text(
+        (root / "crates/daemon/src/daed_product/api_routes.rs").write_text(
             "pub use control_api::State;\n", encoding="utf-8"
         )
-        (root / "crates/dae-daemon/src/daed_product/api_routes").mkdir()
-        (root / "crates/dae-daemon/src/daed_product/api_routes/router.rs").write_text(
+        (root / "crates/daemon/src/daed_product/api_routes").mkdir()
+        (root / "crates/daemon/src/daed_product/api_routes/router.rs").write_text(
             "extern crate control_api;\n", encoding="utf-8"
         )
         self.assertEqual(MODULE.validate(root, policy), [])

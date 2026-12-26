@@ -20,8 +20,8 @@ class RecoveryBoundaryChecksTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
-        resident_path = root / "crates" / "dae-daemon" / CHECKER.RESIDENT_SERVICE
-        product_path = root / "crates" / "dae-daemon" / CHECKER.PRODUCT_SERVER
+        resident_path = root / "crates" / "daemon" / CHECKER.RESIDENT_SERVICE
+        product_path = root / "crates" / "daemon" / CHECKER.PRODUCT_SERVER
         resident_path.parent.mkdir(parents=True)
         product_path.parent.mkdir(parents=True)
         resident_path.write_text(resident, encoding="utf-8")

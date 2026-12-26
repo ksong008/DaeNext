@@ -30,6 +30,9 @@ mod version;
 #[path = "../tests/unit/daemon.rs"]
 mod tests;
 
+pub use self::identity::{
+    DAEMON_CRATE_NAME, DAEMON_MANIFEST, PRODUCT_BINARY_NAME, daemon_identity,
+};
 pub use self::lifecycle::{
     LifecyclePaths, default_lifecycle_smoke_root, lifecycle_smoke_report, run_lifecycle_smoke,
 };
@@ -50,7 +53,6 @@ pub use daed_product::{
     ProductControlBenchmarkFixture, ProductGlobalNormalizeBenchmarkFixture,
     product_control_benchmark_fixture, product_global_normalize_benchmark_fixture,
 };
-pub use identity::{DAEMON_CRATE_NAME, DAEMON_MANIFEST, PRODUCT_BINARY_NAME, daemon_identity};
 pub use listener_ebpf_preflight::{
     default_listener_ebpf_preflight_root, listener_ebpf_preflight_report,
 };
