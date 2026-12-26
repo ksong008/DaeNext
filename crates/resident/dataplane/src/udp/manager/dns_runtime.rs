@@ -29,28 +29,53 @@ impl ResidentUdpDnsRuntime {
         }
     }
 
-    pub(super) async fn shutdown(self, deadline: time::Instant) -> Value {
+    pub(super) async fn shutdown(self, deadline: time::Instant) -> DnsCleanup {
         let Self {
             plan,
             dispatcher,
             handle,
         } = self;
         drop(handle);
-        let (fast_path, forwarders) = tokio::join!(
+        let (fast, forwarders) = tokio::join!(
             dispatcher.shutdown(deadline),
-            plan.shutdown_forwarders(deadline),
+            plan.close_unleased_forwarders(deadline),
         );
-        let cleanup_passed =
-            cleanup_report_passed(&fast_path) && cleanup_report_passed(&forwarders);
-        let (graceful, completion_mode) =
-            udp_cleanup_completion(cleanup_passed, [&fast_path, &forwarders]);
-        json!({
-            "status": if cleanup_passed { "pass" } else { "fail" },
-            "safetyStatus": if cleanup_passed { "pass" } else { "fail" },
-            "graceful": graceful,
-            "completionMode": completion_mode,
-            "dnsFastPathDispatcher": fast_path,
-            "dnsForwarders": forwarders,
-        })
+        DnsCleanup { fast, forwarders }
+    }
+}
+
+pub(super) struct DnsCleanup {
+    fast: ResidentOwnedTaskShutdown<usize>,
+    forwarders: Option<Value>,
+}
+
+impl DnsCleanup {
+    pub(super) fn mode(&self) -> CleanupMode {
+        CleanupMode::from_results(self.fast.completed_safely(), self.fast.forced, false).max(
+            self.forwarders
+                .as_ref()
+                .map_or(CleanupMode::Graceful, forwarder_mode),
+        )
+    }
+
+    pub(super) fn into_reports(self) -> (Value, Value) {
+        let shutdown = self.fast;
+        let fast = json!({
+            "status": shutdown.status(),
+            "safetyStatus": shutdown.safety_status(),
+            "graceful": shutdown.graceful(),
+            "completionMode": shutdown.completion_mode(),
+            "completed": shutdown.output,
+            "taskJoined": shutdown.joined,
+            "taskForced": shutdown.forced,
+            "taskCancelled": shutdown.cancelled,
+            "taskPanicked": shutdown.panicked,
+            "joinError": shutdown.error,
+        });
+        (
+            fast,
+            self.forwarders
+                .unwrap_or_else(ResidentDnsDispatcher::leased_forwarder_report),
+        )
     }
 }

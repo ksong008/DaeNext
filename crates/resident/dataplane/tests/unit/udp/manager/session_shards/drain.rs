@@ -74,7 +74,7 @@ async fn check_pool_stop(retire_first: bool) {
         time::Instant::now() + RESIDENT_RUNTIME_FORCED_TASK_JOIN_GRACE + Duration::from_millis(20);
     let report = pool.shutdown(deadline).await;
     let owner = registry.take_all().remove(&active.id.get()).unwrap();
-    let cleanup = owner.shutdown().await;
+    let cleanup = owner.shutdown().await.into_report();
     assert_eq!(fixture.owner.shutdown()["status"], "pass");
     assert_eq!(report["timedOut"], 0, "{report}");
     assert_eq!(report["joined"], 1);

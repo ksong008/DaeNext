@@ -40,7 +40,7 @@ impl<T> ResidentOwnedTaskShutdown<T> {
         }
     }
 
-    fn completed_safely(&self) -> bool {
+    pub fn completed_safely(&self) -> bool {
         self.joined && !self.panicked && (!self.cancelled || self.forced)
     }
 }

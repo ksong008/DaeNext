@@ -35,7 +35,7 @@ use ::transport::{
     QuicEndpointOpenContext, QuicEndpointProtocol, open_direct_tcp_connection_async,
     scope_quic_endpoint_observation,
 };
-use adapters::{ResidentProxyBinding, effective_so_mark_from_dae};
+use proxy_model::{ResidentProxyBinding, effective_so_mark_from_dae};
 
 pub(crate) mod budget;
 mod emergency;
@@ -376,15 +376,25 @@ impl ResidentDnsDispatcher {
         handle_resident_dns_udp_async(&self.plan, original_dst, request).await
     }
 
-    pub async fn shutdown_forwarders(&self, deadline: time::Instant) -> Value {
+    pub async fn close_unleased_forwarders(&self, deadline: time::Instant) -> Option<Value> {
         if self._resources.is_some() {
-            return serde_json::json!({
-                "status": "pass", "terminalShutdown": false,
-                "completionMode": "resource-lease-owner",
-                "reason": "dispatcher retirement releases its lease; the tracked owner closes pools after their last user"
-            });
+            return None;
         }
-        self.plan.shutdown_forwarders(deadline).await
+        Some(self.plan.shutdown_forwarders(deadline).await)
+    }
+
+    pub async fn shutdown_forwarders(&self, deadline: time::Instant) -> Value {
+        self.close_unleased_forwarders(deadline)
+            .await
+            .unwrap_or_else(Self::leased_forwarder_report)
+    }
+
+    pub fn leased_forwarder_report() -> Value {
+        serde_json::json!({
+            "status": "pass", "terminalShutdown": false,
+            "completionMode": "resource-lease-owner",
+            "reason": "dispatcher retirement releases its lease; the tracked owner closes pools after their last user"
+        })
     }
 
     pub fn server_failure_response(request: &[u8]) -> Result<Vec<u8>, String> {

@@ -60,3 +60,22 @@ fn forced_owner_cleanup_is_safe_but_not_graceful() {
     assert_eq!(snapshot["graceful"], false);
     assert_eq!(snapshot["completionMode"], "forced-bounded");
 }
+
+#[test]
+fn concurrent_outcomes_and_unknown_modes_cannot_be_overridden_by_diagnostics() {
+    let inventory = ResidentRuntimeCleanupInventory::default();
+    inventory
+        .reporter("udp")
+        .finish_with_mode(CleanupMode::Forced, json!({"graceful":true}));
+    inventory
+        .concurrent_reporter("dns")
+        .finish(&json!({"status":"pass"}));
+    let (mode, report) = inventory.snapshot_with_mode();
+    assert_eq!(mode, CleanupMode::Forced);
+    assert_eq!(report["owners"]["udp"]["graceful"], false);
+    inventory
+        .concurrent_reporter("dns")
+        .finish(&json!({"status":"pass","completionMode":"unknown"}));
+    assert_eq!(inventory.snapshot_with_mode().0, CleanupMode::Incomplete);
+    assert_eq!(inventory.snapshot()["owners"]["dns"]["failedTotal"], 1);
+}

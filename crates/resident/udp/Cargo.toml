@@ -24,6 +24,7 @@ quic.workspace = true
 stream.workspace = true
 lifecycle.workspace = true
 adapters.workspace = true
+proxy-model.workspace = true
 transport.workspace = true
 runtime-control.workspace = true
 bytes.workspace = true
@@ -44,5 +45,5 @@ h3-quinn.workspace = true
 tokio-boring.workspace = true
 protocols = { workspace = true, features = ["test-support"] }
 lifecycle = { workspace = true, features = ["test-support"] }
-adapters = { workspace = true, features = ["test-support"] }
+proxy-model = { workspace = true, features = ["test-support"] }
 transport = { workspace = true, features = ["test-support"] }

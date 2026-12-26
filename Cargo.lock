@@ -583,9 +583,9 @@ name = "config-apply"
 version = "3.1.0"
 dependencies = [
  "config",
+ "core-types",
  "datapath",
  "fastrand",
- "lifecycle",
  "rusqlite",
  "serde",
  "serde_json",
@@ -802,6 +802,7 @@ dependencies = [
  "resolver",
  "routing",
  "runtime-control",
+ "serde",
  "serde_json",
  "sha2",
  "sniffing",
@@ -2142,7 +2143,6 @@ checksum = "dc897dd8d9e8bd1ed8cdad82b5966c3e0ecae09fb1907d58efaa013543185d0a"
 name = "resolver"
 version = "3.1.0"
 dependencies = [
- "adapters",
  "boring 5.6.0",
  "bytes",
  "config",
@@ -2157,6 +2157,7 @@ dependencies = [
  "http",
  "lifecycle",
  "protocols",
+ "proxy-model",
  "quic",
  "quinn",
  "routing",
@@ -2571,6 +2572,7 @@ dependencies = [
  "libc",
  "lifecycle",
  "protocols",
+ "proxy-model",
  "quic",
  "quinn",
  "routing",
@@ -2879,6 +2881,7 @@ dependencies = [
  "libc",
  "lifecycle",
  "protocols",
+ "proxy-model",
  "quic",
  "quinn",
  "runtime-control",

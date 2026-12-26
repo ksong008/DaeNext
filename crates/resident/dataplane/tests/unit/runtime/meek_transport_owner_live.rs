@@ -17,10 +17,10 @@ use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 use tokio::time;
 
-use super::meek_transport_owner::{
+use super::*;
+use ::transport::{
     start_meek_transport_generation_owner, start_meek_transport_generation_owner_for_test,
 };
-use super::*;
 
 static NEXT_MEEK_TEST_GENERATION: AtomicU64 = AtomicU64::new(90_000);
 

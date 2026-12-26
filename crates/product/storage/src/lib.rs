@@ -137,6 +137,8 @@ pub use desired_state::*;
 mod json_storage;
 pub use json_storage::*;
 
+mod log_settings;
+pub use log_settings::*;
 mod user_queries;
 pub use user_queries::*;
 

@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn anytls_owner_identity_partitions_tls_security_and_parent_transport() {
     let base = anytls_proxy("127.0.0.1:443".parse().unwrap(), 9_104);
-    let base_digest = super::super::anytls_owner::anytls_owner_key_digest_for_test(base.plan());
+    let base_digest = ::transport::anytls_owner_key_digest_for_test(base.plan());
 
     let mut fingerprinted = base.plan().clone();
     fingerprinted.utls_fingerprint = Some(plan::ResidentUtlsFingerprintPlan {
@@ -19,7 +19,7 @@ fn anytls_owner_identity_partitions_tls_security_and_parent_transport() {
     });
     assert_ne!(
         base_digest,
-        super::super::anytls_owner::anytls_owner_key_digest_for_test(&fingerprinted)
+        ::transport::anytls_owner_key_digest_for_test(&fingerprinted)
     );
 
     let mut reality = base.plan().clone();
@@ -32,7 +32,7 @@ fn anytls_owner_identity_partitions_tls_security_and_parent_transport() {
     });
     assert_ne!(
         base_digest,
-        super::super::anytls_owner::anytls_owner_key_digest_for_test(&reality)
+        ::transport::anytls_owner_key_digest_for_test(&reality)
     );
 
     let mut parent = base.plan().clone();
@@ -44,7 +44,7 @@ fn anytls_owner_identity_partitions_tls_security_and_parent_transport() {
     chained.chain_parent = Some(Arc::new(parent));
     assert_ne!(
         base_digest,
-        super::super::anytls_owner::anytls_owner_key_digest_for_test(&chained)
+        ::transport::anytls_owner_key_digest_for_test(&chained)
     );
 }
 

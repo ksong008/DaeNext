@@ -14,15 +14,38 @@ pub struct ProductRuntimeEventIdentity {
     apply_phase: Option<String>,
     apply_rollback_result: Option<String>,
     reconciliation_required: bool,
-    coordinator_state: Option<String>,
-    coordinator_active_intent: Option<u64>,
-    coordinator_last_completed_intent: Option<u64>,
-    coordinator_last_result: Option<String>,
+    coordinator: CoordinatorIdentity,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CoordinatorIdentity {
+    pub(crate) phase: Option<String>,
+    pub(crate) active: Option<u64>,
+    pub(crate) completed: Option<u64>,
+    pub(crate) result: Option<String>,
+}
+
+impl From<&Value> for CoordinatorIdentity {
+    fn from(value: &Value) -> Self {
+        Self {
+            phase: optional_string(value, "state"),
+            active: value["activeIntent"].as_u64(),
+            completed: value["lastCompletedIntent"].as_u64(),
+            result: optional_string(value, "lastResult"),
+        }
+    }
 }
 
 impl ProductRuntimeEventIdentity {
     pub fn from_state<R>(state: &ProductRuntimeState<R>, coordinator: &Value) -> Self {
-        let apply = state.apply.summary();
+        Self::from_snapshot(state, coordinator.into())
+    }
+
+    pub fn from_snapshot<R>(
+        state: &ProductRuntimeState<R>,
+        coordinator: CoordinatorIdentity,
+    ) -> Self {
+        let apply = &state.apply;
         let runtime_state = if state.runtime.is_some() {
             "running"
         } else if state.cleanup.running {
@@ -39,18 +62,19 @@ impl ProductRuntimeEventIdentity {
             stop_count: state.stop_count,
             active_generation: state.active_generation.clone(),
             pending_process_transition: state.pending_process_transition.clone(),
-            apply_generation: optional_string(&apply, "generationId"),
-            apply_phase: optional_string(&apply, "phase"),
-            apply_rollback_result: optional_string(&apply, "rollbackResult"),
-            reconciliation_required: apply["reconciliationRequired"].as_bool().unwrap_or(false),
-            coordinator_state: optional_string(coordinator, "state"),
-            coordinator_active_intent: coordinator["activeIntent"].as_u64(),
-            coordinator_last_completed_intent: coordinator["lastCompletedIntent"].as_u64(),
-            coordinator_last_result: optional_string(coordinator, "lastResult"),
+            apply_generation: apply.generation.clone(),
+            apply_phase: apply.phase.clone(),
+            apply_rollback_result: apply.rollback_result.clone(),
+            reconciliation_required: apply.reconciliation_required(),
+            coordinator,
         }
     }
 
     pub fn lock_error(coordinator: &Value) -> Self {
+        Self::snapshot_error(coordinator.into())
+    }
+
+    pub fn snapshot_error(coordinator: CoordinatorIdentity) -> Self {
         Self {
             running: false,
             runtime_state: "error",
@@ -62,15 +86,12 @@ impl ProductRuntimeEventIdentity {
             apply_phase: None,
             apply_rollback_result: None,
             reconciliation_required: true,
-            coordinator_state: optional_string(coordinator, "state"),
-            coordinator_active_intent: coordinator["activeIntent"].as_u64(),
-            coordinator_last_completed_intent: coordinator["lastCompletedIntent"].as_u64(),
-            coordinator_last_result: optional_string(coordinator, "lastResult"),
+            coordinator,
         }
     }
 
     pub fn coordinator_last_result(&self) -> Option<&str> {
-        self.coordinator_last_result.as_deref()
+        self.coordinator.result.as_deref()
     }
 }
 

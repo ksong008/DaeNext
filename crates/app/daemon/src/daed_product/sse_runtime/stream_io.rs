@@ -78,23 +78,21 @@ pub(super) async fn write_sse_event(
     event: &str,
     payload: &Value,
 ) -> io::Result<()> {
-    let data = serde_json::to_string(payload)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    let mut frame = format!("event: {event}\n");
-    for line in data.lines() {
-        frame.push_str("data: ");
-        frame.push_str(line);
-        frame.push('\n');
-    }
-    frame.push('\n');
-    write_sse_bytes(stream, frame.as_bytes()).await
+    let mut frame = format!("event: {event}\ndata: ").into_bytes();
+    // Compact JSON escapes CR/LF in strings, hence always a single data line.
+    serde_json::to_writer(&mut frame, payload).map_err(io::Error::other)?;
+    frame.extend_from_slice(b"\n\n");
+    write_sse_bytes(stream, &frame).await
 }
 
 pub(super) async fn write_sse_heartbeat(stream: &mut tokio::net::TcpStream) -> io::Result<()> {
     write_sse_bytes(stream, b": heartbeat\n\n").await
 }
 
-async fn write_sse_bytes(stream: &mut tokio::net::TcpStream, bytes: &[u8]) -> io::Result<()> {
+pub(super) async fn write_sse_bytes(
+    stream: &mut tokio::net::TcpStream,
+    bytes: &[u8],
+) -> io::Result<()> {
     tokio::time::timeout(PRODUCT_HTTP_SSE_WRITE_TIMEOUT, stream.write_all(bytes))
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "SSE write timed out"))??;

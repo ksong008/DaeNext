@@ -12,8 +12,8 @@ use ::transport::{
 pub use ::transport::{
     ResidentDnsProxyTcpOpenRequest, ResidentDnsProxyTcpSession, ResidentDnsProxyTcpTransport,
 };
-use adapters::ResidentProxyBinding;
 use dialer::NetworkType;
+use proxy_model::ResidentProxyBinding;
 use tokio::net::TcpStream;
 use tokio::time::Instant;
 

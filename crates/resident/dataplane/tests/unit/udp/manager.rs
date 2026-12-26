@@ -105,50 +105,74 @@ fn udp_generation_runtime_keeps_a_drain_control_instead_of_the_heavy_generation(
 fn per_generation_cleanup_does_not_fail_on_shared_payload_owned_elsewhere() {
     let payload_admission = ResidentUdpPayloadAdmission::new(1, 1024);
     let retained_by_another_generation = payload_admission.try_acquire(262).unwrap();
-    let passed = json!({"status": "pass"});
-
     assert_eq!(payload_admission.current(), 262);
-    assert!(udp_generation_cleanup_passed(&passed, &passed, &passed));
-    assert!(udp_manager_cleanup_passed(0, 0, 0));
-
+    assert!(CleanupCounts::default().mode().safe());
     drop(retained_by_another_generation);
     assert_eq!(payload_admission.current(), 0);
-    assert!(udp_manager_cleanup_passed(0, 0, 0));
 }
 
 #[test]
 fn final_udp_manager_cleanup_rejects_real_owner_failures() {
-    assert!(!udp_manager_cleanup_passed(1, 0, 0));
-    assert!(!udp_manager_cleanup_passed(0, 1, 0));
-    assert!(!udp_manager_cleanup_passed(0, 0, 1));
+    for active in [false, true] {
+        for failed in [false, true] {
+            let mut counts = CleanupCounts::default();
+            if failed {
+                counts.record(CleanupMode::Incomplete);
+            }
+            let mode = CleanupMode::from_results(!active, false, false).max(counts.mode());
+            assert_eq!(mode.safe(), !active && !failed);
+        }
+    }
 }
 
 #[test]
 fn forced_generation_cleanup_stays_safe_without_being_reported_graceful() {
-    let forced = json!({
-        "status": "pass",
-        "safetyStatus": "pass",
-        "graceful": false,
-        "completionMode": "forced-bounded",
-    });
-    let graceful = json!({
-        "status": "pass",
-        "safetyStatus": "pass",
-        "graceful": true,
-        "completionMode": "graceful",
-    });
+    let mut counts = CleanupCounts::default();
+    for mode in [
+        CleanupMode::Graceful,
+        CleanupMode::Degraded,
+        CleanupMode::Forced,
+    ] {
+        counts.record(mode);
+    }
+    assert!(counts.mode().safe());
+    assert!(!counts.mode().graceful());
+    assert_eq!(counts.mode(), CleanupMode::Forced);
+    counts.record(CleanupMode::Incomplete);
+    assert!(!counts.mode().safe());
+    assert_eq!(
+        (
+            counts.count,
+            counts.forced,
+            counts.degraded,
+            counts.failures
+        ),
+        (4, 1, 1, 1)
+    );
+}
 
+#[test]
+fn resolver_outcome_rejects_unknown_combinations_and_ignores_diagnostics() {
+    for invalid in [
+        json!({}),
+        json!({"status":"pass","completionMode":"unknown","directUdpActors":{"status":"pass"}}),
+        json!({"status":"pass","directUdpActors":{"status":"pass","safetyStatus":"fail"}}),
+        json!({"status":"pass","completionMode":"graceful","graceful":false}),
+        json!({"status":"pass","completionMode":"incomplete"}),
+        json!({"status":"pass","completionMode":"unknown"}),
+        json!({"status":"pass","completionMode":false}),
+    ] {
+        assert!(!forwarder_mode(&invalid).safe());
+    }
     assert_eq!(
-        udp_cleanup_completion(true, [&graceful, &forced]),
-        (false, "forced-bounded")
+        forwarder_mode(&json!({"status":"pass","extra":{"graceful":false}})),
+        CleanupMode::Graceful
     );
     assert_eq!(
-        udp_cleanup_completion(true, [&graceful]),
-        (true, "graceful")
-    );
-    assert_eq!(
-        udp_cleanup_completion(false, [&graceful]),
-        (false, "incomplete")
+        forwarder_mode(
+            &json!({"status":"pass","directUdpActors":{"status":"pass","completionMode":"forced-bounded"}})
+        ),
+        CleanupMode::Forced
     );
 }
 
@@ -580,6 +604,6 @@ async fn detached_udp_owner_drops_control_before_cleanup_is_polled() {
     assert_eq!(Arc::strong_count(control), count);
     assert!(!control.udp_router_is_retained());
     assert!(!control.udp_dns_runtime_is_retained());
-    assert_eq!(drain.await["status"], "pass");
+    assert_eq!(drain.await.into_report()["status"], "pass");
     assert_eq!(fixture.owner.shutdown()["status"], "pass");
 }

@@ -304,22 +304,37 @@ pub(super) fn handle_stream(
         write_static_file_response(&mut stream, &app.web_root, &request, head_only)?;
         return Ok(ProductHttpConnectionResult::Closed);
     }
-    if request.method == "GET"
-        && (request.path == "/api/events/logs" || request.path == "/api/events/runtime")
+    let route = classify_request(&request);
+    let geodata = match route {
+        ProductApiRoute::UpdateGeosite => Some(GeodataKind::Geosite),
+        ProductApiRoute::UpdateGeoip => Some(GeodataKind::Geoip),
+        _ => None,
+    }
+    .zip(app.geodata_update_runtime.as_ref());
+    if matches!(
+        route,
+        ProductApiRoute::RuntimeEvents
+            | ProductApiRoute::LogEvents
+            | ProductApiRoute::RuntimeReload
+    ) || geodata.is_some()
     {
         let user_id = match authenticate_user_id(&app, &request) {
             Ok(Some(id)) => id,
-            Ok(None) => {
-                let response = HttpResponse::json(401, json!({"error": "authentication required"}));
-                write_http_response_for_request(&mut stream, &request, &response, head_only)?;
-                return Ok(ProductHttpConnectionResult::Closed);
-            }
-            Err(err) => {
-                let response = HttpResponse::json(500, json!({"error": err.to_string()}));
+            result => {
+                let response = match result {
+                    Err(err) => HttpResponse::json(500, json!({"error":err.to_string()})),
+                    Ok(_) => HttpResponse::json(401, json!({"error":"authentication required"})),
+                };
                 write_http_response_for_request(&mut stream, &request, &response, head_only)?;
                 return Ok(ProductHttpConnectionResult::Closed);
             }
         };
+        if let Some((kind, runtime)) = geodata {
+            return detach_geodata_update_stream(stream, request, kind, runtime, metrics);
+        }
+        if route == ProductApiRoute::RuntimeReload {
+            return detach_runtime_reload_stream(stream, request, app, metrics);
+        }
         let Some(sse_runtime) = sse_runtime.as_deref() else {
             let response = HttpResponse::json(503, json!({"error": "SSE runtime is unavailable"}));
             write_http_response_for_request(&mut stream, &request, &response, false)?;
@@ -334,51 +349,13 @@ pub(super) fn handle_stream(
             &app.ui_runtime,
         );
     }
-    if let Some(kind) = geodata_update_kind_for_request(&request)
-        && let Some(runtime) = app.geodata_update_runtime.as_ref()
-    {
-        match authenticate_user_id(&app, &request) {
-            Ok(Some(_)) => {}
-            Ok(None) => {
-                let response = HttpResponse::json(401, json!({"error": "authentication required"}));
-                write_http_response_for_request(&mut stream, &request, &response, false)?;
-                return Ok(ProductHttpConnectionResult::Closed);
-            }
-            Err(err) => {
-                let response = HttpResponse::json(500, json!({"error": err.to_string()}));
-                write_http_response_for_request(&mut stream, &request, &response, false)?;
-                return Ok(ProductHttpConnectionResult::Closed);
-            }
-        }
-        return detach_geodata_update_stream(stream, request, kind, runtime, metrics);
-    }
-    if is_runtime_reload_request(&request) {
-        match authenticate_user_id(&app, &request) {
-            Ok(Some(_)) => {}
-            Ok(None) => {
-                let response = HttpResponse::json(401, json!({"error": "authentication required"}));
-                write_http_response_for_request(&mut stream, &request, &response, false)?;
-                return Ok(ProductHttpConnectionResult::Closed);
-            }
-            Err(err) => {
-                let response = HttpResponse::json(500, json!({"error": err.to_string()}));
-                write_http_response_for_request(&mut stream, &request, &response, false)?;
-                return Ok(ProductHttpConnectionResult::Closed);
-            }
-        }
-        return detach_runtime_reload_stream(stream, request, app, metrics);
-    }
-    let response = route_request_with_context(&app, &request, context);
+    let response = route_classified_request(&app, &request, route, context);
     write_http_response_for_request(&mut stream, &request, &response, head_only)?;
     Ok(ProductHttpConnectionResult::Closed)
 }
 
 fn is_static_request(request: &HttpRequest) -> bool {
     request.path != "/health" && !request.path.starts_with("/api")
-}
-
-fn is_runtime_reload_request(request: &HttpRequest) -> bool {
-    request.method == "POST" && request.path == "/api/runtime/reload"
 }
 
 fn detach_runtime_reload_stream(

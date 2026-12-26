@@ -40,7 +40,7 @@ impl ProductRuntimeApplySnapshot {
 impl ProductRuntimeManager {
     pub(in crate::daed_product) fn begin_apply_generation(&self) -> String {
         if let Ok(mut inner) = self.inner().lock() {
-            return inner.apply.begin();
+            return inner.begin_apply_generation();
         }
         RuntimeApplyState::default().begin()
     }
@@ -53,10 +53,7 @@ impl ProductRuntimeManager {
                 }
                 _ => None,
             };
-            let identity = json!({"owner":owner,"committedGeneration":state.active_generation,
-                "routingVersion":state.transition_identity.map(|v|v.routing_version),
-                "geodataVersion":state.transition_identity.map(|v|v.geodata_input_version)});
-            state.apply.record_identity(generation, phase, identity);
+            state.record_apply_identity(generation, phase, owner);
         }
     }
 
@@ -66,7 +63,7 @@ impl ProductRuntimeManager {
         phase: &str,
     ) {
         if let Ok(mut inner) = self.inner().lock() {
-            inner.apply.set_phase(generation, phase);
+            inner.set_apply_generation_phase(generation, phase);
         }
     }
 
@@ -77,19 +74,8 @@ impl ProductRuntimeManager {
         failure: Option<(&str, &str)>,
         reconciliation_required: bool,
     ) {
-        if let Ok(mut inner) = self.inner().lock()
-            && inner.apply.finish(
-                generation,
-                phase,
-                failure.map(|(_, rollback)| rollback),
-                reconciliation_required,
-            )
-        {
-            if phase == "committed" && failure.is_none() {
-                inner.active_generation = Some(generation.to_owned());
-            }
-            inner.last_error = failure.map(|(error, _)| error.to_owned());
-            inner.last_transition_at = Some(now_text());
+        if let Ok(mut inner) = self.inner().lock() {
+            inner.finish_apply_generation(generation, phase, failure, reconciliation_required);
         }
         self.record_apply_identity(generation, "after");
     }

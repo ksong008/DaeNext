@@ -97,14 +97,13 @@ async fn juicity_owner_expands_a_bounded_pool_only_after_stream_capacity_is_used
             .with_owner_limit(2)
             .with_pool_shape(2, 2, 1);
     let stop = ResidentStopSignal::shared();
-    let (registry, owner_thread) =
-        super::super::juicity_owner::start_juicity_owner_registry_with_resources(
-            generation,
-            Arc::clone(&stop),
-            RESIDENT_TCP_FLOW_STACK_BYTES_DEFAULT,
-            resources,
-        )
-        .unwrap();
+    let (registry, owner_thread) = ::transport::start_juicity_owner_registry_with_resources(
+        generation,
+        Arc::clone(&stop),
+        RESIDENT_TCP_FLOW_STACK_BYTES_DEFAULT,
+        resources,
+    )
+    .unwrap();
     let proxy = juicity_proxy(server.addr, generation);
 
     let first = registry
@@ -246,14 +245,13 @@ async fn rated_juicity_pool_limits_reject_overflow_and_reuse_released_capacity()
         let generation = 82_000 + limit as u64;
         let resources = JuicityOwnerResourceProfile::from_runtime_profile(profile);
         let stop = ResidentStopSignal::shared();
-        let (registry, owner_thread) =
-            super::super::juicity_owner::start_juicity_owner_registry_with_resources(
-                generation,
-                Arc::clone(&stop),
-                RESIDENT_TCP_FLOW_STACK_BYTES_DEFAULT,
-                resources,
-            )
-            .unwrap();
+        let (registry, owner_thread) = ::transport::start_juicity_owner_registry_with_resources(
+            generation,
+            Arc::clone(&stop),
+            RESIDENT_TCP_FLOW_STACK_BYTES_DEFAULT,
+            resources,
+        )
+        .unwrap();
         let proxy = juicity_proxy(server.addr, generation);
         let mut leases = Vec::with_capacity(limit);
         for i in 0..limit {

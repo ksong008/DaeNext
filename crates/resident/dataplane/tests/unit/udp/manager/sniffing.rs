@@ -89,7 +89,7 @@ async fn udp_sniff_manager_applies_domain_block_after_short_or_crypto_less_first
     }
     assert_eq!(runtime.shutdown().await["status"], "pass");
     for owner in registry.take_all().into_values() {
-        assert_eq!(owner.shutdown().await["status"], "pass");
+        assert_eq!(owner.shutdown().await.into_report()["status"], "pass");
     }
     assert_eq!(fixture.owner.shutdown()["status"], "pass");
 }
@@ -250,7 +250,7 @@ async fn udp_sniff_timeout_after_provisional_route_only_dispatches_optional_flow
     assert_eq!(metrics["udpSniffTimeoutRejected"], 1);
     assert_eq!(runtime.shutdown().await["status"], "pass");
     for owner in registry.take_all().into_values() {
-        assert_eq!(owner.shutdown().await["status"], "pass");
+        assert_eq!(owner.shutdown().await.into_report()["status"], "pass");
     }
     assert_eq!(fixture.owner.shutdown()["status"], "pass");
 }
@@ -540,7 +540,7 @@ async fn udp_sniff_same_tuple_new_quinn_connection_has_no_old_domain() {
     }
     assert_eq!(runtime.shutdown().await["status"], "pass");
     for owner in registry.take_all().into_values() {
-        assert_eq!(owner.shutdown().await["status"], "pass");
+        assert_eq!(owner.shutdown().await.into_report()["status"], "pass");
     }
     assert_eq!(fixture.owner.shutdown()["status"], "pass");
 }

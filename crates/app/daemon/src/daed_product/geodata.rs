@@ -112,16 +112,3 @@ pub(super) fn geodata_update_http_response(
     allocator_request_reclaim(AllocatorReclaimReason::GeodataUpdate);
     response
 }
-
-pub(in crate::daed_product) fn geodata_update_kind_for_request(
-    request: &HttpRequest,
-) -> Option<GeodataKind> {
-    if request.method != "POST" {
-        return None;
-    }
-    match request.path.as_str() {
-        "/api/geodata/geosite/update" => Some(GeodataKind::Geosite),
-        "/api/geodata/geoip/update" => Some(GeodataKind::Geoip),
-        _ => None,
-    }
-}

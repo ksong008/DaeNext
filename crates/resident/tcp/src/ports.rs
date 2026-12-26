@@ -3,8 +3,8 @@ use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::sync::Arc;
 
-use adapters::ResidentProxyBinding;
 use dialer::NetworkType;
+use proxy_model::ResidentProxyBinding;
 
 mod router;
 
