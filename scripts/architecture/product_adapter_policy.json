@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "root": "crates/dae-daemon/src/daed_product",
+  "root": "src/daed_product",
   "allowed_top_level": [
     "api_routes",
     "api_routes.rs",

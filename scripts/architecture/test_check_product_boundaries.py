@@ -25,7 +25,7 @@ class ProductBoundaryGateTests(unittest.TestCase):
             source.mkdir(parents=True)
             (source / "lib.rs").write_text("pub struct Fixture;\n", encoding="utf-8")
         for relative in MODULE.REQUIRED_OWNERSHIP_FILES:
-            path = root / relative
+            path = root / "crates" / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("pub struct Owner;\n", encoding="utf-8")
         (root / "crates" / "dae-daemon" / "src" / "daed_product").mkdir(
@@ -47,7 +47,7 @@ class ProductBoundaryGateTests(unittest.TestCase):
 
     def test_rejects_missing_product_owner_file(self) -> None:
         root = self.fixture()
-        target = root / MODULE.REQUIRED_OWNERSHIP_FILES[0]
+        target = root / "crates" / MODULE.REQUIRED_OWNERSHIP_FILES[0]
         target.unlink()
         errors = MODULE.validate(root)
         self.assertTrue(any("required product owner file is missing" in error for error in errors))
