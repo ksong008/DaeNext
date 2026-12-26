@@ -123,17 +123,17 @@ pub async fn forward_proxied_dns_h3_request(
     let content_type = response
         .headers()
         .get(http::header::CONTENT_TYPE)
-        .map(|value| value.as_bytes().to_vec())
+        .map(|value| value.as_bytes())
         .unwrap_or_default();
     let status = response.status();
-    validate_doh_response(status.as_u16(), status.as_str(), &content_type).map_err(|error| {
+    validate_doh_response(status.as_u16(), status.as_str(), content_type).map_err(|error| {
         ProxyDnsRequestError::new(
             ProxyDnsRequestStage::Read,
             ProxyDnsRequestFailure::Protocol,
             error.to_string(),
         )
     })?;
-    restore_dns_response_id(payload, &body).map_err(|error| {
+    restore_owned_dns_response_id(payload, body).map_err(|error| {
         ProxyDnsRequestError::new(
             ProxyDnsRequestStage::Read,
             ProxyDnsRequestFailure::Protocol,

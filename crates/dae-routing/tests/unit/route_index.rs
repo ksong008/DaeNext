@@ -62,3 +62,24 @@ fn steady_eviction_never_grows_the_live_reservation() {
     named.insert("example".to_owned(), 1);
     assert_eq!(named.remove("example"), Some(1));
 }
+
+#[test]
+fn link_capacity_overflow_keeps_existing_chains_and_reservations() {
+    let mut routes = RouteIndex::default();
+    routes.try_reserve(4096).unwrap();
+    for key in 0..8 {
+        routes.insert(Colliding(key), key);
+    }
+    let reserved = (routes.rows.capacity(), routes.heads.capacity());
+    let before = routes.clone();
+    // Even a single live row makes this request exceed the last valid link.
+    assert!(routes.try_reserve(u32::MAX as usize).is_err());
+    assert_eq!((routes.rows.capacity(), routes.heads.capacity()), reserved);
+    assert_eq!(routes, before);
+    assert_eq!(std::mem::size_of_val(&routes.heads[0]), 4);
+    assert_eq!(std::mem::size_of_val(&routes.rows[0].next), 4);
+    for key in [3, 4, 0, 7, 6, 2, 5, 1] {
+        assert_eq!(routes.remove(&Colliding(key)), Some(key));
+    }
+    assert!(routes.is_empty());
+}

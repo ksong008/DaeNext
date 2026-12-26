@@ -478,3 +478,35 @@ impl ResidentGenerationDrainPolicy {
         }
     }
 }
+
+#[test]
+fn repeated_poll_preserves_pending_queue_and_eviction_order() {
+    let drain = test_drain(Duration::from_secs(60), 3);
+    let now = Instant::now();
+    let (first, _) = TestGeneration::new(1);
+    let (middle, _) = TestGeneration::new(2);
+    let (last, _) = TestGeneration::new(3);
+    drain.retire_at(first.clone(), now);
+    drain.retire_at(middle.clone(), now);
+    drain.retire_at(last.clone(), now);
+    let storage = || drain.state.lock().unwrap().retired.as_ptr();
+    let before = storage();
+    drain.reap(now);
+    assert_eq!(before, storage());
+    drop(middle);
+    drain.reap(now);
+    assert_eq!(before, storage());
+    let ids = drain
+        .state
+        .lock()
+        .unwrap()
+        .retired
+        .iter()
+        .map(RetiredResidentGeneration::id)
+        .collect::<Vec<_>>();
+    assert_eq!(ids, [first.control.id(), last.control.id()]);
+    drop((first, last));
+    drain.reap(now);
+    assert_eq!(drain.snapshot()["naturalTotal"], 3);
+    assert!(!drain.has_pending_retirements());
+}

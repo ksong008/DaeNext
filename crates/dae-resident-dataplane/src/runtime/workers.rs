@@ -60,6 +60,10 @@ pub fn start_resident_dataplane_workers(
             );
         }
     };
+    let fd_table = dae_resident_core::prepare_resident_fd_table(
+        &tcp_listener,
+        resource_config.runtime_profile.profile,
+    );
     let udp_socket = match handoff.listeners.udp_socket.try_clone() {
         Ok(socket) => socket,
         Err(err) => {
@@ -400,6 +404,7 @@ pub fn start_resident_dataplane_workers(
     start_map.insert("event_file".to_owned(), Value::Null);
     start_map.insert("event_file_status".to_owned(), json!("disabled"));
     start_map.insert("event_log".to_owned(), json!("product-log-sink"));
+    start_map.insert("fd_table".to_owned(), fd_table);
     start_map.insert("reload_generation".to_owned(), json!(reload_generation));
     start_map.insert("runtime_owner".to_owned(), owner.task_registry_value());
     start_map.insert(

@@ -107,6 +107,7 @@ mod vmess_handlers;
 use self::vmess_handlers::*;
 mod tls_download;
 mod transport_helpers;
+mod vless_xhttp;
 mod xhttp_relay;
 #[cfg(test)]
 pub use self::transport_helpers::shutdown_xhttp_xmux_generation_owner;
@@ -126,6 +127,7 @@ pub use self::transport_helpers::{
     start_xhttp_xmux_generation_owner_on, stop_xhttp_xmux_generation_owner,
 };
 pub use self::xhttp_relay::{relay_tcp_over_xhttp_packet_up, relay_tcp_over_xhttp_stream};
+pub use vless_xhttp::{EncryptedVlessXhttp, open_encrypted_vless_xhttp};
 mod stream_helpers;
 pub use self::stream_helpers::open_plain_proxy_tcp_stream_async;
 pub use self::stream_helpers::*;

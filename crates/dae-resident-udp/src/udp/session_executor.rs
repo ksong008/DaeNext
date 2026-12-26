@@ -9,6 +9,19 @@ fn pop_length_prefixed_packet(buffer: &mut bytes::BytesMut) -> Option<Vec<u8>> {
     Some(payload)
 }
 
+/// Bypass the per-session accumulator when the caller has already stripped
+/// the protocol preamble and this read contains the start of a whole packet.
+/// The reply owns just its payload, never the entire transport read.
+fn take_complete_packet(pending: &mut bytes::BytesMut, chunk: &[u8]) -> Option<Vec<u8>> {
+    if !pending.is_empty() {
+        return None;
+    }
+    let size = usize::from(u16::from_be_bytes(*chunk.first_chunk::<2>()?));
+    let (payload, tail) = chunk[2..].split_at_checked(size)?;
+    pending.extend_from_slice(tail);
+    Some(payload.to_vec())
+}
+
 mod identity_cache;
 use identity_cache::ProtocolIdentityCache;
 

@@ -298,3 +298,26 @@ async fn closing_old_driver_cannot_invalidate_rebuilt_stream_after_lease_drop() 
     server.abort();
     let _ = server.await;
 }
+
+#[tokio::test]
+async fn recent_transport_identity_is_scoped_and_does_not_retain_plans() {
+    use crate::resident_transport_binding_identity_digest as digest;
+    let owner = owner();
+    let node = binding(&owner, ([127, 0, 0, 1], 12345).into());
+    let other = binding(&owner, ([127, 0, 0, 1], 12346).into());
+    let weak = Arc::downgrade(node.shared_plan());
+    let marked = node.clone().with_route_socket_mark(734);
+    let expected = digest(b"h2", &node);
+    for _ in 0..2 {
+        assert_ne!(expected, digest(b"mux", &node));
+        assert_ne!(expected, digest(b"h2", &marked));
+        assert_ne!(expected, digest(b"h2", &other));
+        assert_eq!(expected, digest(b"h2", &node));
+    }
+    for i in 0..150_u32 {
+        assert_ne!(expected, digest(&i.to_be_bytes(), &node));
+    }
+    assert_eq!(expected, digest(b"h2", &node));
+    drop((node, marked));
+    assert!(weak.upgrade().is_none());
+}

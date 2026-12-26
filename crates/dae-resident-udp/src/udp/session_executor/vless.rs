@@ -452,8 +452,34 @@ fn vless_mux_datagram_frame(payload: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 pub fn vless_udp_length_frame(payload: &[u8]) -> Result<Vec<u8>, String> {
+    frame_into(payload, Vec::new())
+}
+
+// Keep at most one MTU-sized scratch allocation per worker. The Vec is
+// owned by the write while it is pending, never borrowed across an await.
+const MAX_CACHED_FRAME: usize = 2048;
+
+thread_local! {
+    static SEND_FRAME: std::cell::Cell<Vec<u8>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
+pub(super) fn take_send_frame(payload: &[u8]) -> Result<Vec<u8>, String> {
+    if payload.len() > MAX_CACHED_FRAME - 2 {
+        return vless_udp_length_frame(payload);
+    }
+    frame_into(payload, SEND_FRAME.take())
+}
+
+pub(super) fn recycle_send_frame(mut frame: Vec<u8>) {
+    if frame.capacity() <= MAX_CACHED_FRAME {
+        frame.clear();
+        SEND_FRAME.set(frame);
+    }
+}
+
+fn frame_into(payload: &[u8], mut out: Vec<u8>) -> Result<Vec<u8>, String> {
     let header = vless_udp_frame_length(payload)?;
-    let mut out = Vec::with_capacity(2 + payload.len());
+    out.reserve_exact(2 + payload.len());
     out.extend_from_slice(&header);
     out.extend_from_slice(payload);
     Ok(out)

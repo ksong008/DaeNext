@@ -1,8 +1,9 @@
 use super::*;
-impl TryFrom<&str> for MatchType {
-    type Error = RoutingError;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+impl std::str::FromStr for MatchType {
+    type Err = RoutingError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
             "domain_set" => Ok(Self::DomainSet),
             "ip_set" => Ok(Self::IpSet),

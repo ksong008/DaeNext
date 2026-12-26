@@ -26,6 +26,10 @@ pub mod temporary_map;
 pub mod temporary_program;
 pub mod tproxy_listener;
 
+#[cfg(all(test, feature = "aya-loader"))]
+#[path = "../tests/support/native_bpf.rs"]
+mod native_bpf_test_support;
+
 #[cfg(test)]
 #[path = "../tests/unit/admission.rs"]
 mod admission_tests;

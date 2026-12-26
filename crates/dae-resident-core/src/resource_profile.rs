@@ -14,7 +14,7 @@ mod tests;
 use self::auto::*;
 pub use contract::resident_runtime_profile_contract;
 pub use dns::{ResidentDnsResourceProfile, ResidentDnsTcpUdpHedgeProfile};
-pub use fd::fd_headroom;
+pub use fd::{fd_headroom, prepare_resident_fd_table};
 pub use quic::{
     Hysteria2OwnerResourceProfile, JuicityOwnerResourceProfile, QuicCandidateRaceResourceProfile,
     QuicUdpDatagramResourceProfile, TuicOwnerResourceProfile,

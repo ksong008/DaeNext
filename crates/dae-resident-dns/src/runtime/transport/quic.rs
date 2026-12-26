@@ -8,7 +8,7 @@ use super::route::{
 };
 use super::wire::{
     DnsQuicSessionCache, read_dns_tcp_message_async, resident_dns_quic_client_config,
-    restore_dns_response_id, write_dns_tcp_message_async,
+    restore_owned_dns_response_id, write_dns_tcp_message_async,
 };
 use dae_resident_transport::{
     inherit_quic_endpoint_observation, wait_quic_endpoint_idle_after_close_for,
@@ -485,7 +485,7 @@ async fn forward_dns_over_quic_connection(
             .map_err(|err| format!("finish DNS QUIC request stream: {err}"))?;
         let response = read_dns_tcp_message_async(&mut stream.recv).await?;
         stream.complete = true;
-        restore_dns_response_id(payload, &response)
+        restore_owned_dns_response_id(payload, response)
     })
     .await
     .map_err(|_| "DNS QUIC exchange timeout".to_owned())?
