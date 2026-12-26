@@ -9,7 +9,7 @@ pub(crate) fn runtime_overview_report(app: &AppState, request: &HttpRequest) -> 
         .clamp(1, 1_000);
     let sampled = runtime_sample_view_for_app(app, window_sec, max_points);
     let mut report = sample_fields(&sampled);
-    report["samples"] = Value::Array(sampled.traffic.samples);
+    report["samples"] = Value::Array(sampled.samples.into_samples());
     report["udpTaskQueues"] = Value::Null;
     report["udpTaskDropTotal"] = Value::Null;
     report["packetSnifferSessions"] = Value::Null;
@@ -32,8 +32,8 @@ pub(crate) fn runtime_overview_report(app: &AppState, request: &HttpRequest) -> 
     report
 }
 
-// Share the scalar fields across snapshot and delta responses. Move the
-// already materialized samples into each response without serializing again.
+// Share the scalar fields across snapshot and delta responses. Only render
+// selected points after releasing the sampler lock.
 fn sample_fields(sampled: &ProductRuntimeSampleView) -> Value {
     let traffic = &sampled.traffic;
     let process = sampled.process;
@@ -134,7 +134,7 @@ pub(crate) fn runtime_overview_delta_report(app: &AppState) -> Value {
     let runtime_delta = app.runtime.runtime_overview_delta_state();
     let sampled = runtime_sample_view_for_app(app, 1, 1);
     let mut report = sample_fields(&sampled);
-    report["samples"] = Value::Array(sampled.traffic.samples);
+    report["samples"] = Value::Array(sampled.samples.into_samples());
     report["cgroupMemory"] = sampled.cgroup_memory;
     report["runtimeSampler"] = sampler_snapshot(app);
     report["reloadCount"] = runtime_delta.reload_count.into();

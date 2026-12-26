@@ -180,28 +180,80 @@ pub fn calculate_runtime_traffic_observation(
     )
 }
 
+/// Selected in insertion order under the sampler lock. Rendering is a reader concern.
+pub enum RuntimeTrafficWindow {
+    Latest(Option<RuntimeTrafficRateSample>),
+    Series(Vec<RuntimeTrafficRateSample>),
+}
+
+impl RuntimeTrafficWindow {
+    pub fn select(
+        history: &VecDeque<RuntimeTrafficRateSample>,
+        latest_timestamp: u64,
+        window_sec: u64,
+        max_points: usize,
+    ) -> Self {
+        let start = latest_timestamp.saturating_sub(window_sec);
+        let matching = history.iter().filter(|point| point.timestamp >= start);
+        if max_points <= 1 {
+            return Self::Latest(
+                history
+                    .iter()
+                    .rfind(|point| point.timestamp >= start)
+                    .copied(),
+            );
+        }
+        // Wall time may move backwards. Count eligible points, then pick the
+        // same evenly spaced indices as the unfiltered-window implementation.
+        let count = matching.clone().count();
+        let selected = count.min(max_points);
+        let mut points = Vec::with_capacity(selected);
+        if selected == count {
+            points.extend(matching.copied());
+        } else {
+            let mut next = 0;
+            for (index, point) in matching.enumerate() {
+                if index == next {
+                    points.push(*point);
+                    if points.len() == selected {
+                        break;
+                    }
+                    next = points.len() * (count - 1) / (selected - 1);
+                }
+            }
+        }
+        Self::Series(points)
+    }
+
+    pub fn as_slice(&self) -> &[RuntimeTrafficRateSample] {
+        match self {
+            Self::Latest(point) => point.as_slice(),
+            Self::Series(points) => points,
+        }
+    }
+
+    pub fn into_samples(self) -> Vec<Value> {
+        self.as_slice()
+            .iter()
+            .map(|sample| {
+                json!({
+                    "timestamp": product_iso8601_utc(sample.timestamp),
+                    "uploadRate": sample.upload_rate.to_string(),
+                    "downloadRate": sample.download_rate.to_string(),
+                })
+            })
+            .collect()
+    }
+}
+
 pub fn runtime_traffic_stats_from_history(
     latest: RuntimeTrafficObservation,
     history: &VecDeque<RuntimeTrafficRateSample>,
     window_sec: u64,
     max_points: usize,
 ) -> RuntimeTrafficStats {
-    let window_start = latest.timestamp.saturating_sub(window_sec);
-    let matching = history
-        .iter()
-        .copied()
-        .filter(|sample| sample.timestamp >= window_start)
-        .collect::<Vec<_>>();
-    let samples = evenly_downsample(&matching, max_points.max(1))
-        .into_iter()
-        .map(|sample| {
-            json!({
-                "timestamp": product_iso8601_utc(sample.timestamp),
-                "uploadRate": sample.upload_rate.to_string(),
-                "downloadRate": sample.download_rate.to_string(),
-            })
-        })
-        .collect();
+    let samples = RuntimeTrafficWindow::select(history, latest.timestamp, window_sec, max_points)
+        .into_samples();
     RuntimeTrafficStats {
         upload_total: latest.upload_total,
         download_total: latest.download_total,
@@ -267,22 +319,6 @@ pub fn runtime_traffic_observation(
     previous: Option<RuntimeTrafficTotalSample>,
 ) -> (RuntimeTrafficObservation, bool) {
     calculate_runtime_traffic_observation(counters, epoch, timestamp, observed_at, previous)
-}
-
-fn evenly_downsample(
-    samples: &[RuntimeTrafficRateSample],
-    max_points: usize,
-) -> Vec<RuntimeTrafficRateSample> {
-    if samples.len() <= max_points {
-        return samples.to_vec();
-    }
-    if max_points == 1 {
-        return samples.last().copied().into_iter().collect();
-    }
-    let last = samples.len() - 1;
-    (0..max_points)
-        .map(|index| samples[index * last / (max_points - 1)])
-        .collect()
 }
 
 #[cfg(test)]

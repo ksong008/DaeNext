@@ -17,7 +17,8 @@ pub(super) struct ProductRuntimeSamplerState {
 pub(crate) struct ProductRuntimeSampleView {
     pub(crate) sampled_at: u64,
     pub(crate) sample_count: u64,
-    pub(crate) traffic: RuntimeTrafficStats,
+    pub(crate) traffic: RuntimeTrafficObservation,
+    pub(crate) samples: RuntimeTrafficWindow,
     pub(crate) process: ProcessMetrics,
     pub(crate) allocator: Option<AllocatorStatsSnapshot>,
     pub(crate) cgroup_memory: Value,
@@ -107,9 +108,10 @@ impl ProductRuntimeSamplerState {
         ProductRuntimeSampleView {
             sampled_at: self.latest_tick_at,
             sample_count: self.sample_count,
-            traffic: runtime_traffic_stats_from_history(
-                self.latest_traffic,
+            traffic: self.latest_traffic,
+            samples: RuntimeTrafficWindow::select(
                 &self.history,
+                self.latest_traffic.timestamp,
                 window_sec,
                 max_points,
             ),
