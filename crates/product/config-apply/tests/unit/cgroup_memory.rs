@@ -111,6 +111,8 @@ fn snapshot_read_failure_forces_location_refresh_and_recovers() {
     });
 
     assert!(forced);
+    assert_eq!(value.usage().unwrap().current_bytes, 1234);
+    let value = value.json();
     assert_eq!(value["available"], json!(true));
     assert_eq!(value["locationGeneration"], json!(2));
     assert_eq!(value["path"], json!(new.path.display().to_string()));
@@ -148,4 +150,71 @@ fn write_memory_fixture(path: &Path, current: u64) {
     fs::write(path.join("memory.events"), "oom 0\n").unwrap();
     fs::write(path.join("memory.pressure"), "some avg10=0.00 total=0\n").unwrap();
     fs::write(path.join("memory.stat"), "anon 512\nfile 128\n").unwrap();
+}
+
+#[test]
+fn shared_snapshot_has_one_reader_per_generation_and_preserves_errors() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let now = Instant::now();
+    let cache = SnapshotCache::default();
+    let reads = AtomicUsize::new(0);
+    let read = || {
+        assert!(cache.0.try_lock().is_ok());
+        let generation = reads.fetch_add(1, Ordering::Relaxed) as u64 + 1;
+        CgroupMemorySnapshot {
+            generation,
+            location: None,
+            reading: Err("unavailable".into()),
+        }
+    };
+    let first = cache.get(now, read);
+    assert_eq!(
+        first.json(),
+        json!({"available":false,"version":"v2","reason":"unavailable","locationGeneration":1})
+    );
+    assert!(first.usage().is_none());
+    let hit = cache.get(now + Duration::from_millis(999), read);
+    assert!(Arc::ptr_eq(&first, &hit));
+    let barrier = std::sync::Barrier::new(8);
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..8)
+            .map(|_| {
+                scope.spawn(|| {
+                    barrier.wait();
+                    cache.get(now + CGROUP_MEMORY_SNAPSHOT_TTL, || {
+                        let generation = reads.fetch_add(1, Ordering::Relaxed) as u64 + 1;
+                        CgroupMemorySnapshot {
+                            generation,
+                            location: None,
+                            reading: Err("again".into()),
+                        }
+                    })
+                })
+            })
+            .collect();
+        for worker in workers {
+            assert_eq!(worker.join().unwrap().generation, 2);
+        }
+    });
+    assert_eq!(reads.load(Ordering::Relaxed), 2);
+    assert_eq!(first.generation, 1);
+}
+
+#[test]
+fn numeric_usage_keeps_wire_units_and_unlimited_fields() {
+    let usage = CgroupMemoryUsage {
+        current_bytes: 42,
+        max_bytes: Some(100),
+        high_bytes: None,
+        events: [("high".into(), 2)].into(),
+        stat: [("anon".into(), 34)].into(),
+        ..Default::default()
+    };
+    let value = usage.json();
+    assert_eq!(value["currentBytes"], "42");
+    assert_eq!(value["maxBytes"], "100");
+    assert_eq!(value["usageRatio"], 0.42);
+    assert!(value["peakBytes"].is_null() && value["highBytes"].is_null());
+    assert_eq!(value["events"]["high"], 2);
+    assert_eq!(value["stat"]["anon"], 34);
 }

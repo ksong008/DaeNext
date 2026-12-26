@@ -105,8 +105,9 @@ pub mod persistence {
 /// Curated runtime contracts consumed by the daemon host adapter.
 pub mod runtime {
     pub use config_apply::{
-        CoordinatedRuntimeReloadError, PreparedRuntimeGeneration, ProductRuntimeDomain,
-        ProductRuntimeEventIdentity, ProductRuntimeLifecycleLogMode, ProductRuntimeReadSnapshot,
+        CgroupMemorySnapshot, CgroupMemoryUsage, CoordinatedRuntimeReloadError,
+        PreparedRuntimeGeneration, ProductRuntimeDomain, ProductRuntimeEventIdentity,
+        ProductRuntimeLifecycleLogMode, ProductRuntimeReadSnapshot,
         ProductRuntimeReconcileAdmission, ProductRuntimeReconcileRequest, ProductRuntimeReconciler,
         ProductRuntimeState, RUNTIME_ACTIVE_FINGERPRINT_METADATA_KEY,
         RUNTIME_GENERATION_METADATA_KEY, RUNTIME_PROBE_GENERATION_METADATA_KEY,
@@ -119,7 +120,7 @@ pub mod runtime {
         RuntimeTrafficRateSample, RuntimeTrafficRead, RuntimeTrafficStats,
         RuntimeTrafficTotalSample, RuntimeTrafficWindow, RuntimeTransitionClass,
         RuntimeTransitionIdentity, apply_runtime_materialization_plan,
-        build_runtime_config_from_content, cgroup_memory_snapshot_json,
+        build_runtime_config_from_content, cgroup_memory_snapshot, cgroup_memory_snapshot_json,
         classify_runtime_transition, cleanup_report_error, cleanup_start_blocker_from_report,
         commit_runtime_state, display_global_config_text, mark_runtime_process_stopped,
         materialize_runtime, metadata_value_from_connection, normalize_global_result,

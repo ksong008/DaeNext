@@ -58,11 +58,3 @@ pub(super) fn parse_cgroup_key_values(content: &str) -> BTreeMap<String, u64> {
         })
         .collect()
 }
-
-pub(super) fn cgroup_key_values_json(values: &BTreeMap<String, u64>) -> Value {
-    let mut object = Map::new();
-    for (key, value) in values {
-        object.insert(key.clone(), json!(value));
-    }
-    Value::Object(object)
-}

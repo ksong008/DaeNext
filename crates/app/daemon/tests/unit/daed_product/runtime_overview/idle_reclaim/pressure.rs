@@ -9,35 +9,41 @@ fn a_zero_limit_with_nonzero_usage_is_an_emergency() {
         (0, CgroupReclaimPressureLevel::Normal),
         (4_096, CgroupReclaimPressureLevel::Emergency),
     ] {
-        let snapshot = json!({
-            "available": true,
-            "currentBytes": current,
-            "highBytes": 0,
-            "maxBytes": 8_192
-        });
+        let snapshot = CgroupMemoryUsage {
+            current_bytes: current,
+            high_bytes: Some(0),
+            max_bytes: Some(8192),
+            ..Default::default()
+        };
         assert_eq!(
-            cgroup_reclaim_pressure_from_snapshot(&snapshot, false).level,
+            cgroup_reclaim_pressure_from_snapshot(Some(&snapshot), false).level,
             level
         );
-        assert_eq!(resident_pressure_from_snapshot(&snapshot), current != 0);
+        assert_eq!(
+            resident_pressure_from_snapshot(Some(&snapshot)),
+            current != 0
+        );
     }
 }
 
 #[test]
 fn resident_pressure_uses_finite_cgroup_limit_and_recovers_without_a_purge() {
-    let mut snapshot = json!({
-        "available": true, "currentBytes": "850", "highBytes": "2000", "maxBytes": "1000",
-    });
-    assert!(resident_pressure_from_snapshot(&snapshot));
-    snapshot["currentBytes"] = json!(849);
-    assert!(!resident_pressure_from_snapshot(&snapshot));
-    snapshot["highBytes"] = json!(800);
-    assert!(resident_pressure_from_snapshot(&snapshot));
-    snapshot["available"] = json!(false);
-    assert!(!resident_pressure_from_snapshot(&snapshot));
-    assert!(!resident_pressure_from_snapshot(
-        &json!({"available": true, "currentBytes": 9999})
-    ));
+    let mut snapshot = CgroupMemoryUsage {
+        current_bytes: 850,
+        high_bytes: Some(2000),
+        max_bytes: Some(1000),
+        ..Default::default()
+    };
+    assert!(resident_pressure_from_snapshot(Some(&snapshot)));
+    snapshot.current_bytes = 849;
+    assert!(!resident_pressure_from_snapshot(Some(&snapshot)));
+    snapshot.high_bytes = Some(800);
+    assert!(resident_pressure_from_snapshot(Some(&snapshot)));
+    assert!(!resident_pressure_from_snapshot(None));
+    snapshot.high_bytes = None;
+    snapshot.max_bytes = None;
+    snapshot.current_bytes = 9999;
+    assert!(!resident_pressure_from_snapshot(Some(&snapshot)));
 }
 
 #[test]
@@ -46,12 +52,12 @@ fn cgroup_pressure_uses_finite_high_before_max() {
         return;
     }
     let pressure = cgroup_reclaim_pressure_from_snapshot(
-        &json!({
-            "available": true,
-            "currentBytes": "900",
-            "highBytes": "1000",
-            "maxBytes": "2000",
-            "events": {"high": 0},
+        Some(&CgroupMemoryUsage {
+            current_bytes: 900,
+            high_bytes: Some(1000),
+            max_bytes: Some(2000),
+            events: [("high".to_string(), 0)].into(),
+            ..Default::default()
         }),
         false,
     );
@@ -65,12 +71,12 @@ fn cgroup_pressure_uses_lower_finite_max_when_high_is_larger() {
         return;
     }
     let pressure = cgroup_reclaim_pressure_from_snapshot(
-        &json!({
-            "available": true,
-            "currentBytes": "900",
-            "highBytes": "2000",
-            "maxBytes": "1000",
-            "events": {"high": 0},
+        Some(&CgroupMemoryUsage {
+            current_bytes: 900,
+            high_bytes: Some(2000),
+            max_bytes: Some(1000),
+            events: [("high".to_string(), 0)].into(),
+            ..Default::default()
         }),
         false,
     );
@@ -88,12 +94,12 @@ fn cgroup_pressure_detects_new_high_event_without_near_limit_usage() {
         ALLOCATOR_IDLE_RECLAIM_STATE.get_or_init(|| Mutex::new(default_idle_reclaim_state()));
     state_lock.lock().unwrap().last_cgroup_high_events = Some(4);
     let pressure = cgroup_reclaim_pressure_from_snapshot(
-        &json!({
-            "available": true,
-            "currentBytes": "100",
-            "highBytes": "1000",
-            "maxBytes": null,
-            "events": {"high": 5},
+        Some(&CgroupMemoryUsage {
+            current_bytes: 100,
+            high_bytes: Some(1000),
+            max_bytes: None,
+            events: [("high".to_string(), 5)].into(),
+            ..Default::default()
         }),
         false,
     );
@@ -114,24 +120,23 @@ fn cgroup_high_event_stays_latched_until_allocator_decision() {
         state.cgroup_high_event_latched = false;
     }
 
-    let snapshot = json!({
-        "available": true,
-        "currentBytes": "100",
-        "highBytes": "1000",
-        "maxBytes": null,
-        "events": {"high": 5},
-    });
-    let first = cgroup_reclaim_pressure_from_snapshot(&snapshot, true);
+    let snapshot = CgroupMemoryUsage {
+        current_bytes: 100,
+        high_bytes: Some(1000),
+        events: [("high".to_string(), 5)].into(),
+        ..Default::default()
+    };
+    let first = cgroup_reclaim_pressure_from_snapshot(Some(&snapshot), true);
     assert!(first.high_event_increased);
     assert!(first.high_event_latched);
 
-    let second = cgroup_reclaim_pressure_from_snapshot(&snapshot, true);
+    let second = cgroup_reclaim_pressure_from_snapshot(Some(&snapshot), true);
     assert!(!second.high_event_increased);
     assert!(second.high_event_latched);
     assert!(second.urgent);
 
     clear_cgroup_reclaim_pressure_latch();
-    let cleared = cgroup_reclaim_pressure_from_snapshot(&snapshot, true);
+    let cleared = cgroup_reclaim_pressure_from_snapshot(Some(&snapshot), true);
     assert!(!cleared.high_event_increased);
     assert!(!cleared.high_event_latched);
     assert!(!cleared.urgent);

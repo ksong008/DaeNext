@@ -39,7 +39,7 @@ fn reader_windows_do_not_mutate_shared_history() {
             false,
             None,
             None,
-            Value::Null,
+            None,
             config,
         );
     }
@@ -94,7 +94,7 @@ fn counter_reset_clears_only_sampler_owned_history() {
         false,
         None,
         None,
-        Value::Null,
+        None,
         config,
     );
     state.record(
@@ -108,7 +108,7 @@ fn counter_reset_clears_only_sampler_owned_history() {
         true,
         None,
         None,
-        Value::Null,
+        None,
         config,
     );
 
@@ -128,7 +128,7 @@ fn unavailable_gap_preserves_history_and_new_epoch_starts_at_zero_rate() {
         download_rate: 0,
         ..RuntimeTrafficObservation::default()
     };
-    state.record(7, first, false, None, None, Value::Null, config);
+    state.record(7, first, false, None, None, None, config);
     let history_before = state.history_len();
     state.record_unavailable(
         101,
@@ -136,7 +136,7 @@ fn unavailable_gap_preserves_history_and_new_epoch_starts_at_zero_rate() {
         RuntimeTrafficAvailability::TemporarilyUnavailable,
         None,
         None,
-        Value::Null,
+        None,
     );
     assert_eq!(state.history_len(), history_before);
     assert_eq!(state.view(60, 10).traffic.upload_total, 1_000);
@@ -204,7 +204,7 @@ fn sampler_history_obeys_internal_capacity_independent_of_readers() {
             false,
             None,
             None,
-            Value::Null,
+            None,
             config,
         );
     }

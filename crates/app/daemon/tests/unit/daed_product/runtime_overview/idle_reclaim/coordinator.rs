@@ -314,12 +314,11 @@ fn emergency_reclaim_ignores_low_yield_backoff_without_memory_high_events() {
     let report =
         evaluate_allocator_idle_reclaim_with_observers(policy(true), true, stopped, || {
             cgroup_reclaim_pressure_from_snapshot(
-                &json!({
-                    "available": true,
-                    "currentBytes": "950",
-                    "maxBytes": "1000",
-                    "highBytes": null,
-                    "events": {"high": 0},
+                Some(&CgroupMemoryUsage {
+                    current_bytes: 950,
+                    max_bytes: Some(1000),
+                    events: [("high".to_string(), 0)].into(),
+                    ..Default::default()
                 }),
                 true,
             )

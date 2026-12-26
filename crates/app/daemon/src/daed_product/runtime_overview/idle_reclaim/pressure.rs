@@ -70,25 +70,21 @@ impl CgroupReclaimPressure {
     }
 }
 
-pub(crate) fn publish_resident_memory_pressure(snapshot: &Value) {
+pub(crate) fn publish_resident_memory_pressure(snapshot: Option<&CgroupMemoryUsage>) {
     dataplane::facade::set_resident_memory_pressure(resident_pressure_from_snapshot(snapshot));
 }
 
-fn resident_pressure_from_snapshot(snapshot: &Value) -> bool {
-    if snapshot.get("available").and_then(Value::as_bool) != Some(true) {
+fn resident_pressure_from_snapshot(snapshot: Option<&CgroupMemoryUsage>) -> bool {
+    let Some(snapshot) = snapshot else {
         return false;
-    }
-    let current = json_u64(snapshot.get("currentBytes"));
-    let limit = [
-        json_u64(snapshot.get("highBytes")),
-        json_u64(snapshot.get("maxBytes")),
-    ]
-    .into_iter()
-    .flatten()
-    .min();
-    current.zip(limit).is_some_and(|(current, limit)| {
-        usage_permille(current, limit) >= CGROUP_RECLAIM_URGENT_USAGE_PERMILLE
-    })
+    };
+    [snapshot.high_bytes, snapshot.max_bytes]
+        .into_iter()
+        .flatten()
+        .min()
+        .is_some_and(|limit| {
+            usage_permille(snapshot.current_bytes, limit) >= CGROUP_RECLAIM_URGENT_USAGE_PERMILLE
+        })
 }
 
 fn usage_permille(current: u64, limit: u64) -> u64 {
@@ -100,21 +96,21 @@ fn usage_permille(current: u64, limit: u64) -> u64 {
 }
 
 pub(super) fn observe_cgroup_reclaim_pressure() -> CgroupReclaimPressure {
-    let snapshot = cgroup_memory_snapshot_json();
-    publish_resident_memory_pressure(&snapshot);
-    cgroup_reclaim_pressure_from_snapshot(&snapshot, true)
+    let snapshot = cgroup_memory_snapshot();
+    publish_resident_memory_pressure(snapshot.usage());
+    cgroup_reclaim_pressure_from_snapshot(snapshot.usage(), true)
 }
 
 pub(super) fn cgroup_reclaim_pressure_from_snapshot(
-    snapshot: &Value,
+    snapshot: Option<&CgroupMemoryUsage>,
     update_observation: bool,
 ) -> CgroupReclaimPressure {
-    if snapshot.get("available").and_then(Value::as_bool) != Some(true) {
+    let Some(snapshot) = snapshot else {
         return CgroupReclaimPressure::default();
-    }
-    let current_bytes = json_u64(snapshot.get("currentBytes"));
-    let high_bytes = json_u64(snapshot.get("highBytes"));
-    let max_bytes = json_u64(snapshot.get("maxBytes"));
+    };
+    let current_bytes = Some(snapshot.current_bytes);
+    let high_bytes = snapshot.high_bytes;
+    let max_bytes = snapshot.max_bytes;
     let (limiting_bytes, limiting_source) = match (high_bytes, max_bytes) {
         (Some(high), Some(maximum)) if high <= maximum => (Some(high), Some("memory.high")),
         (Some(_), Some(maximum)) => (Some(maximum), Some("memory.max")),
@@ -122,7 +118,7 @@ pub(super) fn cgroup_reclaim_pressure_from_snapshot(
         (None, Some(maximum)) => (Some(maximum), Some("memory.max")),
         (None, None) => (None, None),
     };
-    let high_events = snapshot.pointer("/events/high").and_then(Value::as_u64);
+    let high_events = snapshot.events.get("high").copied();
     let mut previous_high_events = None;
     let mut high_event_latched = false;
     if let Ok(mut state) = ALLOCATOR_IDLE_RECLAIM_STATE
@@ -162,10 +158,10 @@ pub(super) fn cgroup_reclaim_pressure_from_snapshot(
     {
         level = CgroupReclaimPressureLevel::Urgent;
     }
-    let anonymous_bytes = json_u64(snapshot.pointer("/stat/anon"));
+    let anonymous_bytes = snapshot.stat.get("anon").copied();
     let non_allocator_bytes = ["file", "slab", "sock", "kernel_stack", "pagetables"]
         .into_iter()
-        .filter_map(|field| json_u64(snapshot.pointer(&format!("/stat/{field}"))))
+        .filter_map(|field| snapshot.stat.get(field).copied())
         .fold(0_u64, u64::saturating_add);
     CgroupReclaimPressure {
         urgent: level.is_urgent(),
@@ -188,14 +184,6 @@ pub(super) fn clear_cgroup_reclaim_pressure_latch() {
     {
         state.cgroup_high_event_latched = false;
     }
-}
-
-fn json_u64(value: Option<&Value>) -> Option<u64> {
-    value.and_then(|value| {
-        value
-            .as_u64()
-            .or_else(|| value.as_str().and_then(|value| value.parse::<u64>().ok()))
-    })
 }
 
 #[cfg(test)]

@@ -138,8 +138,8 @@ fn run_product_runtime_sampler(
             }
         };
         let allocator = allocator_stats_snapshot();
-        let cgroup_memory = cgroup_memory_snapshot_json();
-        super::super::idle_reclaim::publish_resident_memory_pressure(&cgroup_memory);
+        let cgroup_memory = cgroup_memory_snapshot();
+        super::super::idle_reclaim::publish_resident_memory_pressure(cgroup_memory.usage());
         if let Ok(mut state) = state.lock() {
             if runtime_traffic.availability == RuntimeTrafficAvailability::Active {
                 let (traffic, totals_reset) = runtime_traffic_observation(
@@ -161,7 +161,7 @@ fn run_product_runtime_sampler(
                     totals_reset,
                     process,
                     allocator,
-                    cgroup_memory,
+                    Some(cgroup_memory),
                     config,
                 );
                 metrics.runtime_counter_sampled(timestamp);
@@ -175,7 +175,7 @@ fn run_product_runtime_sampler(
                     runtime_traffic.availability,
                     process,
                     allocator,
-                    cgroup_memory,
+                    Some(cgroup_memory),
                 );
             }
             previous_availability = Some(runtime_traffic.availability);

@@ -5,7 +5,7 @@ pub(super) struct ProductRuntimeSamplerState {
     latest_traffic: RuntimeTrafficObservation,
     latest_process: ProcessMetrics,
     latest_allocator: Option<AllocatorStatsSnapshot>,
-    latest_cgroup_memory: Value,
+    latest_cgroup_memory: Option<Arc<CgroupMemorySnapshot>>,
     history: VecDeque<RuntimeTrafficRateSample>,
     sample_count: u64,
     latest_tick_at: u64,
@@ -21,7 +21,7 @@ pub(crate) struct ProductRuntimeSampleView {
     pub(crate) samples: RuntimeTrafficWindow,
     pub(crate) process: ProcessMetrics,
     pub(crate) allocator: Option<AllocatorStatsSnapshot>,
-    pub(crate) cgroup_memory: Value,
+    pub(crate) cgroup_memory: Option<Arc<CgroupMemorySnapshot>>,
     pub(crate) traffic_availability: RuntimeTrafficAvailability,
     pub(crate) counter_epoch: u64,
     pub(crate) last_runtime_counter_at: Option<u64>,
@@ -36,7 +36,7 @@ impl ProductRuntimeSamplerState {
         totals_reset: bool,
         process: Option<ProcessMetrics>,
         allocator: Option<AllocatorStatsSnapshot>,
-        cgroup_memory: Value,
+        cgroup_memory: Option<Arc<CgroupMemorySnapshot>>,
         config: ProductRuntimeSamplerConfig,
     ) {
         if totals_reset {
@@ -89,7 +89,7 @@ impl ProductRuntimeSamplerState {
         availability: RuntimeTrafficAvailability,
         process: Option<ProcessMetrics>,
         allocator: Option<AllocatorStatsSnapshot>,
-        cgroup_memory: Value,
+        cgroup_memory: Option<Arc<CgroupMemorySnapshot>>,
     ) {
         // Keep the last valid traffic totals/history intact. A missing runtime is not a zero
         // counter sample and must not erase the rate baseline or manufacture a spike later.
