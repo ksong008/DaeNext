@@ -28,6 +28,7 @@ pub(crate) use self::rules::{
     expand_resident_dns_response_ip_params_with_resolver,
     expand_resident_dns_response_qname_rules_with_resolver,
 };
+pub(crate) use sets::domain_key_name;
 
 const PRODUCT_BINARY_NAME: &str = "daed";
 

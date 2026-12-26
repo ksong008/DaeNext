@@ -1,3 +1,4 @@
+use crate::owner_metrics::update_high_water;
 use std::fmt;
 use std::future::{Future, poll_fn};
 use std::io::{self, IoSliceMut};
@@ -30,7 +31,7 @@ pub(crate) struct Hysteria2PortHoppingMetrics {
 impl Hysteria2PortHoppingMetrics {
     fn socket_opened(&self) {
         let active = self.active_sockets.fetch_add(1, Ordering::AcqRel) + 1;
-        update_hysteria2_port_hopping_high_water(&self.high_water_sockets, active);
+        update_high_water(&self.high_water_sockets, active);
     }
 
     fn sockets_closed(&self, count: usize) {
@@ -44,7 +45,7 @@ impl Hysteria2PortHoppingMetrics {
     fn transition_started(&self) {
         self.cumulative_attempts.fetch_add(1, Ordering::Relaxed);
         let active = self.active_transitions.fetch_add(1, Ordering::AcqRel) + 1;
-        update_hysteria2_port_hopping_high_water(&self.high_water_transitions, active);
+        update_high_water(&self.high_water_transitions, active);
     }
 
     fn transition_finished(&self, started: Instant, succeeded: bool) {
@@ -77,17 +78,6 @@ impl Hysteria2PortHoppingMetrics {
             "cumulativeTransitionNanos": self.cumulative_transition_nanos.load(Ordering::Relaxed),
             "lastTransitionNanos": self.last_transition_nanos.load(Ordering::Relaxed),
         })
-    }
-}
-
-fn update_hysteria2_port_hopping_high_water(high_water: &AtomicUsize, value: usize) {
-    let mut current = high_water.load(Ordering::Relaxed);
-    while value > current {
-        match high_water.compare_exchange_weak(current, value, Ordering::Relaxed, Ordering::Relaxed)
-        {
-            Ok(_) => break,
-            Err(observed) => current = observed,
-        }
     }
 }
 

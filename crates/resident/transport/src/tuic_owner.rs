@@ -160,9 +160,7 @@ struct TuicOwnerRegistryMetrics {
     heartbeat_commands: AtomicU64,
     heartbeat_failures: AtomicU64,
     shutdown_timed_out: AtomicBool,
-    endpoint_drain_requested: AtomicUsize,
-    endpoint_drain_completed: AtomicUsize,
-    endpoint_drain_timed_out: AtomicUsize,
+    endpoint_drain: crate::owner_metrics::EndpointDrainMetrics,
 }
 
 impl TuicOwnerRegistryMetrics {
@@ -207,25 +205,6 @@ impl TuicOwnerRegistryMetrics {
 
     fn queued_bytes_released(&self, bytes: usize) {
         subtract_count(&self.current_udp_queued_bytes, bytes);
-    }
-
-    fn begin_endpoint_drain(&self, requested: usize) {
-        self.endpoint_drain_requested
-            .store(requested, Ordering::Release);
-        self.endpoint_drain_completed.store(0, Ordering::Release);
-        self.endpoint_drain_timed_out.store(0, Ordering::Release);
-    }
-
-    fn finish_endpoint_drain(&self, report: QuicEndpointDrainReport) {
-        self.endpoint_drain_requested
-            .store(report.requested(), Ordering::Release);
-        self.endpoint_drain_completed
-            .store(report.completed(), Ordering::Release);
-        self.endpoint_drain_timed_out
-            .store(report.timed_out(), Ordering::Release);
-        if !report.is_complete() {
-            self.shutdown_timed_out.store(true, Ordering::Release);
-        }
     }
 }
 

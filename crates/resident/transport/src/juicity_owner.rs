@@ -117,9 +117,7 @@ struct JuicityOwnerMetrics {
     retry_cooldown_rejections: AtomicU64,
     remote_closes: AtomicU64,
     shutdown_timed_out: AtomicBool,
-    endpoint_drain_requested: AtomicUsize,
-    endpoint_drain_completed: AtomicUsize,
-    endpoint_drain_timed_out: AtomicUsize,
+    endpoint_drain: crate::owner_metrics::EndpointDrainMetrics,
 }
 
 impl JuicityOwnerMetrics {
@@ -157,25 +155,6 @@ impl JuicityOwnerMetrics {
 
     fn waiter_removed(&self) {
         self.active_waiters.fetch_sub(1, Ordering::Relaxed);
-    }
-
-    fn begin_endpoint_drain(&self, requested: usize) {
-        self.endpoint_drain_requested
-            .store(requested, Ordering::Release);
-        self.endpoint_drain_completed.store(0, Ordering::Release);
-        self.endpoint_drain_timed_out.store(0, Ordering::Release);
-    }
-
-    fn finish_endpoint_drain(&self, report: QuicEndpointDrainReport) {
-        self.endpoint_drain_requested
-            .store(report.requested(), Ordering::Release);
-        self.endpoint_drain_completed
-            .store(report.completed(), Ordering::Release);
-        self.endpoint_drain_timed_out
-            .store(report.timed_out(), Ordering::Release);
-        if !report.is_complete() {
-            self.shutdown_timed_out.store(true, Ordering::Release);
-        }
     }
 }
 
@@ -221,7 +200,7 @@ struct JuicityEndpointDrainGuard {
 
 impl JuicityEndpointDrainGuard {
     fn new(metrics: Arc<JuicityOwnerMetrics>, requested: usize) -> Self {
-        metrics.begin_endpoint_drain(requested);
+        metrics.endpoint_drain.begin(requested);
         Self {
             metrics,
             requested,
@@ -230,7 +209,12 @@ impl JuicityEndpointDrainGuard {
     }
 
     fn finish(mut self, report: QuicEndpointDrainReport) {
-        self.metrics.finish_endpoint_drain(report);
+        self.metrics.endpoint_drain.finish(report);
+        if !report.is_complete() {
+            self.metrics
+                .shutdown_timed_out
+                .store(true, Ordering::Release);
+        }
         self.finished = true;
     }
 }
@@ -240,9 +224,7 @@ impl Drop for JuicityEndpointDrainGuard {
         if self.finished {
             return;
         }
-        self.metrics
-            .endpoint_drain_timed_out
-            .store(self.requested, Ordering::Release);
+        self.metrics.endpoint_drain.cancel(self.requested);
         self.metrics
             .shutdown_timed_out
             .store(true, Ordering::Release);
@@ -505,11 +487,7 @@ impl JuicityOwnerRegistryHandle {
                 && self.metrics.active_physical_owners.load(Ordering::Acquire) == 0
                 && self.metrics.active_builds.load(Ordering::Acquire) == 0
                 && self.metrics.active_waiters.load(Ordering::Acquire) == 0,
-            "endpointDrain": {
-                "requested": self.metrics.endpoint_drain_requested.load(Ordering::Acquire),
-                "completed": self.metrics.endpoint_drain_completed.load(Ordering::Acquire),
-                "timedOut": self.metrics.endpoint_drain_timed_out.load(Ordering::Acquire),
-            },
+            "endpointDrain": self.metrics.endpoint_drain.snapshot(),
             "shutdownTimedOut": self.metrics.shutdown_timed_out.load(Ordering::Relaxed),
             "budget": {
                 "physicalOwners": self.resources.owner_limit(),

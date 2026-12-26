@@ -7,8 +7,8 @@ use std::{
 
 use ::config::{Config, DynamicFunctionValue, Function, Param, RoutingRule};
 use ::routing::{
-    DomainKey, IpPrefix, RoutingMatchKind, RoutingMatchSet, RoutingSharedDomainSet,
-    RoutingSharedLpmSet, SharedIpPrefixSet,
+    IpPrefix, RoutingMatchKind, RoutingMatchSet, RoutingSharedDomainSet, RoutingSharedLpmSet,
+    SharedIpPrefixSet,
 };
 use ::support::MAX_MATCH_SET_LEN;
 use core_types::OutboundIndex;
