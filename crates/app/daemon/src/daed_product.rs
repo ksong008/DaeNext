@@ -87,7 +87,6 @@ const DEFAULT_SUBSCRIPTION_CRON_EXP: &str = "10 */6 * * *";
 const DEFAULT_SUBSCRIPTION_CRON_ENABLE: bool = true;
 const DEFAULT_SUBSCRIPTION_STATUS: &str = "imported";
 const DEFAULT_IMPORTED_CONFIG_NAME_PREFIX: &str = "imported";
-const PRODUCT_HTTP_WORKER_RECV_TIMEOUT: Duration = Duration::from_millis(100);
 const PRODUCT_HTTP_SSE_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 const ALLOCATOR_IDLE_RECLAIM_ENABLED_ENV: &str = "ALLOCATOR_IDLE_RECLAIM_ENABLED";
 const ALLOCATOR_IDLE_RECLAIM_ENABLED_DEFAULT: bool = true;

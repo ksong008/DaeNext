@@ -74,3 +74,42 @@ fn sendmmsg_supports_connected_ipv6_when_available() {
         .collect::<Vec<_>>();
     assert_eq!(try_sendmmsg(sender.as_raw_fd(), &datagrams).unwrap(), 2);
 }
+
+#[test]
+fn indexed_send_handles_empty_connected_and_partial_suffix() {
+    let rx = UdpSocket::bind("127.0.0.1:0").unwrap();
+    rx.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+    let tx = UdpSocket::bind("127.0.0.1:0").unwrap();
+    tx.connect(rx.local_addr().unwrap()).unwrap();
+    let fd = tx.as_raw_fd();
+    assert_eq!(try_sendmmsg(fd, &[]).unwrap(), 0);
+    assert_eq!(
+        try_sendmmsg_by(fd, 1, |_| UdpSendMessage {
+            payload: &[],
+            peer: None
+        })
+        .unwrap(),
+        1
+    );
+    let big = vec![0; 65536];
+    let data: [&[u8]; 3] = [b"prefix", &big, b"suffix"];
+    let send = |start: usize, len| {
+        try_sendmmsg_by(fd, len, |i| UdpSendMessage {
+            payload: data[start + i],
+            peer: None,
+        })
+    };
+    assert_eq!(send(0, 3).unwrap(), 1);
+    assert!(send(1, 1).is_err());
+    assert_eq!(send(2, 1).unwrap(), 1);
+    for expected in [b"".as_slice(), b"prefix", b"suffix"] {
+        let mut buf = [0; 16];
+        let n = rx.recv(&mut buf).unwrap();
+        assert_eq!(&buf[..n], expected);
+    }
+    rx.set_nonblocking(true).unwrap();
+    assert_eq!(
+        rx.recv(&mut [0; 8]).unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+}

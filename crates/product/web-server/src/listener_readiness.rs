@@ -41,6 +41,18 @@ pub fn wait_for_listener_readiness(
     let deadline = Instant::now()
         .checked_add(timeout)
         .unwrap_or_else(Instant::now);
+    wait_for_event(listener, Some(deadline))
+}
+
+/// Call after wake_listener_on_shutdown has armed the shutdown hook.
+pub fn wait_for_listener_event(listener: &TcpListener) -> io::Result<()> {
+    wait_for_event(listener, None).map(|_| ())
+}
+
+fn wait_for_event(
+    listener: &TcpListener,
+    deadline: Option<Instant>,
+) -> io::Result<ListenerReadiness> {
     let mut descriptor = libc::pollfd {
         fd: listener.as_raw_fd(),
         events: libc::POLLIN,
@@ -48,12 +60,16 @@ pub fn wait_for_listener_readiness(
     };
 
     loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Ok(ListenerReadiness::TimedOut);
-        }
+        let timeout_millis = if let Some(deadline) = deadline {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Ok(ListenerReadiness::TimedOut);
+            }
+            duration_to_poll_timeout(remaining)
+        } else {
+            -1
+        };
         descriptor.revents = 0;
-        let timeout_millis = duration_to_poll_timeout(remaining);
         // SAFETY: `descriptor` points to one initialized pollfd for the live
         // TcpListener. poll only mutates revents during this call.
         let result = unsafe { libc::poll(&mut descriptor, 1, timeout_millis) };

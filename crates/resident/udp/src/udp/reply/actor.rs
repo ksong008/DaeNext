@@ -436,7 +436,9 @@ async fn run_udp_reply_actor(
     // batch limit is fixed by the runtime profile.  Reusing this storage
     // removes allocator traffic from every protocol's UDP reply path without
     // changing queue bounds or sendmmsg admission.
-    let mut requests = Vec::with_capacity(send_batch_limit.clamp(1, 32));
+    let send_batch_limit = send_batch_limit.clamp(1, 32);
+    let mut requests = Vec::with_capacity(send_batch_limit);
+    let mut results = Vec::new();
     loop {
         tokio::select! {
             biased;
@@ -453,7 +455,7 @@ async fn run_udp_reply_actor(
                 };
                 requests.push(request);
                 if !cfg!(feature = "test-scalar-udp-send") {
-                    while requests.len() < send_batch_limit.max(1) {
+                    while requests.len() < send_batch_limit {
                         match receiver.try_recv() {
                             Ok(request) => requests.push(request),
                             Err(mpsc::error::TryRecvError::Empty | mpsc::error::TryRecvError::Disconnected) => break,
@@ -463,40 +465,53 @@ async fn run_udp_reply_actor(
                 for request in &mut requests {
                     request.work.transition(ResidentUdpWorkStage::Processing);
                 }
-                let results = if requests.len() > 1 {
-                    send_udp_reply_batch(&mut cache, &metrics, &requests).await
-                } else {
-                    vec![send_udp_reply(&mut cache, &metrics, &requests[0]).await]
-                };
+                if requests.len() == 1 {
+                    let request = requests.swap_remove(0);
+                    let result = send_udp_reply(&mut cache, &metrics, &request).await;
+                    if result.is_ok() {
+                        lane.publish(&receiver, &mut cache, request.original_dst);
+                    }
+                    finish_reply(&metrics, request, result);
+                    continue;
+                }
+                send_udp_reply_batch(&mut cache, &metrics, &requests, &mut results).await;
                 if let Some(request) = requests.last() && results.last().is_some_and(Result::is_ok) {
                     lane.publish(&receiver, &mut cache, request.original_dst);
                 }
-                for (request, result) in requests.drain(..).zip(results) {
-                    if result.is_err() {
-                        metrics.udp_reply_failed();
-                    } else if request.download_bytes_on_success > 0 {
-                        metrics.add_download(request.download_bytes_on_success);
-                    }
-                    if let Some(response) = request.response {
-                        match response {
-                            UdpReplyCompletion::Result(response) => {
-                                let _ = response.send(result);
-                            }
-                            UdpReplyCompletion::Reclaim(response) => {
-                                let result = match result {
-                                    Ok(()) => Ok(request.payload),
-                                    Err(error) => Err(error),
-                                };
-                                let _ = response.send(result);
-                            }
-                        }
-                    }
+                for (request, result) in requests.drain(..).zip(results.drain(..)) {
+                    finish_reply(&metrics, request, result);
                 }
             }
         }
     }
     receiver.close();
     cache.len()
+}
+
+fn finish_reply(
+    metrics: &ResidentDataplaneMetrics,
+    request: UdpReplyRequest,
+    result: Result<(), UdpReplyError>,
+) {
+    if result.is_err() {
+        metrics.udp_reply_failed();
+    } else if request.download_bytes_on_success > 0 {
+        metrics.add_download(request.download_bytes_on_success);
+    }
+    if let Some(response) = request.response {
+        match response {
+            UdpReplyCompletion::Result(response) => {
+                let _ = response.send(result);
+            }
+            UdpReplyCompletion::Reclaim(response) => {
+                let result = match result {
+                    Ok(()) => Ok(request.payload),
+                    Err(error) => Err(error),
+                };
+                let _ = response.send(result);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

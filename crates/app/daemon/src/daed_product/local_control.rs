@@ -1,4 +1,7 @@
+mod readiness;
+
 use super::*;
+use readiness::ControlStop;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -10,7 +13,6 @@ const LOCAL_CONTROL_SOCKET_MODE: u32 = 0o600;
 const LOCAL_CONTROL_MAX_REQUEST_BYTES: u64 = 16 * 1024;
 const LOCAL_CONTROL_SERVER_READ_TIMEOUT: Duration = Duration::from_secs(5);
 const LOCAL_CONTROL_SERVER_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
-const LOCAL_CONTROL_ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const LOCAL_CONTROL_RELOAD_QUEUE_CAPACITY: usize = 1;
 
 struct LocalControlReloadBusyReset(Arc<AtomicBool>);
@@ -23,6 +25,7 @@ impl Drop for LocalControlReloadBusyReset {
 
 pub(in crate::daed_product) struct ProductLocalControlRuntime {
     socket_path: PathBuf,
+    stop: Arc<ControlStop>,
     accept_join: Option<thread::JoinHandle<()>>,
     reload_sender: Option<SyncSender<UnixStream>>,
     reload_join: Option<thread::JoinHandle<()>>,
@@ -30,38 +33,49 @@ pub(in crate::daed_product) struct ProductLocalControlRuntime {
 
 impl ProductLocalControlRuntime {
     pub(in crate::daed_product) fn shutdown(mut self) -> io::Result<()> {
-        if let Some(join) = self.accept_join.take() {
-            join.join()
-                .map_err(|_| io::Error::other("local control thread panicked"))?;
-        }
+        self.finish()
+    }
+
+    fn finish(&mut self) -> io::Result<()> {
+        self.stop.wake();
+        let accept = self
+            .accept_join
+            .take()
+            .map(thread::JoinHandle::join)
+            .transpose();
         self.reload_sender.take();
-        if let Some(join) = self.reload_join.take() {
-            join.join()
-                .map_err(|_| io::Error::other("local control reload thread panicked"))?;
-        }
-        remove_owned_local_control_socket(&self.socket_path)
+        let reload = self
+            .reload_join
+            .take()
+            .map(thread::JoinHandle::join)
+            .transpose();
+        let removed = remove_owned_local_control_socket(&self.socket_path);
+        accept.map_err(|_| io::Error::other("local control thread panicked"))?;
+        reload.map_err(|_| io::Error::other("local control reload thread panicked"))?;
+        removed
     }
 }
 
 impl Drop for ProductLocalControlRuntime {
     fn drop(&mut self) {
-        if let Some(join) = self.accept_join.take() {
-            let _ = join.join();
+        if self.accept_join.is_some() || self.reload_join.is_some() {
+            let _ = self.finish();
         }
-        self.reload_sender.take();
-        if let Some(join) = self.reload_join.take() {
-            let _ = join.join();
-        }
-        let _ = remove_owned_local_control_socket(&self.socket_path);
     }
 }
 
 pub(in crate::daed_product) fn spawn_local_control_socket(
     app: Arc<AppState>,
 ) -> io::Result<ProductLocalControlRuntime> {
+    let stop = Arc::new(ControlStop::new()?);
     let listener = bind_local_control_socket(&app.control_socket)?;
+    let cleanup = std::mem::DropGuard::new(app.control_socket.clone(), |path| {
+        let _ = remove_owned_local_control_socket(&path);
+    });
     listener.set_nonblocking(true)?;
-    let socket_path = app.control_socket.clone();
+    app.shutdown.register_wake_hook(stop.clone());
+    let reload_stop = Arc::clone(&stop);
+    let accept_stop = Arc::clone(&stop);
     let (reload_sender, reload_receiver) =
         std::sync::mpsc::sync_channel(LOCAL_CONTROL_RELOAD_QUEUE_CAPACITY);
     let reload_busy = Arc::new(AtomicBool::new(false));
@@ -74,7 +88,7 @@ pub(in crate::daed_product) fn spawn_local_control_socket(
             while let Ok(mut stream) = reload_receiver.recv() {
                 let _busy_reset = LocalControlReloadBusyReset(Arc::clone(&worker_reload_busy));
                 let response = handle_local_control_reload(&reload_app);
-                let _ = write_local_control_response(&mut stream, response);
+                let _ = write_local_control_response(&reload_stop, &mut stream, response);
             }
         })?;
     let accept_reload_sender = reload_sender.clone();
@@ -83,10 +97,17 @@ pub(in crate::daed_product) fn spawn_local_control_socket(
         .name("daed-control".to_owned())
         .stack_size(PRODUCT_HTTP_LOW_MEMORY_WORKER_STACK_BYTES_DEFAULT)
         .spawn(move || {
-            local_control_accept_loop(listener, app, accept_reload_sender, accept_reload_busy)
+            local_control_accept_loop(
+                listener,
+                app,
+                accept_reload_sender,
+                accept_reload_busy,
+                &accept_stop,
+            )
         })?;
     Ok(ProductLocalControlRuntime {
-        socket_path,
+        socket_path: std::mem::DropGuard::dismiss(cleanup),
+        stop,
         accept_join: Some(accept_join),
         reload_sender: Some(reload_sender),
         reload_join: Some(reload_join),
@@ -143,20 +164,31 @@ fn local_control_accept_loop(
     app: Arc<AppState>,
     reload_sender: SyncSender<UnixStream>,
     reload_busy: Arc<AtomicBool>,
+    stop: &ControlStop,
 ) {
     while !app.shutdown.is_requested() {
+        if stop.wait(&listener, libc::POLLIN, None).is_err() {
+            break;
+        }
         match listener.accept() {
             Ok((stream, _)) => {
                 if app.shutdown.is_requested() {
                     break;
                 }
-                dispatch_local_control_stream(&app, stream, &reload_sender, &reload_busy);
+                if stream.set_nonblocking(true).is_ok() {
+                    dispatch_local_control_stream(&app, stream, &reload_sender, &reload_busy, stop);
+                }
             }
-            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                app.shutdown
-                    .wait_timeout(LOCAL_CONTROL_ACCEPT_POLL_INTERVAL);
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::Interrupted
+                        | io::ErrorKind::ConnectionAborted
+                ) =>
+            {
+                continue;
             }
-            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
             Err(_) => break,
         }
     }
@@ -167,18 +199,21 @@ fn dispatch_local_control_stream(
     mut stream: UnixStream,
     reload_sender: &SyncSender<UnixStream>,
     reload_busy: &AtomicBool,
+    stop: &ControlStop,
 ) {
     if let Err(err) = ensure_local_control_peer_is_root(&stream) {
         let _ = write_local_control_response(
+            stop,
             &mut stream,
             json!({"ok": false, "error": err.to_string()}),
         );
         return;
     }
-    let request = match read_local_control_request(&mut stream) {
+    let request = match read_local_control_request(&mut stream, stop) {
         Ok(request) => request,
         Err(err) => {
             let _ = write_local_control_response(
+                stop,
                 &mut stream,
                 json!({"ok": false, "error": err.to_string()}),
             );
@@ -191,6 +226,7 @@ fn dispatch_local_control_stream(
             .is_err()
         {
             let _ = write_local_control_response(
+                stop,
                 &mut stream,
                 json!({"ok": false, "error": "another local-control reload is in progress"}),
             );
@@ -201,6 +237,7 @@ fn dispatch_local_control_stream(
             Err(TrySendError::Full(mut stream)) => {
                 reload_busy.store(false, Ordering::Release);
                 let _ = write_local_control_response(
+                    stop,
                     &mut stream,
                     json!({"ok": false, "error": "another local-control reload is queued"}),
                 );
@@ -208,6 +245,7 @@ fn dispatch_local_control_stream(
             Err(TrySendError::Disconnected(mut stream)) => {
                 reload_busy.store(false, Ordering::Release);
                 let _ = write_local_control_response(
+                    stop,
                     &mut stream,
                     json!({"ok": false, "error": "local-control reload worker is unavailable"}),
                 );
@@ -216,7 +254,7 @@ fn dispatch_local_control_stream(
         return;
     }
     let response = handle_local_control_request(app, &request);
-    let _ = write_local_control_response(&mut stream, response);
+    let _ = write_local_control_response(stop, &mut stream, response);
 }
 
 fn handle_local_control_request(app: &AppState, request: &Value) -> Value {
@@ -318,18 +356,36 @@ fn handle_local_control_reload(app: &AppState) -> Value {
     }
 }
 
-fn read_local_control_request(stream: &mut UnixStream) -> io::Result<Value> {
-    stream.set_read_timeout(Some(LOCAL_CONTROL_SERVER_READ_TIMEOUT))?;
-    let mut text = String::new();
-    stream
-        .take(LOCAL_CONTROL_MAX_REQUEST_BYTES.saturating_add(1))
-        .read_to_string(&mut text)?;
-    if text.len() as u64 > LOCAL_CONTROL_MAX_REQUEST_BYTES {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "local control request exceeds the bounded message contract",
-        ));
+fn read_local_control_request(stream: &mut UnixStream, stop: &ControlStop) -> io::Result<Value> {
+    let deadline = Instant::now() + LOCAL_CONTROL_SERVER_READ_TIMEOUT;
+    let mut bytes = Vec::new();
+    let mut chunk = [0; 1024];
+    loop {
+        stop.wait(stream, libc::POLLIN, Some(deadline))?;
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) if bytes.len() + n <= LOCAL_CONTROL_MAX_REQUEST_BYTES as usize => {
+                bytes.extend_from_slice(&chunk[..n])
+            }
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "local control request exceeds the bounded message contract",
+                ));
+            }
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
+                ) =>
+            {
+                continue;
+            }
+            Err(err) => return Err(err),
+        }
     }
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
     serde_json::from_str(text.trim()).map_err(|err| {
         io::Error::new(
             io::ErrorKind::InvalidData,
@@ -338,11 +394,31 @@ fn read_local_control_request(stream: &mut UnixStream) -> io::Result<Value> {
     })
 }
 
-fn write_local_control_response(stream: &mut UnixStream, response: Value) -> io::Result<()> {
-    stream.set_write_timeout(Some(LOCAL_CONTROL_SERVER_WRITE_TIMEOUT))?;
+fn write_local_control_response(
+    stop: &ControlStop,
+    stream: &mut UnixStream,
+    response: Value,
+) -> io::Result<()> {
     let bytes = bounded_local_control_response_bytes(response)?;
-    stream.write_all(&bytes)?;
-    stream.flush()
+    let deadline = Instant::now() + LOCAL_CONTROL_SERVER_WRITE_TIMEOUT;
+    let mut pending = bytes.as_slice();
+    while !pending.is_empty() {
+        stop.wait(stream, libc::POLLOUT, Some(deadline))?;
+        match stream.write(pending) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(n) => pending = &pending[n..],
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
+                ) =>
+            {
+                continue;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(())
 }
 
 fn bounded_local_control_response_bytes(response: Value) -> io::Result<Vec<u8>> {

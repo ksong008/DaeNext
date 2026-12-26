@@ -12,6 +12,7 @@ pub(crate) enum AllocatorWorkerKind {
 pub(crate) struct AllocatorReclaimWorker;
 
 impl AllocatorReclaimWorker {
+    pub(crate) fn set_waker(&mut self, _wake: std::task::Waker) {}
     pub(crate) fn poll(&mut self) {}
 }
 
