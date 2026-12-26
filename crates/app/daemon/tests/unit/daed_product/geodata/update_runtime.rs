@@ -1,5 +1,13 @@
+use super::super::{
+    Duration, GeodataPreparationMode, GeodataStatusCache, HashMap, Instant, LatencyJobManager,
+    Mutex, PathBuf, ProductGeodataUpdateCoordinator, ProductGeodataUpdateRuntimeConfig,
+    ProductHttpConnectionResult, ProductRuntimeManager, ProductShutdown, TcpListener, create_user,
+    find_subsequence, fs, handle_stream, product_test_auth_runtime, product_test_control_runtime,
+    product_ui_runtime, thread,
+};
 use super::*;
 use control_api::geodata::{geodata_source, set_geodata_source_url};
+use std::io::{Read, Write};
 
 #[test]
 fn geodata_update_runtime_is_bounded_by_the_two_resource_kinds() {
@@ -242,7 +250,7 @@ impl GeodataUpdateRuntimeFixture {
             http_metrics: Arc::new(ProductHttpMetrics::default()),
             ui_runtime: product_ui_runtime(),
             auth_runtime: product_test_auth_runtime(),
-            geodata_paths: Arc::new(geodata::ProductGeodataPaths::for_directory(
+            geodata_paths: Arc::new(control_api::geodata::ProductGeodataPaths::for_directory(
                 self.dir.clone(),
             )),
             geodata_updates: Arc::new(ProductGeodataUpdateCoordinator::default()),

@@ -1,4 +1,4 @@
-use super::*;
+use super::{Ordering, ProductRuntimeManager};
 
 impl ProductRuntimeManager {
     pub(in crate::daed_product) fn set_runtime_required_for_readiness(&self, required: bool) {

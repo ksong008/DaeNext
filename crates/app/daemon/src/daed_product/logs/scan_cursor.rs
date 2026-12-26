@@ -1,4 +1,10 @@
-use super::*;
+#[cfg(test)]
+use super::observe_log_reader_enumeration;
+use super::{
+    BufRead, Path, ProductLogContentVersion, ProductLogEntry, ProductLogFileIdentity, Read, Seek,
+    SeekFrom, cached_log_visible_first_id, fs, io, parse_log_entry_line, product_log_file,
+    product_log_segments_shared, product_log_store,
+};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ProductLogScanCursor {

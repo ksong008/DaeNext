@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    Arc, Instant, PathBuf, ProductLogAction, ProductLogAppendOutcome, ProductLogCommand,
+    ProductLogPolicy, ProductLogQueue, ProductLogRuntimeConfig, ProductLogRuntimeMetrics,
+    ProductLogWriter, RecvTimeoutError, io, mpsc, registry, thread,
+};
 
 pub(super) struct ProductLogWorkerHandle {
     join: Option<thread::JoinHandle<()>>,

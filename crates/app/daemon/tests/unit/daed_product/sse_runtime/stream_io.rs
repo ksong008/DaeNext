@@ -1,3 +1,4 @@
+use super::super::Duration;
 use super::*;
 
 async fn tcp_pair() -> (tokio::net::TcpStream, tokio::net::TcpStream) {

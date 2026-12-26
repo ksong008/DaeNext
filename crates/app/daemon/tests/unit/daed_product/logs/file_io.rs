@@ -1,3 +1,4 @@
+use super::super::{normalize_log_max_bytes, normalize_log_max_entries, observe_log_prune_rewrite};
 use super::*;
 
 #[path = "snapshot_response.rs"]

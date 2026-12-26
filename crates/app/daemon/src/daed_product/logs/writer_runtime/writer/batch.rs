@@ -1,4 +1,10 @@
-use super::*;
+#[cfg(test)]
+use super::LOG_APPEND_TRUNCATE_FAILURE;
+use super::{
+    Arc, PRODUCT_LOG_SEGMENT_MAX_BYTES, PRODUCT_LOG_SEGMENT_MAX_ENTRIES, ProductLogAppendOutcome,
+    ProductLogAppendRequest, ProductLogWriter, encode_log_entry_line, io, log_level_enabled,
+    set_log_id_cache, write_product_log_line,
+};
 
 impl ProductLogWriter {
     pub(in super::super) fn append_batch(

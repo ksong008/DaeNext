@@ -1,4 +1,4 @@
-use super::*;
+use super::{DEFAULT_CONFIG_DIR, DaedProductOutput, PathBuf, reset_all_user_passwords};
 pub(crate) fn run_resetpass_command(args: &[String]) -> DaedProductOutput {
     let mut config_dir = PathBuf::from(DEFAULT_CONFIG_DIR);
     let mut json_output = false;

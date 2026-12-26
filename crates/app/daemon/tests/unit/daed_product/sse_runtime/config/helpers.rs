@@ -1,3 +1,4 @@
+use super::super::PRODUCT_HTTP_LOW_MEMORY_WORKER_STACK_BYTES_DEFAULT;
 use super::*;
 
 impl ProductSseRuntimeConfig {

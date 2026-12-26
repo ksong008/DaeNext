@@ -1,4 +1,4 @@
-use super::*;
+use super::{ProductRuntimeInstance, ResidentDnsReloadSnapshot, Value};
 
 pub(super) fn runtime_instance_health_states(runtime: &ProductRuntimeInstance) -> Vec<Value> {
     match runtime {

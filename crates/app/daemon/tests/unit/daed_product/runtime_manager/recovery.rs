@@ -1,3 +1,7 @@
+use super::super::{
+    ProductRuntimeManager, build_runtime_config_from_content,
+    with_product_runtime_fake_start_override,
+};
 use super::*;
 
 fn request(revision: u64) -> ResidentInterfaceRecoveryRequest {

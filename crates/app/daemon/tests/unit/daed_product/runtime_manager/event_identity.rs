@@ -1,3 +1,4 @@
+use super::super::{RuntimeApplyIntent, json};
 use super::*;
 
 #[test]

@@ -1,4 +1,4 @@
-use super::*;
+use super::{Duration, Instant, Mutex, ProductLogAction, ProductLogCommand, VecDeque, io};
 use std::sync::{Condvar, LockResult, MutexGuard, PoisonError};
 
 type QueueStateGuard<'a> = MutexGuard<'a, ProductLogQueueState>;
