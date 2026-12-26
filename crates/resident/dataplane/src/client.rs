@@ -1,0 +1,4 @@
+pub(crate) use ::transport::{
+    clear_resident_tls_config_caches, open_async_resident_tls_client_with_binding,
+    resident_tls_config_cache_metrics, retain_resident_tls_config_cache_for_plans,
+};

@@ -1,0 +1,44 @@
+[package]
+name = "udp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+test-support = []
+test-scalar-udp-send = ["datapath/test-scalar-udp-send"]
+test-anytls-legacy-frame-reader = ["transport/test-anytls-legacy-frame-reader"]
+
+[dependencies]
+core-types.workspace = true
+datapath.workspace = true
+dae-ebpf-support.workspace = true
+dialer.workspace = true
+quic.workspace = true
+stream.workspace = true
+lifecycle.workspace = true
+adapters.workspace = true
+transport.workspace = true
+runtime-control.workspace = true
+bytes.workspace = true
+fastrand.workspace = true
+getrandom.workspace = true
+h2.workspace = true
+h3.workspace = true
+http.workspace = true
+libc.workspace = true
+quinn.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+smallvec = "1.15"
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+
+[dev-dependencies]
+h3-quinn.workspace = true
+tokio-rustls.workspace = true
+protocols = { workspace = true, features = ["test-support"] }
+lifecycle = { workspace = true, features = ["test-support"] }
+adapters = { workspace = true, features = ["test-support"] }
+transport = { workspace = true, features = ["test-support"] }

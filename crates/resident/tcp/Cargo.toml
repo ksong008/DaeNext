@@ -1,0 +1,42 @@
+[package]
+name = "tcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+test-support = []
+# Compatibility selector; QUIC fixtures are enabled only by development dependencies.
+
+[dependencies]
+core-types.workspace = true
+datapath.workspace = true
+dae-ebpf-support.workspace = true
+dialer.workspace = true
+quic.workspace = true
+stream.workspace = true
+lifecycle.workspace = true
+adapters.workspace = true
+transport.workspace = true
+runtime-control.workspace = true
+routing.workspace = true
+sniffing.workspace = true
+tls.workspace = true
+bytes.workspace = true
+fastrand.workspace = true
+futures-util.workspace = true
+h2.workspace = true
+h3.workspace = true
+http.workspace = true
+libc.workspace = true
+quinn.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+url.workspace = true
+
+[dev-dependencies]
+protocols = { workspace = true, features = ["test-support"] }
+adapters = { workspace = true, features = ["test-support"] }
+transport = { workspace = true, features = ["test-support"] }

@@ -6,22 +6,22 @@ import subprocess
 import sys
 
 SUITES = {
-    "dae-dns": "name::tests::",
-    "dae-resident-udp": "udp::shared_io::tests::",
-    "dae-resident-dataplane": "dns_runtime_tests::",
-    "dae-resident-dns": "runtime::transport::udp_multiplex::tests::",
+    "dns": "name::tests::",
+    "udp": "udp::shared_io::tests::",
+    "dataplane": "dns_runtime_tests::",
+    "resolver": "runtime::transport::udp_multiplex::tests::",
 }
 
 
 CRITICAL_TESTS = {
-    "dae-resident-udp": [
+    "udp": [
         "udp::session_actor::input::tests::poisoned_handoff_keeps_packet_ownership_and_driver_poison_closes_the_flow",
         "udp::session_actor::close_tests::udp_actor_seals_queue_and_releases_work_before_awaiting_shutdown",
         "udp::session_actor::close_tests::cancelling_a_dequeued_batch_accounts_only_for_uncompleted_members",
         "udp::shared_io::tests::partial_stream_send_allows_receiving_but_requires_session_reset_on_cancel",
         "udp::vmess_session::fixed_target_tests::owned_dns_sends_preserve_packet_boundaries_without_returned_scratch",
     ],
-    "dae-dns": [
+    "dns": [
         "hot_path::tests::truncated_responses_never_produce_cache_or_route_owner_plans",
         "name::tests::all_question_and_answer_parsers_reject_overlong_names",
         "name::tests::expanded_name_limits_apply_across_compression_and_scopes",
@@ -30,7 +30,7 @@ CRITICAL_TESTS = {
         "reuse::tests::request_reuse_separates_flags_edns_versions_and_udp_sizes",
         "hot_path::negative::tests::negative_cache_uses_soa_ttl_and_minimum_and_fixed_ttl_only_shortens",
     ],
-    "dae-resident-dns": [
+    "resolver": [
         "runtime::upstream_group_tests::group_redirect_replaces_only_first_attempts_and_keeps_retry_and_tcp_limits",
         "cache::maintenance::tests::incomplete_scan_releases_its_reservation_without_replacing_a_later_reservation",
         "cache::maintenance::tests::completed_scan_keeps_its_reservation_and_not_due_scan_does_not_visit_shards",
@@ -65,7 +65,7 @@ CRITICAL_TESTS = {
         "runtime::transport::h3::proxied::request::body_limit_tests::direct_and_proxy_doh3_bound_body_and_reject_large_declared_lengths",
         "clock::tests::wall_clock_steps_do_not_change_fixed_original_ttls_or_reload_deadlines",
     ],
-    "dae-resident-dataplane": [
+    "dataplane": [
         "dns_runtime_tests::plan::geodata::response_groups::wide_response_race_reaches_last_member_and_recovers_truncation",
         "dns_runtime_tests::plan::geodata::response_groups::non_cn_pair_starts_one_parallel_group_and_caches_only_the_winner",
         "dns_runtime_tests::plan::geodata::response_groups::single_and_group_redirects_share_the_same_limit",
@@ -116,7 +116,7 @@ def main():
     for package, prefix in SUITES.items():
         command = ["cargo", "test", "--locked", "--profile", args.profile,
                    "-p", package, "--lib", "--no-run", "--message-format=json"]
-        if package in {"dae-resident-dns", "dae-resident-dataplane"}:
+        if package in {"resolver", "dataplane"}:
             command.extend(["--features", "dns-runtime-tests"])
         binaries = []
         with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as process:

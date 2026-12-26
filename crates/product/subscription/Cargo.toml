@@ -1,0 +1,23 @@
+[package]
+name = "subscription"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+base64.workspace = true
+brotli.workspace = true
+dialer.workspace = true
+stream.workspace = true
+service-base.workspace = true
+storage.workspace = true
+tls.workspace = true
+flate2.workspace = true
+fastrand.workspace = true
+rusqlite = { version = "0.32", features = ["bundled"] }
+regex.workspace = true
+serde.workspace = true
+sha2.workspace = true
+serde_json.workspace = true
+url.workspace = true

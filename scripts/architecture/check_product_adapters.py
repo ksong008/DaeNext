@@ -5,11 +5,11 @@ from __future__ import annotations
 import argparse
 import json
 import pathlib
-import re
 import sys
 from typing import Any
 
-from workspace_paths import package_dirs
+from check_dependencies import remove_comments, source_imports
+from workspace_paths import PRODUCT_PACKAGES, package_dirs
 
 
 def is_test_path(path: pathlib.Path) -> bool:
@@ -22,18 +22,12 @@ def is_test_path(path: pathlib.Path) -> bool:
     )
 
 
-PRODUCT_CRATE_IMPORT = re.compile(r"\b(dae_product_[A-Za-z0-9_]+)\b")
+PRODUCT_MODULES = frozenset(name.replace("-", "_") for name in PRODUCT_PACKAGES)
 
 
 def product_crate_imports(source: str) -> set[str]:
-    imports: set[str] = set()
-    for line in source.splitlines():
-        stripped = line.split("//", 1)[0]
-        if re.search(r"\b(?:use|extern\s+crate)\b", stripped) or re.search(
-            r"\bdae_product_[A-Za-z0-9_]+\s*::", stripped
-        ):
-            imports.update(PRODUCT_CRATE_IMPORT.findall(stripped))
-    return imports
+    imports = source_imports(remove_comments(source))
+    return {name for roots in imports.values() for name in roots if name in PRODUCT_MODULES}
 
 
 def validate(root: pathlib.Path, policy: dict[str, Any]) -> list[str]:

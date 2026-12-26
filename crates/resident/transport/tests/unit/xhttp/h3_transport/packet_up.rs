@@ -1,0 +1,531 @@
+use super::*;
+use bytes::Buf;
+use h3::server;
+use protocols::shared_transport::test_support::{quic_server_config, self_signed_tls_identity};
+use proxy_model::{ResidentEchPlan, ResidentUtlsFingerprintPlan};
+use std::collections::BTreeMap;
+use std::sync::atomic::Ordering;
+use tokio::sync::{mpsc, oneshot};
+
+use super::super::xmux::xhttp_xmux_test_lease;
+
+fn server_config() -> quinn::ServerConfig {
+    let identity = self_signed_tls_identity(&["localhost"]).unwrap();
+    quic_server_config(
+        &identity,
+        &[b"h3".to_vec()],
+        Arc::new(quinn::TransportConfig::default()),
+    )
+    .unwrap()
+}
+
+fn packet_up_endpoint(server: SocketAddr) -> ResidentXhttpEndpointPlan {
+    ResidentXhttpEndpointPlan {
+        node_dns: None,
+        server_host: server.ip().to_string(),
+        server_port: server.port(),
+        server_name: "localhost".to_owned(),
+        alpn: vec!["h3".to_owned()],
+        stream_host: "localhost".to_owned(),
+        stream_path: "/xhttp".to_owned(),
+        mode: ResidentXhttpMode::PacketUp,
+        settings: ResidentXhttpSettingsPlan::official_default(),
+        xmux: None,
+        allow_insecure: true,
+        tls_fragment: None,
+        utls_fingerprint: None,
+        ech: None,
+        reality: None,
+    }
+}
+
+fn h3_snapshot(root_pem: &[u8]) -> Arc<tls::SystemCaSnapshot> {
+    let ca_path = std::env::temp_dir().join(format!(
+        "dae-h3-hybrid-ca-{}-{:016x}.pem",
+        std::process::id(),
+        fastrand::u64(..),
+    ));
+    std::fs::write(&ca_path, root_pem).unwrap();
+    let snapshot = tls::SystemCaSnapshot::load_from_path(ca_path.clone());
+    std::fs::remove_file(ca_path).unwrap();
+    Arc::new(snapshot.unwrap())
+}
+
+fn hybrid_h3_fixture() -> (quinn::Endpoint, Arc<tls::SystemCaSnapshot>) {
+    use protocols::shared_transport::test_support::{
+        TestCertificateValidity, signed_tls_certificate_chain,
+    };
+    use rustls::pki_types::PrivatePkcs8KeyDer;
+
+    let chain =
+        signed_tls_certificate_chain("localhost", TestCertificateValidity::Current).unwrap();
+    let snapshot = h3_snapshot(&chain.root_pem());
+    let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+    provider
+        .kx_groups
+        .retain(|group| group.name() == rustls::NamedGroup::X25519MLKEM768);
+    let identity = chain.leaf_identity;
+    let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![identity.certificate_der().into()],
+            PrivatePkcs8KeyDer::from(identity.private_key.serialize_der()).into(),
+        )
+        .unwrap();
+    tls.alpn_protocols = vec![b"h3".to_vec()];
+    let crypto = quinn::crypto::rustls::QuicServerConfig::try_from(tls).unwrap();
+    let server = quinn::Endpoint::server(
+        quinn::ServerConfig::with_crypto(Arc::new(crypto)),
+        "127.0.0.1:0".parse().unwrap(),
+    )
+    .unwrap();
+    (server, snapshot)
+}
+
+#[tokio::test]
+async fn verified_xhttp_h3_delivers_body_with_a_hybrid_only_peer() {
+    check_craftls_hybrid_h3_response(false, false).await;
+    check_craftls_hybrid_h3_response(false, true).await;
+}
+
+#[tokio::test]
+async fn explicit_insecure_xhttp_h3_delivers_a_response_without_configured_roots() {
+    check_craftls_hybrid_h3_response(true, false).await;
+    check_craftls_hybrid_h3_response(true, true).await;
+}
+
+async fn check_craftls_hybrid_h3_response(allow_insecure: bool, chrome: bool) {
+    let (server, snapshot) = hybrid_h3_fixture();
+    let address = server.local_addr().unwrap();
+    let mut endpoint = packet_up_endpoint(address);
+    endpoint.allow_insecure = allow_insecure;
+    endpoint.utls_fingerprint = chrome.then(chrome_fingerprint);
+    let provider =
+        xhttp_h3_tls_provider(&endpoint, QuicEndpointIdentityRole::XhttpPrimary).unwrap();
+    let expected = if chrome {
+        ResidentXhttpQuicTlsProvider::RustlsChrome155
+    } else {
+        ResidentXhttpQuicTlsProvider::Rustls
+    };
+    assert_eq!(provider, expected);
+    let system_ca = (!allow_insecure).then_some(snapshot);
+    let (config, anchors) =
+        build_xhttp_h3_client_config_with_system_ca(&endpoint, provider, system_ca, None).unwrap();
+    assert!(anchors.is_none());
+    let mut client = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
+    client.set_default_client_config(config);
+    let (release, released) = oneshot::channel();
+
+    time::timeout(Duration::from_secs(5), async {
+        let serve = async {
+            let connection = server.accept().await.unwrap().await.unwrap();
+            let mut h3: server::Connection<_, Bytes> =
+                server::Connection::new(h3_quinn::Connection::new(connection))
+                    .await
+                    .unwrap();
+            let (request, mut response) = h3
+                .accept()
+                .await
+                .unwrap()
+                .unwrap()
+                .resolve_request()
+                .await
+                .unwrap();
+            assert_eq!(request.method(), http::Method::GET);
+            response
+                .send_response(http::Response::new(()))
+                .await
+                .unwrap();
+            response
+                .send_data(Bytes::from_static(b"hybrid h3"))
+                .await
+                .unwrap();
+            response.finish().await.unwrap();
+            released.await.unwrap();
+        };
+        let fetch = async {
+            let connection = client.connect(address, "localhost").unwrap().await.unwrap();
+            assert!(
+                connection
+                    .handshake_data()
+                    .unwrap()
+                    .is::<quinn::crypto::rustls::HandshakeData>()
+            );
+            let (mut driver, mut requests) = xhttp_h3_client_builder(provider)
+                .build::<_, _, Bytes>(h3_quinn::Connection::new(connection))
+                .await
+                .unwrap();
+            let driver =
+                tokio::spawn(async move { std::future::poll_fn(|cx| driver.poll_close(cx)).await });
+            let mut response = requests
+                .send_request(xhttp_h3_request(http::Method::GET, &endpoint, "", false).unwrap())
+                .await
+                .unwrap();
+            response.finish().await.unwrap();
+            assert_eq!(
+                response.recv_response().await.unwrap().status(),
+                http::StatusCode::OK
+            );
+            let mut body = Vec::new();
+            while let Some(mut chunk) = response.recv_data().await.unwrap() {
+                let remaining = chunk.remaining();
+                body.extend(chunk.copy_to_bytes(remaining));
+            }
+            assert_eq!(body, b"hybrid h3");
+            release.send(()).unwrap();
+            driver.abort();
+            let _ = driver.await;
+        };
+        tokio::join!(serve, fetch);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn h3_keep_alive_parameter_reaches_both_tls_providers() {
+    for (provider, period) in [
+        (ResidentXhttpQuicTlsProvider::Rustls, 1),
+        (ResidentXhttpQuicTlsProvider::RustlsChrome, 1),
+        (ResidentXhttpQuicTlsProvider::Rustls, 0),
+        (ResidentXhttpQuicTlsProvider::RustlsChrome, 0),
+    ] {
+        let server_endpoint = protocols::shared_transport::test_support::quic_server_endpoint(
+            server_config(),
+            "127.0.0.1:0".parse().unwrap(),
+        )
+        .unwrap();
+        let address = server_endpoint.local_addr().unwrap();
+        let accepting = server_endpoint.clone();
+        let (release, released) = oneshot::channel();
+        let server = tokio::spawn(async move {
+            let connection = accepting.accept().await.unwrap().await.unwrap();
+            let _ = released.await;
+            drop(connection);
+        });
+        let mut endpoint = packet_up_endpoint(address);
+        let mut xmux = ResidentXhttpXmuxPlan::official_default();
+        xmux.h_keep_alive_period = period;
+        endpoint.xmux = Some(xmux);
+        let mut client_endpoint = protocols::shared_transport::test_support::quic_client_endpoint(
+            "0.0.0.0:0".parse().unwrap(),
+        )
+        .unwrap();
+        client_endpoint.set_default_client_config(
+            build_xhttp_h3_client_config(&endpoint, provider, None).unwrap(),
+        );
+        let connection = client_endpoint
+            .connect(address, "localhost")
+            .unwrap()
+            .await
+            .unwrap();
+        // Let handshake ACKs settle before observing the idle keepalive.
+        time::sleep(Duration::from_millis(100)).await;
+        let initial_pings = connection.stats().frame_tx.ping;
+        let timeout = if period == 0 { 12_500 } else { 2_500 };
+        time::timeout(Duration::from_millis(timeout), async {
+            while connection.stats().frame_tx.ping == initial_pings {
+                assert!(
+                    connection.close_reason().is_none(),
+                    "H3 closed before its keepalive"
+                );
+                time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("configured/default H3 keepalive was not sent");
+        release.send(()).unwrap();
+        server.await.unwrap();
+        connection.close(0_u32.into(), b"keepalive test complete");
+        client_endpoint.wait_idle().await;
+        server_endpoint.close(0_u32.into(), b"keepalive test complete");
+        server_endpoint.wait_idle().await;
+    }
+}
+
+#[test]
+fn h3_ech_fails_closed_for_every_quic_tls_provider() {
+    const ECH_CONFIG_LIST: &str =
+        "AD7+DQA6AAAgACC7Lynj4wV+BBnVL8X0QRh3b422HOpP33YHm5NgbFpiSAAIAAEAAQABAAMAB2VjaC5jb20AAA==";
+
+    let mut endpoint = packet_up_endpoint("127.0.0.1:443".parse().unwrap());
+    endpoint.ech = Some(ResidentEchPlan::new(
+        protocols::shared_transport::EchConfigList::parse_base64(ECH_CONFIG_LIST).unwrap(),
+    ));
+
+    for provider in [
+        ResidentXhttpQuicTlsProvider::Rustls,
+        ResidentXhttpQuicTlsProvider::RustlsChrome,
+        ResidentXhttpQuicTlsProvider::RustlsChromeHybrid,
+        ResidentXhttpQuicTlsProvider::RustlsChrome155,
+    ] {
+        let error = match build_xhttp_h3_client_config(&endpoint, provider, None) {
+            Ok(_) => panic!("{} silently accepted ECH", provider.as_str()),
+            Err(error) => error,
+        };
+        assert!(error.contains("xHTTP H3 ECH is unavailable"));
+        assert!(error.contains(provider.as_str()));
+        assert!(error.contains("authenticated retry configs"));
+    }
+}
+
+fn chrome_fingerprint() -> ResidentUtlsFingerprintPlan {
+    ResidentUtlsFingerprintPlan {
+        source: "downloadSettings.tlsSettings.fingerprint",
+        requested: "chrome".to_owned(),
+        name: "chrome".to_owned(),
+        canonical: "chrome_155".to_owned(),
+        family: protocols::shared_transport::UTLS_FAMILY_CHROME.to_owned(),
+        client: "Chrome".to_owned(),
+        randomized: false,
+        alpn_policy: protocols::shared_transport::UTLS_ALPN_POLICY_AUTO.to_owned(),
+        default_alpn: vec!["h2".to_owned(), "http/1.1".to_owned()],
+    }
+}
+
+#[test]
+fn h3_download_provider_and_session_namespace_follow_the_endpoint_plan() {
+    let mut endpoint = packet_up_endpoint("127.0.0.1:443".parse().unwrap());
+    endpoint.utls_fingerprint = Some(chrome_fingerprint());
+    let provider =
+        xhttp_h3_tls_provider(&endpoint, QuicEndpointIdentityRole::XhttpDownload).unwrap();
+    assert_eq!(provider, ResidentXhttpQuicTlsProvider::RustlsChrome155);
+
+    let primary = xhttp_h3_session_namespace(
+        &endpoint,
+        QuicEndpointIdentityRole::XhttpPrimary,
+        provider,
+        None,
+    );
+    let download = xhttp_h3_session_namespace(
+        &endpoint,
+        QuicEndpointIdentityRole::XhttpDownload,
+        provider,
+        None,
+    );
+    assert_ne!(primary, download);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn delayed_h3_responses_do_not_serialize_packet_up_requests() {
+    let server_endpoint = protocols::shared_transport::test_support::quic_server_endpoint(
+        server_config(),
+        "127.0.0.1:0".parse().unwrap(),
+    )
+    .unwrap();
+    let server_address = server_endpoint.local_addr().unwrap();
+    let accepting_endpoint = server_endpoint.clone();
+    let (accepted_tx, accepted_rx) = oneshot::channel();
+    let (release_tx, mut release_rx) = mpsc::channel::<(u64, http::StatusCode)>(3);
+    let server_task = tokio::spawn(async move {
+        let connection = accepting_endpoint.accept().await.unwrap().await.unwrap();
+        let h3_connection = h3_quinn::Connection::new(connection);
+        let mut incoming: server::Connection<h3_quinn::Connection, Bytes> =
+            server::Connection::new(h3_connection).await.unwrap();
+        let mut accepted = Vec::new();
+        let mut responses = BTreeMap::new();
+        for _ in 0..3 {
+            let request = incoming.accept().await.unwrap().unwrap();
+            let (request, mut stream) = request.resolve_request().await.unwrap();
+            let seq = request
+                .uri()
+                .path()
+                .rsplit('/')
+                .next()
+                .unwrap()
+                .parse::<u64>()
+                .unwrap();
+            let mut payload = Vec::new();
+            while let Some(mut chunk) = stream.recv_data().await.unwrap() {
+                while chunk.has_remaining() {
+                    let read = chunk.chunk().len();
+                    payload.extend_from_slice(chunk.chunk());
+                    chunk.advance(read);
+                }
+            }
+            accepted.push((seq, Bytes::from(payload)));
+            responses.insert(seq, stream);
+        }
+        accepted_tx.send(accepted).unwrap();
+        while let Some((seq, status)) = release_rx.recv().await {
+            let mut stream = responses.remove(&seq).unwrap();
+            let response = http::Response::builder().status(status).body(()).unwrap();
+            stream.send_response(response).await.unwrap();
+            stream.finish().await.unwrap();
+        }
+    });
+
+    let endpoint = packet_up_endpoint(server_address);
+    let mut client_endpoint = protocols::shared_transport::test_support::quic_client_endpoint(
+        "0.0.0.0:0".parse().unwrap(),
+    )
+    .unwrap();
+    client_endpoint.set_default_client_config(
+        build_xhttp_h3_client_config(&endpoint, ResidentXhttpQuicTlsProvider::Rustls, None)
+            .unwrap(),
+    );
+    let connection = client_endpoint
+        .connect(server_address, "localhost")
+        .unwrap()
+        .await
+        .unwrap();
+    let h3_connection = h3_quinn::Connection::new(connection.clone());
+    let (mut driver, mut client) = h3::client::new(h3_connection).await.unwrap();
+    let driver_task = tokio::spawn(async move {
+        let _ = std::future::poll_fn(|context| driver.poll_close(context)).await;
+    });
+
+    let mut completions = Vec::new();
+    for (seq, payload) in [
+        (1, Bytes::from_static(b"first")),
+        (2, Bytes::from_static(b"second")),
+        (3, Bytes::from_static(b"third")),
+    ] {
+        let completion = time::timeout(
+            Duration::from_secs(1),
+            begin_xhttp_h3_packet_up_request(&mut client, &endpoint, "session", seq, payload, None),
+        )
+        .await
+        .expect("packet-up begin waited for response")
+        .unwrap();
+        completions.push(completion);
+    }
+
+    let accepted = time::timeout(Duration::from_secs(1), accepted_rx)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        accepted,
+        vec![
+            (1, Bytes::from_static(b"first")),
+            (2, Bytes::from_static(b"second")),
+            (3, Bytes::from_static(b"third")),
+        ]
+    );
+
+    release_tx.send((3, http::StatusCode::OK)).await.unwrap();
+    time::timeout(Duration::from_secs(1), completions.pop().unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    release_tx
+        .send((2, http::StatusCode::SERVICE_UNAVAILABLE))
+        .await
+        .unwrap();
+    let rejected = time::timeout(Duration::from_secs(1), completions.pop().unwrap())
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert!(rejected.contains("503"));
+    release_tx.send((1, http::StatusCode::OK)).await.unwrap();
+    time::timeout(Duration::from_secs(1), completions.pop().unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+
+    drop(release_tx);
+    drop(client);
+    server_task.await.unwrap();
+    connection.close(0_u32.into(), b"xhttp h3 packet-up test complete");
+    driver_task.abort();
+    client_endpoint.wait_idle().await;
+    server_endpoint.close(0_u32.into(), b"xhttp h3 packet-up test complete");
+    server_endpoint.wait_idle().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn low_request_budget_h3_rotation_keeps_the_replacement_lease() {
+    let server_endpoint = protocols::shared_transport::test_support::quic_server_endpoint(
+        server_config(),
+        "127.0.0.1:0".parse().unwrap(),
+    )
+    .unwrap();
+    let server_address = server_endpoint.local_addr().unwrap();
+    let accepting_endpoint = server_endpoint.clone();
+    let (accepted_tx, accepted_rx) = oneshot::channel();
+    let server_task = tokio::spawn(async move {
+        let connection = accepting_endpoint.accept().await.unwrap().await.unwrap();
+        let h3_connection = h3_quinn::Connection::new(connection);
+        let mut incoming: server::Connection<h3_quinn::Connection, Bytes> =
+            server::Connection::new(h3_connection).await.unwrap();
+        accepted_tx.send(()).unwrap();
+        let _ = incoming.accept().await;
+    });
+
+    let endpoint = packet_up_endpoint(server_address);
+    let mut client_endpoint = protocols::shared_transport::test_support::quic_client_endpoint(
+        "0.0.0.0:0".parse().unwrap(),
+    )
+    .unwrap();
+    client_endpoint.set_default_client_config(
+        build_xhttp_h3_client_config(&endpoint, ResidentXhttpQuicTlsProvider::Rustls, None)
+            .unwrap(),
+    );
+    let connection = client_endpoint
+        .connect(server_address, "localhost")
+        .unwrap()
+        .await
+        .unwrap();
+    let h3_connection = h3_quinn::Connection::new(connection.clone());
+    let (mut driver, client) = h3::client::new(h3_connection).await.unwrap();
+    let driver_task = tokio::spawn(async move {
+        let _ = std::future::poll_fn(|context| driver.poll_close(context)).await;
+    });
+    accepted_rx.await.unwrap();
+
+    let (old_lease, old_usage) = xhttp_xmux_test_lease(1);
+    let old_request = old_lease.request_handle();
+    assert!(
+        !old_request.use_for_packet_up_post(),
+        "the first POST must exhaust a one-request physical budget"
+    );
+
+    let (new_lease, new_usage) = xhttp_xmux_test_lease(2);
+    let replacement = XhttpH3EndpointClient {
+        client: client.clone(),
+        connection: None,
+        xmux_lease: Some(new_lease),
+    };
+    let mut active_client = client;
+    let mut active_connection = None;
+    let mut active_lease = Some(old_lease);
+    let mut active_request = Some(old_request);
+    assert!(
+        install_xhttp_h3_packet_up_replacement(
+            &mut active_client,
+            &mut active_connection,
+            &mut active_lease,
+            &mut active_request,
+            replacement,
+        )
+        .is_none()
+    );
+
+    assert_eq!(old_usage.open_usage.load(Ordering::Acquire), 0);
+    assert_eq!(new_usage.open_usage.load(Ordering::Acquire), 1);
+    let active_request = active_request.as_ref().unwrap();
+    assert!(active_request.use_for_packet_up_post());
+    assert!(
+        !active_request.use_for_packet_up_post(),
+        "each H3 POST must consume exactly one request-budget unit"
+    );
+    assert_eq!(new_usage.left_requests.load(Ordering::Acquire), 0);
+
+    drop(active_lease.take());
+    assert_eq!(new_usage.open_usage.load(Ordering::Acquire), 0);
+    drop(active_client);
+    connection.close(0_u32.into(), b"xhttp h3 packet-up rotation test complete");
+    server_task.await.unwrap();
+    driver_task.abort();
+    client_endpoint.wait_idle().await;
+    server_endpoint.close(0_u32.into(), b"xhttp h3 packet-up rotation test complete");
+    server_endpoint.wait_idle().await;
+}
+
+#[path = "packet_up/download.rs"]
+mod download;
+#[path = "packet_up/resumption.rs"]
+mod resumption;

@@ -318,9 +318,9 @@ Cargo's `--lib` selection skips integration tests. The release gate also runs
 these checks against the public APIs of the three crates.
 
 ```bash
-cargo test --locked -p dae-outbound-quic --test quic_protocols
-cargo test --locked -p dae-resident-dns --test dns_responses
-cargo test --locked -p dae-resident-dataplane --test dataplane_facade
+cargo test --locked -p quic --test quic_protocols
+cargo test --locked -p resolver --test dns_responses
+cargo test --locked -p dataplane --test dataplane_facade
 ```
 
 Run the service contract tests:
