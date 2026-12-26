@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    ALLOCATOR_IDLE_RECLAIM_STATE, CgroupMemoryUsage, Mutex, Value, cgroup_memory_snapshot,
+    default_idle_reclaim_state, json,
+};
 
 const CGROUP_RECLAIM_ELEVATED_USAGE_PERMILLE: u64 = 700;
 const CGROUP_RECLAIM_URGENT_USAGE_PERMILLE: u64 = 850;

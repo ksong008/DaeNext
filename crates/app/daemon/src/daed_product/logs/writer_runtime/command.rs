@@ -1,4 +1,4 @@
-use super::*;
+use super::{BTreeMap, ProductLogPolicy, io, mpsc};
 
 pub(super) struct ProductLogAppendRequest {
     pub(super) level: String,

@@ -1,4 +1,4 @@
-use super::*;
+use super::{AppliedRuntimeReload, CoordinatedRuntimeReloadError};
 
 pub(in crate::daed_product) type RuntimeReconciler = control_api::runtime::ProductRuntimeReconciler<
     AppliedRuntimeReload,

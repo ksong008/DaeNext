@@ -1,3 +1,4 @@
+use super::super::FakeProductRuntime;
 use super::*;
 
 #[test]

@@ -1,3 +1,4 @@
+use super::super::{Arc, mpsc, thread};
 use super::*;
 
 fn poison(queue: &ProductLogQueue) {

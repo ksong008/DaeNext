@@ -1,4 +1,4 @@
-use super::*;
+use super::{Duration, Path, fs, io};
 
 /// Reclaim old versions' hard-link pins. Current snapshots create no directories.
 /// Ignore symlinks and invalid names. Legacy pins have a one-day lifetime cap.

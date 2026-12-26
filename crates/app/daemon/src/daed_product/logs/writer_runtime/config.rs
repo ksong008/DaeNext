@@ -1,4 +1,4 @@
-use super::*;
+use super::{Duration, ProductHttpProfile};
 
 const PRODUCT_LOG_STANDARD_QUEUE_CAPACITY: usize = 128;
 const PRODUCT_LOG_LOW_MEMORY_QUEUE_CAPACITY: usize = 32;

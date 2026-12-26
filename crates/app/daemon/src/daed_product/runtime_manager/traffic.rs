@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    ProductRuntimeInstance, ProductRuntimeManager, ResidentTrafficCounters,
+    RuntimeTrafficAvailability, RuntimeTrafficRead,
+};
 
 impl ProductRuntimeManager {
     pub(in crate::daed_product) fn resident_traffic_read(&self) -> RuntimeTrafficRead {

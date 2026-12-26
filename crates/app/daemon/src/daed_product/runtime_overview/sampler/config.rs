@@ -1,4 +1,4 @@
-use super::*;
+use super::{Duration, ProductHttpProfile};
 
 const PRODUCT_RUNTIME_SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 const PRODUCT_RUNTIME_SAMPLE_RETENTION: Duration = Duration::from_secs(15 * 60);

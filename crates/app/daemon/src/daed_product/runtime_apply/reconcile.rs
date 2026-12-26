@@ -1,4 +1,4 @@
-use super::*;
+use super::ProductRuntimeManager;
 
 pub(super) fn record_apply_success(runtime: &ProductRuntimeManager, generation: &str) {
     runtime.finish_apply_generation(generation, "committed", None, false);

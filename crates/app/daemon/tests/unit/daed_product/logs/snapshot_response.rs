@@ -1,4 +1,5 @@
 use super::*;
+use crate::daed_product::log_query_error_response;
 
 #[test]
 fn exhausted_snapshot_returns_retryable_http_response_and_recovers() {

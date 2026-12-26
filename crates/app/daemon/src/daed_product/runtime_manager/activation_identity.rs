@@ -1,4 +1,4 @@
-use super::*;
+use super::Path;
 
 pub(super) use control_api::runtime::RuntimeActivationIdentity;
 

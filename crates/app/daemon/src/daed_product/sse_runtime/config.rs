@@ -1,4 +1,4 @@
-use super::*;
+use super::{Duration, ProductHttpProfile, ProductHttpWorkerConfig};
 
 const PRODUCT_SSE_STANDARD_CONNECTION_LIMIT: usize = 64;
 const PRODUCT_SSE_STANDARD_PER_USER_LIMIT: usize = 8;

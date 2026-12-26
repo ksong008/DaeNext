@@ -1,4 +1,4 @@
-use super::*;
+use super::ProductRuntimeManager;
 
 pub(in crate::daed_product) use control_api::runtime::ProductRuntimeEventIdentity;
 

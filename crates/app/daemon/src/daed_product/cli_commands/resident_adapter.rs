@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    DaedProductOutput, PathBuf, SocketAddr, hex_value, load_config_file,
+    resident_live_adapter_config_assessment, resident_live_adapter_udp_probe,
+};
 pub(crate) fn run_resident_adapter_matrix_command(args: &[String]) -> DaedProductOutput {
     let config = match parse_resident_adapter_matrix_args(args) {
         Ok(config) => config,
