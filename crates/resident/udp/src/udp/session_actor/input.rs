@@ -164,8 +164,7 @@ impl UdpProxyFlow {
             && upstream.proxy.chain_parent.is_none()
             && matches!(
                 upstream.proxy.execution().udp,
-                ResidentUdpExecutorFactory::Socks5Associate
-                    | ResidentUdpExecutorFactory::Hysteria2Datagram
+                ResidentUdpExecutorFactory::Hysteria2Datagram
                     | ResidentUdpExecutorFactory::TuicPacket(TuicUdpRelayMode::Native)
             );
         let input = local.then(Handoff::default);
