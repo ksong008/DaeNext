@@ -89,6 +89,18 @@ async fn serve_http_response(listener: TcpListener) {
 
 async fn serve_socks_connect(listener: TcpListener) {
     let (mut client, _) = listener.accept().await.unwrap();
+    let target = accept_socks_target(&mut client).await;
+    let mut upstream = TcpStream::connect(target).await.unwrap();
+    client
+        .write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 0])
+        .await
+        .unwrap();
+    tokio::io::copy_bidirectional(&mut client, &mut upstream)
+        .await
+        .unwrap();
+}
+
+async fn accept_socks_target(client: &mut TcpStream) -> String {
     let mut greeting = [0_u8; 2];
     client.read_exact(&mut greeting).await.unwrap();
     assert_eq!(greeting[0], 5);
@@ -100,15 +112,7 @@ async fn serve_socks_connect(listener: TcpListener) {
     let mut request = [0_u8; 4];
     client.read_exact(&mut request).await.unwrap();
     assert_eq!(&request[..3], &[5, 1, 0]);
-    let target = read_socks_target(&mut client, request[3]).await;
-    let mut upstream = TcpStream::connect(target).await.unwrap();
-    client
-        .write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 0])
-        .await
-        .unwrap();
-    tokio::io::copy_bidirectional(&mut client, &mut upstream)
-        .await
-        .unwrap();
+    read_socks_target(client, request[3]).await
 }
 
 async fn read_socks_target(stream: &mut TcpStream, address_type: u8) -> String {
@@ -173,6 +177,30 @@ fn subscription_dns_probe_identity_follows_active_and_standalone_plans() {
     );
 }
 
+async fn subscription_dns(host: &'static str) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let addr = socket.local_addr().unwrap();
+    let task = tokio::spawn(async move {
+        for _ in 0..2 {
+            let mut packet = [0; 512];
+            let (n, peer) = socket.recv_from(&mut packet).await.unwrap();
+            assert_eq!(&packet[13..13 + host.len()], host.as_bytes());
+            let mut response = packet[..n].to_vec();
+            response[2..4].copy_from_slice(&[0x81, 0x80]);
+            if packet[n - 3] == 1 {
+                response[7] = 1;
+                if host == "feed" {
+                    response[7] = 2;
+                    response.extend([192, 12, 0, 1, 0, 1, 0, 0, 0, 1, 0, 4, 192, 0, 2, 5]);
+                }
+                response.extend([192, 12, 0, 1, 0, 1, 0, 0, 0, 1, 0, 4, 127, 0, 0, 1]);
+            }
+            socket.send_to(&response, peer).await.unwrap();
+        }
+    });
+    (addr, task)
+}
+
 #[tokio::test]
 async fn subscription_dns_proxy_uses_two_separate_resolvers_and_original_host() {
     let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -184,32 +212,25 @@ async fn subscription_dns_proxy_uses_two_separate_resolvers_and_original_host() 
         "proxy_node:socks5://proxy.invalid:{}",
         proxy.port()
     )];
-    async fn dns(host: &'static str) -> (SocketAddr, tokio::task::JoinHandle<()>) {
-        let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let addr = socket.local_addr().unwrap();
-        let task = tokio::spawn(async move {
-            for _ in 0..2 {
-                let mut packet = [0; 512];
-                let (n, peer) = socket.recv_from(&mut packet).await.unwrap();
-                assert_eq!(&packet[13..13 + host.len()], host.as_bytes());
-                let mut response = packet[..n].to_vec();
-                response[2..4].copy_from_slice(&[0x81, 0x80]);
-                if packet[n - 3] == 1 {
-                    response[7] = 1;
-                    response.extend([192, 12, 0, 1, 0, 1, 0, 0, 0, 1, 0, 4, 127, 0, 0, 1]);
-                }
-                socket.send_to(&response, peer).await.unwrap();
-            }
-        });
-        (addr, task)
-    }
-    let (node, nt) = dns("proxy").await;
-    let (fetch, ft) = dns("feed").await;
+    let (node, nt) = subscription_dns("proxy").await;
+    let (fetch, ft) = subscription_dns("feed").await;
     config
         .link_dns
         .nodes
         .insert("proxy_node".into(), node.to_string().parse().unwrap());
-    let st = tokio::spawn(serve_socks_connect(socks));
+    let st = tokio::spawn(async move {
+        let (mut first, _) = socks.accept().await.unwrap();
+        assert_eq!(
+            accept_socks_target(&mut first).await,
+            format!("192.0.2.5:{port}")
+        );
+        first
+            .write_all(&[5, 5, 0, 1, 0, 0, 0, 0, 0, 0])
+            .await
+            .unwrap();
+        drop(first);
+        serve_socks_connect(socks).await;
+    });
     let ht = tokio::spawn(async move {
         let (mut stream, _) = upstream.accept().await.unwrap();
         let mut request = Vec::new();
@@ -242,5 +263,56 @@ async fn subscription_dns_proxy_uses_two_separate_resolvers_and_original_host() 
     assert!(response.ends_with(b"ok"));
     for task in [nt, ft, st, ht] {
         task.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn subscription_dns_exhaustion_and_cancellation_never_fall_back_to_hostname() {
+    for cancel in [false, true] {
+        let socks = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = parse_proxy_fetch_config(socks.local_addr().unwrap());
+        let (fetch, dns_task) = subscription_dns("feed").await;
+        let url = url::Url::parse("http://feed.invalid/subscription").unwrap();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let server = async {
+            for (expected, status) in [("192.0.2.5:80", 5), ("127.0.0.1:80", 4)] {
+                let (mut stream, _) = socks.accept().await.unwrap();
+                assert_eq!(accept_socks_target(&mut stream).await, expected);
+                if cancel {
+                    tx.send(()).unwrap();
+                    assert_eq!(stream.read(&mut [0; 1]).await.unwrap(), 0);
+                    return;
+                }
+                stream
+                    .write_all(&[5, status, 0, 1, 0, 0, 0, 0, 0, 0])
+                    .await
+                    .unwrap();
+            }
+        };
+        let fetch = fetch_http_url_via_default_proxy_with_dns_async(
+            &config,
+            &url,
+            false,
+            Some(fetch.to_string().parse().unwrap()),
+            b"GET /subscription HTTP/1.1\r\nHost: feed.invalid\r\nConnection: close\r\n\r\n",
+            4096,
+            async {
+                if rx.await.is_err() {
+                    std::future::pending::<()>().await;
+                }
+            },
+        );
+        let ((), result) = tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(server, fetch)
+        })
+        .await
+        .unwrap();
+        let err = result.unwrap_err();
+        if cancel {
+            assert_eq!(err, "subscription proxy fetch cancelled");
+        } else {
+            assert!(err.contains("server failure reply: 4"), "{err}");
+        }
+        dns_task.await.unwrap();
     }
 }

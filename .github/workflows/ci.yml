@@ -99,6 +99,11 @@ jobs:
       - name: Install cargo-audit
         run: cargo install cargo-audit --version 0.22.2 --locked
 
+      - name: Check datapath on musl
+        run: |
+          rustup target add riscv64gc-unknown-linux-musl
+          cargo check --locked --lib -p datapath --target riscv64gc-unknown-linux-musl
+
       - name: Release gate
         env:
           DAENEXT_RELEASE_GATE_AUDIT: "1"

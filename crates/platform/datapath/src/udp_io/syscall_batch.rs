@@ -286,7 +286,7 @@ fn send_one(fd: RawFd, datagram: UdpSendMessage<'_>) -> io::Result<usize> {
                 fd,
                 datagram.payload.as_ptr().cast(),
                 datagram.payload.len(),
-                MMSG_DONTWAIT,
+                libc::MSG_DONTWAIT,
                 ptr,
                 length,
             )

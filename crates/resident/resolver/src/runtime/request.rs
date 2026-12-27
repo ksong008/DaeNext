@@ -187,16 +187,14 @@ async fn resolve(
                 if let Some((hit, _)) = lookup(plan, &key, request, context).await? {
                     return Ok((hit, "DNS hosts hit"));
                 }
-                record_accepted_dns_response_async(
+                response_cache::publish_local_answer(
                     plan,
                     &key,
                     &answer,
                     context,
-                    None,
                     plan.cache.start(&key.base),
                 )
-                .await
-                .map_err(|e| e.message)?;
+                .await?;
             }
             if let Some(t) = trace {
                 t.request_routing = "local".into();
@@ -245,6 +243,7 @@ async fn resolve(
             && key.base.view_id == 0
             && hit.refresh
             && let Some(queue) = &plan.prefetch
+            && plan.cache.claim_prefetch(&key, &hit.entry)
         {
             queue.enqueue(
                 plan,

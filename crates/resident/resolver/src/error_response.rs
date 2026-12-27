@@ -84,7 +84,12 @@ pub(crate) fn header_reply(payload: &[u8]) -> Option<Vec<u8>> {
     } else {
         return None;
     };
-    Some(empty_reply(payload, None, code, None))
+    // As in check_sections, reply with a fresh OPT if the offer can be
+    // identified. Never echo options or an unvalidated question section.
+    let opt = DnsPacketView::parse(payload)
+        .ok()
+        .and_then(|view| edns::offer(&view).unwrap_or_else(|seen| seen));
+    Some(empty_reply(payload, None, code, opt))
 }
 
 pub(crate) fn check_sections(view: DnsPacketView<'_>) -> CheckedQuery<'_> {

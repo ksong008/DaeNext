@@ -100,14 +100,23 @@ where
         .ok_or_else(|| "subscription proxy fetch missing port".to_owned())?;
     tokio::pin!(cancellation);
     let host = host.trim_matches(['[', ']']);
-    let target = if let Some(dns) = fetch_dns {
-        tokio::select! {
+    let mut addresses = if let Some(dns) = fetch_dns {
+        let resolved = tokio::select! {
+            biased;
             _ = &mut cancellation => return Err("subscription proxy fetch cancelled".to_owned()),
-            result = resolve_subscription_host(host, port, dns) => result?.into_iter().next()
-                .ok_or_else(|| "subscription fetch_dns returned no address".to_owned())?.to_string(),
+            result = resolve_subscription_host(host, port, dns) => result?,
+        };
+        if resolved.is_empty() {
+            return Err("subscription fetch_dns returned no address".into());
         }
+        resolved
     } else {
-        format_subscription_target(host, port)
+        Vec::new()
+    }
+    .into_iter();
+    let mut target = match addresses.next() {
+        Some(addr) => addr.to_string(),
+        None => format_subscription_target(host, port),
     };
     let plan = build_resident_dataplane_plan(config)?;
     let mut proxy = plan
@@ -137,21 +146,49 @@ where
     .map_err(|error| error.to_string())?;
     let registries = owners.registries();
 
-    let response = tokio::select! {
-        _ = &mut cancellation => Err("subscription proxy fetch cancelled".to_owned()),
-        response = fetch_resident_proxy_http_response_async(
-            proxy,
+    // Keep the original host for TLS and HTTP. Stop on any HTTP response,
+    // including redirects. Never replay a non-idempotent request.
+    let timeout = Duration::from_secs(20);
+    let fetch = async |binding, target: &str| {
+        fetch_resident_proxy_http_response_async(
+            binding,
             tls,
-            &target,
+            target,
             host,
             request,
             response_limit,
-            Duration::from_secs(20),
+            timeout,
             registries.hysteria2(),
             registries.tuic(),
             registries.juicity(),
             registries.anytls(),
-        ) => response,
+        )
+        .await
+    };
+    let response = tokio::select! {
+        biased;
+        _ = &mut cancellation => Err("subscription proxy fetch cancelled".to_owned()),
+        response = async {
+            let count = addresses.len() + 1;
+            let can_retry = request.starts_with(b"GET ") || request.starts_with(b"HEAD ");
+            if count == 1 || !can_retry {
+                return fetch(proxy, &target).await;
+            }
+            // Share a single deadline. An unresponsive first address must
+            // leave time for the rest; fast failures donate their unused time.
+            let deadline = tokio::time::Instant::now() + timeout;
+            for (i, next) in addresses.enumerate() {
+                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                let budget = remaining / (count - i) as u32;
+                if let Ok(Ok(response)) = tokio::time::timeout(budget, fetch(proxy.clone(), &target)).await {
+                    return Ok(response);
+                }
+                target = next.to_string();
+            }
+            tokio::time::timeout_at(deadline, fetch(proxy, &target))
+                .await
+                .map_err(|_| "subscription proxy fetch timeout".to_owned())?
+        } => response,
     };
     let shutdown = owners.shutdown().await;
     if !shutdown.is_clean() {
