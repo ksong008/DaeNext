@@ -189,7 +189,7 @@ fn proxy_flow(
 }
 
 #[tokio::test]
-async fn only_simple_socks_and_quic_datagrams_run_on_shard() {
+async fn only_simple_quic_datagrams_run_on_shard() {
     let metrics = Arc::new(ResidentDataplaneMetrics::default());
     let (reply, _, task) = test_reply_handle(metrics.clone());
     let context = reclaim_tests::context(metrics, reply);
@@ -198,7 +198,7 @@ async fn only_simple_socks_and_quic_datagrams_run_on_shard() {
         password: String::new(),
     };
     for (protocol, handler, allowed) in [
-        ("socks5", socks, true),
+        ("socks5", socks, false),
         ("hysteria2", hysteria2(), true),
         ("tuic", tuic(TuicUdpRelayMode::Native), true),
         ("tuic", tuic(TuicUdpRelayMode::Quic), false),
@@ -280,4 +280,45 @@ async fn pending_handshake_keeps_fifo_and_cancellation_closes_the_queue() {
     flow.try_send(packet(4)).unwrap();
     drop(driver);
     assert!(matches!(flow.try_send(packet(5)),Err(TrySendError::Closed(p)) if p.dscp==5));
+}
+
+#[tokio::test]
+async fn socks_task_retains_a_bounded_inbox_and_releases_on_generation_stop() {
+    let metrics = Arc::new(ResidentDataplaneMetrics::default());
+    let (reply, _, task) = test_reply_handle(metrics.clone());
+    let context = reclaim_tests::context(metrics, reply);
+    let mut plan = chain_execution_tests::proxy_plan(ResidentProxyProtocolPlan::Socks5Tcp {
+        username: String::new(),
+        password: String::new(),
+    });
+    plan.protocol = "socks5";
+    let (mut flow, driver) = proxy_flow(plan, 443, false, false, context.clone());
+    let Execution::Task(future) = &driver.0 else {
+        panic!("SOCKS5 must have its own task");
+    };
+    let bytes = std::mem::size_of_val(&**future);
+    if !cfg!(debug_assertions) && cfg!(target_arch = "x86_64") {
+        assert!(bytes <= 16 * 1024, "drive_proxy retained {bytes} bytes");
+    }
+    assert!(flow.local.is_none());
+    assert_eq!(flow.sender.max_capacity(), 1);
+    let handle = tokio::spawn(driver);
+    time::timeout(Duration::from_secs(1), async {
+        while context.active_sessions.load(Ordering::Acquire) == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    context.actor_stop.store(true, Ordering::Release);
+    time::timeout(Duration::from_secs(1), handle)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(context.active_sessions.load(Ordering::Acquire), 0);
+    assert!(matches!(
+        flow.try_send(packet(1)),
+        Err(TrySendError::Closed(_))
+    ));
+    task.abort();
 }
