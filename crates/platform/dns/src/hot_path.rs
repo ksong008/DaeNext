@@ -213,12 +213,15 @@ pub fn analyze_response(
         let Some((path, ttl)) = negative::alias_path(&response, &qname)? else {
             return Ok(None);
         };
-        let Some(name) = path.last() else {
-            return Ok(None);
-        };
-        answers = AnswerFacts::read(&response, name, question.qtype())?;
-        answers.min_ttl = Some(ttl.min(answers.min_ttl.unwrap_or(u32::MAX)));
-        Some(std::sync::Arc::<[String]>::from(path))
+        if let Some(name) = path.last() {
+            answers = AnswerFacts::read(&response, name, question.qtype())?;
+            answers.min_ttl = Some(ttl.min(answers.min_ttl.unwrap_or(u32::MAX)));
+            Some(std::sync::Arc::<[String]>::from(path))
+        } else {
+            // All CNAMEs belong to unrelated owners. Keep the original facts.
+            answers.alias = false;
+            None
+        }
     } else {
         None
     };

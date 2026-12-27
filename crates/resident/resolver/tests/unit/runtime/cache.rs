@@ -891,3 +891,76 @@ async fn protocol_replies_bypass_routing_cache_and_upstream_for_udp_and_tcp() {
     assert_eq!(plan.cache.cache_metrics()["upstreamExchanges"], 0);
     assert_eq!(plan.cache.cache_metrics()["misses"], 0);
 }
+
+#[tokio::test]
+async fn nonrecursive_probe_does_not_claim_hot_entry_prefetch() {
+    let mut plan = ResidentDnsPlan::asis(0);
+    plan.prefetch = Some(Arc::new(prefetch::Prefetch::new()));
+    let target = "127.0.0.1:53".parse().unwrap();
+    plan.request_default_action = ResidentDnsRequestAction::Upstream(
+        routing::parse_dns_upstream(0, "fixture", "udp://127.0.0.1:53", target, 0).unwrap(),
+    );
+    let key = dns_response_cache_key_for_request_action(
+        &DnsPacketView::parse(QUERY).unwrap(),
+        &plan.request_default_action,
+        target,
+    )
+    .unwrap();
+    seed_cache(
+        &plan.cache,
+        &key,
+        unix_now() - 52,
+        &a_response([192, 0, 2, 8]),
+        None,
+    );
+    for rd in [0, 0, 0, 0, 1, 1] {
+        let mut query = QUERY.to_vec();
+        query[2] = rd;
+        let answer = handle_resident_dns_udp_async(&plan, target, &query)
+            .await
+            .unwrap();
+        assert!(answer.ends_with(&[192, 0, 2, 8]));
+        assert_eq!(answer[2] & 1, rd);
+        assert_eq!(plan.cache.cache_metrics()["prefetchQueued"], rd);
+    }
+    assert_eq!(plan.cache.cache_metrics()["upstreamExchanges"], 0);
+}
+
+#[tokio::test]
+async fn local_publication_losing_a_race_keeps_its_answer_and_newer_entry() {
+    let plan = ResidentDnsPlan::asis(0);
+    let target = "127.0.0.1:53".parse().unwrap();
+    let request = DnsPacketView::parse(QUERY).unwrap();
+    let mut base = dns_cache_key_for_request(&request).unwrap();
+    base.view_id = 1;
+    let key = response_cache::scoped_key(base, &request, &ResidentDnsRequestAction::Reject, target);
+    let ips = ["192.0.2.25".parse().unwrap()];
+    let answer = views::synthesize(&request, 1, &ips, 60).unwrap();
+    let context = ProxyDnsRequestContext::from_timeout(Duration::from_secs(1));
+    let first = plan.cache.start(&key.base);
+    let second = plan.cache.start(&key.base);
+    response_cache::publish_local_answer(&plan, &key, &answer, context, second)
+        .await
+        .unwrap();
+    let winner = plan
+        .cache
+        .lookup_for_current_request(&key, &request, false, false, &mut Vec::new())
+        .unwrap()
+        .unwrap();
+    response_cache::publish_local_answer(&plan, &key, &answer, context, first)
+        .await
+        .unwrap();
+    assert!(plan.cache.is_current(&key, &winner.entry));
+    assert_eq!(answer[..2], QUERY[..2]);
+    assert!(
+        response_cache::publish_local_answer(
+            &plan,
+            &key,
+            &[],
+            context,
+            plan.cache.start(&key.base)
+        )
+        .await
+        .is_err()
+    );
+}

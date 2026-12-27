@@ -21,6 +21,23 @@ pub(super) fn plan_dns_response_cache(
     .map_err(|error| format!("build resident DNS response cache plan: {error}"))
 }
 
+pub(super) async fn publish_local_answer(
+    plan: &ResidentDnsPlan,
+    key: &ResidentDnsResponseCacheKey,
+    answer: &[u8],
+    context: ProxyDnsRequestContext,
+    version: crate::cache::Publication,
+) -> Result<(), String> {
+    // A static view synthesizes the same addresses for every request in this
+    // generation. A newer publication owns the cache and route, but this
+    // caller must still return its own transaction ID and EDNS response.
+    match record_accepted_dns_response_async(plan, key, answer, context, None, version).await {
+        Ok(_) => Ok(()),
+        Err(error) if error.kind == Kind::Superseded => Ok(()),
+        Err(error) => Err(error.message),
+    }
+}
+
 pub(super) async fn record_accepted_dns_response_async(
     plan: &ResidentDnsPlan,
     cache_key: &ResidentDnsResponseCacheKey,

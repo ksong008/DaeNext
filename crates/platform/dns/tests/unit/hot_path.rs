@@ -132,3 +132,37 @@ fn unrelated_addresses_and_alias_loops_cannot_supply_a_terminal_answer() {
             .is_none()
     );
 }
+
+#[test]
+fn unrelated_cname_preserves_direct_answer_ttl_and_route_owner() {
+    let mut wire = QUERY.to_vec();
+    wire[2..4].copy_from_slice(&[0x81, 0x80]);
+    wire[7] = 1;
+    // x.example.com -> y.example.com has no bearing on example.com.
+    wire.extend([
+        1, b'x', 192, 12, 0, 5, 0, 1, 0, 0, 0, 1, 0, 4, 1, b'y', 192, 12,
+    ]);
+    let mut disposition = RouteDisposition::Keep;
+    for (rcode, expected) in [
+        (0, RouteDisposition::ClearType),
+        (3, RouteDisposition::ClearName),
+    ] {
+        wire[3] = 0x80 | rcode;
+        assert!(
+            analyze_response(NOW, &wire, None, 0, usize::MAX, &mut disposition)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(disposition, expected);
+    }
+    wire[3] = 0x80;
+    wire[7] = 2;
+    wire.extend([192, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, 9]);
+    let plan = analyze_response(NOW, &wire, None, 0, usize::MAX, &mut disposition)
+        .unwrap()
+        .unwrap();
+    assert_eq!(disposition, RouteDisposition::Replace);
+    assert_eq!(plan.min_ttl, 60);
+    assert_eq!(plan.entry.ips, ["192.0.2.9".parse::<IpAddr>().unwrap()]);
+    assert!(plan.entry.aliases.is_none());
+}

@@ -72,3 +72,32 @@ fn malformed_opt_and_question_fail_locally_before_routing() {
     }
     assert!(check_query(&QUERY[..11]).is_err());
 }
+
+#[test]
+fn header_errors_negotiate_opt_without_echoing_questions_or_options() {
+    for (opcode, count, code) in [(0x10, 1, NOTIMP), (0, 2, FORMERR)] {
+        let mut q = QUERY.to_vec();
+        q[2] |= opcode;
+        q[5] = count;
+        if count == 2 {
+            q.extend_from_slice(&QUERY[DNS_HEADER_LEN..]);
+        }
+        let bare = build_dns_server_failure_response(&q).unwrap();
+        assert_eq!(bare.len(), DNS_HEADER_LEN);
+        q[11] = 1;
+        q.extend([0, 0, 41, 16, 0, 0, 0, 128, 0, 0, 6, 0, 12, 0, 2, 0, 0]);
+        let reply = build_dns_server_failure_response(&q).unwrap();
+        assert_eq!(reply[..2], QUERY[..2]);
+        assert_eq!(reply[2] & 0x79, opcode | 1);
+        assert_eq!(u16::from(reply[3] & 15), code);
+        assert_eq!(&reply[4..12], &[0, 0, 0, 0, 0, 0, 0, 1]);
+        assert_eq!(&reply[12..], &[0, 0, 41, 4, 208, 0, 0, 128, 0, 0, 0]);
+        // Malformed option framing still identifies an OPT. Truncating
+        // the record itself leaves no complete offer to negotiate.
+        let length = q.len();
+        q[length - 3] = 3;
+        assert_eq!(build_dns_server_failure_response(&q).unwrap(), reply);
+        q.pop();
+        assert_eq!(build_dns_server_failure_response(&q).unwrap(), bare);
+    }
+}

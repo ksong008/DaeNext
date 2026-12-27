@@ -707,6 +707,30 @@ impl ResidentDnsRuntimeCache {
         replace
     }
 
+    // Lookup is advisory. Only a caller ready to enqueue may claim the
+    // current version, after rendering and any route repair succeeded.
+    pub(crate) fn claim_prefetch(
+        &self,
+        key: &ResidentDnsResponseCacheKey,
+        entry: &Arc<DnsCacheEntry>,
+    ) -> bool {
+        let mut state = lock_cache_shard(self.shard(&key.base));
+        let Some(stored) = state.entries.get_mut(key) else {
+            return false;
+        };
+        if !Arc::ptr_eq(entry, &stored.entry)
+            || stored.refresh_attempted
+            || stored
+                .metadata
+                .refresh_at
+                .is_none_or(|at| std::time::Instant::now() < at)
+        {
+            return false;
+        }
+        stored.refresh_attempted = true;
+        true
+    }
+
     pub(crate) fn retry_prefetch(
         &self,
         key: &ResidentDnsResponseCacheKey,

@@ -14,9 +14,79 @@ pub(super) async fn open_proxy_tcp_stream_through_parent_async(
         parent_chain.push(parent);
     }
 
-    let first_parent = parent_chain
-        .first()
-        .ok_or_else(|| "resident chain has no parent".to_owned())?;
+    let mut stream = open_prefix(&parent_chain, &[]).await?;
+    let mut prefix = Vec::new();
+    let nodes = parent_chain
+        .iter()
+        .skip(1)
+        .map(ResidentProxyBinding::plan)
+        .chain(std::iter::once(binding.plan()));
+    // Retain only the targets needed to replay a tunnel to a later DNS hop.
+    let mut dns_hops = nodes.clone().filter(|node| node.node_dns.is_some()).count();
+    for (parent, node) in parent_chain.iter().zip(nodes) {
+        let mut target = authority_from_host_port(&node.server_host, node.server_port);
+        if let Some(dns) = &node.node_dns {
+            dns_hops -= 1;
+            let addresses = crate::resolve_node_candidates(
+                &target,
+                Some(dns.clone()),
+                RESIDENT_CONNECT_TIMEOUT,
+                "resolve chain node",
+            )
+            .await?;
+            let mut candidates = addresses.into_iter();
+            let mut address = candidates
+                .next()
+                .ok_or("node_dns returned no chain target")?;
+            let deadline = time::Instant::now() + RESIDENT_CONNECT_TIMEOUT;
+            loop {
+                target = address.to_string();
+                let remaining = deadline.saturating_duration_since(time::Instant::now());
+                let budget = remaining / (candidates.len() + 1) as u32;
+                let attempt = time::timeout(
+                    budget,
+                    connect_plain_parent_to_target_async(&mut stream, parent, &target),
+                )
+                .await;
+                let error = match attempt {
+                    Ok(Ok(())) => break,
+                    Ok(Err(error)) => error,
+                    Err(_) => "chain CONNECT timeout".to_owned(),
+                };
+                let Some(next) = candidates.next() else {
+                    return Err(error);
+                };
+                // CONNECT may consume or close the stream. Only replay the
+                // established prefix, never dial an inner node directly.
+                drop(stream);
+                stream = time::timeout_at(deadline, open_prefix(&parent_chain, &prefix))
+                    .await
+                    .map_err(|_| "chain prefix reconnect timeout")??;
+                address = next;
+            }
+        } else {
+            connect_plain_parent_to_target_async(&mut stream, parent, &target).await?;
+        }
+        if dns_hops > 0 {
+            prefix.push(target);
+        }
+    }
+    Ok(stream)
+}
+
+async fn open_prefix(
+    chain: &[ResidentProxyBinding],
+    targets: &[String],
+) -> Result<TokioTcpStream, String> {
+    let first = chain.first().ok_or("resident chain has no parent")?;
+    let mut stream = open_first_parent(first).await?;
+    for (parent, target) in chain.iter().zip(targets) {
+        connect_plain_parent_to_target_async(&mut stream, parent, target).await?;
+    }
+    Ok(stream)
+}
+
+async fn open_first_parent(first_parent: &ResidentProxyBinding) -> Result<TokioTcpStream, String> {
     let parent_target =
         authority_from_host_port(first_parent.server_host.as_str(), first_parent.server_port);
     let connection = crate::direct_dial::open_node_tcp_connection(
@@ -26,40 +96,8 @@ pub(super) async fn open_proxy_tcp_stream_through_parent_async(
         first_parent.node_dns.clone(),
     )
     .await?;
-    let mut stream = TokioTcpStream::from_std(connection.stream)
-        .map_err(|err| format!("adopt async parent proxy TCP stream: {err}"))?;
-
-    for window in parent_chain.windows(2) {
-        let current_parent = &window[0];
-        let next_parent = &window[1];
-        let next_target = chain_target(next_parent).await?;
-        connect_plain_parent_to_target_async(&mut stream, current_parent, &next_target).await?;
-    }
-
-    let final_parent = parent_chain
-        .last()
-        .ok_or_else(|| "resident chain has no final parent".to_owned())?;
-    let proxy = binding.plan();
-    let final_target = chain_target(proxy).await?;
-    connect_plain_parent_to_target_async(&mut stream, final_parent, &final_target).await?;
-    Ok(stream)
-}
-
-async fn chain_target(node: &ResidentProxyPlan) -> Result<String, String> {
-    let target = authority_from_host_port(&node.server_host, node.server_port);
-    if node.node_dns.is_none() {
-        return Ok(target);
-    }
-    crate::resolve_node_candidates(
-        &target,
-        node.node_dns.clone(),
-        crate::RESIDENT_CONNECT_TIMEOUT,
-        "resolve chain node",
-    )
-    .await?
-    .first()
-    .map(ToString::to_string)
-    .ok_or_else(|| "node_dns returned no chain target".into())
+    TokioTcpStream::from_std(connection.stream)
+        .map_err(|err| format!("adopt async parent proxy TCP stream: {err}"))
 }
 
 async fn connect_plain_parent_to_target_async(
