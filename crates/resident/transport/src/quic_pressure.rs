@@ -25,7 +25,15 @@ pub(crate) fn credit(connection: &quinn::Connection) -> (u64, u64) {
 
 pub(crate) async fn pressure(
     deadline: AbsoluteDeadline,
+    sample: impl FnMut() -> (u64, u64),
+) -> bool {
+    pressure_if(deadline, sample, || true).await
+}
+
+pub(crate) async fn pressure_if(
+    deadline: AbsoluteDeadline,
     mut sample: impl FnMut() -> (u64, u64),
+    can_reroute: impl FnOnce() -> bool,
 ) -> bool {
     let Some(check) = CreditCheck::start(sample()) else {
         return false;
@@ -33,6 +41,7 @@ pub(crate) async fn pressure(
     if deadline
         .remaining_at(Instant::now())
         .is_none_or(|d| d <= RESAMPLE * 4)
+        || !can_reroute()
     {
         return false;
     }

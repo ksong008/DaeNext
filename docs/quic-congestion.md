@@ -1,9 +1,17 @@
-# QUIC congestion control candidate
+# QUIC congestion control
 
-The Hysteria2 and Juicity `bbr` path uses the local BBRv2 controller. Hysteria2
-still negotiates Brutal when a positive upload budget is agreed. TUIC selects
-Quinn's own controller. The configuration schema and TLS provider are unchanged.
-Quinn's default pacer remains in use unless Brutal is negotiated.
+Hysteria2 and Juicity use the local BBRv2 controller for `bbr`. Juicity
+also accepts `bbr2`. Hysteria2 negotiates Brutal when a positive upload
+budget is agreed. Quinn's default pacer remains in use unless Brutal is negotiated.
+
+TUIC defaults to Quinn BBR. Set `congestion_control=bbr2` on a TUIC node to
+select local BBRv2. Omit the parameter or use `bbr` to restore Quinn BBR.
+TUIC opts into activity-based ProbeRTT timing for Quinn BBR. The first
+non-application-limited ACK starts a fresh interval, as does the first such
+ACK after at least ten seconds without one. Application-limited keepalive
+ACKs do not restart the interval.
+
+## Local BBRv2
 
 The initial window is 240,000 bytes. The minimum is four current MTUs.
 After full bandwidth is reached, only ProbeBW on a path with minimum RTT
@@ -57,7 +65,9 @@ Hysteria2 owner metrics before comparing runs. A server responding with
   archive's SHA-256 is `2f4bfc015262b9df63c8845072ce59068853ff5872180c2ce2f13038b970e560`.
   Preserve its MIT or Apache-2.0 license. Review the patch against the new
   upstream version before updating the workspace lockfile.
-- The Quinn changes are in `src/congestion.rs`, `src/connection/{mod,paths,packet_builder,spaces,pacing}.rs`
+- Review `src/congestion/bbr/mod.rs` for ProbeRTT timing and
+  `src/connection/{stats,streams/state}.rs` for connection receive credit.
+- The feedback changes are in `src/congestion.rs`, `src/connection/{mod,paths,packet_builder,spaces,pacing}.rs`
   and the feedback tests. Congestion-controlled packets may carry one 64-bit
   token. Only opt-in controllers return a nonzero token. Controllers never
   infer packet identity from a timestamp or a datagram's last packet number.

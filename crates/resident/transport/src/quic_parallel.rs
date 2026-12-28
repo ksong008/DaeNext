@@ -27,6 +27,16 @@ fn limit(profile: ResidentRuntimeProfile, cpus: usize) -> usize {
     }
 }
 
+fn extra_capacity() -> usize {
+    if ::lifecycle::quic_growth_paused() {
+        return 0;
+    }
+    limit(
+        ResidentRuntimeProfileSelection::selected().profile,
+        std::thread::available_parallelism().map_or(1, usize::from),
+    )
+}
+
 #[derive(Default)]
 struct State {
     primary: usize,
@@ -120,6 +130,28 @@ impl Drop for Stream {
 }
 
 impl Demand {
+    pub(super) fn can_spill(&self, owner_has_room: impl FnOnce() -> bool) -> bool {
+        // choose publishes the reservation before dialing. An in-flight dial
+        // and a live secondary both remain usable at the global limit.
+        let reserved = || {
+            let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+            state.extra.upgrade().map(|extra| {
+                !extra
+                    .activity
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .retiring
+            })
+        };
+        if let Some(usable) = reserved() {
+            return usable;
+        }
+        // Check admission outside the demand lock. Another caller may have
+        // reserved the last slot while we checked the registry.
+        (EXTRAS.load(Ordering::Acquire) < extra_capacity() && owner_has_room())
+            || reserved().unwrap_or(false)
+    }
+
     pub(super) fn primary(self: &Arc<Self>) -> Stream {
         self.0.lock().unwrap_or_else(|p| p.into_inner()).primary += 1;
         Stream::Primary(Arc::clone(self))
@@ -170,15 +202,7 @@ impl Demand {
     where
         T: Future<Output = Result<L, String>>,
     {
-        let stream = self.choose(avoid_primary, || {
-            if ::lifecycle::quic_growth_paused() {
-                return 0;
-            }
-            limit(
-                ResidentRuntimeProfileSelection::selected().profile,
-                std::thread::available_parallelism().map_or(1, usize::from),
-            )
-        });
+        let stream = self.choose(avoid_primary, extra_capacity);
         if let Stream::Extra(extra) = &stream {
             let now = Instant::now();
             if let Some(remaining) = deadline.remaining_at(now) {
