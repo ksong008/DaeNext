@@ -234,6 +234,13 @@ impl XhttpXmuxKey {
         Ok(key)
     }
 
+    pub(super) fn h3_receive_window(&self) -> quinn::VarInt {
+        self.security
+            .quic_tls_provider
+            .map(super::super::h3_transport::xhttp_h3_receive_window)
+            .unwrap_or(quinn::VarInt::MAX)
+    }
+
     pub fn runtime_generation(&self) -> u64 {
         self.runtime_generation
     }

@@ -79,13 +79,23 @@ impl XhttpXmuxH3Manager {
         Self {
             concurrency: ResidentXhttpXmuxPlan::sample_range(config.max_concurrency),
             connection_capacity,
-            normal: connection_capacity.h3_normal(&config),
+            normal: connection_capacity,
             config,
             clients: Vec::new(),
             lifecycle,
 
             session_cache: new_session_cache(),
         }
+    }
+
+    fn with_receive_window(mut self, window: quinn::VarInt) -> Self {
+        // Reserve overflow slots only if credit pressure is reachable.
+        self.normal = if window.into_inner() < 64 * 1024 * 1024 {
+            self.connection_capacity.h3_normal(&self.config)
+        } else {
+            self.connection_capacity
+        };
+        self
     }
 
     fn select_or_reserve_new(&mut self, request: &mut H3Acquisition) -> XhttpXmuxH3SelectAction {
@@ -491,8 +501,11 @@ where
         }
         managers
             .entry(key)
-            .or_insert_with(|| {
-                XhttpXmuxManagerHandle::new(|lifecycle| XhttpXmuxH3Manager::new(xmux, lifecycle))
+            .or_insert_with_key(|key| {
+                XhttpXmuxManagerHandle::new(|lifecycle| {
+                    XhttpXmuxH3Manager::new(xmux, lifecycle)
+                        .with_receive_window(key.h3_receive_window())
+                })
             })
             .clone()
     };

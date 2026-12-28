@@ -769,6 +769,16 @@ fn build_xhttp_h3_client_config_with_system_ca(
         .map_err(|err| format!("build xHTTP H3 Craftls QUIC config: {err}"))
 }
 
+// Keep the initial MAX_DATA used by XMUX and the transport in sync. The live
+// local_receive_limit advances with every read and is not a window size.
+pub(super) fn xhttp_h3_receive_window(tls_provider: ResidentXhttpQuicTlsProvider) -> quinn::VarInt {
+    if tls_provider.uses_chrome_152_settings() {
+        (15 * 1024 * 1024_u32).into()
+    } else {
+        quinn::VarInt::MAX
+    }
+}
+
 pub(super) fn xhttp_h3_transport_config_for_provider(
     endpoint: &ResidentXhttpEndpointPlan,
     tls_provider: ResidentXhttpQuicTlsProvider,
@@ -785,8 +795,8 @@ pub(super) fn xhttp_h3_transport_config_for_provider(
     ));
     transport.datagram_receive_buffer_size(None);
     transport.datagram_send_buffer_size(0);
+    transport.receive_window(xhttp_h3_receive_window(tls_provider));
     if tls_provider.uses_chrome_152_settings() {
-        transport.receive_window((15 * 1024 * 1024_u32).into());
         transport.stream_receive_window((6 * 1024 * 1024_u32).into());
         transport.max_concurrent_uni_streams(103_u32.into());
         transport.datagram_receive_buffer_size(Some(64 * 1024));

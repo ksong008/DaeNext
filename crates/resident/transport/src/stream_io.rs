@@ -168,8 +168,8 @@ where
         context: &mut Context<'_>,
         buffer: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
-        self.prefix.drain_to_read_buf(buffer);
-        if buffer.remaining() == 0 || !self.prefix.is_empty() {
+        // A pending inner read would hide bytes already removed from the prefix.
+        if buffer.remaining() == 0 || self.prefix.drain_to_read_buf(buffer) {
             return Poll::Ready(Ok(()));
         }
         Pin::new(&mut self.inner).poll_read(context, buffer)

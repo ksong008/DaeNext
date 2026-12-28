@@ -1,5 +1,5 @@
 use super::*;
-use crate::quic_pressure::{credit, pressure};
+use crate::quic_pressure::{credit, pressure, pressure_if};
 
 impl Hysteria2OwnerRegistryHandle {
     pub async fn acquire(
@@ -29,7 +29,17 @@ impl Hysteria2OwnerRegistryHandle {
             .acquire_owner(binding.clone(), caller, deadline, None)
             .await?;
         let owner = &primary.transport;
-        let avoid_primary = pressure(deadline, || credit(owner.connection())).await;
+        let avoid_primary = pressure_if(
+            deadline,
+            || credit(owner.connection()),
+            || {
+                owner.demand.can_spill(|| {
+                    let index = self.index.lock().unwrap_or_else(|p| p.into_inner());
+                    !index.draining && index.cells.len() < self.resources.owner_limit()
+                })
+            },
+        )
+        .await;
         let (mut stream, mut secondary) = owner
             .demand
             .select_with_pressure(deadline, avoid_primary, |extra, until| {
