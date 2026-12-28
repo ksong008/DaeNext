@@ -31,131 +31,122 @@ pub async fn relay_tcp_over_shadowsocks_2022_simple_obfs_http_async(
         .write_all(&obfs_request)
         .await
         .map_err(|err| format!("write Shadowsocks 2022 simple-obfs request: {err}"))?;
-    let (response_head, response_leftover) = read_http_head_and_leftover_from_async_stream(proxy)
-        .await
-        .map_err(|err| format!("read Shadowsocks 2022 simple-obfs response head: {err}"))?;
-    validate_simple_obfs_http_response_status(&response_head)
-        .map_err(|err| format!("validate Shadowsocks 2022 simple-obfs response status: {err}"))?;
-
-    let mut stats = DirectTcpRelayStats::default();
+    let (progress, activity) = resident_duplex_progress();
     if !initial_payload.is_empty() {
-        stats.client_to_direct += initial_payload.len();
+        progress.record_upload(initial_payload.len());
         metrics.add_upload(initial_payload.len());
     }
-    drop((initial, obfs_request, response_head, initial_payload));
+    drop((initial, obfs_request, initial_payload));
+    let (mut inbound_read, mut inbound_write) = tokio::io::split(inbound);
+    let (mut proxy_read, mut proxy_write) = proxy.split();
+    let up = progress.clone();
+    let upload = async move {
+        let mut buf = RelayReadBuffer::new(SS2022_TCP_RELAY_UPLOAD_BUFFER_SIZE);
+        loop {
+            let n = match buf
+                .read_with(&mut inbound_read, |bytes| {
+                    encoder.chunk_payload_buffer(bytes)
+                })
+                .await
+            {
+                Ok(n) => n,
+                Err(err) if is_graceful_stream_close_error(&err) => 0,
+                Err(err) => {
+                    return Err(format!(
+                        "read inbound TCP for Shadowsocks 2022 simple-obfs upload: {err}"
+                    ));
+                }
+            };
+            if n == 0 {
+                let _ = proxy_write.shutdown().await;
+                return Ok(());
+            }
+            let len = encoder
+                .encode_chunk_in_place(buf.storage_mut(), n)
+                .map_err(|err| {
+                    format!("encrypt Shadowsocks 2022 simple-obfs upload chunk: {err}")
+                })?;
+            proxy_write
+                .write_all(buf.bytes(len))
+                .await
+                .map_err(|err| format!("write Shadowsocks 2022 simple-obfs upload chunk: {err}"))?;
+            up.record_upload(n);
+            metrics.add_upload(n);
+        }
+    };
+    let down = progress.clone();
+    // Keep a single download future alive while uploads make progress. Restarting
+    // a partially read header or encrypted record would lose framing.
+    let download = async move {
+        let prefix = super::simple_obfs_http::response_prefix(&mut proxy_read).await?;
+        let mut proxy_reader = AsyncPrefixedStream::new(prefix, &mut proxy_read);
+        let mut proxy_reader = ::transport::PooledReader::new(&mut proxy_reader);
+        let (mut decoder, start) = ss2022_tcp_server_stream_decoder_async(
+            &mut proxy_reader,
+            cipher,
+            password,
+            &client_salt,
+        )
+        .await
+        .map_err(|err| format!("read Shadowsocks 2022 simple-obfs server stream header: {err}"))?;
+        if !start.request_salt_echo_validated {
+            return Err(
+                "Shadowsocks 2022 simple-obfs server response did not echo request salt".to_owned(),
+            );
+        }
+        if !start.payload.is_empty() {
+            inbound_write
+                .write_all(&start.payload)
+                .await
+                .map_err(|err| {
+                    format!("write Shadowsocks 2022 simple-obfs initial response to inbound: {err}")
+                })?;
+            down.record_download(start.payload.len());
+            metrics.add_download(start.payload.len());
+        }
 
-    let mut proxy_reader = AsyncPrefixedStream::new(response_leftover, proxy);
-    let mut proxy_reader = ::transport::PooledReader::new(&mut proxy_reader);
-    let (mut decoder, start) =
-        ss2022_tcp_server_stream_decoder_async(&mut proxy_reader, cipher, password, &client_salt)
-            .await
-            .map_err(|err| {
-                format!("read Shadowsocks 2022 simple-obfs server stream header: {err}")
-            })?;
-    if !start.request_salt_echo_validated {
-        return Err(
-            "Shadowsocks 2022 simple-obfs server response did not echo request salt".to_owned(),
-        );
-    }
-    if !start.payload.is_empty() {
-        inbound.write_all(&start.payload).await.map_err(|err| {
-            format!("write Shadowsocks 2022 simple-obfs initial response to inbound: {err}")
-        })?;
-        stats.direct_to_client += start.payload.len();
-        metrics.add_download(start.payload.len());
-    }
-
-    let mut inbound_closed = false;
-    let mut inbound_buf = RelayReadBuffer::new(SS2022_TCP_RELAY_UPLOAD_BUFFER_SIZE);
-    let mut response_buffer = Vec::with_capacity(SS2022_TCP_RELAY_PAYLOAD_SIZE + 16);
-    let mut stop_listener = stop.listener();
-    let idle_deadline = resident_relay_idle_deadline(RESIDENT_TCP_IDLE_TIMEOUT);
-    let close_drain_deadline =
-        resident_relay_idle_deadline(RESIDENT_TCP_HALF_CLOSE_DRAIN_IDLE_TIMEOUT);
-    tokio::pin!(idle_deadline);
-    tokio::pin!(close_drain_deadline);
-    let mut close_drain_active = false;
-
-    loop {
-        tokio::select! {
-            _ = stop_listener.cancelled() => break,
-            inbound_read = inbound_buf.read_with(inbound, |bytes| encoder.chunk_payload_buffer(bytes)), if !inbound_closed => {
-                match inbound_read {
-                    Ok(0) => {
-                        inbound_closed = true;
-                        let _ = proxy_reader.shutdown().await;
-                        reset_resident_relay_idle_deadline(idle_deadline.as_mut(), RESIDENT_TCP_IDLE_TIMEOUT);
-                        reset_resident_relay_idle_deadline(
-                            close_drain_deadline.as_mut(),
-                            RESIDENT_TCP_HALF_CLOSE_DRAIN_IDLE_TIMEOUT,
-                        );
-                        close_drain_active = true;
-                    }
-                    Ok(read) => {
-                        let wire_len = encoder.encode_chunk_in_place(inbound_buf.storage_mut(), read).map_err(|err| {
-                            format!("encrypt Shadowsocks 2022 simple-obfs upload chunk: {err}")
-                        })?;
-                        proxy_reader
-                            .write_all(inbound_buf.bytes(wire_len))
+        let mut response_buffer = Vec::with_capacity(SS2022_TCP_RELAY_PAYLOAD_SIZE + 16);
+        loop {
+            match decoder
+                .read_next_chunk_in_place_async(&mut proxy_reader, &mut response_buffer)
+                .await
+            {
+                Ok(n) => {
+                    if n != 0 {
+                        inbound_write
+                            .write_all(&response_buffer[..n])
                             .await
                             .map_err(|err| {
-                                format!("write Shadowsocks 2022 simple-obfs upload chunk: {err}")
+                                format!(
+                                    "write Shadowsocks 2022 simple-obfs response to inbound: {err}"
+                                )
                             })?;
-                        stats.client_to_direct += read;
-                        metrics.add_upload(read);
-                        reset_resident_relay_idle_deadline(idle_deadline.as_mut(), RESIDENT_TCP_IDLE_TIMEOUT);
+                        metrics.add_download(n);
                     }
-                    Err(err) if is_graceful_stream_close_error(&err) => {
-                        inbound_closed = true;
-                        let _ = proxy_reader.shutdown().await;
-                        reset_resident_relay_idle_deadline(idle_deadline.as_mut(), RESIDENT_TCP_IDLE_TIMEOUT);
-                        reset_resident_relay_idle_deadline(
-                            close_drain_deadline.as_mut(),
-                            RESIDENT_TCP_HALF_CLOSE_DRAIN_IDLE_TIMEOUT,
-                        );
-                        close_drain_active = true;
-                    }
-                    Err(err) => {
-                        return Err(format!(
-                            "read inbound TCP for Shadowsocks 2022 simple-obfs upload: {err}"
-                        ));
-                    }
+                    down.record_download(n);
                 }
-            }
-            proxy_chunk = decoder.read_next_chunk_in_place_async(&mut proxy_reader, &mut response_buffer) => {
-                match proxy_chunk {
-                    Ok(plain_len) => {
-                        if plain_len != 0 {
-                            inbound.write_all(&response_buffer[..plain_len]).await.map_err(|err| {
-                                format!("write Shadowsocks 2022 simple-obfs response to inbound: {err}")
-                            })?;
-                            stats.direct_to_client += plain_len;
-                            metrics.add_download(plain_len);
-                        }
-                        reset_resident_relay_idle_deadline(idle_deadline.as_mut(), RESIDENT_TCP_IDLE_TIMEOUT);
-                        if close_drain_active {
-                            reset_resident_relay_idle_deadline(
-                                close_drain_deadline.as_mut(),
-                                RESIDENT_TCP_HALF_CLOSE_DRAIN_IDLE_TIMEOUT,
-                            );
-                        }
+                Err(err) => {
+                    let message = err.to_string();
+                    if is_graceful_shadowsocks_response_message(&message) {
+                        let _ = inbound_write.shutdown().await;
+                        return Ok(());
                     }
-                    Err(err) => {
-                        let message = err.to_string();
-                        if is_graceful_shadowsocks_response_message(&message) {
-                            break;
-                        }
-                        return Err(format!(
-                            "read Shadowsocks 2022 simple-obfs response chunk: {message}"
-                        ));
-                    }
+                    return Err(format!(
+                        "read Shadowsocks 2022 simple-obfs response chunk: {message}"
+                    ));
                 }
-            }
-            _ = &mut close_drain_deadline, if close_drain_active => break,
-            _ = &mut idle_deadline => {
-                return Err("resident Shadowsocks 2022 simple-obfs relay idle timeout".to_owned());
             }
         }
-    }
-    Ok(stats)
+    };
+    tokio::pin!(upload, download);
+    crate::duplex_relay::drive_duplex(
+        upload,
+        download,
+        stop,
+        &progress,
+        activity,
+        "resident Shadowsocks 2022 simple-obfs relay idle timeout",
+        Some(RESIDENT_TCP_HALF_CLOSE_DRAIN_IDLE_TIMEOUT),
+    )
+    .await
 }

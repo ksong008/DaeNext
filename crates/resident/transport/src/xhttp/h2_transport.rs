@@ -107,6 +107,15 @@ pub async fn open_xhttp_h2_endpoint_sender(
     })
 }
 
+// Eight unread low-memory streams can hold 2 MiB. Leave another 2 MiB
+// for the active stream and batched connection WINDOW_UPDATEs. This floor
+// is for shared xHTTP traffic only, not generic H2 carriers.
+fn xhttp_connection_window(resources: H2CarrierOwnerResourceProfile) -> u32 {
+    resources
+        .connection_receive_window_bytes()
+        .max(4 * 1024 * 1024)
+}
+
 async fn open_xhttp_h2_sender(
     client: AsyncResidentTlsClient,
     keep_alive: Option<Duration>,
@@ -115,7 +124,7 @@ async fn open_xhttp_h2_sender(
     let resources = H2CarrierOwnerResourceProfile::selected();
     h2_builder
         .initial_window_size(resources.stream_receive_window_bytes())
-        .initial_connection_window_size(resources.connection_receive_window_bytes());
+        .initial_connection_window_size(xhttp_connection_window(resources));
     let activity = Arc::new(ReadActivity::new());
     let client = ReadActivityIo::new(client, Arc::clone(&activity));
     let (sender, connection) =

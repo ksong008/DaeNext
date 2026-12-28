@@ -9,6 +9,7 @@ pub(crate) struct ResidentUdpRuntimeConfig {
     pub(crate) session_admission_limit: Option<usize>,
     pub(crate) session_soft_watermark: usize,
     pub(crate) session_queue_depth: usize,
+    pub(crate) udp_cold_start: bool,
     pub(crate) session_idle_timeout: Duration,
     pub(crate) proxy_session_idle_timeout: Duration,
     pub(crate) runtime_shards: usize,
@@ -63,6 +64,8 @@ impl ResidentUdpRuntimeConfig {
             session_admission_limit,
             session_soft_watermark,
             session_queue_depth,
+            udp_cold_start: runtime_profile == ResidentRuntimeProfile::LowMemory
+                && resources.udp_session_queue_depth.explicit_value().is_none(),
             session_idle_timeout: runtime_profile.udp_session_idle_timeout(),
             proxy_session_idle_timeout: runtime_profile.udp_proxy_session_idle_timeout(),
             runtime_shards,

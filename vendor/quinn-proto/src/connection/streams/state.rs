@@ -140,6 +140,15 @@ pub struct StreamsState {
 }
 
 impl StreamsState {
+    pub(crate) fn receive_credit(&self) -> (u64, u64) {
+        (
+            self.sent_max_data
+                .into_inner()
+                .saturating_sub(self.data_recvd),
+            self.local_max_data,
+        )
+    }
+
     #[allow(unreachable_pub)] // fuzzing only
     pub fn new(
         side: Side,

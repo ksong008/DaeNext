@@ -106,6 +106,7 @@ impl Local {
 }
 
 pub struct UdpProxyFlow {
+    startup: Option<std::sync::Weak<cold::Startup>>,
     sender: mpsc::Sender<Packet>,
     local: Option<std::sync::Weak<Mutex<Local>>>,
 }
@@ -158,7 +159,29 @@ impl UdpProxyFlow {
         context: UdpSessionActorContext,
         depth: usize,
     ) -> (Self, UdpProxyDriver) {
+        Self::with_cold_start(key, upstream, context, depth, false)
+    }
+
+    pub fn with_cold_start(
+        key: UdpSessionKey,
+        upstream: Arc<UdpSessionUpstream>,
+        context: UdpSessionActorContext,
+        depth: usize,
+        enable: bool,
+    ) -> (Self, UdpProxyDriver) {
         let (sender, rx) = mpsc::channel(depth);
+        let startup = (enable
+            && depth == ResidentRuntimeProfile::LowMemory.udp_session_queue_depth_default()
+            && !upstream.force_proxy_packet
+            && key.original_destination().port() != RESIDENT_DNS_DEFAULT_PORT
+            && matches!(
+                upstream.proxy.execution().udp,
+                ResidentUdpExecutorFactory::VlessStandard(_)
+                    | ResidentUdpExecutorFactory::VlessMuxXudp
+                    | ResidentUdpExecutorFactory::VlessVisionXudp
+            ))
+        .then(|| cold::Startup::new(Arc::clone(&context.metrics)));
+        let watch = startup.as_ref().map(|s| (Arc::downgrade(s), s.deadline));
         let local = !upstream.force_proxy_packet
             && key.original_destination().port() != RESIDENT_DNS_DEFAULT_PORT
             && upstream.proxy.chain_parent.is_none()
@@ -168,7 +191,20 @@ impl UdpProxyFlow {
                     | ResidentUdpExecutorFactory::TuicPacket(TuicUdpRelayMode::Native)
             );
         let input = local.then(Handoff::default);
-        let future: Driver = Box::pin(drive_proxy(key, upstream, context, rx, input.clone()));
+        let run = drive_proxy(
+            key,
+            upstream,
+            context,
+            cold::Inbox::new(rx, startup),
+            input.clone(),
+        );
+        let (future, startup): (Driver, _) = match watch {
+            Some((state, deadline)) => (
+                Box::pin(cold::Startup::watch(state.clone(), deadline, run)),
+                Some(state),
+            ),
+            None => (Box::pin(run), None),
+        };
         if let Some(input) = input {
             let shared = Arc::new(Mutex::new(Local {
                 future: Some(future),
@@ -178,6 +214,7 @@ impl UdpProxyFlow {
             }));
             (
                 Self {
+                    startup,
                     sender,
                     local: Some(Arc::downgrade(&shared)),
                 },
@@ -186,6 +223,7 @@ impl UdpProxyFlow {
         } else {
             (
                 Self {
+                    startup,
                     sender,
                     local: None,
                 },
@@ -206,6 +244,12 @@ impl UdpProxyFlow {
                 Ok(()) => return Ok(()),
                 Err(returned) => returned,
             };
+        }
+        if let Some(start) = &self.startup {
+            if let Some(start) = start.upgrade() {
+                return start.send(&self.sender, packet);
+            }
+            self.startup = None;
         }
         self.sender.try_send(packet)
     }

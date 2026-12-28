@@ -156,7 +156,7 @@ pub use self::event_builders::*;
 mod direct_sniffing;
 pub use self::direct_sniffing::*;
 mod vless_relay;
-pub use self::vless_handlers::meek_round_trip_async;
+pub use self::vless_handlers::{meek_round_trip_async, relay_tcp_over_vless_meek};
 pub use self::vless_relay::relay_tcp_over_trojan_websocket_tls_async;
 pub use self::vless_relay::*;
 pub use self::vless_relay::{

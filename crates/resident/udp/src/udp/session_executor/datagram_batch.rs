@@ -3,7 +3,7 @@ use smallvec::SmallVec;
 
 impl UdpSessionExecutor {
     pub(in crate::udp) fn packet_up_submission(&self) -> String {
-        if let Self::VlessXhttpH3(session) = self
+        if let Self::VlessXhttpH2(session) | Self::VlessXhttpH3(session) = self
             && let Some((submitted, total)) = session.packet_up_submission()
         {
             return format!("; xHTTP PacketUp submitted {submitted}/{total} bytes");
@@ -12,21 +12,25 @@ impl UdpSessionExecutor {
     }
 
     pub(in crate::udp) fn use_actor_packet_up(&mut self) {
-        if let Self::VlessXhttpH3(session) = self {
+        if let Self::VlessXhttpH2(session) | Self::VlessXhttpH3(session) = self {
             session.use_actor_packet_up();
         }
     }
 
     pub(in crate::udp) fn earliest_post_start(&self) -> Option<time::Instant> {
         match self {
-            Self::VlessXhttpH3(session) => session.earliest_post_start(),
+            Self::VlessXhttpH2(session) | Self::VlessXhttpH3(session) => {
+                session.earliest_post_start()
+            }
             _ => None,
         }
     }
 
     pub(in crate::udp) fn packet_up_post_limit(&self) -> Option<usize> {
         match self {
-            Self::VlessXhttpH3(session) => session.packet_up_post_limit(),
+            Self::VlessXhttpH2(session) | Self::VlessXhttpH3(session) => {
+                session.packet_up_post_limit()
+            }
             _ => None,
         }
     }
@@ -40,7 +44,7 @@ impl UdpSessionExecutor {
         }
     }
     pub(in crate::udp) fn begin_datagram_batch(&mut self, limit: usize) -> bool {
-        if let Self::VlessXhttpH3(session) = self {
+        if let Self::VlessXhttpH2(session) | Self::VlessXhttpH3(session) = self {
             return session.begin_packet_up_batch(limit);
         }
         self.batch_relay()
@@ -50,7 +54,7 @@ impl UdpSessionExecutor {
         &mut self,
         mark: u32,
     ) -> SmallVec<[Result<(), String>; 1]> {
-        if let Self::VlessXhttpH3(session) = self {
+        if let Self::VlessXhttpH2(session) | Self::VlessXhttpH3(session) = self {
             return session.flush_packet_up_batch().await;
         }
         match self.batch_relay() {
@@ -68,6 +72,7 @@ pub(super) struct DatagramBatch {
     ends: [usize; 32],
     count: usize,
     small_runs: u8,
+    pub(super) last_flush: Option<time::Instant>,
 }
 
 impl DatagramBatch {
@@ -175,6 +180,7 @@ impl DatagramRelay {
             }
         }
         batch.reset();
+        batch.last_flush = Some(time::Instant::now());
         self.batch = Some(batch);
         results
     }

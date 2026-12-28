@@ -7,7 +7,10 @@ pub(crate) fn read_topology_values(
     steps: &mut Vec<Value>,
     options: &ProductionRuntimeOwnerOptions,
 ) -> TopologyValues {
-    let dae_netns_id = effective_dae_netns_id(steps, options.dae_netns_id);
+    let id = effective_dae_netns_id(steps, || {
+        let namespace = topology_netlink::open_namespace(PRODUCTION_NETNS)?;
+        topology_netlink::namespace_id(&namespace)
+    });
     let mut host = None;
     let host_step = topology_netlink::step(steps, "read-production-dae0-link-detail", || {
         let link = topology_netlink::read_link(PRODUCTION_HOST_IFACE, None)?;
@@ -16,9 +19,13 @@ pub(crate) fn read_topology_values(
         host = Some(link);
         Ok(detail)
     });
+    // Leave peer readiness unset on lookup failure. No program can be
+    // attached without both links and a known namespace ID.
     let mut peer = None;
+    let mut dae_netns_id = 0;
     let peer_step = topology_netlink::step(steps, "read-production-dae0peer-link-detail", || {
         let namespace = topology_netlink::open_namespace(PRODUCTION_NETNS)?;
+        dae_netns_id = id?;
         let link = topology_netlink::read_link(PRODUCTION_PEER_IFACE, Some(&namespace))?;
         let detail =
             json!({"ifindex": link.index, "address": mac_string(link.mac), "kind": link.kind});

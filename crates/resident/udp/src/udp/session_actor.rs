@@ -6,7 +6,19 @@ use dialer::NetworkType;
 
 use super::*;
 
+mod cold;
 mod input;
+
+pub(super) trait BatchInput<T> {
+    fn take_packet(&mut self) -> Option<T>;
+}
+
+impl<T> BatchInput<T> for mpsc::Receiver<T> {
+    fn take_packet(&mut self) -> Option<T> {
+        self.try_recv().ok()
+    }
+}
+
 pub use input::{UdpProxyDriver, UdpProxyFlow};
 mod response;
 use self::response::{drain_udp_session_responses, wait_and_record_udp_session_response};
@@ -91,13 +103,13 @@ impl UdpSessionSharedContext {
     pub(super) fn collect_outbound_batch<T>(
         &self,
         first: T,
-        receiver: &mut mpsc::Receiver<T>,
+        receiver: &mut impl BatchInput<T>,
     ) -> SmallVec<[T; 1]> {
         let mut batch = SmallVec::from_buf([first]);
         while batch.len() < self.outbound_batch_limit() {
-            match receiver.try_recv() {
-                Ok(packet) => batch.push(packet),
-                Err(_) => break,
+            match receiver.take_packet() {
+                Some(packet) => batch.push(packet),
+                None => break,
             }
         }
         batch
@@ -122,7 +134,7 @@ impl UdpSessionUpstream {
 
 fn collect_packet_up_batch<T>(
     first: T,
-    receiver: &mut mpsc::Receiver<T>,
+    receiver: &mut impl BatchInput<T>,
     deferred: &mut Option<T>,
     limit: usize,
     post_limit: usize,
@@ -130,10 +142,25 @@ fn collect_packet_up_batch<T>(
 ) -> SmallVec<[T; 1]> {
     // An oversized frame uses the scalar stream path. Keep FIFO order even
     // when a frame fits in a POST on its own but not in the current batch.
+    // A paced HTTP POST can carry several syscall batches. Only extend
+    // a full batch while its complete wire body fits the small-packet
+    // budget. A large frame never gets a larger budget than before.
+    let max_frames = if limit <= 1 {
+        limit
+    } else {
+        limit.saturating_mul(4).min(64)
+    };
+    let extended_bytes = limit.saturating_mul(6 * 1024);
     let mut room = post_limit.saturating_sub(payload_len(&first) + 2);
     let mut batch = SmallVec::from_buf([first]);
-    while batch.len() < limit && room >= 2 {
-        let Ok(packet) = receiver.try_recv() else {
+    while batch.len() < max_frames && room >= 2 {
+        if batch.len() == limit {
+            room = room.min(extended_bytes.saturating_sub(post_limit - room));
+            if room < 2 {
+                break;
+            }
+        }
+        let Some(packet) = receiver.take_packet() else {
             break;
         };
         let frame_len = payload_len(&packet) + 2;
@@ -185,14 +212,21 @@ async fn run_udp_session_actor(
     context: UdpSessionActorContext,
     receiver: mpsc::Receiver<ManagedUdpPacket>,
 ) {
-    drive_proxy(key, upstream, context, receiver, None).await;
+    drive_proxy(
+        key,
+        upstream,
+        context,
+        cold::Inbox::new(receiver, None),
+        None,
+    )
+    .await;
 }
 
 async fn drive_proxy(
     key: UdpSessionKey,
     upstream: Arc<UdpSessionUpstream>,
     context: UdpSessionActorContext,
-    mut receiver: mpsc::Receiver<ManagedUdpPacket>,
+    mut receiver: cold::Inbox,
     handoff: Option<input::Handoff>,
 ) {
     let _guard = UdpManagedSessionGuard::new(
@@ -228,7 +262,7 @@ async fn drive_proxy(
             && receiver.is_empty()
             && next_packet.is_none()
         {
-            receiver.close();
+            receiver.rx.close();
             idle_retiring = true;
         }
         if !idle_retiring {
@@ -265,7 +299,7 @@ async fn drive_proxy(
                 }
                 match next_packet.take() {
                     Some(packet) => Some(packet),
-                    None => input::receive(&mut receiver, handoff.as_ref()).await,
+                    None => receiver.receive(handoff.as_ref()).await,
                 }
             } => {
                 let managed = match maybe_managed {
@@ -379,22 +413,23 @@ async fn drive_proxy(
                     }
                 };
                 // The first scalar exchange may have opened a PacketUp session.
-                let h3_packet_up = post_limit.is_some() || executor.as_ref().is_some_and(|executor| executor.packet_up_post_limit().is_some());
+                let packet_up = post_limit.is_some() || executor.as_ref().is_some_and(|executor| executor.packet_up_post_limit().is_some());
                 let mut end_after_upload = None;
                 for (managed, _work, mut exchange, execute_timed_out, mut queued) in completed {
                     if can_batch && exchange.is_ok() && let Some(Err(error)) = sent.next() {
-                        if h3_packet_up {
+                        if packet_up {
                             end_after_upload.get_or_insert("packet-up-upload-failed");
                         }
                         exchange = Err(error);
                     }
-                if h3_packet_up && exchange.is_err() && !can_batch {
+                if packet_up && exchange.is_err() && !can_batch {
                     end_after_upload.get_or_insert("packet-up-upload-failed");
                 }
                 if context.actor_stop.load(Ordering::Acquire) {
                     stop_reason = "generation-stop".to_owned();
                     break 'session;
                 }
+                receiver.finish_start(exchange.is_ok());
                 let validated = record_udp_exchange_result(
                     &upstream.proxy, managed.payload.len(), managed.dscp,
                     &context.event_file, &context.event_lock, &context.metrics,
@@ -403,7 +438,7 @@ async fn drive_proxy(
                 upstream.record_validated_response(validated);
                 queued.complete();
                 if execute_timed_out {
-                    if h3_packet_up {
+                    if packet_up {
                         end_after_upload = Some("execute-timeout");
                         continue;
                     }
@@ -479,8 +514,9 @@ async fn drive_proxy(
     });
     let queued_dropped = dequeued_dropped.load(Ordering::Relaxed)
         + deferred_dropped
+        + receiver.close()
         + finish_udp_actor_queue(
-            &mut receiver,
+            &mut receiver.rx,
             &context.metrics,
             |packet| packet.payload.len(),
             async {

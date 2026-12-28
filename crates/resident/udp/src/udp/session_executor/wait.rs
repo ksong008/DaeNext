@@ -13,8 +13,9 @@ impl UdpSessionExecutor {
             Self::VlessVision(session) => session.wait_response().await?,
             Self::Mieru(session) => session.wait_response().await?,
             Self::VlessStandard(session) => session.wait_response().await?,
-            Self::VlessXhttpH2(session) => session.wait_response().await?,
-            Self::VlessXhttpH3(session) => session.wait_response().await?,
+            Self::VlessXhttpH2(session) | Self::VlessXhttpH3(session) => {
+                session.wait_response().await?
+            }
             Self::Trojan(session) => session.wait_response().await?,
             Self::AnyTls(session) => session.wait_response().await?,
             Self::VmessAead(session) => session.wait_response().await?,

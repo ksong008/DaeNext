@@ -48,6 +48,7 @@ impl LocalSessions {
             shared,
             admission: session_admission,
             session_queue_depth: runtime_config.session_queue_depth,
+            udp_cold_start: runtime_config.udp_cold_start,
         };
         Self {
             context,

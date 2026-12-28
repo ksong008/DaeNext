@@ -48,6 +48,7 @@ pub struct Bbr {
     prev_in_flight_count: u64,
     exit_probe_rtt_at: Option<Instant>,
     probe_rtt_last_started_at: Option<Instant>,
+    last_busy_ack: Option<Instant>,
     min_rtt: Duration,
     exiting_quiescence: bool,
     pacing_rate: u64,
@@ -90,6 +91,7 @@ impl Bbr {
             prev_in_flight_count: 0,
             exit_probe_rtt_at: None,
             probe_rtt_last_started_at: None,
+            last_busy_ack: None,
             min_rtt: Default::default(),
             exiting_quiescence: false,
             pacing_rate: 0,
@@ -214,11 +216,33 @@ impl Bbr {
         }
     }
 
+    // A fresh path and an idle application have already drained the queue.
+    // Keepalive ACKs must not extend a busy period. Continuous traffic must
+    // still take its periodic ProbeRTT, even when every RTT sample is equal.
+    fn observe_activity(&mut self, now: Instant, app_limited: bool, min_rtt: Duration) {
+        if !self.config.probe_rtt_after_activity {
+            return;
+        }
+        let resumed = !app_limited
+            && self
+                .last_busy_ack
+                .replace(now)
+                .is_none_or(|last| now.saturating_duration_since(last) >= PROBE_RTT_INTERVAL);
+        if self.probe_rtt_last_started_at.is_none() || resumed {
+            self.probe_rtt_last_started_at = Some(now);
+            self.min_rtt = min_rtt;
+        }
+    }
+
     fn is_min_rtt_expired(&self, now: Instant, app_limited: bool) -> bool {
+        // An ACK batch may contain no eligible RTT sample (e.g. path validation).
+        if self.config.probe_rtt_after_activity && self.last_busy_ack != Some(now) {
+            return false;
+        }
         !app_limited
             && self
                 .probe_rtt_last_started_at
-                .map(|last| now.saturating_duration_since(last) > Duration::from_secs(10))
+                .map(|last| now.saturating_duration_since(last) > PROBE_RTT_INTERVAL)
                 .unwrap_or(true)
     }
 
@@ -435,6 +459,7 @@ impl Controller for Bbr {
             self.batch.short_path =
                 rtt.min() < Duration::from_millis(1) && rtt.get() < Duration::from_millis(3);
         }
+        self.observe_activity(now, app_limited, rtt.min());
         if self.is_min_rtt_expired(now, app_limited) || self.min_rtt > rtt.min() {
             self.min_rtt = rtt.min();
         }
@@ -532,7 +557,7 @@ impl Controller for Bbr {
     }
 
     fn clone_for_path(&self, now: Instant, mtu: u16) -> Box<dyn Controller> {
-        if self.config.short_path_batching {
+        if self.config.short_path_batching || self.config.probe_rtt_after_activity {
             return self.config.clone().build(now, mtu);
         }
         self.clone_box()
@@ -555,10 +580,18 @@ impl Controller for Bbr {
 #[derive(Debug, Clone)]
 pub struct BbrConfig {
     short_path_batching: bool,
+    probe_rtt_after_activity: bool,
     initial_window: u64,
 }
 
 impl BbrConfig {
+    /// Start the ProbeRTT interval at first use and after a full interval
+    /// without busy ACKs. Disabled by default.
+    pub fn probe_rtt_after_activity(&mut self, enabled: bool) -> &mut Self {
+        self.probe_rtt_after_activity = enabled;
+        self
+    }
+
     /// Permit bounded recovery of a persistently small window on a fast,
     /// sub-millisecond path. Disabled by default.
     pub fn short_path_batching(&mut self, enabled: bool) -> &mut Self {
@@ -579,6 +612,7 @@ impl Default for BbrConfig {
     fn default() -> Self {
         Self {
             short_path_batching: false,
+            probe_rtt_after_activity: false,
             initial_window: K_MAX_INITIAL_CONGESTION_WINDOW * BASE_DATAGRAM_SIZE,
         }
     }
@@ -677,6 +711,8 @@ impl LossState {
         self.lost_bytes != 0
     }
 }
+
+const PROBE_RTT_INTERVAL: Duration = Duration::from_secs(10);
 
 fn calculate_min_window(current_mtu: u64) -> u64 {
     4 * current_mtu

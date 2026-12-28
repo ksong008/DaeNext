@@ -57,24 +57,42 @@ impl XhttpXmuxH2Manager {
         }
     }
 
-    fn select_or_reserve_new(&mut self) -> XhttpXmuxH2SelectAction {
+    fn select_or_reserve_new(&mut self, grace: &mut OpeningGrace) -> XhttpXmuxH2SelectAction {
         if self.lifecycle.is_closing() {
             return XhttpXmuxH2SelectAction::Closed;
         }
         self.prune();
         let waiter = self.state_waiter();
-        self.select_or_reserve_new_with_waiter(waiter)
+        self.select_or_reserve_new_with_waiter(grace, waiter)
     }
 
     fn select_or_reserve_new_with_waiter(
         &mut self,
+        grace: &mut OpeningGrace,
         waiter: XhttpXmuxStateWait,
     ) -> XhttpXmuxH2SelectAction {
+        // Re-evaluate under the manager lock, without counting our previous reservation.
+        grace.pending = None;
         let (reusable_len, selected) =
             select_available_client(&self.clients, self.concurrency, |client| {
                 self.client_reusable(client)
                     .then_some(client.usage.as_ref())
             });
+        let opening = self.lifecycle.opening();
+        if self.connection_capacity.tracks_pending()
+            && opening != 0
+            && !self
+                .connection_capacity
+                .can_start_opening(reusable_len, opening)
+            && let Some(until) = grace.reserve(
+                Instant::now(),
+                &self.lifecycle,
+                selected.map_or(i32::MAX, |idx| self.clients[idx].usage.selection_load()),
+                self.concurrency,
+            )
+        {
+            return XhttpXmuxH2SelectAction::WaitForState(waiter.until(until));
+        }
         if reusable_len == 0 {
             return self.reserve_new_or_wait(reusable_len, waiter);
         }
@@ -90,6 +108,16 @@ impl XhttpXmuxH2Manager {
             return self.reserve_new_or_wait(reusable_len, waiter);
         };
         let client = &mut self.clients[index];
+        if !self.connection_capacity.tracks_pending()
+            && opening != 0
+            && let Some(until) = grace.deadline(
+                Instant::now(),
+                opening,
+                client.usage.open_usage.load(Ordering::Acquire),
+            )
+        {
+            return XhttpXmuxH2SelectAction::WaitForState(waiter.until(until));
+        }
         client.usage.consume_reuse(&mut client.left_usage);
         let selected = XhttpXmuxH2SelectedClient {
             sender: client.sender.clone(),
@@ -116,7 +144,7 @@ impl XhttpXmuxH2Manager {
 
     fn reserve_opening(&self) -> XhttpXmuxH2SelectAction {
         self.lifecycle
-            .reserve_opening()
+            .reserve_dial(self.connection_capacity.tracks_pending())
             .map(XhttpXmuxH2SelectAction::OpenNew)
             .unwrap_or(XhttpXmuxH2SelectAction::Closed)
     }
@@ -152,6 +180,7 @@ impl XhttpXmuxH2Manager {
             None
         };
         let usage = Arc::new(XhttpXmuxUsage {
+            pending: opening.pending.clone(),
             open_usage: AtomicI32::new(0),
             left_requests: AtomicI32::new(left_requests),
             accepting_requests: AtomicBool::new(true),
@@ -380,6 +409,7 @@ where
             .clone()
     };
     let mut new_sender = Some(new_sender);
+    let mut grace = OpeningGrace::default();
     loop {
         if manager.lifecycle.is_closing() {
             return Err(format!(
@@ -389,7 +419,7 @@ where
         }
         let action = {
             let mut manager = manager.manager.lock().await;
-            manager.select_or_reserve_new()
+            manager.select_or_reserve_new(&mut grace)
         };
         match action {
             XhttpXmuxH2SelectAction::Selected(selected) => {
@@ -412,6 +442,7 @@ where
                 .await??;
                 let mut state = manager.manager.lock().await;
                 let selected = state.complete_new_client(sender.take(), &opening)?;
+                drop(opening);
                 drop(state);
                 install_h2_release_reaper(&generation, &manager, &selected.lease);
                 return Ok(selected);

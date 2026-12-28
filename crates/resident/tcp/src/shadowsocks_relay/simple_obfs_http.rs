@@ -36,12 +36,6 @@ pub async fn relay_tcp_over_shadowsocks_simple_obfs_http_async(
         .write_all(&obfs_request)
         .await
         .map_err(|err| format!("write Shadowsocks simple-obfs request: {err}"))?;
-    let (response_head, response_leftover) = read_http_head_and_leftover_from_async_stream(proxy)
-        .await
-        .map_err(|err| format!("read Shadowsocks simple-obfs response head: {err}"))?;
-    validate_simple_obfs_http_response_status(&response_head)
-        .map_err(|err| format!("validate Shadowsocks simple-obfs response status: {err}"))?;
-
     let mut stats = DirectTcpRelayStats::default();
     if !initial_payload.is_empty() {
         stats.client_to_direct += initial_payload.len();
@@ -51,20 +45,10 @@ pub async fn relay_tcp_over_shadowsocks_simple_obfs_http_async(
         first_plain,
         encrypted_initial,
         obfs_request,
-        response_head,
         initial_payload,
     ));
 
     let (mut proxy_read, mut proxy_write) = proxy.split();
-    let mut proxy_reader = AsyncPrefixedStream::new(response_leftover, &mut proxy_read);
-    let mut proxy_reader = ::transport::PooledReader::new(&mut proxy_reader);
-    let mut server_salt = vec![0_u8; salt_len];
-    proxy_reader
-        .read_exact(&mut server_salt)
-        .await
-        .map_err(|err| format!("read Shadowsocks simple-obfs server salt: {err}"))?;
-    let mut decoder = AeadStreamCodec::new(cipher, password, &server_salt)
-        .map_err(|err| format!("create Shadowsocks simple-obfs response decoder: {err}"))?;
     let (progress, activity) = resident_duplex_progress();
     if stats.client_to_direct != 0 {
         progress.record_upload(stats.client_to_direct);
@@ -110,6 +94,17 @@ pub async fn relay_tcp_over_shadowsocks_simple_obfs_http_async(
     let download_progress = progress.clone();
     let download = async move {
         let mut inbound_write = inbound_write;
+        // The target may need the entire upload before sending its first byte.
+        let response_leftover = response_prefix(&mut proxy_read).await?;
+        let mut proxy_reader = AsyncPrefixedStream::new(response_leftover, &mut proxy_read);
+        let mut proxy_reader = ::transport::PooledReader::new(&mut proxy_reader);
+        let mut server_salt = vec![0_u8; salt_len];
+        proxy_reader
+            .read_exact(&mut server_salt)
+            .await
+            .map_err(|err| format!("read Shadowsocks simple-obfs server salt: {err}"))?;
+        let mut decoder = AeadStreamCodec::new(cipher, password, &server_salt)
+            .map_err(|err| format!("create Shadowsocks simple-obfs response decoder: {err}"))?;
         let mut buffer = Box::new([0_u8; SHADOWSOCKS_AEAD_TCP_DOWNLOAD_BUFFER_SIZE]);
         loop {
             match read_encrypted_chunk_in_place_from_async_stream(
@@ -152,4 +147,16 @@ pub async fn relay_tcp_over_shadowsocks_simple_obfs_http_async(
         Some(RESIDENT_TCP_HALF_CLOSE_DRAIN_IDLE_TIMEOUT),
     )
     .await
+}
+
+pub(super) async fn response_prefix(
+    reader: &mut (impl AsyncRead + Unpin),
+) -> Result<Vec<u8>, String> {
+    let (response_head, response_leftover) = read_http_head_and_leftover_from_async_stream(reader)
+        .await
+        .map_err(|err| format!("read Shadowsocks simple-obfs response head: {err}"))?;
+    validate_simple_obfs_http_response_status(&response_head)
+        .map_err(|err| format!("validate Shadowsocks simple-obfs response status: {err}"))?;
+
+    Ok(response_leftover)
 }

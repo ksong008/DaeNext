@@ -85,8 +85,9 @@ impl UdpSessionExecutor {
             Self::Mieru(session) => session.begin_dns_send(target, payload),
             Self::VlessStandard(session) => session.begin_dns_send(payload),
             Self::VlessVision(session) => session.begin_dns_send(payload),
-            Self::VlessXhttpH2(session) => session.begin_dns_send(payload),
-            Self::VlessXhttpH3(session) => session.begin_dns_send(payload),
+            Self::VlessXhttpH2(session) | Self::VlessXhttpH3(session) => {
+                session.begin_dns_send(payload)
+            }
             Self::Trojan(session) => session.begin_dns_send(target, payload),
             Self::VmessAead(session) => session.begin_dns_send(payload),
             Self::AnyTls(session) => session.begin_dns_send(payload),

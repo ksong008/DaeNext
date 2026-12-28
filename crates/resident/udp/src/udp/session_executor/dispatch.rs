@@ -83,11 +83,7 @@ impl UdpSessionExecutor {
                 .exchange(binding, original_dst, payload)
                 .await
                 .map(|response| (ResidentEventKind::UdpPacketFinished, response)),
-            Self::VlessXhttpH2(session) => session
-                .exchange(binding, original_dst, payload)
-                .await
-                .map(|response| (ResidentEventKind::UdpPacketFinished, response)),
-            Self::VlessXhttpH3(session) => session
+            Self::VlessXhttpH2(session) | Self::VlessXhttpH3(session) => session
                 .exchange(binding, original_dst, payload)
                 .await
                 .map(|response| (ResidentEventKind::UdpPacketFinished, response)),
@@ -134,8 +130,7 @@ impl UdpSessionExecutor {
             Self::VlessVision(session) => session.shutdown().await,
             Self::VlessStandard(session) => session.shutdown().await,
             Self::Mieru(session) => session.shutdown().await,
-            Self::VlessXhttpH2(session) => session.shutdown().await,
-            Self::VlessXhttpH3(session) => session.shutdown().await,
+            Self::VlessXhttpH2(session) | Self::VlessXhttpH3(session) => session.shutdown().await,
             Self::Dns
             | Self::ShadowsocksAead(_)
             | Self::Shadowsocks2022(_)
@@ -166,12 +161,11 @@ impl UdpSessionExecutor {
             Self::VlessStandard(session) => session.poll_response().await.map(|response| {
                 response.map(|response| (ResidentEventKind::UdpPacketFinished, response))
             }),
-            Self::VlessXhttpH2(session) => session.poll_response().await.map(|response| {
-                response.map(|response| (ResidentEventKind::UdpPacketFinished, response))
-            }),
-            Self::VlessXhttpH3(session) => session.poll_response().await.map(|response| {
-                response.map(|response| (ResidentEventKind::UdpPacketFinished, response))
-            }),
+            Self::VlessXhttpH2(session) | Self::VlessXhttpH3(session) => {
+                session.poll_response().await.map(|response| {
+                    response.map(|response| (ResidentEventKind::UdpPacketFinished, response))
+                })
+            }
             Self::Trojan(session) => session.poll_response().await.map(|response| {
                 response.map(|response| (ResidentEventKind::UdpPacketFinished, response))
             }),

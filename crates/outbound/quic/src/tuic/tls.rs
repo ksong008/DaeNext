@@ -88,7 +88,9 @@ pub(crate) fn tuic_transport_config(
     if let Some(congestion) = congestion {
         if congestion == QuicCongestionController::Bbr {
             let mut config = quinn::congestion::BbrConfig::default();
-            config.short_path_batching(true);
+            config
+                .short_path_batching(true)
+                .probe_rtt_after_activity(true);
             transport.congestion_controller_factory(Arc::new(config));
         } else {
             congestion.install(&mut transport);

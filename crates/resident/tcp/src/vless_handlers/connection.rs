@@ -1,6 +1,5 @@
 use super::*;
 use crate::acquire_vless_mux_logical_stream;
-use std::borrow::Cow;
 
 mod upgrade;
 pub use self::upgrade::{
@@ -517,83 +516,18 @@ pub async fn handle_vless_meek_tcp_connection_async(
         &initial_payload,
     )
     .map_err(|err| format!("build VLESS Meek TCP request: {err}"))?;
-    let mut stats = DirectTcpRelayStats::default();
-    if initial_payload_len != 0 {
-        stats.client_to_direct += initial_payload_len;
-        metrics.add_upload(initial_payload_len);
-    }
+    metrics.add_upload(initial_payload_len);
     drop(initial_payload);
-    let mut stripper = VlessResponseStripper::default();
-    let mut next_body = Some(first_payload);
-    let mut inbound_closed = false;
-    let mut last_activity = Instant::now();
-    let mut empty_poll_count = 0_usize;
-    let mut draining_download = false;
-    let mut inbound_buffer = [0_u8; 16 * 1024];
-
-    while !stop.load(Ordering::Relaxed) {
-        let body: Cow<'_, [u8]> = if let Some(body) = next_body.take() {
-            Cow::Owned(body)
-        } else {
-            // A nonempty response can be one chunk of a long download.
-            // Keep polling promptly while still giving ready uploads priority.
-            let read = if draining_download {
-                inbound.try_read(&mut inbound_buffer)
-            } else {
-                match time::timeout(
-                    Duration::from_millis(150),
-                    inbound.read(&mut inbound_buffer),
-                )
-                .await
-                {
-                    Ok(result) => result,
-                    Err(_) => Err(std::io::ErrorKind::WouldBlock.into()),
-                }
-            };
-            match read {
-                Ok(0) => {
-                    inbound_closed = true;
-                    Cow::Borrowed(&[])
-                }
-                Ok(read) => {
-                    stats.client_to_direct += read;
-                    metrics.add_upload(read);
-                    last_activity = Instant::now();
-                    empty_poll_count = 0;
-                    Cow::Borrowed(&inbound_buffer[..read])
-                }
-                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => Cow::Borrowed(&[]),
-                Err(err) if is_graceful_stream_close_error(&err) => {
-                    inbound_closed = true;
-                    Cow::Borrowed(&[])
-                }
-                Err(err) => return Err(format!("read inbound TCP for Meek relay: {err}")),
-            }
-        };
-
-        if body.is_empty() {
-            empty_poll_count = empty_poll_count.saturating_add(1);
-        }
-        let response = meek_round_trip_async(&selection.proxy, &options, body.as_ref()).await?;
-        let response_payload = stripper.consume(&response)?;
-        draining_download = !response_payload.is_empty();
-        if draining_download {
-            inbound
-                .write_all(&response_payload)
-                .await
-                .map_err(|err| format!("write Meek response payload to client: {err}"))?;
-            stats.direct_to_client += response_payload.len();
-            metrics.add_download(response_payload.len());
-            last_activity = Instant::now();
-            empty_poll_count = 0;
-        }
-        if inbound_closed && response_payload.is_empty() {
-            break;
-        }
-        if empty_poll_count >= 3 && last_activity.elapsed() > RESIDENT_TCP_IDLE_TIMEOUT {
-            break;
-        }
-    }
+    let mut stats = relay_tcp_over_vless_meek(
+        inbound,
+        &selection.proxy,
+        &options,
+        first_payload,
+        stop,
+        metrics,
+    )
+    .await?;
+    stats.client_to_direct += initial_payload_len;
 
     let mut event = generic_proxy_tcp_finished_event(
         peer,
