@@ -8,7 +8,7 @@ async fn poisoned_h2_registry_closes_connections_and_invalidates_old_openings() 
     let manager = XhttpXmuxManagerHandle::new(|lifecycle| {
         XhttpXmuxH2Manager::new(cancellation_test_plan(1), lifecycle)
     });
-    let opening = manager.lifecycle.reserve_opening().unwrap();
+    let opening = manager.lifecycle.reserve_dial(false).unwrap();
     let sender = open_test_h2_sender().await.unwrap();
     let abort = sender.connection_task.as_ref().unwrap().abort_handle();
     let selected = manager
@@ -488,7 +488,7 @@ async fn locked_h2_manager_is_drained_after_the_holder_releases_it() {
 
     assert!(manager.lifecycle.is_closing());
     assert!(matches!(
-        guard.select_or_reserve_new(),
+        guard.select_or_reserve_new(&mut OpeningGrace::default()),
         XhttpXmuxH2SelectAction::Closed
     ));
     drop(guard);

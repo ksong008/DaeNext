@@ -214,7 +214,11 @@ async fn xhttp_h2_emits_profile_receive_windows_and_pseudo_header_order() {
                 assert_eq!(connection[..9], [0, 0, 4, 8, 0, 0, 0, 0, 0]);
                 assert_eq!(
                     connection[9..],
-                    (resources.connection_receive_window_bytes() - 65_535).to_be_bytes()
+                    (resources
+                        .connection_receive_window_bytes()
+                        .max(4 * 1024 * 1024)
+                        - 65_535)
+                        .to_be_bytes()
                 );
                 tls.write_all(&[0, 0, 0, 4, 0, 0, 0, 0, 0]).await.unwrap();
                 loop {

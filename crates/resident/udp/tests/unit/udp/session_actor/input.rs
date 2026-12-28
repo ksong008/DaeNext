@@ -32,6 +32,7 @@ fn fixture(
     }));
     (
         UdpProxyFlow {
+            startup: None,
             sender,
             local: Some(Arc::downgrade(&local)),
         },

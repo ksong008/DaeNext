@@ -8,7 +8,7 @@ async fn parallelism_is_a_shared_budget_with_an_idle_retirement_fence() {
     assert_eq!(limit(Balanced, 4), 1);
     assert_eq!(limit(HighPerformance, 4), 3);
     let demand = Arc::<Demand>::default();
-    let leases: Vec<_> = (0..8).map(|_| demand.choose(|| 1)).collect();
+    let leases: Vec<_> = (0..8).map(|_| demand.choose(false, || 1)).collect();
     assert!(leases[..3].iter().all(|l| matches!(l, Stream::Primary(_))));
     assert_eq!(
         leases
@@ -63,7 +63,7 @@ async fn parallelism_is_a_shared_budget_with_an_idle_retirement_fence() {
 #[test]
 fn no_capacity_keeps_every_stream_on_the_primary() {
     let demand = Arc::<Demand>::default();
-    let leases: Vec<_> = (0..12).map(|_| demand.choose(|| 0)).collect();
+    let leases: Vec<_> = (0..12).map(|_| demand.choose(false, || 0)).collect();
     assert_eq!(demand.0.lock().unwrap().primary, 12);
     drop(leases);
     assert_eq!(demand.0.lock().unwrap().primary, 0);

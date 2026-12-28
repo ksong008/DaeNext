@@ -7,7 +7,7 @@ async fn poisoned_h3_registry_closes_lifecycle_and_preserves_admission_failure()
     let manager = XhttpXmuxManagerHandle::new(|lifecycle| {
         XhttpXmuxH3Manager::new(cancellation_test_plan(1), lifecycle)
     });
-    let opening = manager.lifecycle.reserve_opening().unwrap();
+    let opening = manager.lifecycle.reserve_dial(false).unwrap();
     generation
         .managers
         .lock()
@@ -36,7 +36,7 @@ async fn poisoned_h3_registry_closes_lifecycle_and_preserves_admission_failure()
     assert_eq!(report.managers, 1);
     assert_eq!(report.locked_managers, 0);
     assert!(!opening.is_current());
-    assert!(manager.lifecycle.reserve_opening().is_none());
+    assert!(manager.lifecycle.reserve_dial(false).is_none());
     assert!(cleanup_lock(&generation.managers).is_empty());
     assert!(generation.managers.is_poisoned());
 }
@@ -210,7 +210,7 @@ async fn locked_h3_manager_is_drained_after_the_holder_releases_it() {
 
     assert!(manager.lifecycle.is_closing());
     assert!(matches!(
-        guard.select_or_reserve_new(),
+        guard.select_or_reserve_new(&mut H3Acquisition::default()),
         XhttpXmuxH3SelectAction::Closed
     ));
     drop(guard);

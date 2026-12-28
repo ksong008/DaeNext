@@ -70,6 +70,7 @@ pub fn start_xhttp_xmux_generation_owner(
 
 pub fn xhttp_xmux_test_lease(left_requests: i32) -> (XhttpXmuxClientLease, Arc<XhttpXmuxUsage>) {
     let usage = Arc::new(XhttpXmuxUsage {
+        pending: None,
         open_usage: AtomicI32::new(0),
         left_requests: AtomicI32::new(left_requests),
         accepting_requests: AtomicBool::new(true),
