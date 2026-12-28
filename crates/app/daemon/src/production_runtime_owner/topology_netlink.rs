@@ -236,13 +236,23 @@ pub(super) fn assign_namespace_id(namespace: &File) -> io::Result<u32> {
         NETNSA_FD,
         &namespace.as_raw_fd().to_ne_bytes(),
     );
-    let mut assign = payload.clone();
+    let mut assign = payload;
     attr(&mut assign, NETNSA_NSID, &(-1_i32).to_ne_bytes());
     if let Err(error) = request(RTM_NEWNSID, 0, &assign, None)
         && error.raw_os_error() != Some(libc::EEXIST)
     {
         return Err(error);
     }
+    namespace_id(namespace)
+}
+
+pub(super) fn namespace_id(namespace: &File) -> io::Result<u32> {
+    let mut payload = vec![0; 4];
+    attr(
+        &mut payload,
+        NETNSA_FD,
+        &namespace.as_raw_fd().to_ne_bytes(),
+    );
     let response = request(RTM_GETNSID, 0, &payload, Some(RTM_NEWNSID))?;
     let attributes = response.get(4..).ok_or_else(malformed)?;
     let value = find_attr(attributes, NETNSA_NSID)?.ok_or_else(malformed)?;

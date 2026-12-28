@@ -311,11 +311,12 @@ fn create_proxy_session(
         return None;
     };
     let actor_id = allocate_actor_id(next_actor_id);
-    let (flow, driver) = UdpProxyFlow::new(
+    let (flow, driver) = UdpProxyFlow::with_cold_start(
         key.as_ref().clone(),
         upstream.clone(),
         context.shared.clone(),
         context.session_queue_depth,
+        context.udp_cold_start,
     );
     let local = driver.is_local();
     let future = run_driver(SessionKey::Proxy(key.clone()), actor_id, admission, driver);

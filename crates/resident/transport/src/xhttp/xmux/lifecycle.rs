@@ -1,5 +1,6 @@
-use std::sync::Arc;
+use std::sync::atomic::AtomicI32;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use super::{XhttpXmuxStateSignal, XhttpXmuxStateWait};
@@ -10,10 +11,12 @@ pub struct XhttpXmuxManagerLifecycle {
     generation: u64,
     closing: AtomicBool,
     opening: AtomicUsize,
+    pending: Mutex<Vec<Arc<AtomicI32>>>,
     state_signal: XhttpXmuxStateSignal,
 }
 
 pub struct XhttpXmuxOpeningLease {
+    pub(super) pending: Option<Arc<AtomicI32>>,
     lifecycle: Arc<XhttpXmuxManagerLifecycle>,
     generation: u64,
 }
@@ -29,11 +32,21 @@ impl XhttpXmuxManagerLifecycle {
             generation: NEXT_XHTTP_XMUX_MANAGER_GENERATION.fetch_add(1, Ordering::Relaxed),
             closing: AtomicBool::new(false),
             opening: AtomicUsize::new(0),
+            pending: Mutex::default(),
             state_signal: XhttpXmuxStateSignal::new(),
         })
     }
 
-    pub fn reserve_opening(self: &Arc<Self>) -> Option<XhttpXmuxOpeningLease> {
+    pub(super) fn least_pending(&self) -> Option<Arc<AtomicI32>> {
+        self.pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .min_by_key(|slot| slot.load(Ordering::Acquire))
+            .cloned()
+    }
+
+    pub(super) fn reserve_dial(self: &Arc<Self>, track: bool) -> Option<XhttpXmuxOpeningLease> {
         if self.is_closing() {
             return None;
         }
@@ -42,8 +55,17 @@ impl XhttpXmuxManagerLifecycle {
             self.release_opening();
             return None;
         }
+        let pending = track.then(|| {
+            let count = Arc::new(AtomicI32::new(0));
+            self.pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(Arc::clone(&count));
+            count
+        });
         self.state_signal.notify();
         Some(XhttpXmuxOpeningLease {
+            pending,
             lifecycle: Arc::clone(self),
             generation: self.generation,
         })
@@ -93,6 +115,13 @@ impl XhttpXmuxOpeningLease {
 
 impl Drop for XhttpXmuxOpeningLease {
     fn drop(&mut self) {
+        if let Some(count) = &self.pending {
+            self.lifecycle
+                .pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|slot| !Arc::ptr_eq(count, slot));
+        }
         self.lifecycle.release_opening();
     }
 }

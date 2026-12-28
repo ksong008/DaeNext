@@ -15,6 +15,7 @@ pub use self::proxied_doh3::ProxiedDoh3CleanupMetricObservation;
 use self::proxied_doh3::ProxiedDoh3CleanupMetrics;
 pub use self::traffic::{ResidentTrafficCounters, ResidentUdpWorkGuard, ResidentUdpWorkStage};
 
+mod cold;
 mod hot;
 mod snapshot;
 mod udp;
@@ -22,6 +23,7 @@ mod udp;
 #[derive(Debug, Default)]
 pub struct ResidentDataplaneMetrics {
     hot: hot::HotCounters,
+    udp_cold: cold::ColdCounters,
     active_tcp_connections: AtomicU64,
     tcp_admission_active: AtomicU64,
     tcp_admission_maximum_active: AtomicU64,

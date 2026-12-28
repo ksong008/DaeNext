@@ -161,6 +161,10 @@ pub struct PathStats {
 #[derive(Debug, Default, Copy, Clone)]
 #[non_exhaustive]
 pub struct ConnectionStats {
+    /// Advertised connection credit unused by incoming stream offsets, in bytes.
+    pub receive_credit: u64,
+    /// Current local MAX_DATA limit, including credit awaiting advertisement.
+    pub local_receive_limit: u64,
     /// Statistics about UDP datagrams transmitted on a connection
     pub udp_tx: UdpStats,
     /// Statistics about UDP datagrams received on a connection

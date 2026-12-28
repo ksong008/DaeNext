@@ -1,4 +1,5 @@
 use super::*;
+use crate::quic_pressure::{CreditCheck, RESAMPLE};
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -35,11 +36,30 @@ struct XhttpXmuxH3Manager {
     config: ResidentXhttpXmuxPlan,
     concurrency: i32,
     connection_capacity: XhttpXmuxConnectionCapacity,
+    normal: XhttpXmuxConnectionCapacity,
     clients: Vec<XhttpXmuxH3ClientEntry>,
     lifecycle: Arc<XhttpXmuxManagerLifecycle>,
 }
 
+// One review per acquisition, shared across all low-credit candidates.
+// Weak identity survives swap_remove without keeping the connection alive.
+#[derive(Default)]
+struct H3Acquisition {
+    grace: OpeningGrace,
+    checks: Vec<(Weak<XhttpXmuxUsage>, CreditCheck)>,
+}
+
+impl H3Acquisition {
+    fn stalled(&self, usage: &Arc<XhttpXmuxUsage>, sample: impl FnOnce() -> (u64, u64)) -> bool {
+        self.checks
+            .iter()
+            .find(|(id, _)| id.as_ptr() == Arc::as_ptr(usage))
+            .is_some_and(|(_, check)| check.stalled(sample()))
+    }
+}
+
 enum XhttpXmuxH3SelectAction {
+    Recheck,
     Selected(XhttpXmuxH3SelectedClient),
     OpenNew(XhttpXmuxOpeningLease),
     WaitForState(XhttpXmuxStateWait),
@@ -49,39 +69,98 @@ enum XhttpXmuxH3SelectAction {
 impl XhttpXmuxH3Manager {
     fn new(config: ResidentXhttpXmuxPlan, lifecycle: Arc<XhttpXmuxManagerLifecycle>) -> Self {
         let config = config.official_normalized();
+        let connection_capacity = XhttpXmuxConnectionCapacity::from_plan(&config);
         Self {
             concurrency: ResidentXhttpXmuxPlan::sample_range(config.max_concurrency),
-            connection_capacity: XhttpXmuxConnectionCapacity::from_plan(&config),
+            connection_capacity,
+            normal: connection_capacity.h3_normal(&config),
             config,
             clients: Vec::new(),
             lifecycle,
         }
     }
 
-    fn select_or_reserve_new(&mut self) -> XhttpXmuxH3SelectAction {
+    fn select_or_reserve_new(&mut self, request: &mut H3Acquisition) -> XhttpXmuxH3SelectAction {
         if self.lifecycle.is_closing() {
             return XhttpXmuxH3SelectAction::Closed;
         }
         self.prune();
         let waiter = self.state_waiter();
-        self.select_or_reserve_new_with_waiter(waiter)
+        self.select_or_reserve_new_with_waiter(request, waiter)
     }
 
     fn select_or_reserve_new_with_waiter(
         &mut self,
+        request: &mut H3Acquisition,
         waiter: XhttpXmuxStateWait,
     ) -> XhttpXmuxH3SelectAction {
-        let (reusable_len, selected) =
+        // Re-evaluate under the manager lock, without counting our previous reservation.
+        request.grace.pending = None;
+        let (reusable_len, mut selected) =
             select_available_client(&self.clients, self.concurrency, |client| {
                 self.client_reusable(client)
                     .then_some(client.usage.as_ref())
             });
+        let opening = self.lifecycle.opening();
+        if self.normal != self.connection_capacity
+            && let Some(idx) = selected
+        {
+            if request.checks.is_empty() {
+                if let Some(check) =
+                    CreditCheck::start(self.clients[idx].connection.receive_credit())
+                {
+                    request
+                        .checks
+                        .push((Arc::downgrade(&self.clients[idx].usage), check));
+                    for (i, client) in self.clients.iter().enumerate() {
+                        if idx != i
+                            && self.client_reusable(client)
+                            && let Some(check) =
+                                CreditCheck::start(client.connection.receive_credit())
+                        {
+                            request.checks.push((Arc::downgrade(&client.usage), check));
+                        }
+                    }
+                    return XhttpXmuxH3SelectAction::Recheck;
+                }
+            } else {
+                let (_, healthy) =
+                    select_available_client(&self.clients, self.concurrency, |client| {
+                        (self.client_reusable(client)
+                            && !request
+                                .stalled(&client.usage, || client.connection.receive_credit()))
+                        .then_some(client.usage.as_ref())
+                    });
+                if healthy.is_some() {
+                    selected = healthy;
+                } else if opening > 0 {
+                    return XhttpXmuxH3SelectAction::WaitForState(waiter);
+                } else if self.connection_capacity.can_open(reusable_len, opening) {
+                    return self.reserve_opening();
+                }
+                // A fully pressured pool at its hard cap can still make progress
+                // on the least loaded connection. Never evict an active stream.
+            }
+        }
+        let grace = &mut request.grace;
+        if self.connection_capacity.tracks_pending()
+            && opening != 0
+            && !self.normal.can_start_opening(reusable_len, opening)
+            && let Some(until) = grace.reserve(
+                Instant::now(),
+                &self.lifecycle,
+                selected.map_or(i32::MAX, |idx| self.clients[idx].usage.selection_load()),
+                self.concurrency,
+            )
+        {
+            return XhttpXmuxH3SelectAction::WaitForState(waiter.until(until));
+        }
         if reusable_len == 0 {
             return self.reserve_new_or_wait(reusable_len, waiter);
         }
 
         if self
-            .connection_capacity
+            .normal
             .should_fill_preferred(reusable_len, self.lifecycle.opening())
         {
             return self.reserve_opening();
@@ -91,6 +170,16 @@ impl XhttpXmuxH3Manager {
             return self.reserve_new_or_wait(reusable_len, waiter);
         };
         let client = &mut self.clients[index];
+        if !self.connection_capacity.tracks_pending()
+            && opening != 0
+            && let Some(until) = grace.deadline(
+                Instant::now(),
+                opening,
+                client.usage.open_usage.load(Ordering::Acquire),
+            )
+        {
+            return XhttpXmuxH3SelectAction::WaitForState(waiter.until(until));
+        }
         client.usage.consume_reuse(&mut client.left_usage);
         let selected = XhttpXmuxH3SelectedClient {
             client: client.client.clone(),
@@ -106,10 +195,7 @@ impl XhttpXmuxH3Manager {
         waiter: XhttpXmuxStateWait,
     ) -> XhttpXmuxH3SelectAction {
         let opening = self.lifecycle.opening();
-        if !self
-            .connection_capacity
-            .can_start_opening(live_len, opening)
-        {
+        if !self.normal.can_start_opening(live_len, opening) {
             return XhttpXmuxH3SelectAction::WaitForState(waiter);
         }
         self.reserve_opening()
@@ -117,7 +203,7 @@ impl XhttpXmuxH3Manager {
 
     fn reserve_opening(&self) -> XhttpXmuxH3SelectAction {
         self.lifecycle
-            .reserve_opening()
+            .reserve_dial(self.connection_capacity.tracks_pending())
             .map(XhttpXmuxH3SelectAction::OpenNew)
             .unwrap_or(XhttpXmuxH3SelectAction::Closed)
     }
@@ -153,6 +239,7 @@ impl XhttpXmuxH3Manager {
             None
         };
         let usage = Arc::new(XhttpXmuxUsage {
+            pending: opening.pending.clone(),
             open_usage: AtomicI32::new(0),
             left_requests: AtomicI32::new(left_requests),
             accepting_requests: AtomicBool::new(true),
@@ -203,6 +290,19 @@ impl XhttpXmuxH3Manager {
             } else {
                 index += 1;
             }
+        }
+        // Return a drained pool to its normal size on the next selection.
+        if self.normal != self.connection_capacity
+            && self.clients.len() > 2
+            && self.lifecycle.opening() == 0
+            && self.clients.iter().all(|c| c.usage.selection_load() == 0)
+        {
+            for client in self.clients.drain(2..) {
+                client
+                    .connection
+                    .abort_with_reason(b"resident xhttp h3 idle overflow");
+            }
+            changed = true;
         }
         if changed {
             self.lifecycle.notify();
@@ -386,6 +486,7 @@ where
             .clone()
     };
     let mut new_client = Some(new_client);
+    let mut request = H3Acquisition::default();
     loop {
         if manager.lifecycle.is_closing() {
             return Err(format!(
@@ -395,9 +496,10 @@ where
         }
         let action = {
             let mut manager = manager.manager.lock().await;
-            manager.select_or_reserve_new()
+            manager.select_or_reserve_new(&mut request)
         };
         match action {
+            XhttpXmuxH3SelectAction::Recheck => tokio::time::sleep(RESAMPLE).await,
             XhttpXmuxH3SelectAction::Selected(selected) => {
                 if manager.lifecycle.is_closing() {
                     return Err(format!(
@@ -418,6 +520,7 @@ where
                 .await??;
                 let mut state = manager.manager.lock().await;
                 let selected = state.complete_new_client(client.take(), &opening)?;
+                drop(opening);
                 drop(state);
                 install_h3_release_reaper(&generation, &manager, &selected.lease);
                 return Ok(selected);

@@ -94,7 +94,13 @@ pub(crate) fn setup_production_topology_with_link_mode(
     true
 }
 
-pub(crate) fn effective_dae_netns_id(steps: &[Value], requested_dae_netns_id: u32) -> u32 {
+// A topology lease skips namespace creation. The configured preference is not
+// the NSID assigned by the kernel, so resolve it from the live namespace FD
+// when the current startup has no assignment record.
+pub(crate) fn effective_dae_netns_id(
+    steps: &[Value],
+    lookup: impl FnOnce() -> std::io::Result<u32>,
+) -> std::io::Result<u32> {
     steps
         .iter()
         .rev()
@@ -104,5 +110,5 @@ pub(crate) fn effective_dae_netns_id(steps: &[Value], requested_dae_netns_id: u3
         })
         .and_then(|step| step["detail"]["effective_dae_netns_id"].as_u64())
         .and_then(|id| u32::try_from(id).ok())
-        .unwrap_or(requested_dae_netns_id)
+        .map_or_else(lookup, Ok)
 }

@@ -423,6 +423,10 @@ fn update_xhttp_h3_identity_part(digest: &mut Sha256, part: &[u8]) {
 }
 
 impl XhttpH3Connection {
+    pub(super) fn receive_credit(&self) -> (u64, u64) {
+        crate::quic_pressure::credit(&self.connection)
+    }
+
     pub async fn shutdown_until(mut self, reason: &[u8], deadline: time::Instant) -> bool {
         self.connection.close(0_u32.into(), reason);
         let endpoint = self.take_endpoint();

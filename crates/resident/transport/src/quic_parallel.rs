@@ -120,22 +120,28 @@ impl Drop for Stream {
 }
 
 impl Demand {
-    fn primary(self: &Arc<Self>) -> Stream {
+    pub(super) fn primary(self: &Arc<Self>) -> Stream {
         self.0.lock().unwrap_or_else(|p| p.into_inner()).primary += 1;
         Stream::Primary(Arc::clone(self))
     }
 
-    fn choose(self: &Arc<Self>, capacity: impl FnOnce() -> usize) -> Stream {
+    fn choose(self: &Arc<Self>, avoid_primary: bool, capacity: impl FnOnce() -> usize) -> Stream {
         let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
         let extra = state.extra.upgrade().or_else(|| {
-            if state.primary + 1 < PARALLEL_AT {
+            if !avoid_primary && state.primary + 1 < PARALLEL_AT {
                 return None;
             }
             let extra = Extra::reserve(capacity())?;
             state.extra = Arc::downgrade(&extra);
             Some(extra)
         });
-        if let Some(stream) = extra.and_then(|x| x.acquire(state.primary)) {
+        if let Some(stream) = extra.and_then(|x| {
+            if avoid_primary {
+                x.spill()
+            } else {
+                x.acquire(state.primary)
+            }
+        }) {
             return stream;
         }
         state.primary += 1;
@@ -152,7 +158,19 @@ impl Demand {
     where
         T: Future<Output = Result<L, String>>,
     {
-        let stream = self.choose(|| {
+        self.select_with_pressure(deadline, false, open).await
+    }
+
+    pub(super) async fn select_with_pressure<T, L>(
+        self: &Arc<Self>,
+        deadline: AbsoluteDeadline,
+        avoid_primary: bool,
+        open: impl FnOnce(Arc<Extra>, AbsoluteDeadline) -> T,
+    ) -> (Stream, Option<L>)
+    where
+        T: Future<Output = Result<L, String>>,
+    {
+        let stream = self.choose(avoid_primary, || {
             if ::lifecycle::quic_growth_paused() {
                 return 0;
             }

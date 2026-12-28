@@ -37,8 +37,8 @@ pub enum UdpSessionExecutor {
     Mieru(Box<MieruUdpSession>),
     VlessStandard(Box<VlessStandardUdpOverStreamSession>),
     VlessVision(Box<VlessXudpStreamSession>),
-    VlessXhttpH2(Box<VlessXhttpH2UdpSession>),
-    VlessXhttpH3(Box<VlessXhttpH3UdpSession>),
+    VlessXhttpH2(Box<VlessXhttpUdpSession>),
+    VlessXhttpH3(Box<VlessXhttpUdpSession>),
     Trojan(Box<TrojanUdpStreamSession>),
     VmessAead(Box<VmessAeadUdpOverTcpSession>),
     AnyTls(Box<AnyTlsPacketStreamSession>),
@@ -204,7 +204,7 @@ use self::socks5::Socks5UdpAssociateSession;
 use self::trojan::TrojanUdpStreamSession;
 #[cfg(any(test, feature = "test-support"))]
 pub use self::vless::vless_udp_length_frame;
-use self::vless::{VlessXhttpH2UdpSession, VlessXhttpH3UdpSession, VlessXudpStreamSession};
+use self::vless::{VlessXhttpUdpSession, VlessXudpStreamSession};
 use self::vless_standard::VlessStandardUdpOverStreamSession;
 
 #[cfg(test)]

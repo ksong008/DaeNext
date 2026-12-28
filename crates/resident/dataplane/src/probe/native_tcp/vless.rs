@@ -1,8 +1,6 @@
 use std::collections::VecDeque;
 use std::pin::Pin;
-use std::sync::atomic::Ordering;
 use std::task::{Context, Poll};
-use std::time::{Duration, Instant};
 
 use ::transport::{
     Hysteria2OwnerRegistryHandle, QuicEndpointCallerClass,
@@ -17,9 +15,7 @@ use stream::{
     vless::{VlessEncryptedStream, packet},
 };
 
-use super::super::super::SharedResidentStopSignal;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
-use tokio::time;
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 
 use super::super::super::client::open_async_resident_tls_client_with_binding;
 use super::super::super::plan::{
@@ -31,7 +27,7 @@ use super::super::super::{
     tcp::{
         AsyncPrefixedStream, TcpProxySelection, XhttpPacketUpParts, XhttpStreamParts,
         close_xhttp_download_client, close_xhttp_stream_upload_client, close_xhttp_upload_client,
-        meek_round_trip_async, open_grpc_h2_stream, open_h2_body_stream_with_deferred_response,
+        open_grpc_h2_stream, open_h2_body_stream_with_deferred_response,
         open_xhttp_packet_up_parts, open_xhttp_stream_parts, relay_tcp_over_deferred_h2_body,
         relay_tcp_over_grpc_h2, relay_tcp_over_vless_tls_async, relay_tcp_over_vless_vision_duplex,
         relay_tcp_over_vless_websocket_tls_async, relay_tcp_over_xhttp_packet_up,
@@ -394,10 +390,10 @@ fn open_vless_meek_native_tcp_tunnel(
     let metrics = ResidentDataplaneMetrics::default();
     Ok(spawn_native_tcp_relay(
         |mut relay_side, relay_stop| async move {
-            let _ = relay_tcp_over_vless_meek_native_async(
+            let _ = ::tcp::relay_tcp_over_vless_meek(
                 &mut relay_side,
-                binding,
-                options,
+                &binding,
+                &options,
                 first_payload,
                 relay_stop,
                 &metrics,
@@ -405,67 +401,6 @@ fn open_vless_meek_native_tcp_tunnel(
             .await;
         },
     ))
-}
-
-async fn relay_tcp_over_vless_meek_native_async(
-    inbound: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    binding: ResidentProxyBinding,
-    options: MeekRoundTripOptions,
-    first_payload: Vec<u8>,
-    stop: SharedResidentStopSignal,
-    metrics: &ResidentDataplaneMetrics,
-) -> Result<(), String> {
-    let mut stripper = VlessResponseStripper::default();
-    let mut next_body = Some(first_payload);
-    let mut inbound_closed = false;
-    let mut last_activity = Instant::now();
-    let mut empty_poll_count = 0_usize;
-
-    while !stop.load(Ordering::Relaxed) {
-        let body = if let Some(body) = next_body.take() {
-            body
-        } else {
-            let mut buf = [0_u8; 16 * 1024];
-            match time::timeout(Duration::from_millis(150), inbound.read(&mut buf)).await {
-                Ok(Ok(0)) => {
-                    inbound_closed = true;
-                    Vec::new()
-                }
-                Ok(Ok(read)) => {
-                    metrics.add_upload(read);
-                    last_activity = Instant::now();
-                    empty_poll_count = 0;
-                    buf[..read].to_vec()
-                }
-                Ok(Err(err)) => return Err(format!("read native VLESS Meek upload: {err}")),
-                Err(_) => Vec::new(),
-            }
-        };
-
-        if body.is_empty() {
-            empty_poll_count = empty_poll_count.saturating_add(1);
-        }
-        let response = meek_round_trip_async(&binding, &options, &body).await?;
-        let response_payload = stripper.consume(&response)?;
-        if !response_payload.is_empty() {
-            inbound
-                .write_all(&response_payload)
-                .await
-                .map_err(|err| format!("write native VLESS Meek response: {err}"))?;
-            metrics.add_download(response_payload.len());
-            last_activity = Instant::now();
-            empty_poll_count = 0;
-        }
-        if inbound_closed && response_payload.is_empty() {
-            break;
-        }
-        if empty_poll_count >= 3
-            && last_activity.elapsed() > super::super::super::RESIDENT_TCP_IDLE_TIMEOUT
-        {
-            break;
-        }
-    }
-    Ok(())
 }
 
 async fn open_vless_mux_native_tcp_tunnel(

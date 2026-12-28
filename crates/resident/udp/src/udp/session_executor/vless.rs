@@ -427,7 +427,7 @@ struct DnsXhttpUpload {
 }
 
 #[derive(Default)]
-pub(in crate::udp) struct VlessXhttpH2UdpSession {
+pub(in crate::udp) struct VlessXhttpUdpSession {
     dns_upload: Option<Arc<tokio::sync::Mutex<DnsXhttpUpload>>>,
     packet_upload: Option<XhttpUploadClient>,
     packet_pipeline: Option<XhttpPacketUpPipeline>,
@@ -446,11 +446,6 @@ pub(in crate::udp) struct VlessXhttpH2UdpSession {
     upload_http_version: Option<ResidentXhttpHttpVersion>,
     xhttp_mode: Option<ResidentXhttpMode>,
     fixed_target: UdpSessionFixedTarget,
-}
-
-#[derive(Default)]
-pub(in crate::udp) struct VlessXhttpH3UdpSession {
-    inner: VlessXhttpH2UdpSession,
 }
 
 fn check_vless_mux_datagram_len(payload: &[u8]) -> Result<(), String> {

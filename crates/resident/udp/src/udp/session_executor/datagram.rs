@@ -12,9 +12,30 @@ pub(super) struct DatagramRelay {
     pub(super) socket: Option<Arc<tokio::net::UdpSocket>>,
     pub(super) remote_candidates: Vec<SocketAddr>,
     pub(super) selected_index: usize,
-    response_buf: Vec<u8>,
-    response_buffer_reclaimed: bool,
-    response_buffer_last_used: Option<time::Instant>,
+}
+
+// One reusable receive area per worker. Only synchronous receive and decode
+// borrow it. A pending socket and a task migrating between workers own none.
+thread_local! {
+    static RESPONSE_SCRATCH: std::cell::Cell<Vec<u8>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
+struct ResponseScratch(Vec<u8>);
+
+impl ResponseScratch {
+    fn receive(socket: &tokio::net::UdpSocket) -> std::io::Result<(Self, SocketAddr)> {
+        let mut scratch = Self(RESPONSE_SCRATCH.take());
+        scratch.0.reserve_exact(UDP_DATAGRAM_RESPONSE_CAPACITY);
+        let (_, from) = socket.try_recv_buf_from(&mut scratch.0)?;
+        Ok((scratch, from))
+    }
+}
+
+impl Drop for ResponseScratch {
+    fn drop(&mut self) {
+        self.0.clear();
+        RESPONSE_SCRATCH.set(std::mem::take(&mut self.0));
+    }
 }
 
 impl DatagramRelay {
@@ -130,19 +151,12 @@ impl DatagramRelay {
         let Some(socket) = self.socket.as_ref() else {
             return Ok(None);
         };
-        // Tokio initializes only the received bytes. Keep room for a full
-        // datagram without touching 64 KiB of pages for every small flow.
-        self.response_buf.clear();
-        self.response_buf
-            .reserve_exact(UDP_DATAGRAM_RESPONSE_CAPACITY);
-        self.response_buffer_reclaimed = false;
-        self.response_buffer_last_used = Some(time::Instant::now());
-        match socket.try_recv_buf_from(&mut self.response_buf) {
-            Ok((read, from)) => {
+        match ResponseScratch::receive(socket) {
+            Ok((scratch, from)) => {
                 if from != self.remote_candidates[self.selected_index] {
                     return Ok(None);
                 }
-                decode(&self.response_buf[..read]).map(Some)
+                decode(&scratch.0).map(Some)
             }
             Err(err) if response_receive_is_pending(&err) => Ok(None),
             Err(err) => Err(format!("receive {label} UDP datagram: {err}")),
@@ -160,57 +174,38 @@ impl DatagramRelay {
         let Some(socket) = self.socket.as_ref() else {
             return Err(format!("{label} UDP relay socket is not initialized"));
         };
-        if self.response_buffer_reclaimed {
-            // Readiness can remain cached after the previous datagram. Peek
-            // without allocating or consuming it, including zero-length UDP,
-            // so a spurious readiness wake cannot refill an idle scratch buffer.
-            let mut probe = [0_u8; 1];
+        loop {
             socket
-                .peek_from(&mut probe)
+                .readable()
                 .await
                 .map_err(|err| format!("await {label} UDP response readiness: {err}"))?;
-        }
-        self.response_buffer_last_used
-            .get_or_insert_with(time::Instant::now);
-        loop {
-            self.response_buf.clear();
-            self.response_buf
-                .reserve_exact(UDP_DATAGRAM_RESPONSE_CAPACITY);
-            let (read, from) = socket
-                .recv_buf_from(&mut self.response_buf)
-                .await
-                .map_err(|err| format!("receive {label} UDP datagram: {err}"))?;
-            self.response_buffer_last_used = Some(time::Instant::now());
-            if from != self.remote_candidates[self.selected_index] {
-                continue;
+            match ResponseScratch::receive(socket) {
+                Ok((scratch, from)) => {
+                    if from == self.remote_candidates[self.selected_index] {
+                        return decode(&scratch.0);
+                    }
+                }
+                // try_recv_buf_from clears stale reactor readiness.
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => continue,
+                Err(err) => return Err(format!("receive {label} UDP datagram: {err}")),
             }
-            self.response_buffer_reclaimed = false;
-            return decode(&self.response_buf[..read]);
         }
     }
 
+    // Only the send batch still needs the actor's idle reclamation timer.
     pub(super) fn response_buffer_reclaim_deadline(
         &self,
         timeout: Duration,
     ) -> Option<time::Instant> {
-        self.response_buffer_last_used.map(|used| used + timeout)
+        self.batch.as_ref()?.last_flush.map(|used| used + timeout)
     }
 
     pub(super) fn has_response_buffer(&self) -> bool {
-        self.response_buf.capacity() != 0
+        self.batch.is_some()
     }
 
     pub(super) fn reclaim_response_buffer(&mut self) -> bool {
-        if !self.has_response_buffer() {
-            return false;
-        }
-        if self.batch_limit == 0 {
-            self.batch = None;
-        }
-        self.response_buf = Vec::new();
-        self.response_buffer_reclaimed = true;
-        self.response_buffer_last_used = None;
-        true
+        self.batch_limit == 0 && self.batch.take().is_some()
     }
 
     pub(super) async fn ensure_open(

@@ -45,6 +45,7 @@ struct ResidentUdpSessionShardContext {
     shared: Arc<UdpSessionSharedContext>,
     admission: Arc<ResidentUdpSessionAdmission>,
     session_queue_depth: usize,
+    udp_cold_start: bool,
 }
 
 impl Deref for ResidentUdpSessionShardContext {

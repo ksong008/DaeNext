@@ -89,6 +89,7 @@ impl ResidentDataplaneMetrics {
             "udpReplySocketIdleEvicted": self.udp_reply_socket_idle_evicted.load(Ordering::Relaxed),
             "udpReplyFailed": self.udp_reply_failed.load(Ordering::Relaxed),
         });
+        self.udp_cold.append_to(&mut snapshot);
         snapshot["udpProxyUploadCompleted"] =
             json!(self.udp_proxy_upload_completed.load(Ordering::Relaxed));
         snapshot["udpGenerationSnapshotReselected"] = json!(

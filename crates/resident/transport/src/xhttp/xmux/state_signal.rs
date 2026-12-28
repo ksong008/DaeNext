@@ -29,6 +29,11 @@ impl XhttpXmuxStateSignal {
 }
 
 impl XhttpXmuxStateWait {
+    pub(super) fn until(mut self, deadline: Instant) -> Self {
+        self.deadline = Some(self.deadline.map_or(deadline, |d| d.min(deadline)));
+        self
+    }
+
     pub async fn wait(mut self) {
         if let Some(deadline) = self.deadline {
             tokio::select! {

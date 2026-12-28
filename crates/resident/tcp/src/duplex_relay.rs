@@ -107,14 +107,41 @@ pub async fn run_resident_duplex_relay(
 }
 
 pub async fn run_resident_duplex_relay_borrowed(
-    mut upload: ResidentDuplexDirection<'_>,
-    mut download: ResidentDuplexDirection<'_>,
+    upload: ResidentDuplexDirection<'_>,
+    download: ResidentDuplexDirection<'_>,
     stop: SharedResidentStopSignal,
     progress: &ResidentDuplexProgress,
     activity: ResidentDuplexActivity,
     idle_error: &'static str,
     half_close_drain_timeout: Option<std::time::Duration>,
 ) -> Result<DirectTcpRelayStats, String> {
+    drive_duplex(
+        upload,
+        download,
+        stop,
+        progress,
+        activity,
+        idle_error,
+        half_close_drain_timeout,
+    )
+    .await
+}
+
+// The public entry points keep their Send bounds. Relays borrowing a local
+// stream can drive both directions in the same task without spawning.
+pub(super) async fn drive_duplex<U, D>(
+    mut upload: Pin<&mut U>,
+    mut download: Pin<&mut D>,
+    stop: SharedResidentStopSignal,
+    progress: &ResidentDuplexProgress,
+    activity: ResidentDuplexActivity,
+    idle_error: &'static str,
+    half_close_drain_timeout: Option<std::time::Duration>,
+) -> Result<DirectTcpRelayStats, String>
+where
+    U: Future<Output = Result<(), String>> + ?Sized,
+    D: Future<Output = Result<(), String>> + ?Sized,
+{
     let mut upload_done = false;
     let mut stop_listener = stop.listener();
     let mut timeout = RESIDENT_TCP_IDLE_TIMEOUT;

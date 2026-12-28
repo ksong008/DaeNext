@@ -13,8 +13,63 @@ use std::time::{Duration, Instant};
 #[cfg(test)]
 use crate::RESIDENT_RUNTIME_RESOURCE_DRAIN_GRACE;
 
-// A saturated connection still counts towards the pool limit. Sample only
-// available connections, without allocating a candidate list under the lock.
+// One deadline per acquisition. Pool notifications must not restart the wait.
+#[derive(Default)]
+struct OpeningGrace {
+    until: Option<Instant>,
+    pending: Option<PendingDial>,
+}
+
+// The same counter follows the opening lease into the published client.
+// Waiting requests hold no client lease or manager lock.
+struct PendingDial(Arc<AtomicI32>);
+
+impl Drop for PendingDial {
+    fn drop(&mut self) {
+        let previous = self.0.fetch_sub(1, Ordering::AcqRel);
+        debug_assert!(previous > 0);
+    }
+}
+
+impl OpeningGrace {
+    fn reserve(
+        &mut self,
+        now: Instant,
+        lifecycle: &XhttpXmuxManagerLifecycle,
+        live: i32,
+        concurrency: i32,
+    ) -> Option<Instant> {
+        if live <= 1 || lifecycle.is_closing() {
+            return None;
+        }
+        let count = lifecycle.least_pending()?;
+        // The opener already owns the first request.
+        let load = count.load(Ordering::Acquire).saturating_add(1);
+        if load >= live || (concurrency > 0 && load >= concurrency) {
+            return None;
+        }
+        let until = *self.until.get_or_insert(now + Duration::from_millis(8));
+        if now >= until {
+            return None;
+        }
+        count.fetch_add(1, Ordering::AcqRel);
+        self.pending = Some(PendingDial(count));
+        Some(until)
+    }
+
+    fn deadline(&mut self, now: Instant, opening: usize, busy: i32) -> Option<Instant> {
+        if opening == 0 || busy < 4 {
+            return None;
+        }
+        let until = *self
+            .until
+            .get_or_insert_with(|| now + std::time::Duration::from_millis(2));
+        (now < until).then_some(until)
+    }
+}
+
+// Saturated clients count towards the pool limit. Randomize ties among
+// the least loaded clients without allocating a list under the lock.
 fn select_available_client<T>(
     clients: &[T],
     concurrency: i32,
@@ -23,13 +78,24 @@ fn select_available_client<T>(
     let mut selected = None;
     let mut live = 0;
     let mut available = 0;
+    let mut least = i32::MAX;
     for (index, client) in clients.iter().enumerate() {
         let Some(usage) = reusable(client) else {
             continue;
         };
         live += 1;
+        // A cancelled waiter must never be responsible for waking a
+        // request blocked on the concurrency cap. Only leases use slots.
         if concurrency > 0 && usage.open_usage.load(Ordering::Acquire) >= concurrency {
             continue;
+        }
+        let active = usage.selection_load();
+        if active > least {
+            continue;
+        }
+        if active < least {
+            least = active;
+            available = 0;
         }
         available += 1;
         if available == 1 || fastrand::usize(..available) == 0 {
@@ -53,6 +119,8 @@ fn xmux_manager_metrics<M, C>(
             "retiringClients": Value::Null,
             "opening": Value::Null,
             "leases": Value::Null,
+            "minClientLeases": Value::Null,
+            "maxClientLeases": Value::Null,
             "lockedManagers": 1,
         });
     };
@@ -60,6 +128,8 @@ fn xmux_manager_metrics<M, C>(
     let mut retiring_clients = 0_usize;
     let mut opening = 0_usize;
     let mut leases = 0_usize;
+    let mut min_leases = usize::MAX;
+    let mut max_leases = 0_usize;
     let mut locked_managers = 0_usize;
     for manager in managers.values() {
         opening = opening.saturating_add(manager.lifecycle.opening());
@@ -74,7 +144,10 @@ fn xmux_manager_metrics<M, C>(
                 retiring_clients = retiring_clients.saturating_add(1);
             }
             let open = usage(client).open_usage.load(Ordering::Acquire);
-            leases = leases.saturating_add(open.max(0) as usize);
+            let open = open.max(0) as usize;
+            leases = leases.saturating_add(open);
+            min_leases = min_leases.min(open);
+            max_leases = max_leases.max(open);
         }
     }
     json!({
@@ -84,6 +157,8 @@ fn xmux_manager_metrics<M, C>(
         "retiringClients": retiring_clients,
         "opening": opening,
         "leases": leases,
+        "minClientLeases": min_leases.min(leases),
+        "maxClientLeases": max_leases,
         "lockedManagers": locked_managers,
     })
 }
@@ -276,6 +351,7 @@ where
 mod test_support;
 
 pub struct XhttpXmuxUsage {
+    pending: Option<Arc<AtomicI32>>,
     pub open_usage: AtomicI32,
     pub left_requests: AtomicI32,
     accepting_requests: AtomicBool,
@@ -361,6 +437,14 @@ impl XhttpXmuxRequestHandle {
 }
 
 impl XhttpXmuxUsage {
+    fn selection_load(&self) -> i32 {
+        self.open_usage.load(Ordering::Acquire).saturating_add(
+            self.pending
+                .as_ref()
+                .map_or(0, |n| n.load(Ordering::Acquire)),
+        )
+    }
+
     fn reusable(&self, left_usage: i32) -> bool {
         self.accepting_requests.load(Ordering::Acquire)
             && left_usage != 0
