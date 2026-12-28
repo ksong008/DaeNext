@@ -99,8 +99,10 @@ async fn partially_sent_batch_does_not_replay_accepted_prefix_and_recovers_after
 
 #[test]
 fn compact_batch_append_rolls_back_and_decays_large_capacity() {
-    let mut relay = DatagramRelay::default();
-    relay.batch_limit = 8;
+    let mut relay = DatagramRelay {
+        batch_limit: 8,
+        ..DatagramRelay::default()
+    };
     for i in 1..=3 {
         let dst = SocketAddr::from(([127, 0, 0, 1], 2000 + i));
         let result = relay.enqueue(|out| {
@@ -137,8 +139,10 @@ fn compact_batch_append_rolls_back_and_decays_large_capacity() {
 #[test]
 fn warmed_datagram_batch_encodes_without_heap_allocations() {
     use crate::udp::session_executor::tests::allocations::count;
-    let mut relay = DatagramRelay::default();
-    relay.batch_limit = 8;
+    let mut relay = DatagramRelay {
+        batch_limit: 8,
+        ..DatagramRelay::default()
+    };
     let encode = |relay: &mut DatagramRelay| {
         for i in 0..8 {
             let target = SocketAddr::from(([127, 0, 0, 1], 2100 + i));

@@ -320,7 +320,7 @@ async fn rejected_proxy_responses_and_pending_results_do_not_renew_session() {
 }
 
 #[tokio::test]
-async fn proxy_buffer_idle_deadline_slides_and_reallocation_waits_for_data() {
+async fn proxy_receive_does_not_retain_a_buffer_and_handles_late_large_packets() {
     let upstream = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let target = upstream.local_addr().unwrap();
     let binding = proxy(target);
@@ -332,17 +332,13 @@ async fn proxy_buffer_idle_deadline_slides_and_reallocation_waits_for_data() {
     let mut buf = [0; 2048];
     let (_, session) = upstream.recv_from(&mut buf).await.unwrap();
     let timeout = Duration::from_millis(60);
-    let initial = executor.response_buffer_reclaim_deadline(timeout).unwrap();
-    time::sleep(Duration::from_millis(20)).await;
+    assert!(executor.response_buffer_reclaim_deadline(timeout).is_none());
     upstream
         .send_to(&response(target, b"activity", 1), session)
         .await
         .unwrap();
     executor.wait_response().await.unwrap();
-    let renewed = executor.response_buffer_reclaim_deadline(timeout).unwrap();
-    assert!(renewed > initial);
-    assert!(!executor.reclaim_response_buffer_if_idle(initial, timeout));
-    assert!(executor.reclaim_response_buffer_if_idle(renewed, timeout));
+    assert!(executor.response_buffer_reclaim_deadline(timeout).is_none());
     assert!(!executor.has_response_buffer());
     assert!(
         time::timeout(Duration::from_millis(20), executor.wait_response())

@@ -38,6 +38,7 @@ fn selection_counts_busy_clients_and_excludes_retired_ones() {
 
 fn xmux_usage(left_requests: i32, unreusable_at: Option<Instant>) -> Arc<XhttpXmuxUsage> {
     Arc::new(XhttpXmuxUsage {
+        pending: None,
         open_usage: AtomicI32::new(0),
         left_requests: AtomicI32::new(left_requests),
         accepting_requests: AtomicBool::new(true),

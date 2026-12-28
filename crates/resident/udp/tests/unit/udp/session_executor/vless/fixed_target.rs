@@ -33,7 +33,7 @@ fn xudp_and_xhttp_responses_use_their_bound_targets() {
         .unwrap();
     assert_response_is_bound(xudp.response_result(b"xudp".to_vec()), target);
 
-    let mut xhttp = VlessXhttpH2UdpSession::default();
+    let mut xhttp = VlessXhttpUdpSession::default();
     xhttp
         .fixed_target
         .bind(target, "VLESS xHTTP UDP session")

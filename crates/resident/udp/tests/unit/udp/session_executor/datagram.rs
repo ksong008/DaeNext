@@ -159,10 +159,13 @@ async fn response_buffer_does_not_truncate_legal_udp_datagrams() {
         .unwrap()
         .unwrap();
         assert_eq!(response, payload);
-        assert_eq!(relay.response_buf.len(), payload_len);
+        assert!(!relay.has_response_buffer());
     }
-    assert!(relay.response_buf.capacity() >= UDP_DATAGRAM_RESPONSE_CAPACITY);
-    assert!(!relay.response_buffer_reclaimed);
+    assert!(
+        relay
+            .response_buffer_reclaim_deadline(TEST_RECEIVE_TIMEOUT)
+            .is_none()
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -187,8 +190,11 @@ async fn zero_length_response_remains_a_valid_datagram() {
     .unwrap()
     .unwrap();
     assert!(response.is_empty());
-    assert!(relay.response_buf.capacity() >= UDP_DATAGRAM_RESPONSE_CAPACITY);
-    assert!(!relay.response_buffer_reclaimed);
+    assert!(
+        relay
+            .response_buffer_reclaim_deadline(TEST_RECEIVE_TIMEOUT)
+            .is_none()
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -243,7 +249,7 @@ async fn would_block_receive_clears_stale_tokio_readiness() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn reclaimed_response_buffer_stays_released_until_socket_is_readable() {
+async fn idle_receive_does_not_retain_a_session_buffer() {
     let upstream = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
         .await
         .unwrap();
@@ -252,13 +258,11 @@ async fn reclaimed_response_buffer_stays_released_until_socket_is_readable() {
     let mut relay = DatagramRelay {
         socket: Some(relay_socket.into()),
         remote_candidates: vec![upstream.local_addr().unwrap()],
-        response_buf: vec![0_u8; UDP_DATAGRAM_RESPONSE_CAPACITY],
         ..DatagramRelay::default()
     };
 
-    assert!(relay.reclaim_response_buffer());
-    assert_eq!(relay.response_buf.capacity(), 0);
-    assert!(relay.response_buffer_reclaimed);
+    assert!(!relay.reclaim_response_buffer());
+    assert!(!relay.has_response_buffer());
     assert!(
         time::timeout(
             TEST_NO_DATAGRAM_TIMEOUT,
@@ -267,7 +271,7 @@ async fn reclaimed_response_buffer_stays_released_until_socket_is_readable() {
         .await
         .is_err()
     );
-    assert_eq!(relay.response_buf.capacity(), 0);
+    assert!(!relay.has_response_buffer());
 
     upstream
         .send_to(b"cold-response", relay_addr)
@@ -281,8 +285,11 @@ async fn reclaimed_response_buffer_stays_released_until_socket_is_readable() {
     .unwrap()
     .unwrap();
     assert_eq!(response, b"cold-response");
-    assert!(relay.response_buf.capacity() >= UDP_DATAGRAM_RESPONSE_CAPACITY);
-    assert!(!relay.response_buffer_reclaimed);
+    assert!(
+        relay
+            .response_buffer_reclaim_deadline(TEST_RECEIVE_TIMEOUT)
+            .is_none()
+    );
 }
 
 #[tokio::test]
