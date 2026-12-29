@@ -260,15 +260,27 @@ async fn resolve(
         .ecs
         .as_ref()
         .filter(|_| terminating && base.view_id == 0 && base.qclass == 1);
-    let stripped = match policy {
-        Some(p) => {
-            let (stripped, kept) = crate::edns::inspect_client_subnet(request, p.settings.strip)?;
-            if kept {
+    // Privacy applies before choosing who may generate a replacement.
+    // As-is and non-IN traffic never generate one. A view supplies its
+    // own prefix, bounded by the same opt-out, family and length rules.
+    let (stripped, kept) = match plan.ecs.as_ref() {
+        Some(p) if policy.is_some() || p.settings.strip || rule.is_some() => {
+            let client = crate::edns::inspect_client_subnet(request, p.settings.strip)?;
+            if client.1 {
                 p.report_client(action, request.packet());
             }
-            stripped
+            client
         }
-        None => None,
+        _ => (None, false),
+    };
+    let view_ecs = match (plan.views.ecs(base.view_id), stripped.as_ref()) {
+        _ if kept => None,
+        (Some(prefix), Some(limit)) if prefix.addr().is_ipv6() == limit.v6 => Some(
+            IpPrefix::new(prefix.addr(), prefix.bits().min(limit.bits))
+                .map_err(|e| e.to_string())?,
+        ),
+        (prefix, None) => prefix.cloned(),
+        _ => None,
     };
     let request = match &stripped {
         Some(client) => &DnsPacketView::parse(&client.wire).map_err(|e| e.to_string())?,
@@ -352,6 +364,7 @@ async fn resolve(
                 let primary = response_routing::Query {
                     plan,
                     request,
+                    view_ecs: view_ecs.as_ref(),
                     key: &key,
                     original_dst,
                     asis_transport,
@@ -429,6 +442,7 @@ async fn resolve(
         let query = response_routing::Query {
             plan,
             request,
+            view_ecs: view_ecs.as_ref(),
             key: &key,
             original_dst,
             asis_transport,

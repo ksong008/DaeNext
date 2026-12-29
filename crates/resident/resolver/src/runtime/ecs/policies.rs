@@ -103,13 +103,18 @@ impl Policies {
         })
     }
     pub(super) fn get(&self, rule: usize, u: &ResidentDnsUpstream) -> &Slot {
-        &self.slots[self.rules[rule].unwrap_or_else(|| self.upstreams[u.index as usize])]
+        &self.slots[self
+            .rule_slot(rule)
+            .unwrap_or_else(|| self.upstreams[u.index as usize])]
     }
     pub(super) fn targets(&self) -> impl Iterator<Item = &Mode> {
         self.slots.iter().map(|s| &s.mode)
     }
+    fn rule_slot(&self, rule: usize) -> Option<usize> {
+        self.rules[rule].filter(|_| REDIRECT.try_with(|_| ()).is_err())
+    }
     pub(super) fn override_at(&self, rule: usize) -> bool {
-        self.rules[rule].is_some()
+        self.rule_slot(rule).is_some()
     }
 }
 

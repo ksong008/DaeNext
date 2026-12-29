@@ -149,3 +149,136 @@ fn frozen_policy_and_inline_tag_survive_replacement() {
         Some(Prefix("1.1.1.0".parse().unwrap(), 24))
     );
 }
+
+#[tokio::test]
+async fn dual_stack_hostname_coalesces_and_reuses_preferred_prefix() {
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let v4 = socket.local_addr().unwrap();
+    let mut plan = plan(v4, "manual 9.9.9.0/24 2606:4700:1234::/56", "keep");
+    let ResidentDnsRequestAction::Upstream(u) = &mut plan.request_default_action else {
+        unreachable!()
+    };
+    u.target.host = "dual.example".to_string();
+    u.target.literal_addr = None;
+    u.target
+        .resolved_addrs
+        .complete_background_refresh(Ok(ResolvedHostAddrs {
+            addrs: vec![v4, SocketAddr::new("::1".parse().unwrap(), v4.port())],
+            valid_for: Duration::from_secs(60),
+        }));
+    let q = build_dns_query_packet(1, "dual.example", 1).unwrap();
+    let mut q2 = q.clone();
+    q2[1] = 2;
+    let (sent, other) = time::timeout(Duration::from_secs(3), async {
+        tokio::join!(
+            exchange(&plan, &socket, &q, 4),
+            handle_resident_dns_udp_async(&plan, v4, &q2)
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(other.unwrap()[1], 2);
+    assert!(sent.ends_with(&[24, 0, 9, 9, 9]));
+    assert_eq!(plan.cache.entry_count().unwrap(), 1);
+    time::timeout(
+        Duration::from_millis(500),
+        handle_resident_dns_udp_async(&plan, v4, &q),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(plan.cache.cache_metrics()["upstreamExchanges"], 1);
+}
+
+#[tokio::test]
+async fn response_redirect_uses_only_destination_policy() {
+    let a = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let b = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let addr = a.local_addr().unwrap();
+    let capture = async |s: &UdpSocket, octet: u8| {
+        let mut buf = [0; 1024];
+        let (n, client) = s.recv_from(&mut buf).await.unwrap();
+        s.send_to(&a_response_for_query(&buf[..n], [192, 0, 2, octet]), client)
+            .await
+            .unwrap();
+        buf[..n].to_vec()
+    };
+    for (dest, mode) in [
+        ("second", "off"),
+        ("second", "manual:9.9.9.0/24"),
+        ("ordered(second,third)", "off"),
+    ] {
+        let text = format!(
+            "global {{}}\nrouting {{}}\ndns {{\nupstream {{\nmain: 'udp://{addr}'\nsecond: 'udp://{}'\nthird: 'udp://127.0.0.1:1'\n}}\necs {{\nenabled: 'true'\nupstream.second: '{mode}'\n}}\nrouting {{\nrequest {{\nfallback: route(main, ecs:'manual:8.8.8.0/24')\n}}\nresponse {{\nip(192.0.2.1/32) -> {dest}\nfallback: accept\n}}\n}}\n}}",
+            b.local_addr().unwrap()
+        );
+        let cfg =
+            config::schema::build_config(&config::parser::parse_config(&text).unwrap()).unwrap();
+        let plan = build(&cfg).unwrap();
+        let wire = build_dns_query_packet(4, "hop.example", 1).unwrap();
+        let (reply, first, next) = time::timeout(Duration::from_secs(3), async {
+            tokio::join!(
+                handle_resident_dns_udp_async(&plan, addr, &wire),
+                capture(&a, 1),
+                capture(&b, 2)
+            )
+        })
+        .await
+        .unwrap();
+        assert!(reply.unwrap().ends_with(&[192, 0, 2, 2]));
+        assert!(first.ends_with(&[24, 0, 8, 8, 8]));
+        if mode == "off" {
+            assert!(
+                crate::edns::client_subnet(&DnsPacketView::parse(&next).unwrap(), true)
+                    .unwrap()
+                    .is_none()
+            );
+        } else {
+            assert!(next.ends_with(&[24, 0, 9, 9, 9]));
+        }
+    }
+}
+
+#[tokio::test]
+async fn client_strip_bounds_fixed_view_and_protects_asis() {
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let addr = socket.local_addr().unwrap();
+    let plain = build_dns_query_packet(7, "site.example", 1).unwrap();
+    for (view, client, tail) in [
+        ("main", "8.8.0.0/16", vec![]),
+        ("main ecs=9.9.9.0/24", "8.8.0.0/16", vec![0, 1, 16, 0, 9, 9]),
+        (
+            "main ecs=9.9.9.0/24",
+            "0.0.0.0/0",
+            vec![0, 8, 0, 4, 0, 1, 0, 0],
+        ),
+        ("main ecs=9.9.9.0/24", "2606:4700::/32", vec![]),
+        ("asis", "8.8.0.0/16", vec![]),
+    ] {
+        let mut cfg = config_for(addr, "fallback: main");
+        cfg.dns.ecs.push("client:strip".to_string());
+        if view != "asis" {
+            cfg.dns.views.push(format!("test: * * * A {view}"));
+        }
+        let mut plan = build(&cfg).unwrap();
+        if view == "asis" {
+            plan.request_default_action = ResidentDnsRequestAction::AsIs;
+        }
+        let wire = crate::edns::ecs_query(
+            &DnsPacketView::parse(&plain).unwrap(),
+            &IpPrefix::parse(client).unwrap(),
+        )
+        .unwrap();
+        let sent = exchange(&plan, &socket, &wire, 5).await;
+        if tail.is_empty() {
+            assert!(
+                crate::edns::client_subnet(&DnsPacketView::parse(&sent).unwrap(), true)
+                    .unwrap()
+                    .is_none()
+            );
+        } else {
+            assert!(sent.ends_with(&tail), "{sent:?}");
+        }
+        assert_eq!(plan.cache.entry_count().unwrap(), 0);
+    }
+}

@@ -5,6 +5,7 @@ use super::*;
 #[derive(Clone, Default)]
 pub(super) struct Decision {
     pub(super) prefix: Option<Prefix>,
+    pub(super) changed: bool,
     pub(super) trial: Option<Arc<cooldown::Trial>>,
 }
 
@@ -20,6 +21,7 @@ tokio::task_local! {
 pub(super) fn decide(s: &Session, u: &ResidentDnsUpstream, t: &Target, wire: &[u8]) -> Decision {
     let compute = || {
         let mut trial = None;
+        let mut changed = false;
         let mut current = s.prefix(u, t);
         if let Some(expected) = s.expected(u.index)
             && *expected != current
@@ -29,7 +31,7 @@ pub(super) fn decide(s: &Session, u: &ResidentDnsUpstream, t: &Target, wire: &[u
             if expected.is_none() {
                 current = None;
             } else {
-                s.changed.store(true, Ordering::Release);
+                changed = true;
             }
         }
         // An expired gate may have many contenders already admitted under
@@ -57,6 +59,7 @@ pub(super) fn decide(s: &Session, u: &ResidentDnsUpstream, t: &Target, wire: &[u
         }
         Decision {
             prefix: current,
+            changed,
             trial,
         }
     };
@@ -81,8 +84,10 @@ pub(super) fn decide(s: &Session, u: &ResidentDnsUpstream, t: &Target, wire: &[u
                     && original.decision.prefix.is_some()
                     && !config::ecs::public_ip(t.target.ip()))
             {
-                s.changed.store(true, Ordering::Release);
-                return Decision::default();
+                return Decision {
+                    changed: true,
+                    ..Decision::default()
+                };
             }
             original.decision.clone()
         })
