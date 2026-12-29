@@ -484,7 +484,7 @@ async fn forward_dns_over_quic_connection(
             .map_err(|err| format!("finish DNS QUIC request stream: {err}"))?;
         let response = read_dns_tcp_message_async(&mut stream.recv).await?;
         stream.complete = true;
-        restore_owned_dns_response_id(payload, response)
+        restore_doq_id(payload, response)
     })
     .await
     .map_err(|_| "DNS QUIC exchange timeout".to_owned())?
@@ -615,6 +615,13 @@ pub fn managed_dns_quic_endpoint_context(
             remote.as_bytes(),
         ],
     )
+}
+
+fn restore_doq_id(payload: &[u8], response: Vec<u8>) -> Result<Vec<u8>, String> {
+    if response.get(..2) != Some(&[0, 0]) {
+        return Err("nonzero or missing DoQ response ID".into());
+    }
+    restore_owned_dns_response_id(payload, response)
 }
 
 #[cfg(test)]

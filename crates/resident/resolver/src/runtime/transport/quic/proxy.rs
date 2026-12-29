@@ -449,7 +449,7 @@ async fn forward_proxy_dns_over_quic(
         )
         .await?;
     stream.complete = true;
-    restore_owned_dns_response_id(payload, response).map_err(|error| {
+    super::restore_doq_id(payload, response).map_err(|error| {
         ProxyDnsRequestError::new(
             ProxyDnsRequestStage::Read,
             ProxyDnsRequestFailure::Protocol,
