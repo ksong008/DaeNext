@@ -268,12 +268,20 @@ pub(crate) fn finish_ecs(
     Ok(scope)
 }
 
+/// A nonzero limit survives removal of the client's address. An explicit
+/// zero stays on the wire as an opt-out, including on a plain upstream.
+pub(crate) struct StrippedSubnet {
+    pub wire: Vec<u8>,
+    pub v6: bool,
+    pub bits: u8,
+}
+
 /// Validate EDNS option 8 before forwarding. Only remove it from a single
 /// final OPT, so no offsets in subsequent records or signatures can change.
 pub(crate) fn client_subnet(
     request: &DnsPacketView<'_>,
     strip: bool,
-) -> Result<Option<Vec<u8>>, String> {
+) -> Result<Option<StrippedSubnet>, String> {
     let Some(opt) = inspect(request)? else {
         return Ok(None);
     };
@@ -321,9 +329,20 @@ pub(crate) fn client_subnet(
     {
         return Err("cannot safely remove client ECS".into());
     }
+    let bits = packet[range.start + 6];
+    if bits == 0 {
+        // A recursive server may derive ECS from the transport peer when
+        // option 8 is absent. Preserve FAMILY and the explicit zero length.
+        return Ok(None);
+    }
+    let v6 = packet[range.start + 5] == 2;
     let mut out = packet.to_vec();
     out.drain(range);
     let len = (out.len() - start) as u16;
     out[start - 2..start].copy_from_slice(&len.to_be_bytes());
-    Ok(Some(out))
+    Ok(Some(StrippedSubnet {
+        wire: out,
+        v6,
+        bits,
+    }))
 }

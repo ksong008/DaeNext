@@ -116,7 +116,9 @@ impl Observation {
         } else {
             self.expires = now;
             self.failures = (self.failures + 1).min(6);
-            self.refresh = now + interval.min(Duration::from_secs(5 << self.failures));
+            // Jitter after capping, so paths remain staggered at the ceiling.
+            let cap = interval.min(Duration::from_secs(5 << self.failures));
+            self.refresh = now + cap.mul_f64(fastrand::u32(850..=1000) as f64 / 1000.0);
         }
     }
 }

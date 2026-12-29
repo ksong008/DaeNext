@@ -284,3 +284,144 @@ async fn refused_without_our_injection_is_not_retried() {
         assert_eq!(plan.cache.cache_metrics()["upstreamExchanges"], 1);
     }
 }
+
+#[tokio::test]
+async fn strip_preserves_opt_out_and_never_extends_client_source() {
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let addr = socket.local_addr().unwrap();
+    let raw = build_dns_query_packet(25, "privacy.example", 1).unwrap();
+    let req = DnsPacketView::parse(&raw).unwrap();
+    for mode in ["off", "manual 9.9.11.0/24"] {
+        let plan = plan(addr, mode, "strip");
+        for ip in ["0.0.0.0", "::"] {
+            let prefix = IpPrefix::new(ip.parse().unwrap(), 0).unwrap();
+            let wire = crate::edns::ecs_query(&req, &prefix).unwrap();
+            let sent = exchange(&plan, &socket, &wire, 1).await;
+            assert_eq!(&sent[2..], &wire[2..]);
+        }
+        assert_eq!(plan.cache.entry_count().unwrap(), 0);
+    }
+    let plan = plan(addr, "manual 9.9.11.0/24", "strip");
+    for (ip, bits, want) in [
+        ("8.8.0.0", 16, Some(16)),
+        ("8.8.0.0", 21, Some(21)),
+        ("8.8.8.8", 32, Some(24)),
+        ("2606:4700::", 48, None),
+    ] {
+        let client = IpPrefix::new(ip.parse().unwrap(), bits).unwrap();
+        let wire = crate::edns::ecs_query(&req, &client).unwrap();
+        let sent = exchange(&plan, &socket, &wire, 2).await;
+        let view = DnsPacketView::parse(&sent).unwrap();
+        match want {
+            Some(n) => {
+                let Prefix(masked, _) = Prefix::masked("9.9.11.0".parse().unwrap(), n).unwrap();
+                let expected =
+                    crate::edns::ecs_query(&req, &IpPrefix::new(masked, n).unwrap()).unwrap();
+                assert_eq!(&sent[2..], &expected[2..]);
+            }
+            None => assert!(crate::edns::client_subnet(&view, true).unwrap().is_none()),
+        }
+    }
+    assert_eq!(plan.cache.entry_count().unwrap(), 0);
+}
+
+async fn assert_exchanges(
+    plan: &ResidentDnsPlan,
+    socket: &UdpSocket,
+    name: &str,
+    expected: &[(bool, u8)],
+) {
+    let addr = socket.local_addr().unwrap();
+    let query = build_dns_query_packet(11, name, 1).unwrap();
+    let mock = async {
+        let mut buf = [0; 1024];
+        for &(want, code) in expected {
+            let (n, client) = socket.recv_from(&mut buf).await.unwrap();
+            let view = DnsPacketView::parse(&buf[..n]).unwrap();
+            assert_eq!(
+                crate::edns::client_subnet(&view, true).unwrap().is_some(),
+                want
+            );
+            let mut response = if code == 0 {
+                a_response_for_query(&buf[..n], [192, 0, 2, 7])
+            } else {
+                buf[..view.answer_offset()].to_vec()
+            };
+            response[11] = 0;
+            response[2] = 0x81;
+            response[3] = 0x80 | code;
+            socket.send_to(&response, client).await.unwrap();
+        }
+    };
+    let (result, ()) = time::timeout(Duration::from_secs(2), async {
+        tokio::join!(handle_resident_dns_udp_async(plan, addr, &query), mock)
+    })
+    .await
+    .unwrap();
+    assert_eq!(result.unwrap()[3] & 15, expected.last().map_or(0, |e| e.1));
+}
+
+#[tokio::test]
+async fn incompatible_uses_plain_partition_only_after_confirmed_fallback() {
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    for code in [1, 4] {
+        let plan = plan(socket.local_addr().unwrap(), "manual 8.8.8.0/24", "keep");
+        for bad in ["bad1.example", "bad2.example"] {
+            assert_exchanges(&plan, &socket, bad, &[(true, code), (false, code)]).await;
+        }
+        for q in ["a.example", "a.example", "b.example"] {
+            assert_exchanges(&plan, &socket, q, &[(true, code), (false, 0)]).await;
+        }
+        assert_eq!(plan.cache.entry_count().unwrap(), 0);
+        assert_exchanges(&plan, &socket, "c.example", &[(false, 0)]).await;
+        assert_exchanges(&plan, &socket, "c.example", &[]).await;
+        assert_eq!(plan.cache.entry_count().unwrap(), 1);
+        let policy = plan.ecs.as_ref().unwrap();
+        let prefix = Prefix("8.8.8.0".parse().unwrap(), 24);
+        let key = DnsCacheKey {
+            qname: "c.example.".into(),
+            qtype: 1,
+            qclass: 1,
+            view_id: 0,
+        };
+        let cooldown::Decision::Trial(trial) = policy.cooldown.check(
+            0,
+            prefix,
+            &key,
+            std::time::Instant::now() + cooldown::PERIOD,
+            true,
+        ) else {
+            panic!("not cooling")
+        };
+        policy.cooldown.recovered(0, prefix, &trial);
+        assert_exchanges(&plan, &socket, "c.example", &[(true, 0)]).await;
+        assert_eq!(plan.cache.entry_count().unwrap(), 2);
+    }
+}
+
+#[tokio::test]
+async fn refused_does_not_disable_an_unrelated_name() {
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let plan = plan(socket.local_addr().unwrap(), "manual 8.8.8.0/24", "keep");
+    assert_exchanges(&plan, &socket, "one.example", &[(true, 5), (false, 0)]).await;
+    assert_exchanges(&plan, &socket, "two.example", &[(true, 0)]).await;
+    assert_exchanges(&plan, &socket, "one.example", &[(false, 0)]).await;
+}
+
+#[tokio::test]
+async fn strip_limits_ipv6_on_non_octet_boundaries() {
+    let socket = UdpSocket::bind("[::1]:0").await.unwrap();
+    let addr = socket.local_addr().unwrap();
+    let plan = plan(addr, "manual 2606:4700:abcd:ee00::/56", "strip");
+    let raw = build_dns_query_packet(56, "privacy.example", 1).unwrap();
+    let req = DnsPacketView::parse(&raw).unwrap();
+    for bits in [0, 47, 56, 64] {
+        let ip = IpPrefix::new("2001:4860::".parse().unwrap(), bits).unwrap();
+        let client = crate::edns::ecs_query(&req, &ip).unwrap();
+        let sent = exchange(&plan, &socket, &client, 1).await;
+        let prefix = IpPrefix::new("2606:4700:abcd:ee00::".parse().unwrap(), bits.min(56)).unwrap();
+        let expected = crate::edns::ecs_query(&req, &prefix).unwrap();
+        assert_eq!(&sent[2..], &expected[2..]);
+    }
+    assert_eq!(plan.cache.entry_count().unwrap(), 0);
+}
