@@ -377,7 +377,13 @@ fn resident_proxy_plans(
 ) -> Result<(BTreeMap<u8, ResidentProxyGroupPlan>, Option<u8>), String> {
     let mut proxies = BTreeMap::new();
     let mut default_outbound = None;
-    for outbound in referenced_user_outbounds(config) {
+    let mut outbounds = referenced_user_outbounds(config);
+    for group in config::ecs::groups(&config.dns)? {
+        if !outbounds.contains(&group) {
+            outbounds.push(group);
+        }
+    }
+    for outbound in outbounds {
         if node_links.contains_key(&outbound) {
             return Err(format!(
                 "resident dataplane cannot assign direct node outbound {outbound} to a stable compatible outbound index; put the node behind a group before enabling Rust resident dataplane",

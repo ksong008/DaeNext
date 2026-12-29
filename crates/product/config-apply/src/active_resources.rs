@@ -142,8 +142,10 @@ struct NodeRow {
 pub(crate) fn runtime_resources(
     conn: &Connection,
     routing_raw: &str,
+    dns_raw: &str,
 ) -> io::Result<RuntimeResources> {
-    let names = referenced_groups(routing_raw)?;
+    let mut names = referenced_groups(routing_raw)?;
+    names.extend(service_base::product_dns_egress_groups(dns_raw)?);
     // A direct binding and a subscription can return the same row. Decode
     // its strings once and keep only the row index in both lists.
     let mut resolver_by_subscription = BTreeMap::new();

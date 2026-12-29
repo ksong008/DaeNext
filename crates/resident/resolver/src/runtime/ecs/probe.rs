@@ -1,8 +1,23 @@
 //! On-demand refresh. The DNS path only consults memory and schedules work.
 //! Each registry owns a fixed pair of services for one configuration generation.
+use super::snapshot::Snapshot;
 use super::*;
 use ResidentDnsUpstreamSelection::{Direct, Proxy};
 use config::ecs::public_ip;
+type Owner = (usize, SocketAddr);
+fn owner_for(slot: &policies::Slot, target: SocketAddr) -> Owner {
+    // Explicit targets are independent of resolver address rotation.
+    let key = if matches!(slot.mode, Mode::Auto) {
+        target
+    } else if target.is_ipv6() {
+        SocketAddr::from(([0u16; 8], 0))
+    } else {
+        SocketAddr::from(([0, 0, 0, 0], 0))
+    };
+    (slot.id, key)
+}
+type Listener = (Arc<Snapshot>, ResidentDnsUpstreamSelection);
+const RETAIN: Duration = Duration::from_secs(15 * 60);
 
 use tokio::sync::watch;
 
@@ -67,7 +82,9 @@ struct Observation {
     task: Option<tokio::task::AbortHandle>,
     activity: Option<watch::Sender<IdleDeadline>>,
     last: u64,
-    users: BTreeMap<(u8, SocketAddr), u64>,
+    users: BTreeMap<Owner, u64>,
+    listeners: BTreeMap<Owner, Listener>,
+    idle_since: Option<Instant>,
 }
 impl Observation {
     fn empty(now: Instant) -> Self {
@@ -81,9 +98,12 @@ impl Observation {
             activity: None,
             last: 0,
             users: BTreeMap::new(),
+            listeners: Default::default(),
+            idle_since: None,
         }
     }
-    fn attach(&mut self, owner: (u8, SocketAddr), sequence: u64) {
+    fn attach(&mut self, owner: Owner, sequence: u64) {
+        self.idle_since = None;
         if self.users.is_empty()
             && let Some(tx) = &self.activity
         {
@@ -92,6 +112,19 @@ impl Observation {
         self.users.insert(owner, sequence);
     }
 
+    fn publish(&self) {
+        for (snapshot, selection) in self.listeners.values() {
+            snapshot.publish(
+                selection,
+                self.prefix,
+                self.refresh.min(if self.prefix.is_some() {
+                    self.expires
+                } else {
+                    self.refresh
+                }),
+            );
+        }
+    }
     // Cancellation is not a network failure. Bound repeated restarts on
     // rapidly alternating routes without delaying the newly selected route.
     fn cancelled(&mut self, now: Instant) {
@@ -131,13 +164,14 @@ fn timestamp() -> u64 {
 #[derive(Debug, Default)]
 struct State {
     entries: BTreeMap<Path, Observation>,
-    // One consumer per upstream and candidate. An older request that resumes
+    // One consumer per policy and candidate. An older request that resumes
     // after a switch may read its old observation, but never reclaim ownership.
-    owners: BTreeMap<(u8, SocketAddr), (u64, Path)>,
+    owners: BTreeMap<Owner, (u64, Path)>,
+    sweep: Option<Instant>,
     closed: bool,
 }
 impl State {
-    fn select(&mut self, slot: (u8, SocketAddr), sequence: u64, path: &Path) -> bool {
+    fn select(&mut self, slot: Owner, sequence: u64, path: &Path) -> bool {
         if let Some((old_seq, old)) = self.owners.get(&slot) {
             if *old_seq > sequence {
                 return false;
@@ -146,6 +180,12 @@ impl State {
                 && let Some(entry) = self.entries.get_mut(old)
             {
                 entry.users.remove(&slot);
+                if let Some((s, _)) = entry.listeners.remove(&slot) {
+                    s.clear();
+                }
+                if entry.users.is_empty() {
+                    entry.idle_since = Some(Instant::now());
+                }
                 if entry.users.is_empty()
                     && let Some(tx) = &entry.activity
                 {
@@ -154,19 +194,26 @@ impl State {
             }
         }
         if self.owners.len() >= 2048 && !self.owners.contains_key(&slot) {
-            // Do not permanently exclude new candidate addresses after DNS rotation.
-            self.owners
-                .retain(|_, (_, p)| self.entries.get(p).is_some_and(|e| e.task.is_some()));
-            if self.owners.len() >= 2048 {
-                return false;
-            }
+            return false;
         }
         self.owners.insert(slot, (sequence, path.clone()));
         true
     }
+    fn reap(&mut self, now: Instant) {
+        if self.sweep.is_some_and(|d| d > now) {
+            return;
+        }
+        self.sweep = Some(now + Duration::from_secs(30));
+        self.entries
+            .retain(|_, e| e.task.is_some() || e.idle_since.is_none_or(|t| now < t + RETAIN));
+        self.owners.retain(|_, (_, p)| self.entries.contains_key(p));
+    }
     fn cancel(&mut self) {
         self.closed = true;
         for v in self.entries.values_mut() {
+            for (s, _) in v.listeners.values() {
+                s.clear();
+            }
             v.activity = None;
             if let Some(h) = v.task.take() {
                 h.abort();
@@ -238,9 +285,10 @@ impl Registry {
             table.cancel();
         }
     }
-    pub(super) fn status(&self, t: &Target) -> (&'static str, u64) {
+    pub(super) fn status(&self, slot: &policies::Slot, target: SocketAddr) -> (&'static str, u64) {
         if let Ok(table) = self.observations.lock()
-            && let Some(e) = table.entries.get(&Path::new(t))
+            && let Some((_, path)) = table.owners.get(&owner_for(slot, target))
+            && let Some(e) = table.entries.get(path)
         {
             let status = if e.task.is_some() {
                 "probing"
@@ -258,6 +306,7 @@ impl Registry {
             ("unavailable", 0)
         }
     }
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn lookup(
         &self,
         t: &Target,
@@ -265,22 +314,37 @@ impl Registry {
         u: &ResidentDnsUpstream,
         sequence: u64,
         events: &Events,
+        slot: &policies::Slot,
+        started: Instant,
     ) -> Option<Prefix> {
         if f.closing.load(Ordering::Acquire) {
             return None;
         }
+        let family = usize::from(t.target.is_ipv6());
+        let snapshot = &slot.snapshots[family];
+        // Recheck time on a later wire attempt after a bootstrap/flight wait.
+        let now = if ACTIVE.try_with(|_| ()).is_ok() {
+            Instant::now()
+        } else {
+            started
+        };
+        if let Some(p) = snapshot.read(t, now) {
+            return p;
+        }
         let path = Path::new(t);
-        let owner = (u.index, t.target);
+        let owner = owner_for(slot, t.target);
         let mut state = self.observations.lock().ok()?;
         if state.closed {
             return None;
         }
+        state.reap(now);
         if !state.select(owner, sequence, &path) {
             return state
                 .entries
                 .get(&path)
                 .and_then(|e| e.prefix.filter(|_| e.expires > Instant::now()));
         }
+        snapshot.clear();
         let source = match &t.selection {
             Direct { .. } => self.direct.as_ref()?,
             Proxy { .. } => self.proxy.as_ref()?,
@@ -295,7 +359,14 @@ impl Registry {
         let now = Instant::now();
         let table = &mut state.entries;
         if table.len() >= 512 && !table.contains_key(&path) {
-            table.retain(|_, v| v.task.is_some() || v.expires > now || v.refresh > now);
+            if let Some(key) = table
+                .iter()
+                .filter(|(_, v)| v.task.is_none() && v.users.is_empty())
+                .min_by_key(|(_, v)| v.idle_since)
+                .map(|(k, _)| k.clone())
+            {
+                table.remove(&key);
+            }
             if table.len() >= 512 {
                 return None;
             }
@@ -305,6 +376,20 @@ impl Registry {
             .or_insert_with(|| Observation::empty(now));
         let prefix = entry.prefix.filter(|_| entry.expires > now);
         entry.attach(owner, sequence);
+        entry
+            .listeners
+            .insert(owner, (Arc::clone(snapshot), t.selection.clone()));
+        if now < entry.refresh {
+            snapshot.publish(
+                &t.selection,
+                prefix,
+                entry.refresh.min(if prefix.is_some() {
+                    entry.expires
+                } else {
+                    entry.refresh
+                }),
+            );
+        }
         if entry.task.is_some() || now < entry.refresh {
             return prefix;
         }
@@ -353,6 +438,7 @@ impl Registry {
                     return;
                 };
                 entry.finish(now, interval, result);
+                entry.publish();
                 let (last, retry) = (entry.last, entry.refresh.duration_since(now).as_secs());
                 drop(entries);
                 events.emit(|| {

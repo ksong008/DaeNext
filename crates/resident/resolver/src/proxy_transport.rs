@@ -73,6 +73,18 @@ pub struct ResidentDnsProxySelectionError {
 }
 
 pub trait ResidentDnsProxySelector: std::fmt::Debug + Send + Sync {
+    /// Resolve a business egress independently of the DNS transport.
+    fn ecs_binding(
+        &self,
+        _target: &config::ecs::Mode,
+        _net: NetworkType,
+    ) -> Option<ResidentProxyBinding> {
+        None
+    }
+    fn validate_ecs(&self, _target: &config::ecs::Mode) -> Result<(), String> {
+        Err("unsupported DNS ECS egress".into())
+    }
+
     fn select(
         &self,
         outbound: u8,

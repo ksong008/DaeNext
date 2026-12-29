@@ -652,3 +652,24 @@ pub fn subscription_bootstrap(raw: &str) -> Result<Option<std::net::SocketAddr>,
     };
     config::Dns::section_bootstrap(section)
 }
+
+/// Only the selected DNS section can extend the active resource set.
+/// Parse actions as configuration so comments and quoted strings cannot add groups.
+pub fn product_dns_egress_groups(raw: &str) -> std::io::Result<std::collections::BTreeSet<String>> {
+    if !raw.contains("proxy_group:") {
+        return Ok(Default::default());
+    }
+    let raw = raw.trim();
+    let body = if raw
+        .strip_prefix("dns")
+        .is_some_and(|s| s.trim_start().starts_with('{'))
+    {
+        raw.to_string()
+    } else {
+        format!("dns {{\n{raw}\n}}")
+    };
+    let text = format!("global {{}}\nrouting {{}}\n{body}");
+    let sections = config::parser::parse_config(&text).map_err(std::io::Error::other)?;
+    let cfg = config::schema::build_config(&sections).map_err(std::io::Error::other)?;
+    config::ecs::groups(&cfg.dns).map_err(std::io::Error::other)
+}

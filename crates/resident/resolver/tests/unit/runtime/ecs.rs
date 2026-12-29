@@ -51,14 +51,11 @@ async fn masked_cache_partition_survives_a_b_a() {
     let sent = exchange(&plan, &socket, &query, 1).await;
     assert!(sent.ends_with(&[0, 8, 0, 7, 0, 1, 24, 0, 8, 8, 8]));
     let change = |p: &mut ResidentDnsPlan, ip: &str| {
-        let policy = Arc::get_mut(p.ecs.as_mut().unwrap()).unwrap();
-        policy.settings.overrides.insert(
-            "main".into(),
-            Mode::Manual {
-                v4: Some(Prefix::masked(ip.parse().unwrap(), 24).unwrap()),
-                v6: None,
-            },
-        );
+        p.ecs = Policy::compile(&configured(
+            addr,
+            &format!("enabled: 'true'\nupstream.main: 'manual {ip}/24'"),
+        ))
+        .unwrap();
     };
     change(&mut plan, "1.1.1.15");
     let sent = exchange(&plan, &socket, &query, 2).await;
@@ -383,6 +380,7 @@ async fn incompatible_uses_plain_partition_only_after_confirmed_fallback() {
             qtype: 1,
             qclass: 1,
             view_id: 0,
+            ecs_tag: 0,
         };
         let cooldown::Decision::Trial(trial) = policy.cooldown.check(
             0,
@@ -425,3 +423,16 @@ async fn strip_limits_ipv6_on_non_octet_boundaries() {
     }
     assert_eq!(plan.cache.entry_count().unwrap(), 0);
 }
+
+impl policies::Slot {
+    pub(in crate::runtime::ecs) fn test_auto() -> Self {
+        Self {
+            id: 0,
+            mode: Mode::Auto,
+            snapshots: Default::default(),
+        }
+    }
+}
+
+#[path = "ecs/policies.rs"]
+mod policy_tests;

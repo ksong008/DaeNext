@@ -174,3 +174,113 @@ fn dns_a_response_for_query(query: &[u8], address: [u8; 4]) -> Vec<u8> {
     response.extend_from_slice(&address);
     response
 }
+
+#[tokio::test]
+async fn one_h2_connection_carries_two_ecs_rule_prefixes_in_reverse_reply_order() {
+    use std::time::Duration;
+    let text = r#"
+global {}
+routing {}
+dns {
+ upstream {
+  h2-fixture: 'https://8.8.8.8/dns-query'
+ }
+ ecs {
+  enabled: 'true'
+ }
+ routing {
+  request {
+   qname(full:first.example) -> route(h2-fixture, ecs:'manual:1.1.1.0/24')
+   fallback: route(h2-fixture, ecs:'manual:8.8.4.0/24')
+  }
+ }
+}
+"#;
+    let cfg = config::schema::build_config(&config::parser::parse_config(text).unwrap()).unwrap();
+    let mut plan = ResidentDnsPlan::asis(0);
+    plan.ecs = ecs::Policy::compile(&cfg).unwrap();
+    let mut upstream = h2_test_upstream();
+    let addr = "127.0.0.1:443".parse().unwrap();
+    upstream.target.literal_addr = Some(addr);
+    let action = ResidentDnsRequestAction::Upstream(upstream.clone());
+    let target = ResidentDnsUpstreamRoutedTarget {
+        target: addr,
+        selection: ResidentDnsUpstreamSelection::Direct { mark: 0 },
+    };
+    let build = |rule, name| {
+        let wire = build_dns_query_packet(0x1111 + rule as u16, name, DNS_QTYPE_A).unwrap();
+        let request = DnsPacketView::parse(&wire).unwrap();
+        let mut key = response_cache::scoped_key(
+            dns_cache_key_for_request(&request).unwrap(),
+            &request,
+            &action,
+            addr,
+        );
+        let session = plan
+            .ecs
+            .as_ref()
+            .unwrap()
+            .prepare(&plan, &action, Instant::now(), &mut key, None, rule)
+            .unwrap();
+        (wire, session)
+    };
+    let (a, sa) = build(0, "first.example");
+    let (b, sb) = build(1, "second.example");
+    let (client_io, server_io) = tokio::io::duplex(DNS_DOH_RESPONSE_READ_LIMIT);
+    let (mut sender, connection) = h2::client::handshake(client_io).await.unwrap();
+    let driver = tokio::spawn(connection);
+    let mut other = sender.clone();
+    let ctx = ProxyDnsRequestContext::from_timeout(Duration::from_secs(2));
+    let send = async |wire: &[u8], sender: &mut h2::client::SendRequest<Bytes>, prefix: [u8; 3]| {
+        let attempt = ecs::outgoing(&upstream, &target, wire).unwrap();
+        assert!(attempt.payload().ends_with(&prefix));
+        let result = forward_dns_https_over_h2_async(&upstream, attempt.payload(), sender, ctx)
+            .await
+            .unwrap();
+        attempt.finish(Ok(result)).unwrap()
+    };
+    let server = async {
+        let mut server = h2::server::handshake(server_io).await.unwrap();
+        let (one, first) = server.accept().await.unwrap().unwrap();
+        let (two, second) = server.accept().await.unwrap().unwrap();
+        assert_eq!(one.uri().authority(), two.uri().authority());
+        // Validate the two request payloads at the receiving end, independent
+        // of whether the transport picked HTTP GET or POST.
+        for (mut req, wire, prefix) in [(one, &a, [1, 1, 1]), (two, &b, [8, 8, 4])] {
+            let subnet =
+                IpPrefix::new(IpAddr::from([prefix[0], prefix[1], prefix[2], 0]), 24).unwrap();
+            let payload =
+                crate::edns::ecs_query(&DnsPacketView::parse(wire).unwrap(), &subnet).unwrap();
+            let expected = build_doh_request(
+                H2_DOH_TEST_AUTHORITY,
+                H2_DOH_TEST_AUTHORITY,
+                H2_DOH_TEST_PATH,
+                &payload,
+            )
+            .unwrap();
+            if let Some(q) = expected.dns_query {
+                assert_eq!(req.uri().query().unwrap(), format!("dns={q}"));
+            } else {
+                assert_eq!(
+                    req.body_mut().data().await.unwrap().unwrap().as_ref(),
+                    expected.body
+                );
+            }
+        }
+        send_h2_doh_response(second, &b, [192, 0, 2, 2]);
+        send_h2_doh_response(first, &a, [192, 0, 2, 1]);
+        let _ = time::timeout(RESIDENT_IDLE_SLEEP, server.accept()).await;
+    };
+    let (ra, rb, ()) = time::timeout(Duration::from_secs(3), async {
+        tokio::join!(
+            ecs::ACTIVE.scope(sa, send(&a, &mut sender, [1, 1, 1])),
+            ecs::ACTIVE.scope(sb, send(&b, &mut other, [8, 8, 4])),
+            server
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(&ra[..2], &a[..2]);
+    assert_eq!(&rb[..2], &b[..2]);
+    driver.abort();
+}

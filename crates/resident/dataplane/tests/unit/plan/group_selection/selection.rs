@@ -211,3 +211,95 @@ pub(super) fn resident_dataplane_plan_wires_min_policy_latency_state() {
         .unwrap();
     assert_eq!(group.select_proxy_for_tcp().unwrap().node_tag, "node_a");
 }
+
+#[test]
+fn ecs_only_groups_select_independently_and_verify_materialized_ids() {
+    use config::ecs::Mode;
+    use resolver::ResidentDnsProxySelector;
+    let raw = r#"
+global {
+ lan_interface: daerust0
+}
+node {
+ __daed_node_42: '__NODE_A__'
+ second: '__NODE_B__'
+}
+group {
+ proxy {
+  filter: name(second)
+  policy: fixed(0)
+ }
+ media {
+  filter: name(__daed_node_42)
+  policy: fixed(0)
+ }
+ pool {
+  filter: name(second,__daed_node_42)
+  policy: random
+ }
+}
+routing {
+ fallback: proxy
+}
+dns {
+ bootstrap: '192.0.2.1:53'
+ upstream {
+  shared: '__DOH__'
+ }
+ ecs {
+  enabled: 'true'
+  proxy_probe: '__ECHO__'
+  default: 'proxy_group:pool'
+ }
+ routing {
+  request {
+   qtype(aaaa) -> route(shared, ecs:'node:42')
+   fallback: route(shared, ecs:'proxy_group:media')
+  }
+ }
+}
+"#
+    .replace(
+        "__NODE_A__",
+        &socks5_endpoint_fixture_url(FixtureEndpoint::Primary),
+    )
+    .replace(
+        "__NODE_B__",
+        &socks5_endpoint_fixture_url(FixtureEndpoint::Secondary),
+    );
+    let raw = raw
+        .replace(
+            "__DOH__",
+            &tcp_check_fixture_url(
+                HttpScheme::Https,
+                FixtureEndpoint::Authority,
+                "/dns-query",
+                None,
+            ),
+        )
+        .replace(
+            "__ECHO__",
+            &tcp_check_fixture_url(HttpScheme::Https, FixtureEndpoint::Tertiary, "/ip", None),
+        );
+    let cfg = parse_config(&raw);
+    let plan = build_resident_dataplane_plan(&cfg).unwrap();
+    assert_eq!(plan.default_proxy_snapshot().unwrap().node_tag, "second");
+    let selector = ResidentDnsProxyGroupSelector::shared(share_resident_proxy_groups(plan.proxies));
+    plan.dns.validate_ecs_targets(selector.as_ref()).unwrap();
+    for target in [Mode::ProxyGroup("media".into()), Mode::Node("42".into())] {
+        assert_eq!(
+            selector
+                .ecs_binding(&target, NetworkType::TCP4)
+                .unwrap()
+                .plan()
+                .node_tag,
+            "__daed_node_42"
+        );
+    }
+    assert!(
+        selector
+            .ecs_binding(&Mode::ProxyGroup("pool".into()), NetworkType::TCP4)
+            .is_none()
+    );
+    assert!(selector.validate_ecs(&Mode::Node("17".into())).is_err());
+}

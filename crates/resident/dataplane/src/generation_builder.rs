@@ -167,9 +167,12 @@ pub(super) fn build_resident_dataplane_generation(
             Arc::clone(&domain_routing_fence),
         ))
     });
+    let dns_selector =
+        crate::plan::ResidentDnsProxyGroupSelector::shared(Arc::clone(&proxy_groups));
+    dns_plan.validate_ecs_targets(dns_selector.as_ref())?;
     let dns_upstream_router = Arc::new(dns::ResidentDnsUpstreamRouter::new(
         routing_matcher.clone(),
-        crate::plan::ResidentDnsProxyGroupSelector::shared(Arc::clone(&proxy_groups)),
+        dns_selector,
         so_mark_from_dae,
         Some(Arc::clone(&health_resuscitation)),
     ));

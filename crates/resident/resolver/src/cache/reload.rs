@@ -51,6 +51,7 @@ impl ResidentDnsRuntimeCache {
                     .filter(|(_, stored)| {
                         if stored.deadline.key.emergency_epoch().is_some()
                             || stored.deadline.key.base.view_id != 0
+                            || stored.deadline.key.base.ecs_tag >> 63 != 0
                             || stored.entry.hint_targets.is_some()
                             || !self.publications.valid(&stored.deadline.key.base, stored)
                         {

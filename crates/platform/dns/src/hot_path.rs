@@ -297,6 +297,7 @@ pub fn analyze_response(
         effective_deadline_from_ttl(now_unix, i64::from(min_ttl), positive_ttl);
     let key = DnsCacheKey {
         view_id: 0,
+        ecs_tag: 0,
         qname,
         qtype: question.qtype(),
         qclass: question.qclass(),
