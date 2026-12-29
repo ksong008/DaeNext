@@ -250,6 +250,22 @@ impl ResidentDnsResolver {
         self.plan.resolve_domain_has_ip_for_dial(domain, ip).await
     }
 
+    pub async fn trace_tcp_from(
+        &self,
+        peer: SocketAddr,
+        original_dst: SocketAddr,
+        request: &[u8],
+    ) -> Result<ResidentDnsQueryResult, String> {
+        request::trace_transparent(
+            &self.plan,
+            peer,
+            original_dst,
+            request,
+            ResidentDnsAsisTransport::Tcp,
+        )
+        .await
+    }
+
     pub async fn query_tcp_from(
         &self,
         peer: SocketAddr,
@@ -295,6 +311,22 @@ impl ResidentDnsDispatcher {
 
     pub fn asis(mark: u32) -> Self {
         Self::new(Arc::new(ResidentDnsPlan::asis(mark)))
+    }
+
+    pub async fn trace_udp_from(
+        &self,
+        peer: SocketAddr,
+        original_dst: SocketAddr,
+        request: &[u8],
+    ) -> Result<ResidentDnsQueryResult, String> {
+        request::trace_transparent(
+            &self.plan,
+            peer,
+            original_dst,
+            request,
+            ResidentDnsAsisTransport::Udp,
+        )
+        .await
     }
 
     pub async fn query_udp_from(

@@ -252,6 +252,7 @@ fn submit_event(
     let critical = event.is_critical();
     let metrics = &inner.metrics;
     let reject = |reason: &str| {
+        super::RESIDENT_REJECTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         metrics.dropped(class);
         if critical {
             metrics.critical_failure(format!(

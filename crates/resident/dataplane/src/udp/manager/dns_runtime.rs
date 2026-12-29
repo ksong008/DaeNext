@@ -13,6 +13,7 @@ impl ResidentUdpDnsRuntime {
         metrics: Arc<ResidentDataplaneMetrics>,
         concurrency: usize,
         queue_depth: usize,
+        log: crate::dns_listener::TransparentDnsLog,
     ) -> Self {
         let dispatcher = ResidentDnsFastPathDispatcher::start(
             plan.clone(),
@@ -20,6 +21,7 @@ impl ResidentUdpDnsRuntime {
             metrics,
             concurrency,
             queue_depth,
+            log,
         );
         let handle = dispatcher.handle();
         Self {

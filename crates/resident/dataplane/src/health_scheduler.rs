@@ -12,6 +12,9 @@ pub(crate) use self::executor::ResidentHealthRuntimeConfig;
 #[cfg(test)]
 use self::executor::build_resident_health_runtime;
 use self::executor::resident_health_runtime_contract;
+tokio::task_local! {
+    pub(crate) static HEALTH_EVENTS:(PathBuf,Arc<Mutex<()>>);
+}
 mod schedule;
 use self::schedule::*;
 
@@ -174,39 +177,45 @@ pub(crate) async fn resident_health_scheduler_async(
         tasks.spawn(run_resident_health_stop_monitor(Arc::clone(&stop), stop_tx));
     }
     for group in groups {
-        tasks.spawn(run_resident_health_group_schedule(
-            group,
-            stop_rx.clone(),
-            ResidentHealthScheduleContext {
-                stop: Arc::clone(&stop),
-                event_file: event_file.clone(),
-                event_lock: Arc::clone(&event_lock),
-                metrics: Arc::clone(&metrics),
-                dns: Arc::clone(&dns),
-                periodic_candidate_concurrency: per_group_candidate_concurrency,
-                bootstrap_candidate_concurrency,
-                candidate_admission: Arc::clone(&global_candidate_admission),
-                hysteria2_owner_registry: hysteria2_owner_registry.clone(),
-                tuic_owner_registry: tuic_owner_registry.clone(),
-                juicity_owner_registry: juicity_owner_registry.clone(),
-                anytls_owner_registry: anytls_owner_registry.clone(),
-            },
+        tasks.spawn(HEALTH_EVENTS.scope(
+            (event_file.clone(), Arc::clone(&event_lock)),
+            run_resident_health_group_schedule(
+                group,
+                stop_rx.clone(),
+                ResidentHealthScheduleContext {
+                    stop: Arc::clone(&stop),
+                    event_file: event_file.clone(),
+                    event_lock: Arc::clone(&event_lock),
+                    metrics: Arc::clone(&metrics),
+                    dns: Arc::clone(&dns),
+                    periodic_candidate_concurrency: per_group_candidate_concurrency,
+                    bootstrap_candidate_concurrency,
+                    candidate_admission: Arc::clone(&global_candidate_admission),
+                    hysteria2_owner_registry: hysteria2_owner_registry.clone(),
+                    tuic_owner_registry: tuic_owner_registry.clone(),
+                    juicity_owner_registry: juicity_owner_registry.clone(),
+                    anytls_owner_registry: anytls_owner_registry.clone(),
+                },
+            ),
         ));
     }
     if needs_resuscitation_runtime {
-        tasks.spawn(run_resident_health_resuscitation_dispatcher(
-            proxy_groups,
-            resuscitation_rx,
-            Arc::clone(&stop),
-            stop_rx,
-            Arc::clone(&metrics),
-            Arc::clone(&dns),
-            per_group_candidate_concurrency,
-            Arc::clone(&global_candidate_admission),
-            hysteria2_owner_registry.clone(),
-            tuic_owner_registry.clone(),
-            juicity_owner_registry.clone(),
-            anytls_owner_registry.clone(),
+        tasks.spawn(HEALTH_EVENTS.scope(
+            (event_file.clone(), Arc::clone(&event_lock)),
+            run_resident_health_resuscitation_dispatcher(
+                proxy_groups,
+                resuscitation_rx,
+                Arc::clone(&stop),
+                stop_rx,
+                Arc::clone(&metrics),
+                Arc::clone(&dns),
+                per_group_candidate_concurrency,
+                Arc::clone(&global_candidate_admission),
+                hysteria2_owner_registry.clone(),
+                tuic_owner_registry.clone(),
+                juicity_owner_registry.clone(),
+                anytls_owner_registry.clone(),
+            ),
         ));
     }
     let mut stop_listener = stop.listener();

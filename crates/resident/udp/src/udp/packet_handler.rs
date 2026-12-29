@@ -140,6 +140,18 @@ fn record_udp_session_exchange_result(
                     return validated;
                 }
             }
+            let event_kind = if matches!(
+                response_validation,
+                Some(UdpFixedTargetValidation::Dropped(_))
+            ) {
+                if event_kind == ResidentEventKind::UdpDnsPacketFinished {
+                    ResidentEventKind::DnsReplyDropped
+                } else {
+                    ResidentEventKind::UdpReplyDropped
+                }
+            } else {
+                event_kind
+            };
             append_event_with_metadata(
                 event_file,
                 event_lock,

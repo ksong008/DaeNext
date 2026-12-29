@@ -239,6 +239,8 @@ fn spawn_async_tcp_flow(
     let flow_stop = lease.stop_handle();
     flows.spawn(async move {
         let _lease = lease;
+        use ::lifecycle::events::{ResidentEventKind,ResidentEventMetadata,admit_event};
+        let started=admit_event(ResidentEventMetadata::new(ResidentEventKind::TcpConnectionFinished).with_route_log_context()).map(|_|std::time::Instant::now());
         let Some(outcome) = run_until_resident_stop(
             &flow_stop,
             handle_tcp_connection_async_or_handoff(
@@ -256,12 +258,15 @@ fn spawn_async_tcp_flow(
             return;
         };
         match outcome {
-            Ok(Some(event)) => append_event(&event_file, &event_lock, event),
+            Ok(Some(mut event)) => {
+                if let Some(start)=started && event.is_object(){event["elapsed_ms"]=json!(start.elapsed().as_millis());}
+                append_event(&event_file, &event_lock, event)
+            },
             Ok(None) => {}
-            Err(err) => append_event(
-                &event_file,
-                &event_lock,
-                json!({"event": "tcp_connection_failed", "peer": resident_socket_addr_display(peer), "error": err}),
+            Err(err) => ::lifecycle::events::append_event_with_metadata(
+                &event_file,&event_lock,
+                ::lifecycle::events::ResidentEventMetadata::new(::lifecycle::events::ResidentEventKind::TcpConnectionFailed),
+                ||json!({"event": "tcp_connection_failed", "peer": resident_socket_addr_display(peer), "error": err}),
             ),
         }
     });

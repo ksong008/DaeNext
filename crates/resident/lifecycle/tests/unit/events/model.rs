@@ -55,7 +55,7 @@ fn udp_flow_start_keeps_public_metadata_without_using_lifecycle_reserve() {
             .into_iter()
             .zip([("info", 50), ("debug", 10), ("debug", 10)])
     {
-        assert!(record.lossless());
+        assert!(!record.lossless());
         assert!(!record.is_critical());
         let value = record.into_serializable_value();
         assert_eq!(value["lifecycleClass"], "startup");

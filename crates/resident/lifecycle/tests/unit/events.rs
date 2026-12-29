@@ -130,9 +130,15 @@ fn resident_events_preserve_lossless_events_when_policy_filters() {
         json!({"event": "tcp_connection_failed", "error": "sample"}),
     );
 
+    assert!(captured.lock().unwrap().is_empty());
+    append_event(
+        &path,
+        &lock,
+        json!({"event":"tcp_listener_readiness_failed"}),
+    );
     let events = captured.lock().unwrap();
     assert_eq!(events.len(), 1);
-    assert_eq!(events[0]["event"], json!("tcp_connection_failed"));
+    assert_eq!(events[0]["event"], json!("tcp_listener_readiness_failed"));
     assert_eq!(events[0]["lifecycleClass"], json!("error"));
     assert_eq!(events[0]["severity"], json!("error"));
     assert_eq!(events[0]["priority"], json!(90));
@@ -271,4 +277,51 @@ fn tcp_completion_prefilter_respects_route_context_and_legacy_sinks() {
         ),
         Some(ResidentEventAdmission::Legacy)
     ));
+}
+
+#[test]
+fn registry_unique_and_filtered_contexts_never_build() {
+    let _guard = event_test_guard();
+    let unique: std::collections::HashSet<_> = EVENT_CODES.iter().collect();
+    assert_eq!(unique.len(), 47 + 3 + 2);
+    assert_eq!(size_of::<EventContext>(), 1);
+    let mut hidden = 0;
+    let mut flows = 0;
+    for &name in EVENT_CODES {
+        let spec = EventSpec::resolve(name, EventContext::Unknown).unwrap();
+        hidden += usize::from(spec.hidden);
+        flows += usize::from(spec.flow);
+        assert_eq!(spec.code, name);
+        assert!(["system", "health", "tcp", "udp", "dns"].contains(&spec.category));
+    }
+    assert_eq!((hidden, flows), (7, 8));
+    set_event_log_policies(
+        None,
+        Some(Arc::new(|m| ResidentEventLogDecision {
+            persist: matches!(m.spec().unwrap().level, "warn" | "error"),
+            ..Default::default()
+        })),
+    );
+    for (kind, ctx) in [
+        (
+            ResidentEventKind::TcpConnectionFailed,
+            EventContext::ClientCancel,
+        ),
+        (
+            ResidentEventKind::UdpExchangeFailed,
+            EventContext::PeerReset,
+        ),
+        (
+            ResidentEventKind::UdpPacketDropped,
+            EventContext::PolicyBlock,
+        ),
+    ] {
+        append_event_with_metadata(
+            Path::new("unused"),
+            &Mutex::new(()),
+            ResidentEventMetadata::new(kind).with_context(ctx),
+            || panic!("filtered event built"),
+        );
+    }
+    set_event_log_policies(None, None);
 }

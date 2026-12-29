@@ -173,7 +173,8 @@ impl ResidentUdpPinnedRoute {
                 append_event_with_metadata(
                     event_file,
                     event_lock,
-                    ResidentEventMetadata::new(ResidentEventKind::UdpPacketDropped),
+                    ResidentEventMetadata::new(ResidentEventKind::UdpPacketDropped)
+                        .with_context(::lifecycle::events::EventContext::PolicyBlock),
                     || {
                         json!({
                             "event": "udp_packet_dropped",

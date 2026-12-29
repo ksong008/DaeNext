@@ -14,8 +14,8 @@ use tokio::sync::Semaphore;
 use tokio::time;
 
 use super::dns::{
-    DNS_MAX_UDP_MESSAGE_SIZE, ResidentDnsPlan, ResidentDnsQueryResult, ResidentDnsTraceSummary,
-    ResidentDnsTransportTrace, build_dns_server_failure_response,
+    DNS_MAX_UDP_MESSAGE_SIZE, ResidentDnsPlan, ResidentDnsTraceSummary, ResidentDnsTransportTrace,
+    build_dns_server_failure_response,
 };
 #[cfg(test)]
 use super::dns::{
@@ -27,6 +27,8 @@ use super::*;
 
 mod tcp;
 mod tcp_admission;
+mod transparent;
+pub(crate) use transparent::{TransparentDnsLog, TransparentResolver};
 mod udp_dispatcher;
 
 use tcp::run_resident_dns_tcp_bind_listener_async;
@@ -168,6 +170,8 @@ pub(super) async fn run_resident_dns_bind_listener_async(
     let configured = listener.configured.clone();
     let resources = listener.resources;
     let mut tasks = tokio::task::JoinSet::new();
+    use ::lifecycle::events::EventContext;
+    let mut start_failure = None;
     if let Some(socket) = listener.udp_socket.take() {
         if let Some(local_addr) = listener.udp_local_addr {
             match TokioUdpSocket::from_std(socket) {
@@ -184,29 +188,10 @@ pub(super) async fn run_resident_dns_bind_listener_async(
                         executor_worker_threads,
                     ));
                 }
-                Err(err) => append_event(
-                    &event_file,
-                    &event_lock,
-                    json!({
-                        "event": "dns_bind_listener_start_failed",
-                        "configured": configured,
-                        "local_addr": local_addr.to_string(),
-                        "network": "udp",
-                        "error": format!("adopt async resident DNS UDP listener: {err}"),
-                    }),
-                ),
+                Err(_) => start_failure = Some("udp"),
             }
         } else {
-            append_event(
-                &event_file,
-                &event_lock,
-                json!({
-                    "event": "dns_bind_listener_start_failed",
-                    "configured": configured,
-                    "network": "udp",
-                    "error": "resident DNS UDP listener local address is unavailable",
-                }),
-            );
+            start_failure = Some("udp");
         }
     }
     if let Some(tcp_listener) = listener.tcp_listener.take() {
@@ -224,42 +209,28 @@ pub(super) async fn run_resident_dns_bind_listener_async(
                         resources,
                     ));
                 }
-                Err(err) => append_event(
-                    &event_file,
-                    &event_lock,
-                    json!({
-                        "event": "dns_bind_listener_start_failed",
-                        "configured": configured,
-                        "local_addr": local_addr.to_string(),
-                        "network": "tcp",
-                        "error": format!("adopt async resident DNS TCP listener: {err}"),
-                    }),
-                ),
+                Err(_) => start_failure = Some("tcp"),
             }
         } else {
-            append_event(
-                &event_file,
-                &event_lock,
-                json!({
-                    "event": "dns_bind_listener_start_failed",
-                    "configured": configured,
-                    "network": "tcp",
-                    "error": "resident DNS TCP listener local address is unavailable",
-                }),
-            );
+            start_failure = Some("tcp");
         }
     }
-    if tasks.is_empty() {
-        append_event(
+    if tasks.is_empty() || start_failure.is_some() {
+        let ctx = if tasks.is_empty() {
+            EventContext::ServiceLost
+        } else {
+            EventContext::Alternative
+        };
+        append_event_with_metadata(
             &event_file,
             &event_lock,
-            json!({
-                "event": "dns_bind_listener_start_failed",
-                "configured": configured,
-                "error": "no resident DNS bind listener socket was started",
-            }),
+            ResidentEventMetadata::new(ResidentEventKind::DnsBindListenerStartFailed)
+                .with_context(ctx),
+            || json!({"event":"dns_bind_listener_start_failed","configured":configured,"network":if tasks.is_empty(){"all"}else{start_failure.unwrap_or("unknown")},"available":tasks.len()}),
         );
-        return;
+        if tasks.is_empty() {
+            return;
+        }
     }
     let mut stop_listener = stop.listener();
     let mut completed_joined = 0_usize;
@@ -273,21 +244,15 @@ pub(super) async fn run_resident_dns_bind_listener_async(
                     break;
                 };
                 completed_joined = completed_joined.saturating_add(1);
-                if let Err(error) = result {
-                    completed_cancelled = completed_cancelled
-                        .saturating_add(usize::from(error.is_cancelled()));
-                    completed_panicked = completed_panicked
-                        .saturating_add(usize::from(error.is_panic()));
-                    append_event(
-                        &event_file,
-                        &event_lock,
-                        json!({
-                            "event": "dns_bind_listener_task_failed",
-                            "cancelled": error.is_cancelled(),
-                            "panicked": error.is_panic(),
-                            "error": error.to_string(),
-                        }),
-                    );
+                let planned=stop.load(Ordering::Relaxed);
+                if let Err(error) = &result {
+                    completed_cancelled+=usize::from(error.is_cancelled());
+                    completed_panicked+=usize::from(error.is_panic());
+                }
+                if !planned || result.is_err(){
+                    let ctx=if planned{EventContext::PlannedStop}else if tasks.is_empty(){EventContext::ServiceLost}else{EventContext::Alternative};
+                    append_event_with_metadata(&event_file,&event_lock,ResidentEventMetadata::new(ResidentEventKind::DnsBindListenerTaskFailed).with_context(ctx),
+                     ||json!({"event":"dns_bind_listener_task_failed","cancelled":result.as_ref().is_err_and(|e|e.is_cancelled()),"panicked":result.as_ref().is_err_and(|e|e.is_panic()),"available":tasks.len()}));
                 }
             }
         }
@@ -428,10 +393,10 @@ async fn run_resident_dns_udp_bind_listener_async(
                             &buf[..read],
                             metrics.as_ref(),
                         ).await;
-                        append_event(
+                        append_event_with_metadata(
                             &event_file,
                             &event_lock,
-                            json!({
+                            ResidentEventMetadata::new(ResidentEventKind::DnsBindOverloaded),||json!({
                                 "event": "dns_bind_overloaded",
                                 "local_addr": local_addr.to_string(),
                                 "peer": peer.to_string(),
@@ -464,10 +429,10 @@ async fn run_resident_dns_udp_bind_listener_async(
                         &job.request,
                         job.metrics.as_ref(),
                     ).await;
-                    append_event(
+                    append_event_with_metadata(
                         &event_file,
                         &event_lock,
-                        json!({
+                        ResidentEventMetadata::new(ResidentEventKind::DnsBindDispatchUnavailable),||json!({
                             "event": "dns_bind_dispatch_unavailable",
                             "local_addr": local_addr.to_string(),
                             "peer": job.peer.to_string(),
@@ -511,11 +476,10 @@ async fn handle_resident_dns_udp_bind_packet_async(
     let request = job.request.as_slice();
     let _udp_guard = ResidentUdpActivityGuard::new(Arc::clone(metrics));
     metrics.add_upload(request.len());
-    use ::lifecycle::events::{admit_event, append_admitted_event};
-    let admission = admit_event(ResidentEventMetadata::new(ResidentEventKind::DnsPathChosen));
+    let diagnostic = DnsDiagnostic::begin();
     // Keep diagnostics out of the state saved across socket backpressure.
     let result = dns
-        .local_udp(*local_addr, job.peer, request, admission.is_some())
+        .local_udp(*local_addr, job.peer, request, diagnostic.trace)
         .await
         .map(|(wire, trace, limited)| (wire, trace.map(Box::new), limited));
     match result {
@@ -535,74 +499,35 @@ async fn handle_resident_dns_udp_bind_packet_async(
             match sent {
                 Ok(sent) => {
                     metrics.add_download(sent);
-                    if let (Some(admission), Some(trace)) = (admission, trace.as_ref()) {
-                        append_admitted_event(
-                            event_file,
-                            event_lock,
-                            admission,
-                            dns_path_chosen_event(DnsPathChosenEventInput {
-                                local_addr: *local_addr,
-                                peer: job.peer,
-                                network: "udp",
-                                handler: "resident-dns-udp",
-                                request_bytes: request.len(),
-                                response_bytes: response_len,
-                                sent_bytes: Some(sent),
-                                send_error: None,
-                                trace,
-                            }),
-                        );
-                    }
+                    diagnostic.complete(
+                        event_file,
+                        event_lock,
+                        *local_addr,
+                        job.peer,
+                        "udp",
+                        request,
+                        &response,
+                        sent,
+                        trace.as_deref(),
+                    );
+                }
+                Err(err) => {
+                    let err = err.to_string();
                     append_event_with_metadata(
                         event_file,
                         event_lock,
-                        ResidentEventMetadata::new(ResidentEventKind::DnsBindQueryFinished),
+                        ResidentEventMetadata::new(ResidentEventKind::DnsBindResponseSendFailed),
                         || {
                             json!({
-                                "event": "dns_bind_query_finished",
+                                "event": "dns_bind_response_send_failed",
                                 "local_addr": local_addr.to_string(),
                                 "peer": job.peer.to_string(),
                                 "network": "udp",
                                 "request_bytes": request.len(),
                                 "response_bytes": response_len,
-                                "sent_bytes": sent,
-                                "handler": "resident-dns-udp",
+                                "error": err,
                             })
                         },
-                    );
-                }
-                Err(err) => {
-                    let err = err.to_string();
-                    if let (Some(admission), Some(trace)) = (admission, trace.as_ref()) {
-                        append_admitted_event(
-                            event_file,
-                            event_lock,
-                            admission,
-                            dns_path_chosen_event(DnsPathChosenEventInput {
-                                local_addr: *local_addr,
-                                peer: job.peer,
-                                network: "udp",
-                                handler: "resident-dns-udp",
-                                request_bytes: request.len(),
-                                response_bytes: response_len,
-                                sent_bytes: None,
-                                send_error: Some(&err),
-                                trace,
-                            }),
-                        );
-                    }
-                    append_event(
-                        event_file,
-                        event_lock,
-                        json!({
-                            "event": "dns_bind_response_send_failed",
-                            "local_addr": local_addr.to_string(),
-                            "peer": job.peer.to_string(),
-                            "network": "udp",
-                            "request_bytes": request.len(),
-                            "response_bytes": response_len,
-                            "error": err,
-                        }),
                     );
                 }
             }
@@ -616,17 +541,20 @@ async fn handle_resident_dns_udp_bind_packet_async(
                 metrics.as_ref(),
             ))
             .await;
-            append_event(
+            append_event_with_metadata(
                 event_file,
                 event_lock,
-                json!({
-                    "event": "dns_bind_query_failed",
-                    "local_addr": local_addr.to_string(),
-                    "peer": job.peer.to_string(),
-                    "network": "udp",
-                    "request_bytes": request.len(),
-                    "error": err,
-                }),
+                ResidentEventMetadata::new(ResidentEventKind::DnsBindQueryFailed),
+                || {
+                    json!({
+                        "event": "dns_bind_query_failed",
+                        "local_addr": local_addr.to_string(),
+                        "peer": job.peer.to_string(),
+                        "network": "udp",
+                        "request_bytes": request.len(),
+                        "error": err,
+                    })
+                },
             );
         }
     }
@@ -659,6 +587,91 @@ fn dns_bind_failure_response(request: &[u8]) -> Option<Vec<u8>> {
     build_dns_server_failure_response(request).ok()
 }
 
+struct DnsDiagnostic {
+    trace: bool,
+    started: Option<time::Instant>,
+}
+impl DnsDiagnostic {
+    fn begin() -> Self {
+        use ::lifecycle::events::admit_event;
+        let trace =
+            admit_event(ResidentEventMetadata::new(ResidentEventKind::DnsPathChosen)).is_some();
+        let enabled = trace
+            || admit_event(ResidentEventMetadata::new(
+                ResidentEventKind::DnsBindQueryFinished,
+            ))
+            .is_some();
+        Self {
+            trace,
+            started: enabled.then(time::Instant::now),
+        }
+    }
+    fn complete(
+        self,
+        file: &std::path::Path,
+        lock: &Mutex<()>,
+        local_addr: SocketAddr,
+        peer: SocketAddr,
+        network: &str,
+        request: &[u8],
+        response: &[u8],
+        sent: impl Into<Option<usize>>,
+        path: Option<&ResidentDnsTraceSummary>,
+    ) {
+        let Some(started) = self.started else { return };
+        let sent = sent.into();
+        let kind = if self.trace {
+            ResidentEventKind::DnsPathChosen
+        } else {
+            ResidentEventKind::DnsBindQueryFinished
+        };
+        append_event_with_metadata(file, lock, ResidentEventMetadata::new(kind), || {
+            let handler = if network == "tcp" {
+                "resident-dns-tcp"
+            } else {
+                "resident-dns-udp"
+            };
+            let mut event = if let Some(trace) = path {
+                dns_path_chosen_event(DnsPathChosenEventInput {
+                    local_addr,
+                    peer,
+                    network,
+                    handler,
+                    request_bytes: request.len(),
+                    response_bytes: response.len(),
+                    sent_bytes: sent,
+                    send_error: None,
+                    trace,
+                })
+            } else {
+                json!({"event":kind.name(),"local_addr":local_addr,"peer":peer,"network":network,"request_bytes":request.len(),"response_bytes":response.len(),"sent_bytes":sent,"handler":handler,"rcode":response.get(3).map(|v|v&15)})
+            };
+            if path.is_none()
+                && let Ok(packet) = ::dns::DnsPacketView::parse(request)
+                && let Some(q) = packet.questions().next()
+            {
+                event["qname"] = json!(q.qname_to_canonical_string().ok());
+                event["qtype"] = json!(q.qtype());
+                event["qclass"] = json!(q.qclass());
+            }
+            if sent.is_none() {
+                // The transparent resolver returns the wire before the transport sends it.
+                event["service"] = json!("transparent-dns");
+                event["original_dst"] = json!(local_addr);
+                if let Some(fields) = event.as_object_mut() {
+                    fields.remove("local_addr");
+                    fields.remove("sent_bytes");
+                }
+            }
+            if self.trace {
+                event["path_available"] = json!(path.is_some());
+            }
+            event["elapsed_ms"] = json!(started.elapsed().as_millis());
+            event
+        });
+    }
+}
+
 struct DnsPathChosenEventInput<'a> {
     local_addr: SocketAddr,
     peer: SocketAddr,
@@ -686,7 +699,6 @@ fn dns_path_chosen_event(input: DnsPathChosenEventInput<'_>) -> Value {
         "qclass": input.trace.qclass,
         "cache": &input.trace.cache,
         "routing": &input.trace.request_routing,
-        "request_routing": &input.trace.request_routing,
         "response_routing": &input.trace.response_routing,
         "upstream": &input.trace.upstream,
         "upstream_scheme": input.trace.upstream_scheme,

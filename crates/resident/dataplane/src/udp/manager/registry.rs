@@ -131,6 +131,10 @@ impl GenerationRegistry {
             Arc::clone(&generation.physical.metrics),
             config.dns_fast_path_concurrency,
             config.dns_fast_path_queue_depth,
+            crate::dns_listener::TransparentDnsLog::new(
+                self.event_file.clone(),
+                self.event_lock.clone(),
+            ),
         );
 
         generation.drain_control.register_udp_runtime();

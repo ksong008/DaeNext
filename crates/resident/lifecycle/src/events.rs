@@ -10,6 +10,8 @@ use serde_json::Value;
 use serde_json::json;
 
 mod model;
+mod spec;
+pub use spec::{EVENT_CODES, EventContext, EventSpec};
 mod writer;
 mod writer_metrics;
 
@@ -29,6 +31,10 @@ const DEFAULT_RESIDENT_EVENT_LOG_MAX_BYTES: u64 = 50 * 1024 * 1024;
 
 static EVENT_LOG_SINK: OnceLock<ArcSwapOption<ResidentEventLogSinkHolder>> = OnceLock::new();
 static EVENT_LOG_POLICIES: OnceLock<ArcSwap<ResidentEventLogPolicies>> = OnceLock::new();
+static RESIDENT_REJECTED: AtomicU64 = AtomicU64::new(0);
+pub fn resident_rejected() -> u64 {
+    RESIDENT_REJECTED.load(Ordering::Relaxed)
+}
 static EVENT_LOG_APPEND_COUNT: AtomicU64 = AtomicU64::new(0);
 
 /// Per-event admission decision produced by the resident event log policy.
@@ -191,6 +197,9 @@ pub fn append_admitted_event(
 }
 
 fn append_resident_event(path: &Path, lock: &Mutex<()>, event: ResidentEvent) {
+    if !event.should_persist() {
+        return;
+    }
     let event = match writer::submit_to_active_resident_event_writer(path, event) {
         Ok(()) => return,
         Err(event) => event,

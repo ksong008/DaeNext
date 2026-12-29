@@ -224,9 +224,10 @@ pub(super) fn build_resident_dataplane_generation(
         plan::ResidentTcpProxyGroupSelector::shared(Arc::clone(&proxy_groups)),
         routing_tuple_map_id,
         routing_matcher.clone(),
-        tcp::ResidentTcpDnsResolverPort::shared(
+        tcp::ResidentTcpDnsResolverPort::with_log(
             dns::ResidentDnsResolver::new(Arc::clone(&dns))
                 .with_resource_lease(dns_resources.clone()),
+            crate::dns_listener::TransparentDnsLog::new(owner.event_file(), owner.event_lock()),
         ),
         tcp_dial_mode,
         sniffing_timeout,

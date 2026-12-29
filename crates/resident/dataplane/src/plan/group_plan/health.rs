@@ -187,6 +187,9 @@ impl ResidentProxyGroupPlan {
         {
             return Err("stale or mismatched health observation".into());
         }
+        let observed = selector.dialers.get(index).map(|dialer| {
+            ResidentDialerLatencySnapshotState::from_dialer(dialer, network_type).health_state
+        });
         record_selector_health_state(
             &mut selector,
             index,
@@ -200,6 +203,34 @@ impl ResidentProxyGroupPlan {
         self.health_bootstrap
             .observe_tcp(index, network_type, health_state);
         self.health_bootstrap.observe(index, health_state);
+        drop(selector);
+        // Never infer availability from an inconclusive or skipped probe.
+        let _ = crate::health_scheduler::HEALTH_EVENTS.try_with(|(path, lock)| {
+            use ::lifecycle::events::{
+                EventContext, ResidentEventKind, ResidentEventMetadata, append_event_with_metadata,
+            };
+            let (kind, ctx) = match (observed, health_state) {
+                (Some(HealthState::Alive), HealthState::Dead) => {
+                    (ResidentEventKind::HealthTransition, EventContext::Unknown)
+                }
+                (Some(HealthState::Dead), HealthState::Alive) => {
+                    (ResidentEventKind::HealthTransition, EventContext::Recovered)
+                }
+                _ => (ResidentEventKind::ProbeDetail, EventContext::Unknown),
+            };
+            append_event_with_metadata(
+                path,
+                lock,
+                ResidentEventMetadata::new(kind).with_context(ctx),
+                || {
+                    serde_json::json!({
+                        "event":kind.name(),"node_tag":node_tag,"outbound":self.group_name,
+                        "network":network_type.dimension_name(),"latency_ms":latency_ms,
+                        "previous":observed.map(|v|v.as_str()),"health_state":health_state.as_str()
+                    })
+                },
+            );
+        });
         Ok(())
     }
 
