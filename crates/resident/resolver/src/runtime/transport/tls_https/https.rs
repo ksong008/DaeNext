@@ -182,7 +182,7 @@ impl ResidentDnsHttpsForwarder {
         )
         .await
         {
-            Ok((sender, driver)) => self.install_h2(sender, driver, context).await,
+            Ok((sender, driver)) => self.install_driver(sender, driver, context, None).await,
             Err(err) => {
                 self.record_h2_failure();
                 Err(err)
@@ -190,11 +190,27 @@ impl ResidentDnsHttpsForwarder {
         }
     }
 
+    #[cfg(all(test, feature = "dns-runtime-tests"))]
     pub(super) async fn install_h2<F>(
         &self,
         sender: h2::client::SendRequest<Bytes>,
         driver: F,
         context: ProxyDnsRequestContext,
+    ) -> Result<Arc<ResidentDnsH2Forwarder>, ResidentDnsTransportError>
+    where
+        F: std::future::Future<Output = Result<(), h2::Error>> + Send + 'static,
+    {
+        self.install_driver(sender, driver, context, None).await
+    }
+
+    pub(super) async fn install_driver<F>(
+        &self,
+        sender: h2::client::SendRequest<Bytes>,
+        driver: F,
+        context: ProxyDnsRequestContext,
+        activity: Option<
+            tokio::sync::watch::Sender<crate::runtime::transport::tls_https::ProxyActivity>,
+        >,
     ) -> Result<Arc<ResidentDnsH2Forwarder>, ResidentDnsTransportError>
     where
         F: std::future::Future<Output = Result<(), h2::Error>> + Send + 'static,
@@ -216,6 +232,7 @@ impl ResidentDnsHttpsForwarder {
         let connection = Arc::new(ResidentDnsH2Forwarder {
             sender,
             driver_abort,
+            activity,
             consecutive_timeouts: Default::default(),
         });
         h2.current = Some(Arc::clone(&connection));
