@@ -261,3 +261,51 @@ fn latency_v6_adds_dimension_tables_without_inventing_legacy_families() {
     drop(conn);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn fixed_migration_preserves_only_unambiguous_explicit_nodes() {
+    let (dir, path) = fixture();
+    let db = open_state_connection(&path).unwrap();
+    db.execute_batch("INSERT INTO groups(id,name,policy) VALUES(1,'one','fixed'),(2,'multi','fixed'),(3,'none','fixed');
+    INSERT INTO nodes(id,name,link,address,protocol,subscription_id) VALUES(1,'only','link1','','ss',1),(2,'other','link2','','ss',1);
+    INSERT INTO subscriptions(id,link) VALUES(1,'source');
+    INSERT INTO group_nodes(group_id,node_id) VALUES(1,1),(2,1);
+    INSERT INTO group_subscriptions(group_id,subscription_id,name_filter_regex) VALUES(1,1,'only'),(2,1,NULL),(3,1,'only');
+    PRAGMA user_version=5;").unwrap();
+    assert!(ensure_state_schema_with_precommit_failure(&path).is_err());
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM group_subscriptions", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        3
+    );
+    ensure_state_schema(&path).unwrap();
+    let issue = |id: i64| {
+        db.query_row("SELECT fixed_issue FROM groups WHERE id=?1", [id], |r| {
+            r.get::<_, Option<String>>(0)
+        })
+        .unwrap()
+    };
+    assert_eq!(issue(1), None);
+    assert_eq!(issue(2).as_deref(), Some("legacy_dynamic"));
+    assert_eq!(issue(3).as_deref(), Some("legacy_dynamic"));
+    assert_eq!(
+        db.query_row(
+            "SELECT node_id FROM group_nodes WHERE group_id=1",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+    db.execute_batch("DELETE FROM nodes WHERE id=2;").unwrap();
+    ensure_state_schema(&path).unwrap();
+    assert_eq!(issue(2).as_deref(), Some("legacy_dynamic"));
+    // Databases already marked by v6 must enter the same repair transaction.
+    db.execute_batch("DELETE FROM daed_product_metadata WHERE key='fixed_source_review_v1'")
+        .unwrap();
+    ensure_state_schema(&path).unwrap();
+    assert_eq!(issue(2), None);
+    drop(db);
+    fs::remove_dir_all(dir).unwrap();
+}

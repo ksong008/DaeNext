@@ -31,6 +31,7 @@ fn ensure_state_schema_with_fault(
         if version == STATE_SCHEMA_VERSION
             && subscription_option_columns_ready(&read_only)?
             && latency_schema_ready(&read_only)?
+            && fixed_sources_ready(&read_only)?
         {
             drop(read_only);
             if let Some(parent) = path.parent() {
@@ -66,6 +67,7 @@ fn ensure_state_schema_with_fault(
         // initializer completed the upgrade while this connection waited.
         ensure_subscription_option_columns(&transaction)?;
         ensure_latency_schema(&transaction)?;
+        migrate_fixed_sources(&transaction)?;
     }
     if fault == StateMigrationFault::BeforeCommit {
         return Err(io::Error::other(

@@ -1,4 +1,6 @@
 use super::*;
+mod fixed_sources;
+pub(super) use fixed_sources::{fixed_sources_ready, migrate_fixed_sources};
 
 // Also installed for existing v6 databases, without rewriting diagnostic history.
 pub(super) fn ensure_latency_schema(conn: &Connection) -> io::Result<()> {
@@ -252,7 +254,7 @@ pub fn apply_state_schema(conn: &Connection) -> io::Result<()> {
         LEFT JOIN group_subscriptions gs ON gs.group_id=g.id AND gs.subscription_id=s.id
         WHERE g.subscription_scope='all' AND g.policy!='fixed'
         AND NOT EXISTS (SELECT 1 FROM group_subscription_exclusions x WHERE x.group_id=g.id AND x.subscription_id=s.id);
-      UPDATE groups SET fixed_issue='legacy_dynamic' WHERE policy='fixed' AND EXISTS
+      UPDATE groups SET fixed_issue='legacy_dynamic' WHERE policy='fixed' AND fixed_issue IS NULL AND EXISTS
         (SELECT 1 FROM group_subscriptions gs WHERE gs.group_id=groups.id);
       CREATE TRIGGER IF NOT EXISTS pool_remove_group AFTER DELETE ON groups BEGIN
        DELETE FROM group_subscription_exclusions WHERE group_id=OLD.id;
@@ -264,6 +266,7 @@ pub fn apply_state_schema(conn: &Connection) -> io::Result<()> {
         WHEN EXISTS(SELECT 1 FROM groups WHERE id=OLD.group_id AND policy='fixed')
         BEGIN UPDATE groups SET fixed_issue='missing' WHERE id=OLD.group_id; END;
     ").map_err(sqlite_io_error)?;
+    migrate_fixed_sources(conn)?;
     migrate_legacy_geodata_reload_pending(conn)?;
     conn.pragma_update(None, "user_version", STATE_SCHEMA_VERSION)
         .map_err(sqlite_io_error)?;
