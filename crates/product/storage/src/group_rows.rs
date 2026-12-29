@@ -23,6 +23,9 @@ pub struct GroupRow {
     pub name: String,
     pub policy: String,
     pub version: i64,
+    pub pool: crate::pool::Pool,
+    pub fixed_issue: Option<String>,
+    pub fixed_updates: FixedUpdates,
 }
 
 #[derive(Debug)]
@@ -33,7 +36,7 @@ pub struct SubscriptionBinding {
     status: String,
     info: String,
     tag: Option<String>,
-    pub name_filter_regex: Option<String>,
+    pub rule: crate::name_filter::NameFilter,
 }
 
 /// None selects every group. Some(empty) selects none.
@@ -92,16 +95,16 @@ impl GroupRows<Value> {
             for node in &direct {
                 visit(node);
             }
+            let shared = group.pool.compile()?;
             let mut subscriptions = Vec::new();
             for binding in self.bindings.remove(&group.id).unwrap_or_default() {
-                let filter =
-                    compile_subscription_name_filter(binding.name_filter_regex.as_deref())?;
+                let filter = binding.rule.compile()?;
                 let matched = self
                     .subscription_nodes
                     .get(&binding.subscription_id)
                     .into_iter()
                     .flatten()
-                    .filter(|node| subscription_node_matches_name_filter(node, filter.as_ref()))
+                    .filter(|node| shared.matches_node(node, &filter))
                     .inspect(|node| visit(node))
                     .cloned()
                     .collect();
@@ -114,6 +117,9 @@ impl GroupRows<Value> {
                 Value::Array(self.policy_params.remove(&group.id).unwrap_or_default());
             item["nodes"] = Value::Array(direct);
             item["subscriptions"] = Value::Array(subscriptions);
+            group.pool.attach(&mut item);
+            item["fixedIssue"] = json!(group.fixed_issue);
+            group.fixed_updates.attach(&mut item);
             items.push(item);
         }
         Ok(items)
@@ -124,7 +130,7 @@ impl SubscriptionBinding {
     fn into_value(self, matched: Vec<Value>) -> Value {
         let mut value = json!({
             "subscriptionId": self.subscription_id,
-            "nameFilterRegex": self.name_filter_regex,
+            "nameFilterRegex": self.rule.legacy(),"nameFilter":self.rule.document(),
             "matchedCount": matched.len(),
             "updatedAt": self.updated_at,
             "status": self.status,
@@ -140,11 +146,15 @@ impl SubscriptionBinding {
 fn load_groups(conn: &Connection, names: Option<&BTreeSet<String>>) -> io::Result<Vec<GroupRow>> {
     let sql = match names {
         Some(names) if names.is_empty() => return Ok(Vec::new()),
+        // Routing snapshots never read or depend on acknowledgement metadata.
         Some(names) => format!(
-            "SELECT id, name, policy, version FROM groups WHERE name IN ({}) ORDER BY id",
+            "SELECT id, name, policy, version,subscription_scope,node_filter_json,(SELECT json_group_array(subscription_id) FROM group_subscription_exclusions WHERE group_id=g.id),fixed_issue,fixed_follow,NULL
+             FROM groups g WHERE name IN ({}) ORDER BY id",
             sql_placeholders(names.len())
         ),
-        None => "SELECT id, name, policy, version FROM groups ORDER BY id".to_owned(),
+        None => "SELECT id, name, policy, version,subscription_scope,node_filter_json,(SELECT json_group_array(subscription_id) FROM group_subscription_exclusions WHERE group_id=g.id),fixed_issue,fixed_follow,
+             (SELECT pending_warning FROM group_nodes WHERE group_id=g.id AND pending_warning IS NOT NULL LIMIT 1)
+             FROM groups g ORDER BY id".to_owned(),
     };
     let mut statement = conn.prepare(&sql).map_err(sqlite_io_error)?;
     let rows = statement
@@ -156,6 +166,9 @@ fn load_groups(conn: &Connection, names: Option<&BTreeSet<String>>) -> io::Resul
                     name: row.get(1)?,
                     policy: row.get(2)?,
                     version: row.get(3)?,
+                    pool: crate::pool::Pool::row(row, 4)?,
+                    fixed_issue: row.get(7)?,
+                    fixed_updates: FixedUpdates::read(row, 8)?,
                 })
             },
         )
@@ -195,7 +208,7 @@ fn load_direct_nodes<N>(
         "SELECT n.id, n.link, n.name, n.address, n.protocol, n.tag, n.subscription_id, gn.group_id
          FROM group_nodes gn
          JOIN nodes n ON n.id = gn.node_id
-         WHERE gn.group_id IN ({})
+         WHERE NOT EXISTS(SELECT 1 FROM groups g WHERE g.id=gn.group_id AND g.policy='fixed' AND g.fixed_issue IS NOT NULL) AND gn.group_id IN ({})
          ORDER BY gn.group_id, n.id",
         sql_placeholders(group_ids.len())
     );
@@ -214,8 +227,8 @@ fn load_subscription_bindings(
 ) -> io::Result<HashMap<i64, Vec<SubscriptionBinding>>> {
     let sql = format!(
         "SELECT gs.group_id, s.id, s.updated_at, s.link, s.status, s.info, s.tag,
-                gs.name_filter_regex
-         FROM group_subscriptions gs
+                gs.name_filter_regex,gs.name_filter_json
+         FROM effective_group_sources gs
          JOIN subscriptions s ON s.id = gs.subscription_id
          WHERE gs.group_id IN ({})
          ORDER BY gs.group_id, s.id",
@@ -233,7 +246,7 @@ fn load_subscription_bindings(
                     status: row.get(4)?,
                     info: row.get(5)?,
                     tag: row.get(6)?,
-                    name_filter_regex: row.get(7)?,
+                    rule: crate::name_filter::NameFilter::read(row, 7)?,
                 },
             ))
         })
@@ -314,9 +327,7 @@ pub fn compile_subscription_name_filter(
     else {
         return Ok(None);
     };
-    Regex::new(raw)
-        .map(Some)
-        .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err.to_string()))
+    crate::name_filter::compile_pattern(raw).map(Some)
 }
 
 pub fn subscription_node_matches_name_filter(node: &Value, filter: Option<&Regex>) -> bool {
@@ -327,4 +338,30 @@ pub fn subscription_node_matches_name_filter(node: &Value, filter: Option<&Regex
         .and_then(Value::as_str)
         .map(|name| filter.is_match(name))
         .unwrap_or(false)
+}
+
+/// Operational notices belong to the current binding, never to runtime inputs.
+#[derive(Debug, Clone)]
+pub struct FixedUpdates {
+    follow: bool,
+    warning: Option<String>,
+}
+
+impl FixedUpdates {
+    pub fn read(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<Self> {
+        Ok(Self {
+            follow: row.get(column)?,
+            warning: row.get(column + 1)?,
+        })
+    }
+    pub fn attach(&self, target: &mut Value) {
+        if target["policy"] == "fixed" {
+            target["followSubscriptionUpdates"] = json!(self.follow);
+            target["pendingWarning"] = self
+                .warning
+                .as_deref()
+                .and_then(|s| serde_json::from_str(s).ok())
+                .unwrap_or(Value::Null);
+        }
+    }
 }

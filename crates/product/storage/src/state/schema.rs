@@ -155,6 +155,8 @@ pub fn apply_state_schema(conn: &Connection) -> io::Result<()> {
     )
     .map_err(sqlite_io_error)?;
     ensure_subscription_dns_columns(conn)?;
+    ensure_table_column(conn, "group_subscriptions", "name_filter_regex", "TEXT")?;
+    ensure_table_column(conn, "group_subscriptions", "name_filter_json", "TEXT")?;
     ensure_table_column(
         conn,
         "subscriptions",
@@ -192,6 +194,45 @@ pub fn apply_state_schema(conn: &Connection) -> io::Result<()> {
         [],
     )
     .map_err(sqlite_io_error)?;
+    ensure_table_column(
+        conn,
+        "groups",
+        "subscription_scope",
+        "TEXT NOT NULL DEFAULT 'selected'",
+    )?;
+    ensure_table_column(conn, "groups", "node_filter_json", "TEXT")?;
+    ensure_table_column(conn, "groups", "fixed_issue", "TEXT")?;
+    ensure_table_column(conn, "groups", "fixed_follow", "INTEGER NOT NULL DEFAULT 0")?;
+    ensure_table_column(conn, "group_nodes", "pending_warning", "TEXT")?;
+    migrate_fixed_warnings(conn)?;
+    ensure_table_column(conn, "group_nodes", "stable_identity", "TEXT")?;
+    conn.execute_batch("
+      CREATE TABLE IF NOT EXISTS group_subscription_exclusions(
+       group_id INTEGER NOT NULL, subscription_id INTEGER NOT NULL,
+       PRIMARY KEY(group_id,subscription_id));
+      CREATE INDEX IF NOT EXISTS exclusions_by_source ON group_subscription_exclusions(subscription_id);
+      CREATE VIEW IF NOT EXISTS effective_group_sources AS
+        SELECT gs.group_id,gs.subscription_id,gs.name_filter_regex,gs.name_filter_json
+        FROM group_subscriptions gs JOIN groups g ON g.id=gs.group_id
+        WHERE g.subscription_scope='selected' AND g.policy!='fixed'
+        UNION ALL
+        SELECT g.id,s.id,gs.name_filter_regex,gs.name_filter_json
+        FROM groups g CROSS JOIN subscriptions s
+        LEFT JOIN group_subscriptions gs ON gs.group_id=g.id AND gs.subscription_id=s.id
+        WHERE g.subscription_scope='all' AND g.policy!='fixed'
+        AND NOT EXISTS (SELECT 1 FROM group_subscription_exclusions x WHERE x.group_id=g.id AND x.subscription_id=s.id);
+      UPDATE groups SET fixed_issue='legacy_dynamic' WHERE policy='fixed' AND EXISTS
+        (SELECT 1 FROM group_subscriptions gs WHERE gs.group_id=groups.id);
+      CREATE TRIGGER IF NOT EXISTS pool_remove_group AFTER DELETE ON groups BEGIN
+       DELETE FROM group_subscription_exclusions WHERE group_id=OLD.id;
+      END;
+      CREATE TRIGGER IF NOT EXISTS legacy_fixed_policy AFTER UPDATE OF policy ON groups
+          WHEN NEW.policy='fixed' AND EXISTS(SELECT 1 FROM group_subscriptions WHERE group_id=NEW.id)
+          BEGIN UPDATE groups SET fixed_issue='legacy_dynamic' WHERE id=NEW.id; END;
+      CREATE TRIGGER IF NOT EXISTS pin_removed BEFORE DELETE ON group_nodes
+        WHEN EXISTS(SELECT 1 FROM groups WHERE id=OLD.group_id AND policy='fixed')
+        BEGIN UPDATE groups SET fixed_issue='missing' WHERE id=OLD.group_id; END;
+    ").map_err(sqlite_io_error)?;
     migrate_legacy_geodata_reload_pending(conn)?;
     conn.pragma_update(None, "user_version", STATE_SCHEMA_VERSION)
         .map_err(sqlite_io_error)?;
@@ -286,4 +327,39 @@ fn ensure_table_column(
     )
     .map_err(sqlite_io_error)?;
     Ok(())
+}
+
+/// v5 stored newest-first history on groups. Only a live binding can inherit
+/// its latest important automatic change. No event payload is copied wholesale.
+fn migrate_fixed_warnings(conn: &Connection) -> io::Result<()> {
+    let legacy: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('groups') WHERE name='fixed_changes')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(sqlite_io_error)?;
+    if !legacy {
+        return Ok(());
+    }
+    conn.execute_batch(
+        "
+        UPDATE group_nodes AS gn SET pending_warning=(
+            SELECT json_object('changeId',lower(hex(randomblob(16))),
+                    'updatedAt',json_extract(e.value,'$.at'),
+                    'changedFields',json_extract(e.value,'$.fields'))
+            FROM groups g, json_each(CASE WHEN json_valid(g.fixed_changes)
+                                        THEN g.fixed_changes ELSE '[]' END) e
+            WHERE g.id=gn.group_id AND g.policy='fixed' AND g.fixed_issue IS NULL
+              AND e.type='object' AND json_extract(e.value,'$.manual')=0
+              AND json_extract(e.value,'$.important')=1
+              AND json_type(e.value,'$.at')='text' AND json_type(e.value,'$.fields')='array'
+              AND NOT EXISTS(SELECT 1 FROM json_each(e.value,'$.fields') f WHERE f.type!='text'
+                 OR f.value NOT IN ('protocol','auth','address','port','parameters'))
+            ORDER BY e.key LIMIT 1
+        ) WHERE group_id IN (SELECT id FROM groups WHERE policy='fixed');
+        ALTER TABLE groups DROP COLUMN fixed_changes;
+    ",
+    )
+    .map_err(sqlite_io_error)
 }

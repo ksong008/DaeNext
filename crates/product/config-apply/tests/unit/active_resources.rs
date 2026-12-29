@@ -19,7 +19,7 @@ fn compact_snapshot_preserves_fingerprint_bytes_and_config() {
             (3,'socks5://c:333','filtered','c','socks5',7),
             (4,'socks5://d:444','A','d','socks5',7);
         INSERT INTO group_nodes(group_id,node_id) VALUES (1,4),(3,1),(4,3);
-        INSERT INTO group_subscriptions VALUES (1,7,'^A$'),(1,2,NULL),(4,2,'[');
+        INSERT INTO group_subscriptions(group_id,subscription_id,name_filter_regex) VALUES (1,7,'^A$'),(1,2,NULL),(4,2,'[');
     ",
     )
     .unwrap();

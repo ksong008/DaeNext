@@ -4,6 +4,8 @@ mod content;
 mod dedicated_dns;
 pub use dedicated_dns::validate_subscription_dns;
 pub mod fetch_error;
+mod fixed_pin;
+pub use fixed_pin::*;
 mod group_store;
 mod group_summary;
 mod group_summary_batch;

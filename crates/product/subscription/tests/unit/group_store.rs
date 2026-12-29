@@ -12,7 +12,7 @@ fn batch_list_matches_single_group_reads_in_open_transaction() {
         INSERT INTO nodes(id,name,link,address,protocol,subscription_id) VALUES
             (4,'A','four','a','socks5',1),(3,'%42','three','b','socks5',1),(2,'B','two','c','socks5',3);
         INSERT INTO group_nodes(group_id,node_id) VALUES (2,4),(2,2);
-        INSERT INTO group_subscriptions VALUES (2,3,NULL),(2,1,'^B$'),(5,1,NULL);
+        INSERT INTO group_subscriptions(group_id,subscription_id,name_filter_regex) VALUES (2,3,NULL),(2,1,'^B$'),(5,1,NULL);
     ").unwrap();
     let expected = [2, 5, 8].map(|id| get_group_value_with_conn(&tx, id).unwrap().unwrap());
     let list = list_groups_value_with_connection(&tx).unwrap();

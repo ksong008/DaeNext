@@ -30,8 +30,43 @@ pub fn list_groups_value(state: &Path) -> io::Result<Value> {
 pub fn list_groups_value_with_connection(conn: &Connection) -> io::Result<Value> {
     let rows = storage::group_rows::load_group_rows(conn, None, subscription_node_row_value)?;
     let mut result = json!({});
-    result["items"] = Value::Array(rows.into_group_values(|_| {})?);
+    let input = storage::current_runtime_external_input_version(conn)?;
+    let mut groups = rows.into_group_values(|_| {})?;
+    for g in &mut groups {
+        attach_dormant_filters(conn, g)?;
+        g["inputVersion"] = json!(input);
+    }
+    result["items"] = Value::Array(groups);
     Ok(result)
+}
+
+// Overrides for excluded subscriptions are editable state, not active members.
+// Keep them separate from the matched list in every representation of a group.
+pub(crate) fn attach_dormant_filters(conn: &Connection, value: &mut Value) -> io::Result<()> {
+    if value["excludedSubscriptionIds"]
+        .as_array()
+        .is_none_or(Vec::is_empty)
+    {
+        return Ok(());
+    }
+    let mut statement = conn
+        .prepare_cached(
+            "SELECT s.subscription_id, s.name_filter_regex, s.name_filter_json
+         FROM group_subscriptions s JOIN group_subscription_exclusions e
+         USING(group_id,subscription_id) WHERE s.group_id=?1 ORDER BY s.subscription_id",
+        )
+        .map_err(sqlite_io_error)?;
+    let filters = statement
+        .query_map([value["id"].as_i64()], |row| {
+            Ok(storage::name_filter::NameFilter::read(row, 1)?.binding(row.get(0)?))
+        })
+        .map_err(sqlite_io_error)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(sqlite_io_error)?;
+    if !filters.is_empty() {
+        value["dormantSourceFilters"] = Value::Array(filters);
+    }
+    Ok(())
 }
 
 pub fn get_group_value(state: &Path, id: i64) -> io::Result<Option<Value>> {
@@ -58,7 +93,7 @@ pub fn get_group_value_with_conn(conn: &Connection, id: i64) -> io::Result<Optio
     else {
         return Ok(None);
     };
-    Ok(Some(json!({
+    let mut value = json!({
         "id": group_id,
         "name": name,
         "policy": policy,
@@ -66,7 +101,27 @@ pub fn get_group_value_with_conn(conn: &Connection, id: i64) -> io::Result<Optio
         "nodes": group_nodes_value(conn, group_id)?,
         "subscriptions": group_subscriptions_value(conn, group_id)?,
         "version": version,
-    })))
+    });
+    storage::pool::Pool::read(conn, id)?.attach(&mut value);
+    attach_dormant_filters(conn, &mut value)?;
+    value["inputVersion"] = json!(storage::current_runtime_external_input_version(conn)?);
+    let (issue, updates) = conn
+        .query_row(
+            "SELECT fixed_issue,fixed_follow,
+             (SELECT pending_warning FROM group_nodes WHERE group_id=g.id AND pending_warning IS NOT NULL LIMIT 1)
+             FROM groups g WHERE id=?1",
+            [id],
+            |r| {
+                Ok((
+                    r.get::<_, Option<String>>(0)?,
+                    storage::group_rows::FixedUpdates::read(r, 1)?,
+                ))
+            },
+        )
+        .map_err(sqlite_io_error)?;
+    value["fixedIssue"] = json!(issue);
+    updates.attach(&mut value);
+    Ok(Some(value))
 }
 
 pub fn validate_group_policy(policy: &str) -> Result<&str, String> {
@@ -144,7 +199,7 @@ pub fn group_nodes_value(conn: &Connection, group_id: i64) -> io::Result<Vec<Val
         .prepare(
             "SELECT n.id, n.link, n.name, n.address, n.protocol, n.tag, n.subscription_id
              FROM nodes n JOIN group_nodes gn ON gn.node_id = n.id
-             WHERE gn.group_id = ?1 ORDER BY n.id",
+             WHERE NOT EXISTS(SELECT 1 FROM groups g WHERE g.id=gn.group_id AND g.policy='fixed' AND g.fixed_issue IS NOT NULL) AND gn.group_id = ?1 ORDER BY n.id",
         )
         .map_err(sqlite_io_error)?;
     let rows = stmt
@@ -157,9 +212,9 @@ pub fn group_subscriptions_value(conn: &Connection, group_id: i64) -> io::Result
     let mut stmt = conn
         .prepare(
             "SELECT s.id, s.updated_at, s.link, s.cron_exp, s.cron_enable, s.status, s.info,
-                    s.tag, gs.name_filter_regex
+                    s.tag, gs.name_filter_regex,gs.name_filter_json
              FROM subscriptions s
-             JOIN group_subscriptions gs ON gs.subscription_id = s.id
+             JOIN effective_group_sources gs ON gs.subscription_id = s.id
              WHERE gs.group_id = ?1 ORDER BY s.id",
         )
         .map_err(sqlite_io_error)?;
@@ -175,19 +230,24 @@ pub fn group_subscriptions_value(conn: &Connection, group_id: i64) -> io::Result
                 row.get::<_, String>(5)?,
                 row.get::<_, String>(6)?,
                 row.get::<_, Option<String>>(7)?,
-                row.get::<_, Option<String>>(8)?,
+                storage::name_filter::NameFilter::read(row, 8)?,
             ))
         })
         .map_err(sqlite_io_error)?;
+    let shared = storage::pool::Pool::read(conn, group_id)?.compile()?;
     let mut out = Vec::new();
     for row in rows {
-        let (id, updated_at, link, _, _, status, info, tag, name_filter_regex) =
-            row.map_err(sqlite_io_error)?;
-        let matched_nodes =
-            subscription_nodes_matching_filter(conn, id, name_filter_regex.as_deref())?;
+        let (id, updated_at, link, _, _, status, info, tag, rule) = row.map_err(sqlite_io_error)?;
+        let filter = rule.compile()?;
+        let mut matched_nodes = Vec::new();
+        crate::visit_subscription_nodes_matching_filter(conn, id, None, |node| {
+            if shared.matches_node(&node, &filter) {
+                matched_nodes.push(node)
+            }
+        })?;
         out.push(json!({
             "subscriptionId": id,
-            "nameFilterRegex": name_filter_regex,
+            "nameFilterRegex": rule.legacy(),"nameFilter":rule.document(),
             "matchedCount": matched_nodes.len(),
             "matchedNodes": matched_nodes,
             "updatedAt": updated_at,
@@ -249,7 +309,24 @@ pub fn apply_group_node_ids(
     ids: &[i64],
     add: bool,
 ) -> io::Result<()> {
+    let fixed = group_has_fixed_policy(conn, group_id)?;
     if add {
+        if fixed {
+            validate_group_node_ids_exist(conn, ids)?;
+            if conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM group_subscriptions WHERE group_id=?1)",
+                    [group_id],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(sqlite_io_error)?
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "replace the legacy fixed selection first",
+                ));
+            }
+        }
         ensure_fixed_group_runtime_node_limit(conn, group_id, ids, &[], None)?;
     }
     for id in ids {
@@ -272,6 +349,9 @@ pub fn apply_group_node_ids(
             )
         }
         .map_err(sqlite_io_error)?;
+    }
+    if fixed && add && !ids.is_empty() {
+        crate::pin_selection(conn, group_id)?
     }
     Ok(())
 }
@@ -307,6 +387,12 @@ pub fn apply_group_subscription_ids(
         .filter(|value| !value.is_empty());
     if add {
         let _ = compile_subscription_name_filter(name_filter_regex)?;
+        if !ids.is_empty() && group_has_fixed_policy(conn, group_id)? {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "fixed group requires one direct node",
+            ));
+        }
         ensure_fixed_group_runtime_node_limit(conn, group_id, &[], ids, name_filter_regex)?;
     }
     for id in ids {

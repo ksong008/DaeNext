@@ -24,6 +24,8 @@ pub fn product_openapi_skeleton(version: &str) -> Value {
             "/api/subscriptions": {"get": {"summary": "list subscriptions"}, "post": {"summary": "import subscription"}, "delete": {"summary": "delete subscriptions"}},
             "/api/groups": {"get": {"summary": "list groups"}, "post": {"summary": "create group"}},
             "/api/groups/subscription-preview": {"post": {"summary": "preview subscription node-name filtering"}},
+            "/api/groups/{id}/subscriptions": {"post":{"summary":"add subscription bindings"},"put":{"summary":"replace versioned subscription bindings"},"delete":{"summary":"remove subscription bindings"}},
+            "/api/groups/{id}/fixed/ack": {"post":{"summary":"Acknowledge a pending fixed node warning by changeId", "responses":{"200":{"description":"Acknowledged"},"409":{"description":"Warning changed or cleared"}}}},
             "/api/groups/{id}/nodes": {"post": {"summary": "add group nodes"}, "put": {"summary": "atomically replace group nodes"}, "delete": {"summary": "delete group nodes"}},
             "/api/nodes/latencies": {"get": {"summary": "list latency results"}, "post": {"summary": "enqueue latency test"}},
             "/api/nodes/latencies/job": {"get": {"summary": "current latency test job"}, "delete": {"summary": "cancel latency test job"}},
@@ -65,9 +67,9 @@ fn supported(method: &str, path: &str) -> bool {
                 | ("nodes", "capabilities", "POST")
                 | ("subscriptions", "{id}/nodes", "GET")
                 | ("subscriptions", "{id}/refresh", "POST")
-                | ("groups", "subscription-preview", "POST")
+                | ("groups", "subscription-preview" | "{id}/fixed/ack", "POST")
                 | ("groups", "{id}/nodes", "POST" | "PUT" | "DELETE")
-                | ("groups", "{id}/subscriptions", "POST" | "DELETE")
+                | ("groups", "{id}/subscriptions", "POST" | "PUT" | "DELETE")
         ),
         _ => true,
     }
@@ -105,6 +107,7 @@ fn audit_routes(expected: &[(&str, &str)]) -> Value {
             "/parsed",
             "/{id}/select",
             "/capabilities",
+            "/{id}/fixed/ack",
             "/{id}/nodes",
             "/{id}/refresh",
             "/subscription-preview",
@@ -224,10 +227,12 @@ pub fn webui_route_patterns() -> Vec<(&'static str, &'static str)> {
         ("GET", "/api/groups/{id}"),
         ("PUT", "/api/groups/{id}"),
         ("DELETE", "/api/groups/{id}"),
+        ("POST", "/api/groups/{id}/fixed/ack"),
         ("POST", "/api/groups/{id}/nodes"),
         ("PUT", "/api/groups/{id}/nodes"),
         ("DELETE", "/api/groups/{id}/nodes"),
         ("POST", "/api/groups/{id}/subscriptions"),
+        ("PUT", "/api/groups/{id}/subscriptions"),
         ("DELETE", "/api/groups/{id}/subscriptions"),
     ]
 }

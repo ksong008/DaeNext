@@ -6,8 +6,6 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 use service_base::RuntimeNodeTag;
 
-use crate::{compile_subscription_name_filter, subscription_node_matches_name_filter};
-
 mod load;
 
 use load::{GroupSummaryDataset, SubscriptionBindingRow};
@@ -18,9 +16,22 @@ pub fn list_group_summaries_batched(
     conn: &Connection,
     runtime_selectors: &BTreeMap<String, Value>,
 ) -> io::Result<Value> {
+    summarize_groups(conn, runtime_selectors, None)
+}
+
+pub(crate) fn summarize_groups(
+    conn: &Connection,
+    runtime_selectors: &BTreeMap<String, Value>,
+    affected: Option<&std::collections::BTreeSet<i64>>,
+) -> io::Result<Value> {
     let dataset = GroupSummaryDataset::load(conn)?;
     let mut items = Vec::with_capacity(dataset.groups.len());
+    let input = storage::current_runtime_external_input_version(conn)?;
+    let referenced = storage::pool::referenced(conn)?;
     for group in &dataset.groups {
+        if affected.is_some_and(|ids| !ids.contains(&group.id)) {
+            continue;
+        }
         let runtime_selection = runtime_selectors.get(&group.name);
         let direct = dataset
             .direct_candidates
@@ -32,13 +43,17 @@ pub fn list_group_summaries_batched(
             .get(&group.id)
             .map(Vec::as_slice)
             .unwrap_or_default();
-        items.push(render_group_summary(
-            group,
-            direct,
-            bindings,
-            &dataset,
-            runtime_selection,
-        )?);
+        let mut summary =
+            render_group_summary(group, direct, bindings, &dataset, runtime_selection)?;
+        group.pool.attach(&mut summary);
+        group.updates.attach(&mut summary);
+        if affected.is_none() {
+            crate::group_store::attach_dormant_filters(conn, &mut summary)?;
+        }
+        summary["inputVersion"] = json!(input);
+        summary["fixedIssue"] = json!(group.issue);
+        summary["referenced"] = json!(referenced.contains(&group.name));
+        items.push(summary);
     }
     Ok(json!({"items": items}))
 }
@@ -60,8 +75,10 @@ fn render_group_summary(
         );
     }
     let mut subscription_summaries = Vec::with_capacity(bindings.len());
+    let shared = group.pool.compile()?;
     for binding in bindings {
         subscription_summaries.push(render_subscription_summary(
+            &shared,
             binding,
             dataset,
             &mut materialized,
@@ -106,12 +123,13 @@ fn render_group_summary(
 }
 
 fn render_subscription_summary(
+    shared: &storage::pool::CompiledPool,
     binding: &SubscriptionBindingRow,
     dataset: &GroupSummaryDataset,
     materialized: &mut GroupMaterializedCandidateSummary,
     seen_tags: &mut HashSet<RuntimeNodeTag>,
 ) -> io::Result<Value> {
-    let filter = compile_subscription_name_filter(binding.name_filter_regex.as_deref())?;
+    let filter = binding.rule.compile()?;
     let candidates = dataset
         .subscription_candidates
         .get(&binding.subscription_id)
@@ -120,7 +138,7 @@ fn render_subscription_summary(
     let mut matched_count = 0usize;
     let mut sample_matched_nodes = Vec::new();
     for candidate in candidates {
-        if !subscription_node_matches_name_filter(&candidate.node, filter.as_ref()) {
+        if !shared.matches_node(&candidate.node, &filter) {
             continue;
         }
         matched_count = matched_count.saturating_add(1);
@@ -135,7 +153,7 @@ fn render_subscription_summary(
     }
     Ok(json!({
         "subscriptionId": binding.subscription_id,
-        "nameFilterRegex": binding.name_filter_regex,
+        "nameFilterRegex": binding.rule.legacy(),"nameFilter":binding.rule.document(),
         "matchedCount": matched_count,
         "sampleMatchedNodes": sample_matched_nodes,
         "updatedAt": binding.updated_at,

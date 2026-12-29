@@ -52,6 +52,15 @@ pub enum SubscriptionRefreshFetch {
 }
 
 pub trait SubscriptionRefreshCallbacks {
+    fn fixed_node_updated(
+        &self,
+        _state: &Path,
+        _dir: &Path,
+        _source: i64,
+        _event: &crate::FixedNodeUpdate,
+    ) {
+    }
+
     fn fetch_subscription(
         &self,
         state: &Path,
@@ -95,21 +104,26 @@ pub fn refresh_subscription_from_remote_with_callbacks<C: SubscriptionRefreshCal
                     .as_ref()
                     .map(SubscriptionRefreshPersist::as_persisted),
             )? {
-                SubscriptionCommitResult::Applied(applied) => Ok(json!({
-                    "link": source.link,
-                    "fetched": true,
-                    "fetchError": Value::Null,
-                    "fetchedAt": fetched_at,
-                    "refreshOutcome": applied.refresh_outcome,
-                    "sourceKind": applied.source_kind,
-                    "sourceNodeCount": applied.source_node_count,
-                    "admittedNodeCount": applied.admitted_node_count,
-                    "invalidNodeCount": applied.invalid_node_count,
-                    "notAdmittedNodeCount": applied.not_admitted_node_count,
-                    "preservedExistingNodes": applied.preserved_existing_nodes,
-                    "runtimeInputChanged": applied.runtime_input_changed,
-                    "nodeImportResult": applied.node_import_result,
-                })),
+                SubscriptionCommitResult::Applied(applied) => {
+                    for event in &applied.fixed_updates {
+                        callbacks.fixed_node_updated(state, config_dir, id, event);
+                    }
+                    Ok(json!({
+                        "link": source.link,
+                        "fetched": true,
+                        "fetchError": Value::Null,
+                        "fetchedAt": fetched_at,
+                        "refreshOutcome": applied.refresh_outcome,
+                        "sourceKind": applied.source_kind,
+                        "sourceNodeCount": applied.source_node_count,
+                        "admittedNodeCount": applied.admitted_node_count,
+                        "invalidNodeCount": applied.invalid_node_count,
+                        "notAdmittedNodeCount": applied.not_admitted_node_count,
+                        "preservedExistingNodes": applied.preserved_existing_nodes,
+                        "runtimeInputChanged": applied.runtime_input_changed,
+                        "nodeImportResult": applied.node_import_result,
+                    }))
+                }
                 SubscriptionCommitResult::Stale => {
                     Ok(stale_subscription_refresh_report(&source, &fetched_at))
                 }
@@ -164,6 +178,7 @@ fn stale_subscription_refresh_report(
 }
 
 pub struct SubscriptionRefreshApplyResult {
+    fixed_updates: Vec<crate::FixedNodeUpdate>,
     pub runtime_input_changed: bool,
     pub node_import_result: Vec<Value>,
     pub refresh_outcome: &'static str,
@@ -208,6 +223,7 @@ pub fn apply_prepared_subscription_refresh_report(
         persisted.activate()?;
     }
 
+    let mut fixed_updates = Vec::new();
     let (runtime_input_changed, preserved_existing_nodes, refresh_outcome) =
         if prepared.nodes.admitted.is_empty() {
             (
@@ -218,6 +234,7 @@ pub fn apply_prepared_subscription_refresh_report(
         } else {
             let sync_result =
                 replace_prepared_subscription_nodes(&tx, source.id, &prepared.nodes.admitted)?;
+            fixed_updates = sync_result.fixed_updates;
             node_import_result.splice(0..0, sync_result.items);
             let outcome = if invalid_node_count != 0 || not_admitted_node_count != 0 {
                 "partial"
@@ -269,6 +286,7 @@ pub fn apply_prepared_subscription_refresh_report(
 
     Ok(SubscriptionCommitResult::Applied(
         SubscriptionRefreshApplyResult {
+            fixed_updates,
             runtime_input_changed,
             node_import_result,
             refresh_outcome,

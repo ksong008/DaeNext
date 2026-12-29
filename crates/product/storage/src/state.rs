@@ -9,7 +9,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 pub const STATE_DB_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
-pub const STATE_SCHEMA_VERSION: i64 = 2;
+pub const STATE_SCHEMA_VERSION: i64 = 6;
 const DEFAULT_RUNTIME_LOG_LEVEL: &str = DEFAULT_LOG_LEVEL;
 pub const RUNTIME_EXTERNAL_INPUT_VERSION_METADATA_KEY: &str = "runtime_external_input_version";
 const LEGACY_GEODATA_RELOAD_PENDING_METADATA_KEY: &str = "geodata_reload_pending";

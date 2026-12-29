@@ -4,8 +4,13 @@ pub fn export_bundle(state: &Path, user: &UserRecord) -> io::Result<Value> {
     ensure_state_schema(state)?;
     let conn = open_state_connection(state)?;
     let storage = serde_json::from_str::<Value>(user.json_storage()).unwrap_or_else(|_| json!({}));
+    let groups = bundle_groups(&conn)?;
+    let extended = groups
+        .iter()
+        .flat_map(|g| g["subscriptionBindings"].as_array().into_iter().flatten())
+        .any(|b| b.get("nameFilter").is_some());
     Ok(json!({
-        "schemaVersion": 1,
+        "schemaVersion": if groups.iter().any(|g|g["followSubscriptionUpdates"]==true){4}else if groups.iter().any(|g|g.get("subscriptionScope").is_some()){3}else if extended{2}else{1},
         "exportedAt": now_text(),
         "mode": storage
             .get("mode")
@@ -27,7 +32,7 @@ pub fn export_bundle(state: &Path, user: &UserRecord) -> io::Result<Value> {
         "routings": bundle_sections(&conn, SectionKind::Routing)?,
         "subscriptions": bundle_subscriptions(&conn)?,
         "nodes": bundle_nodes(&conn)?,
-        "groups": bundle_groups(&conn)?,
+        "groups": groups,
         "groupSortState": exported_group_sort_state(&storage),
     }))
 }
@@ -88,7 +93,7 @@ fn bundle_nodes(conn: &Connection) -> io::Result<Vec<Value>> {
 
 fn bundle_groups(conn: &Connection) -> io::Result<Vec<Value>> {
     let mut stmt = conn
-        .prepare("SELECT id, name, policy FROM groups ORDER BY id")
+        .prepare("SELECT id, name, policy, fixed_follow FROM groups ORDER BY id")
         .map_err(sqlite_io_error)?;
     let rows = stmt
         .query_map([], |row| {
@@ -96,20 +101,29 @@ fn bundle_groups(conn: &Connection) -> io::Result<Vec<Value>> {
                 row.get::<_, i64>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
+                row.get::<_, bool>(3)?,
             ))
         })
         .map_err(sqlite_io_error)?;
     let mut groups = Vec::new();
     for row in rows {
-        let (id, name, policy) = row.map_err(sqlite_io_error)?;
-        groups.push(json!({
+        let (id, name, policy, follow) = row.map_err(sqlite_io_error)?;
+        let mut group = json!({
             "id": id,
             "name": name,
             "policy": policy,
             "policyParams": group_policy_params_value(conn, id)?,
             "nodeIds": group_node_ids(conn, id)?,
             "subscriptionBindings": group_subscription_bindings(conn, id)?,
-        }));
+        });
+        if follow && policy == "fixed" {
+            group["followSubscriptionUpdates"] = json!(true);
+        }
+        let pool = ::storage::pool::Pool::read(conn, id)?;
+        if pool != Default::default() {
+            pool.attach(&mut group);
+        }
+        groups.push(group);
     }
     Ok(groups)
 }
@@ -127,15 +141,12 @@ fn group_node_ids(conn: &Connection, group_id: i64) -> io::Result<Vec<i64>> {
 fn group_subscription_bindings(conn: &Connection, group_id: i64) -> io::Result<Vec<Value>> {
     let mut stmt = conn
         .prepare(
-            "SELECT subscription_id, name_filter_regex FROM group_subscriptions WHERE group_id = ?1 ORDER BY subscription_id",
+            "SELECT subscription_id, name_filter_regex,name_filter_json FROM group_subscriptions WHERE group_id = ?1 ORDER BY subscription_id",
         )
         .map_err(sqlite_io_error)?;
     let rows = stmt
         .query_map(params![group_id], |row| {
-            Ok(json!({
-                "subscriptionId": row.get::<_, i64>(0)?,
-                "nameFilterRegex": row.get::<_, Option<String>>(1)?,
-            }))
+            Ok(::storage::name_filter::NameFilter::read(row, 1)?.binding(row.get(0)?))
         })
         .map_err(sqlite_io_error)?;
     collect_rows(rows)

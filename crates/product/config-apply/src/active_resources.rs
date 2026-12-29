@@ -5,9 +5,7 @@ use rusqlite::Connection;
 use serde::{Serialize, Serializer};
 use serde_json::{Value, json};
 use service_base::{RuntimeNodeTag, decode_product_label};
-use storage::group_rows::{
-    compile_subscription_name_filter, load_group_rows, subscription_node_row_value,
-};
+use storage::group_rows::{load_group_rows, subscription_node_row_value};
 
 use crate::{referenced_group_names_from_routing, render_routing_section};
 
@@ -137,6 +135,7 @@ struct NodeRow {
     node_dns: Option<service_base::DedicatedDns>,
     link: String,
     name: String,
+    protocol: String,
     active: bool,
 }
 
@@ -189,6 +188,7 @@ pub(crate) fn runtime_resources(
                         .and_then(|id| resolver_by_subscription.get(&id).cloned()),
                     link: row.get(1)?,
                     name: decode_product_label(&row.get::<_, String>(2)?),
+                    protocol: row.get(4)?,
                     active: false,
                 });
                 *entry.insert(nodes.len() - 1)
@@ -201,14 +201,14 @@ pub(crate) fn runtime_resources(
     for group in rows.groups {
         group_ids.push(group.id);
         group_version_sum = group_version_sum.saturating_add(group.version);
+        let shared = group.pool.compile()?;
         let mut indices = rows.direct_nodes.remove(&group.id).unwrap_or_default();
         for binding in rows.bindings.get(&group.id).into_iter().flatten() {
-            let filter = compile_subscription_name_filter(binding.name_filter_regex.as_deref())?;
+            let filter = binding.rule.compile()?;
             if let Some(members) = rows.subscription_nodes.get(&binding.subscription_id) {
                 indices.extend(members.iter().copied().filter(|&index| {
-                    filter
-                        .as_ref()
-                        .is_none_or(|filter| filter.is_match(&nodes[index].name))
+                    shared.decide(&nodes[index].name, &nodes[index].protocol, &filter)
+                        == storage::name_filter::Decision::Keep
                 }));
             }
         }

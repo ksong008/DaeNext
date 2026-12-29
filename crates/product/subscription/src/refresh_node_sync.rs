@@ -10,6 +10,7 @@ use crate::{ParsedNodeLink, PreparedSubscriptionNode, StableNodeKey};
 pub struct SubscriptionNodeSyncResult {
     pub runtime_input_changed: bool,
     pub items: Vec<Value>,
+    pub(crate) fixed_updates: Vec<crate::FixedNodeUpdate>,
 }
 
 pub fn replace_prepared_subscription_nodes(
@@ -66,22 +67,59 @@ pub fn replace_prepared_subscription_nodes(
             reusable_by_key.insert(stable_key.clone(), node.clone());
         }
     }
-    let reusable_ids = reusable_by_name
+    // Reserve every unique stable match before considering names. An unrelated
+    // candidate can take a renamed endpoint's old label earlier in this feed.
+    let mut reusable_ids = reusable_by_key
         .values()
-        .chain(reusable_by_key.values())
         .map(|node| node.id)
         .collect::<HashSet<_>>();
+    for candidate in candidates {
+        let parsed = &candidate.parsed;
+        if reusable_by_key.contains_key(&parsed.stable_key)
+            || reusable_by_name
+                .get(&parsed.display_name)
+                .is_some_and(|node| reusable_by_key.contains_key(&node.stable_key))
+        {
+            reusable_by_name.remove(&parsed.display_name);
+        }
+    }
+    reusable_ids.extend(reusable_by_name.values().map(|node| node.id));
     let mut live_links = existing_nodes
         .iter()
         .map(|node| node.link.clone())
         .collect::<HashSet<_>>();
     let mut runtime_input_changed = false;
+    let mut affected = std::collections::BTreeSet::new();
 
     for node in existing_nodes
         .iter()
         .filter(|node| !reusable_ids.contains(&node.id))
     {
-        bump_group_versions_for_node(conn, node.id)?;
+        collect_direct(conn, node.id, &mut affected)?;
+        // An unmatched old row may have multiple candidates. Keep this
+        // distinction even after the node and its direct bindings disappear.
+        let incoming = incoming_name_counts
+            .get(&node.display_name)
+            .copied()
+            .unwrap_or(0);
+        let ambiguous = incoming > 1
+            || (incoming == 1
+                && existing_name_counts
+                    .get(&node.display_name)
+                    .is_some_and(|n| *n > 1))
+            || incoming_key_counts
+                .get(&node.stable_key)
+                .is_some_and(|n| *n > 1);
+        if ambiguous {
+            crate::verify_pin_change(
+                conn,
+                node.id,
+                &node.link,
+                &node.protocol,
+                &node.address,
+                true,
+            )?;
+        }
         conn.prepare_cached("DELETE FROM group_nodes WHERE node_id = ?1")
             .map_err(sqlite_io_error)?
             .execute(params![node.id])
@@ -99,6 +137,7 @@ pub fn replace_prepared_subscription_nodes(
     }
 
     let mut out = Vec::new();
+    let mut fixed_updates = Vec::new();
     let mut reused_nodes = HashSet::<i64>::new();
     for candidate in candidates {
         let link = &candidate.stored_link;
@@ -108,7 +147,27 @@ pub fn replace_prepared_subscription_nodes(
             .or_else(|| reusable_by_name.get(&parsed.display_name))
             && reused_nodes.insert(preserved.id)
         {
+            let ambiguous = incoming_key_counts.get(&parsed.stable_key) != Some(&1)
+                || existing_key_counts
+                    .get(&parsed.stable_key)
+                    .is_some_and(|n| *n > 1);
             if !subscription_node_changed(preserved, link, parsed) {
+                if ambiguous && conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM group_nodes gn JOIN groups g ON gn.group_id=g.id
+                     WHERE gn.node_id=?1 AND g.policy='fixed')",
+                    [preserved.id], |row| row.get::<_,bool>(0),
+                ).map_err(sqlite_io_error)? {
+                    collect_direct(conn, preserved.id, &mut affected)?;
+                    crate::verify_pin_change(
+                        conn,
+                        preserved.id,
+                        link,
+                        &parsed.protocol,
+                        &parsed.address,
+                        true,
+                    )?;
+                    runtime_input_changed = true;
+                }
                 out.push(json!({
                     "link": link,
                     "error": Value::Null,
@@ -116,6 +175,28 @@ pub fn replace_prepared_subscription_nodes(
                 }));
                 continue;
             }
+            conn.execute_batch("SAVEPOINT update_preserved_node")
+                .map_err(sqlite_io_error)?;
+            collect_direct(conn, preserved.id, &mut affected)?;
+            let matched = if ambiguous {
+                crate::fixed_pin::PinMatch::Ambiguous
+            } else if reusable_by_key.contains_key(&parsed.stable_key) {
+                crate::fixed_pin::PinMatch::Identity
+            } else {
+                // This row came from reusable_by_name, unique in both snapshots.
+                crate::fixed_pin::PinMatch::UniqueName {
+                    source: subscription_id,
+                    name: &parsed.display_name,
+                }
+            };
+            let updates = crate::fixed_pin::reconcile_pins(
+                conn,
+                preserved.id,
+                link,
+                &parsed.protocol,
+                &parsed.address,
+                matched,
+            )?;
             match conn.prepare_cached(
                 "UPDATE nodes
                          SET link = ?1,
@@ -143,7 +224,9 @@ pub fn replace_prepared_subscription_nodes(
                             .execute(params![preserved.id])
                             .map_err(sqlite_io_error)?;
                         }
-                        bump_group_versions_for_node(conn, preserved.id)?;
+                        conn.execute_batch("RELEASE update_preserved_node")
+                            .map_err(sqlite_io_error)?;
+                        fixed_updates.extend(updates);
                         live_links.remove(&preserved.link);
                         live_links.insert(link.clone());
                         runtime_input_changed = true;
@@ -155,6 +238,10 @@ pub fn replace_prepared_subscription_nodes(
                         continue;
                     }
                     Err(err) => {
+                        conn.execute_batch(
+                            "ROLLBACK TO update_preserved_node; RELEASE update_preserved_node",
+                        )
+                        .map_err(sqlite_io_error)?;
                         out.push(json!({
                             "link": link,
                             "error": err.to_string(),
@@ -164,6 +251,10 @@ pub fn replace_prepared_subscription_nodes(
                     }
                 },
                 Err(err) => {
+                    conn.execute_batch(
+                        "ROLLBACK TO update_preserved_node; RELEASE update_preserved_node",
+                    )
+                    .map_err(sqlite_io_error)?;
                     out.push(json!({
                         "link": link,
                         "error": err.to_string(),
@@ -216,11 +307,20 @@ pub fn replace_prepared_subscription_nodes(
         }
     }
     if runtime_input_changed {
+        for gid in affected {
+            conn.execute(
+                "UPDATE groups SET version=version+1 WHERE id=?1 AND NOT EXISTS
+                 (SELECT 1 FROM effective_group_sources WHERE group_id=?1 AND subscription_id=?2)",
+                params![gid, subscription_id],
+            )
+            .map_err(sqlite_io_error)?;
+        }
         bump_group_versions_for_subscription(conn, subscription_id)?;
     }
     Ok(SubscriptionNodeSyncResult {
         runtime_input_changed,
         items: out,
+        fixed_updates,
     })
 }
 
@@ -287,12 +387,38 @@ pub fn existing_subscription_nodes(
     Ok(out)
 }
 
-pub fn bump_group_versions_for_node(conn: &Connection, node_id: i64) -> io::Result<()> {
+fn collect_direct(
+    conn: &Connection,
+    nid: i64,
+    ids: &mut std::collections::BTreeSet<i64>,
+) -> io::Result<()> {
+    let mut stmt = conn
+        .prepare_cached("SELECT group_id FROM group_nodes WHERE node_id=?1")
+        .map_err(sqlite_io_error)?;
+    for v in stmt
+        .query_map([nid], |r| r.get::<_, i64>(0))
+        .map_err(sqlite_io_error)?
+    {
+        ids.insert(v.map_err(sqlite_io_error)?);
+    }
+    Ok(())
+}
+
+/// Collect memberships before node edits/removals can drop a direct binding.
+/// The union also covers groups which select the node's entire subscription.
+pub fn bump_group_versions_for_nodes(
+    conn: &Connection,
+    ids: &std::collections::BTreeSet<i64>,
+) -> io::Result<()> {
     conn.execute(
-        "UPDATE groups
-         SET version = version + 1
-         WHERE id IN (SELECT group_id FROM group_nodes WHERE node_id = ?1)",
-        params![node_id],
+        "WITH changed AS (SELECT value FROM json_each(?1))
+         UPDATE groups SET version = version + 1 WHERE id IN (
+             SELECT group_id FROM group_nodes WHERE node_id IN changed
+             UNION
+             SELECT group_id FROM effective_group_sources WHERE subscription_id IN
+                 (SELECT subscription_id FROM nodes WHERE id IN changed)
+         )",
+        [json!(ids).to_string()],
     )
     .map_err(sqlite_io_error)?;
     Ok(())
@@ -306,10 +432,14 @@ pub fn bump_group_versions_for_subscription(
         "UPDATE groups
          SET version = version + 1
          WHERE id IN (
-             SELECT group_id FROM group_subscriptions WHERE subscription_id = ?1
+             SELECT group_id FROM effective_group_sources WHERE subscription_id = ?1
          )",
         params![subscription_id],
     )
     .map_err(sqlite_io_error)?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/refresh_node_sync.rs"]
+mod tests;

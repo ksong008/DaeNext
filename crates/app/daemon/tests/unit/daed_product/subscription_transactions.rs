@@ -419,8 +419,19 @@ fn create_and_delete_unbound_subscription_do_not_reload_running_runtime() {
         assert_eq!(created["runtimeReloaded"], json!(false));
         let subscription_id = created["subscription"]["id"].as_i64().unwrap();
 
-        let deleted =
-            delete_subscription_by_id(fixture.state(), fixture.root(), &runtime, subscription_id);
+        let deleted = delete_subscription_by_id(
+            &HttpRequest {
+                method: "DELETE".into(),
+                path: format!("/api/subscriptions/{subscription_id}"),
+                query: HashMap::new(),
+                headers: HashMap::new(),
+                body: Vec::new(),
+            },
+            fixture.state(),
+            fixture.root(),
+            &runtime,
+            subscription_id,
+        );
         assert_eq!(deleted.status, 200);
         let deleted: Value = serde_json::from_slice(&deleted.body).unwrap();
         assert_eq!(deleted["runtimeApplyRequested"], json!(false));

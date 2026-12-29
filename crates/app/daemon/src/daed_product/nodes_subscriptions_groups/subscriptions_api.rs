@@ -2,10 +2,9 @@ use super::{
     AllocatorReclaimBusyKind, DEFAULT_SUBSCRIPTION_CRON_ENABLE, DEFAULT_SUBSCRIPTION_CRON_EXP,
     DEFAULT_SUBSCRIPTION_STATUS, HttpRequest, HttpResponse, Path, ProductControlRuntime,
     ProductRuntimeManager, SubscriptionRefreshOutcome, Value, allocator_reclaim_busy,
-    append_log_for_config, apply_runtime_after_subscription_change, delete_subscription,
-    delete_subscriptions_by_ids, integer_array, io, json, json_body, notify_subscription_scheduler,
-    now_text, refresh_subscription_from_remote, subscription_import_result,
-    validate_subscription_cron_expression,
+    append_log_for_config, apply_runtime_after_subscription_change, integer_array, io, json,
+    json_body, notify_subscription_scheduler, now_text, refresh_subscription_from_remote,
+    subscription_import_result, validate_subscription_cron_expression,
 };
 use control_api::subscription::{
     NewSubscriptionRecord, SubscriptionRecordUpdate, get_subscription_value,
@@ -230,16 +229,22 @@ pub(crate) fn delete_subscriptions(
     let _reclaim_busy = allocator_reclaim_busy(AllocatorReclaimBusyKind::Subscription);
     let body = json_body(request).unwrap_or_else(|_| json!({}));
     let ids = integer_array(&body, "ids");
-    let removed = match delete_subscriptions_by_ids(state, &ids) {
-        Ok(removed) => removed,
-        Err(err) => return HttpResponse::json(500, json!({"error": err.to_string()})),
-    };
+    let deletion =
+        match control_api::subscription::delete_checked(state, &ids, body["confirmation"].as_str())
+        {
+            Ok(removed) => removed,
+            Err(err) => return HttpResponse::json(500, json!({"error": err.to_string()})),
+        };
+    if let Some(warning) = deletion.warning {
+        return HttpResponse::json(409, warning);
+    }
+    let removed = deletion.removed;
     let mut response = json!({"removed": removed});
     apply_runtime_after_subscription_change(
         state,
         config_dir,
         runtime,
-        removed != 0,
+        deletion.runtime_changed,
         "subscription-delete-bulk",
     )
     .insert_into(&mut response);
@@ -247,20 +252,26 @@ pub(crate) fn delete_subscriptions(
 }
 
 pub(crate) fn delete_subscription_by_id(
+    request: &HttpRequest,
     state: &Path,
     config_dir: &Path,
     runtime: &ProductRuntimeManager,
     id: i64,
 ) -> HttpResponse {
     let _reclaim_busy = allocator_reclaim_busy(AllocatorReclaimBusyKind::Subscription);
-    match delete_subscription(state, id) {
-        Ok(removed) => {
+    let body = json_body(request).unwrap_or(Value::Null);
+    match control_api::subscription::delete_checked(state, &[id], body["confirmation"].as_str()) {
+        Ok(deletion) => {
+            if let Some(warning) = deletion.warning {
+                return HttpResponse::json(409, warning);
+            }
+            let removed = deletion.removed;
             let mut response = json!({"removed": removed});
             apply_runtime_after_subscription_change(
                 state,
                 config_dir,
                 runtime,
-                removed != 0,
+                deletion.runtime_changed,
                 "subscription-delete",
             )
             .insert_into(&mut response);

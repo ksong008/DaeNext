@@ -17,7 +17,7 @@ fn fixture() -> Connection {
             INSERT INTO nodes(id,link,name,address,protocol,subscription_id)
             SELECT i,'socks5://a:111#测试, ' || i,'same','a','socks5',1 FROM seq;
         INSERT INTO group_nodes(group_id,node_id) VALUES(1,299),(2,1);
-        INSERT INTO group_subscriptions VALUES(1,1,NULL);
+        INSERT INTO group_subscriptions(group_id,subscription_id,name_filter_regex) VALUES(1,1,NULL);
     ",
     )
     .unwrap();
@@ -89,6 +89,9 @@ fn invalid_group_membership_remains_a_materialization_error() {
     let db = fixture();
     db.execute("UPDATE groups SET policy='fixed' WHERE id=1", [])
         .unwrap();
+    // A legacy fixed subscription is invalid even if a single direct member remains.
+    assert!(RuntimeInputs::read(&db).unwrap().prepare_reload().is_err());
+    db.execute_batch("DELETE FROM group_subscriptions; UPDATE groups SET fixed_issue=NULL WHERE id=1; INSERT INTO group_nodes(group_id,node_id) VALUES(1,2)").unwrap();
     for expected in ["can match only one node", "has no matched nodes"] {
         let err = RuntimeInputs::read(&db)
             .unwrap()

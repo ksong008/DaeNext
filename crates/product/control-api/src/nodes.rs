@@ -160,6 +160,26 @@ pub fn update_node(state: &Path, request: &HttpRequest, id: i64) -> HttpResponse
             .as_ref()
             .map(|current| node_latency_identity_changed(current, &parsed))
             .unwrap_or(false);
+        let changed = previous_identity
+            .as_ref()
+            .is_some_and(|v| v.link != stored_link);
+        if changed || body.get("fixedConfirmation").is_some() {
+            match ::subscription::confirm_pin_edit(
+                &tx,
+                id,
+                stored_link,
+                &parsed.protocol,
+                &parsed.address,
+                body["fixedConfirmation"].as_str(),
+            ) {
+                Ok(Some(warning)) => return HttpResponse::json(409, warning),
+                Err(e) => return HttpResponse::json(500, json!({"error":e.to_string()})),
+                Ok(None) => {}
+            }
+            if let Err(e) = ::subscription::bump_group_versions_for_nodes(&tx, &[id].into()) {
+                return HttpResponse::json(500, json!({"error":e.to_string()}));
+            }
+        }
         let updated = tx.execute(
             "UPDATE nodes
              SET link = ?1,
@@ -275,6 +295,7 @@ fn delete_nodes_transaction(state: &Path, ids: impl IntoIterator<Item = i64>) ->
     let mut conn = open_state_connection(state)?;
     let tx = conn.transaction().map_err(sqlite_io_error)?;
     let mut removed = 0_usize;
+    ::subscription::bump_group_versions_for_nodes(&tx, &ids)?;
     for id in ids {
         tx.execute("DELETE FROM group_nodes WHERE node_id = ?1", params![id])
             .map_err(sqlite_io_error)?;

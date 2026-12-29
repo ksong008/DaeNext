@@ -2,10 +2,9 @@ use super::{
     Connection, Path, ProductRuntimeManager, RUNTIME_ACTIVE_FINGERPRINT_METADATA_KEY,
     RUNTIME_GENERATION_METADATA_KEY, RUNTIME_PROBE_GENERATION_METADATA_KEY, RunningRuntimeState,
     RuntimeSectionState, STATE_SCHEMA_VERSION, SectionKind, Value, count_log_file_entries,
-    count_table, current_runtime_external_input_version, group_ids_text, group_version_sum, io,
-    json, metadata_value_from_connection, now_text, open_live_state_reader, path_string,
-    running_runtime_state, selected_id, selected_section_state, sqlite_io_error,
-    state_schema_version,
+    count_table, current_runtime_external_input_version, io, json, metadata_value_from_connection,
+    now_text, open_live_state_reader, path_string, running_runtime_state, selected_id,
+    selected_section_state, sqlite_io_error, state_schema_version,
 };
 
 const RUNTIME_STATE_READER_CACHE_KIB: u16 = 256;
@@ -102,15 +101,18 @@ fn runtime_revision_report_from_connection(
         .transpose()?;
     let desired = match desired_inputs.as_ref() {
         Some(inputs) => inputs.desired_report(),
-        None => json!({
-            "config": section_revision_value(selected_section_state(conn, SectionKind::Config)?),
-            "dns": section_revision_value(selected_section_state(conn, SectionKind::Dns)?),
-            "routing": section_revision_value(selected_section_state(conn, SectionKind::Routing)?),
-            "groupVersionSum": group_version_sum(conn)?,
-            "groupIds": group_ids_text(conn)?,
-            "externalInputVersion": desired_external_revision,
-            "activeFingerprint": Value::Null,
-        }),
+        None => {
+            let (sum, ids) = control_api::persistence::referenced_group_revision(conn)?;
+            json!({
+                "config": section_revision_value(selected_section_state(conn, SectionKind::Config)?),
+                "dns": section_revision_value(selected_section_state(conn, SectionKind::Dns)?),
+                "routing": section_revision_value(selected_section_state(conn, SectionKind::Routing)?),
+                "groupVersionSum": sum,
+                "groupIds": ids,
+                "externalInputVersion": desired_external_revision,
+                "activeFingerprint": Value::Null,
+            })
+        }
     };
     let active_state = running_runtime_state(conn)?;
     let active = active_state
@@ -118,17 +120,20 @@ fn runtime_revision_report_from_connection(
         .map(|state| active_runtime_revision_value(state, active_fingerprint.as_deref()))
         .unwrap_or(Value::Null);
     let running = runtime_state["running"].as_bool().unwrap_or(false);
-    let desired_matches_active = active_state.as_ref().is_some_and(|active| {
-        desired_inputs
-            .as_ref()
-            .zip(active_fingerprint.as_deref())
-            .map_or_else(
-                || active_runtime_revision_matches(active, &desired),
-                |(inputs, active_fingerprint)| {
-                    inputs.active_fingerprint.as_str() == active_fingerprint
-                },
-            )
-    });
+    let desired_matches_active = !desired_inputs
+        .as_ref()
+        .is_some_and(|inputs| !inputs.invalid_group_names().is_empty())
+        && active_state.as_ref().is_some_and(|active| {
+            desired_inputs
+                .as_ref()
+                .zip(active_fingerprint.as_deref())
+                .map_or_else(
+                    || active_runtime_revision_matches(active, &desired),
+                    |(inputs, active_fingerprint)| {
+                        inputs.active_fingerprint.as_str() == active_fingerprint
+                    },
+                )
+        });
     let runtime_product_generation = runtime_state["activeGeneration"].as_str();
     let identity = compare_runtime_activation_identity(
         conn,

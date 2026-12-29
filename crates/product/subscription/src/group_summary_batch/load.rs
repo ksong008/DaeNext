@@ -16,6 +16,9 @@ pub(super) struct GroupSummaryRow {
     pub(super) name: String,
     pub(super) policy: String,
     pub(super) version: i64,
+    pub(super) pool: storage::pool::Pool,
+    pub(super) issue: Option<String>,
+    pub(super) updates: storage::group_rows::FixedUpdates,
 }
 
 pub(super) struct SubscriptionBindingRow {
@@ -25,7 +28,7 @@ pub(super) struct SubscriptionBindingRow {
     pub(super) status: String,
     pub(super) info: String,
     pub(super) tag: Option<String>,
-    pub(super) name_filter_regex: Option<String>,
+    pub(super) rule: storage::name_filter::NameFilter,
 }
 
 impl GroupSummaryDataset {
@@ -42,7 +45,9 @@ impl GroupSummaryDataset {
 
 fn load_groups(conn: &Connection) -> io::Result<Vec<GroupSummaryRow>> {
     let mut stmt = conn
-        .prepare("SELECT id, name, policy, version FROM groups ORDER BY id")
+        .prepare("SELECT id,name,policy,version,subscription_scope,node_filter_json,(SELECT json_group_array(subscription_id) FROM group_subscription_exclusions WHERE group_id=g.id),fixed_issue,fixed_follow,
+             (SELECT pending_warning FROM group_nodes WHERE group_id=g.id AND pending_warning IS NOT NULL LIMIT 1)
+             FROM groups g ORDER BY id")
         .map_err(sqlite_io_error)?;
     let rows = stmt
         .query_map([], |row| {
@@ -51,6 +56,9 @@ fn load_groups(conn: &Connection) -> io::Result<Vec<GroupSummaryRow>> {
                 name: row.get(1)?,
                 policy: row.get(2)?,
                 version: row.get(3)?,
+                pool: storage::pool::Pool::row(row, 4)?,
+                issue: row.get(7)?,
+                updates: storage::group_rows::FixedUpdates::read(row, 8)?,
             })
         })
         .map_err(sqlite_io_error)?;
@@ -83,7 +91,7 @@ fn load_direct_candidates(conn: &Connection) -> io::Result<HashMap<i64, Vec<Grou
              FROM group_nodes gn
              JOIN nodes n ON n.id = gn.node_id
              LEFT JOIN node_latency_results l ON l.node_id = n.id
-             ORDER BY gn.group_id, n.id",
+             WHERE NOT EXISTS(SELECT 1 FROM groups g WHERE g.id=gn.group_id AND g.policy='fixed' AND g.fixed_issue IS NOT NULL) ORDER BY gn.group_id, n.id",
         )
         .map_err(sqlite_io_error)?;
     let rows = stmt
@@ -107,8 +115,8 @@ fn load_subscription_bindings(
     let mut stmt = conn
         .prepare(
             "SELECT gs.group_id, s.id, s.updated_at, s.link, s.status, s.info, s.tag,
-                    gs.name_filter_regex
-             FROM group_subscriptions gs
+                    gs.name_filter_regex,gs.name_filter_json
+             FROM effective_group_sources gs
              JOIN subscriptions s ON s.id = gs.subscription_id
              ORDER BY gs.group_id, s.id",
         )
@@ -124,7 +132,7 @@ fn load_subscription_bindings(
                     status: row.get(4)?,
                     info: row.get(5)?,
                     tag: row.get(6)?,
-                    name_filter_regex: row.get(7)?,
+                    rule: storage::name_filter::NameFilter::read(row, 7)?,
                 },
             ))
         })
@@ -141,7 +149,7 @@ fn load_subscription_candidates(
                     l.latency_ms, COALESCE(l.alive, 0)
              FROM nodes n
              JOIN (
-                 SELECT DISTINCT subscription_id FROM group_subscriptions
+                 SELECT DISTINCT subscription_id FROM effective_group_sources
              ) used ON used.subscription_id = n.subscription_id
              LEFT JOIN node_latency_results l ON l.node_id = n.id
              ORDER BY n.subscription_id, n.id",

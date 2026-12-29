@@ -102,6 +102,7 @@ pub mod persistence {
         ensure_state_schema_with_precommit_failure, load_user_by_id,
         reset_user_query_count_for_current_thread, user_query_count_for_current_thread,
     };
+    pub use storage::pool::referenced_group_revision;
 }
 /// Curated runtime contracts consumed by the daemon host adapter.
 pub mod runtime {
@@ -146,23 +147,23 @@ pub mod runtime {
 /// Curated subscription contracts consumed by the daemon host adapter.
 pub mod subscription {
     pub use ::subscription::{
-        FetchedSubscriptionContent, InvalidCronLogTracker, LatencyJobAdmissionKind,
-        LatencyJobCancelError, LatencyJobCancellation, LatencyJobManager, LatencyJobRunOutcome,
-        LatencyProbeNode, LatencyProbeSeenLinks, NODE_LATENCY_DB_WRITE_BATCH_SIZE,
-        NewSubscriptionRecord, NodeLatencyWrite, PreparedSubscriptionNode,
-        PreparedSubscriptionNodes, PreparedSubscriptionRefresh, RejectedSubscriptionNode,
-        RuntimeNodeLatencyIndex, RuntimeNodeTag, SUBSCRIPTION_HELPER_MAX_REQUEST_BYTES,
-        SUBSCRIPTION_MAX_BYTES, SubscriptionCommitResult, SubscriptionContentReport,
-        SubscriptionDnsUpdate, SubscriptionHelperOutcome, SubscriptionHelperRequest,
-        SubscriptionHttpResponse, SubscriptionMutationError, SubscriptionRecordUpdate,
-        SubscriptionRefreshCallbacks, SubscriptionRefreshFetch, SubscriptionRefreshOutcome,
-        SubscriptionRefreshPersist, SubscriptionRefreshPersistContent,
+        FetchedSubscriptionContent, FixedNodeUpdate, InvalidCronLogTracker,
+        LatencyJobAdmissionKind, LatencyJobCancelError, LatencyJobCancellation, LatencyJobManager,
+        LatencyJobRunOutcome, LatencyProbeNode, LatencyProbeSeenLinks,
+        NODE_LATENCY_DB_WRITE_BATCH_SIZE, NewSubscriptionRecord, NodeLatencyWrite,
+        PreparedSubscriptionNode, PreparedSubscriptionNodes, PreparedSubscriptionRefresh,
+        RejectedSubscriptionNode, RuntimeNodeLatencyIndex, RuntimeNodeTag,
+        SUBSCRIPTION_HELPER_MAX_REQUEST_BYTES, SUBSCRIPTION_MAX_BYTES, SubscriptionCommitResult,
+        SubscriptionContentReport, SubscriptionDnsUpdate, SubscriptionHelperOutcome,
+        SubscriptionHelperRequest, SubscriptionHttpResponse, SubscriptionMutationError,
+        SubscriptionRecordUpdate, SubscriptionRefreshCallbacks, SubscriptionRefreshFetch,
+        SubscriptionRefreshOutcome, SubscriptionRefreshPersist, SubscriptionRefreshPersistContent,
         SubscriptionRuntimeApplyResult, SubscriptionSchedulerCallbacks,
         SubscriptionSchedulerHandle, SubscriptionSchedulerRuntimeApply, SubscriptionSourceIdentity,
         apply_group_node_ids, apply_prepared_subscription_refresh_report,
         cancel_node_latency_job_value, count_nodes_for_subscription, create_subscription_record,
         current_latency_probe_nodes, decode_chunked_body, decode_chunked_body_with_limit,
-        decode_node_label, decode_subscription_helper_request, delete_subscription,
+        decode_node_label, decode_subscription_helper_request, delete_checked, delete_subscription,
         delete_subscriptions_by_ids, encode_subscription_helper_failure,
         encode_subscription_helper_success, fetch_error, first_header, get_group_value,
         get_node_value, get_subscription_value, http_response_body_with_limit,

@@ -2,6 +2,7 @@ use super::*;
 
 pub(super) fn clear_bundle_resources(conn: &Connection) -> io::Result<()> {
     for table in [
+        "group_subscription_exclusions",
         "group_policy_params",
         "group_subscriptions",
         "group_nodes",
@@ -145,23 +146,27 @@ fn write_bundle_groups(conn: &Connection, body: &Value) -> io::Result<()> {
     for item in required_array_field(body, "groups")? {
         let id = required_i64_field(item, "id")?;
         conn.execute(
-            "INSERT INTO groups(id, name, policy, version) VALUES(?1, ?2, ?3, 0)",
+            "INSERT INTO groups(id, name, policy, version, fixed_follow) VALUES(?1, ?2, ?3, 0, ?4)",
             params![
                 id,
                 required_string_field(item, "name")?,
                 required_string_field(item, "policy")?,
+                item["followSubscriptionUpdates"].as_bool().unwrap_or(false),
             ],
         )
         .map_err(sqlite_io_error)?;
+        let pool = ::storage::pool::Pool::parse(item)?;
+        pool.sources(conn, &Default::default())?;
+        pool.store(conn, id)?;
         replace_group_policy_params(conn, id, item.get("policyParams"))?;
         apply_group_node_ids(conn, id, &integer_array(item, "nodeIds"), true)?;
         for binding in required_array_field(item, "subscriptionBindings")? {
-            apply_group_subscription_ids(
-                conn,
-                id,
-                &[required_i64_field(binding, "subscriptionId")?],
-                binding.get("nameFilterRegex").and_then(Value::as_str),
-                true,
+            let (sid, rule) = crate::group_filter_preview::parse_binding(binding)?;
+            rule.store(conn, id, sid)?;
+        }
+        if ::subscription::group_policy_is_fixed(required_string_field(item, "policy")?) {
+            ::subscription::validate_fixed_group_runtime_node_tags(
+                &::subscription::fixed_group_runtime_node_tags(conn, id)?,
             )?;
         }
     }
