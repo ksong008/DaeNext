@@ -77,7 +77,7 @@ fn parse(body: &Value, preview: bool, replace: bool) -> io::Result<Bindings> {
     {
         return Err(invalid("filterVersion 3 required for group rules"));
     }
-    if body["filterVersion"] == 3 && !body["subscriptionScope"].is_string() {
+    if replace && body["filterVersion"] == 3 && !body["subscriptionScope"].is_string() {
         return Err(invalid("subscriptionScope required"));
     }
     let mut out = Bindings::new();
@@ -108,7 +108,7 @@ fn parse(body: &Value, preview: bool, replace: bool) -> io::Result<Bindings> {
         allowed.extend(["subscriptionIds", "nameFilterRegex", "nameFilter"]);
         keys(body, &allowed)?;
         let rule = NameFilter::parse(body)?;
-        if rule.extended() && body["filterVersion"] != 2 {
+        if rule.extended() && body["filterVersion"] != 2 && body["filterVersion"] != 3 {
             return Err(invalid("filterVersion 2 required"));
         }
         for item in array(body, "subscriptionIds")? {
@@ -121,10 +121,7 @@ fn parse(body: &Value, preview: bool, replace: bool) -> io::Result<Bindings> {
     if body.get("confirmEmpty").is_some_and(|v| !v.is_boolean()) {
         return Err(invalid("confirmEmpty must be a boolean"));
     }
-    if body
-        .get("filterVersion")
-        .is_some_and(|v| v != 2 && !(replace && v == 3))
-    {
+    if body.get("filterVersion").is_some_and(|v| v != 2 && v != 3) {
         return Err(invalid("unsupported filterVersion"));
     }
     Ok(out)
@@ -150,21 +147,10 @@ impl Group {
             .optional()
             .map_err(sqlite_io_error)?
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "group not found"))?;
-        let routing = conn
-            .query_row(
-                "SELECT routing FROM routings WHERE selected=1 ORDER BY id LIMIT 1",
-                [],
-                |r| r.get::<_, String>(0),
-            )
-            .optional()
-            .map_err(sqlite_io_error)?;
         let required = running_group_references_id(conn, gid)?
-            || routing.is_some_and(|s| {
-                let text = config_apply::render_routing_section(Some(&s));
-                config_apply::referenced_group_names_from_routing(&text)
-                    .is_some_and(|groups| groups.contains(&name))
-            });
-        let mut statement=conn.prepare("SELECT n.id FROM group_nodes gn JOIN nodes n ON n.id=gn.node_id WHERE gn.group_id=?1").map_err(sqlite_io_error)?;
+            || storage::pool::referenced(conn)?.contains(&name);
+        let mut statement=conn.prepare("SELECT n.id FROM group_nodes gn JOIN nodes n ON n.id=gn.node_id WHERE gn.group_id=?1
+        AND NOT EXISTS (SELECT 1 FROM groups g WHERE g.id=gn.group_id AND g.policy='fixed' AND g.fixed_issue IS NOT NULL)").map_err(sqlite_io_error)?;
         let direct = statement
             .query_map([gid], |r| r.get(0))
             .map_err(sqlite_io_error)?
@@ -294,7 +280,7 @@ fn evaluate(
     let issue = group.and_then(|g| g.issue(count));
     let warning=group.filter(|g|g.required && count==0).map(|g|json!({"code":"empty_referenced_group","group":g.name,"message":format!("group {} has no matched nodes; applying this configuration will fail",g.name)}));
     Ok(
-        json!({"filterVersion":2,"poolVersion":1,"matchedCount":total,"items":items,"finalCount":count,"validationError":issue,"warning":warning,
+        json!({"filterVersion":if *pool==Pool::default(){2}else{3},"poolVersion":1,"matchedCount":total,"items":items,"finalCount":count,"validationError":issue,"warning":warning,
         "groupVersion":group.map(|g|g.version),"inputVersion":current_runtime_external_input_version(conn)?}),
     )
 }
@@ -304,6 +290,14 @@ pub(crate) fn initialize_group_bindings(
     gid: i64,
     body: &Value,
 ) -> io::Result<bool> {
+    if ["excludeRegex", "filter", "excludeNameRegex"]
+        .iter()
+        .any(|k| body.get(k).is_some())
+    {
+        return Err(invalid(
+            "unsupported filter alias, use nameFilter or nameFilterRegex",
+        ));
+    }
     let mut fields = json!({});
     for key in [
         "subscriptionScope",
@@ -314,9 +308,6 @@ pub(crate) fn initialize_group_bindings(
         "nameFilter",
         "filterVersion",
         "bindings",
-        "excludeRegex",
-        "filter",
-        "excludeNameRegex",
     ] {
         if let Some(value) = body.get(key) {
             fields[key] = value.clone();
@@ -373,18 +364,32 @@ fn preview(state: &Path, body: &Value) -> io::Result<Value> {
         {
             return Err(conflict());
         }
-        if !replace {
-            for (sid, rule) in &g.rules {
-                proposed.entry(*sid).or_insert_with(|| rule.clone());
-            }
-        }
     }
-    let pool = if body["filterVersion"] == 3 {
+    let mut pool = if replace && body["filterVersion"] == 3 {
         Pool::parse(body)?
     } else {
         group.as_ref().map(|g| g.pool.clone()).unwrap_or_default()
     };
-    evaluate(&tx, &proposed, group.as_ref(), true, &pool)
+    if let Some(g) = &group
+        && !replace
+    {
+        for (sid, rule) in &mut proposed {
+            if pool.excluded_subscription_ids.remove(sid)
+                && body.get("nameFilter").is_none()
+                && body.get("nameFilterRegex").is_none()
+            {
+                *rule = g.rules.get(sid).cloned().unwrap_or_default();
+            }
+        }
+        for (sid, rule) in &g.rules {
+            proposed.entry(*sid).or_insert_with(|| rule.clone());
+        }
+    }
+    let mut result = evaluate(&tx, &proposed, group.as_ref(), true, &pool)?;
+    if body["filterVersion"] == 3 {
+        result["filterVersion"] = json!(3);
+    }
+    Ok(result)
 }
 pub fn preview_group_subscription_filter(state: &Path, request: &HttpRequest) -> HttpResponse {
     respond(
@@ -432,6 +437,16 @@ fn modify(state: &Path, gid: i64, add: Option<bool>, body: &Value) -> io::Result
     {
         return Err(conflict());
     }
+    // Incremental operations only edit the listed sources. Never reset
+    // an existing pool or silently discard a shared filter.
+    let mut pool = if add.is_some() {
+        group.pool.clone()
+    } else {
+        Pool::parse(body)?
+    };
+    if group.pool != Pool::default() && body["filterVersion"] != 3 {
+        return Err(invalid("use filterVersion 3 to edit a node pool"));
+    }
     let mut proposed = if add.is_some() {
         group.rules.clone()
     } else {
@@ -439,19 +454,27 @@ fn modify(state: &Path, gid: i64, add: Option<bool>, body: &Value) -> io::Result
     };
     for (sid, rule) in changes {
         if add == Some(false) {
-            proposed.remove(&sid);
+            if pool.all() {
+                pool.excluded_subscription_ids.insert(sid);
+            } else {
+                proposed.remove(&sid);
+            }
         } else {
             if body.get("filterVersion").is_none()
                 && group.rules.get(&sid).is_some_and(NameFilter::extended)
             {
                 return Err(invalid("use filterVersion 2 to edit this subscription"));
             }
+            if add == Some(true)
+                && pool.all()
+                && pool.excluded_subscription_ids.remove(&sid)
+                && body.get("nameFilter").is_none()
+                && body.get("nameFilterRegex").is_none()
+            {
+                continue;
+            }
             proposed.insert(sid, rule);
         }
-    }
-    let pool = Pool::parse(body)?;
-    if group.pool != Pool::default() && body["filterVersion"] != 3 {
-        return Err(invalid("use filterVersion 3 to edit a node pool"));
     }
     let preview = evaluate(&tx, &proposed, Some(&group), false, &pool)?;
     // Even empty overrides must reference an existing source. Drop them only

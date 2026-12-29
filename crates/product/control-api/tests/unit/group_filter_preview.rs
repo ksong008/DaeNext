@@ -344,3 +344,69 @@ fn excluded_source_keeps_its_extra_filter_through_edit_and_reactivation() {
         2
     );
 }
+
+#[test]
+fn selected_dns_alone_requires_confirmation_and_fixed_issues_hide_members() {
+    let (_dir, path, db) = setup();
+    db.execute_batch(
+        "DELETE FROM routings;
+        INSERT INTO dns(name,dns,selected) VALUES('test','dns {
+        ecs {
+          enabled: true
+          default: proxy_group:asia
+          proxy_probe: https://8.8.8.8/ip
+        }
+        }',1);
+        INSERT INTO group_nodes(group_id,node_id) VALUES(2,1);
+        UPDATE groups SET fixed_issue='ambiguous' WHERE id=2;",
+    )
+    .unwrap();
+    let mut b = json!({"filterVersion":2,"bindings":[],"groupId":1});
+    assert_eq!(
+        preview(&path, &b).unwrap()["warning"]["code"],
+        "empty_referenced_group"
+    );
+    b["groupId"] = json!(2);
+    assert_eq!(preview(&path, &b).unwrap()["finalCount"], 0);
+    let r = modify(
+        &path,
+        1,
+        None,
+        &json!({"filterVersion":2,"bindings":[],"expectedVersion":0}),
+    )
+    .unwrap();
+    assert_eq!(r["confirmationRequired"], true);
+}
+#[test]
+fn incremental_v3_edits_keep_pool_filters_and_reactivate_exclusions() {
+    let (_dir, path, db) = setup();
+    let create = json!({"filterVersion":3,"expectedVersion":0,"subscriptionScope":"all","bindings":[{"subscriptionId":1,"nameFilterRegex":"JP"}]});
+    modify(&path, 1, None, &create).unwrap();
+    let op = json!({"filterVersion":3,"subscriptionIds":[1]});
+    modify(&path, 1, Some(false), &op).unwrap();
+    assert!(
+        Pool::read(&db, 1)
+            .unwrap()
+            .excluded_subscription_ids
+            .contains(&1)
+    );
+    let mut check = op.clone();
+    check["groupId"] = json!(1);
+    let p = preview(&path, &check).unwrap();
+    assert_eq!(p["filterVersion"], 3);
+    assert_eq!(p["finalCount"], 2);
+    modify(&path, 1, Some(true), &op).unwrap();
+    let g = Group::read(&db, 1).unwrap();
+    assert!(g.pool.all() && g.pool.excluded_subscription_ids.is_empty());
+    assert_eq!(g.rules[&1].legacy(), Some("JP"));
+    for key in ["filter", "excludeRegex", "excludeNameRegex"] {
+        let mut body = json!({});
+        body[key] = json!("JP");
+        assert!(
+            initialize_group_bindings(&db, 1, &body)
+                .unwrap_err()
+                .to_string()
+                .contains("alias")
+        );
+    }
+}

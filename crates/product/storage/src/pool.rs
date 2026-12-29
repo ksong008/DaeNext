@@ -262,12 +262,11 @@ pub fn referenced(db: &Connection) -> io::Result<BTreeSet<String>> {
     use service_base::{
         SectionKind, product_referenced_group_names_from_routing, product_render_routing_section,
     };
-    let Some((_, _, raw, _)) = crate::selected_section_raw(db, SectionKind::Routing)? else {
-        return Ok(BTreeSet::new());
-    };
-    let mut names =
-        product_referenced_group_names_from_routing(&product_render_routing_section(Some(&raw)))
-            .unwrap_or_default();
+    let mut names = crate::selected_section_raw(db, SectionKind::Routing)?
+        .and_then(|(_, _, raw, _)| {
+            product_referenced_group_names_from_routing(&product_render_routing_section(Some(&raw)))
+        })
+        .unwrap_or_default();
     if let Some((_, _, dns, _)) = crate::selected_section_raw(db, SectionKind::Dns)? {
         names.extend(service_base::product_dns_egress_groups(&dns)?);
     }
