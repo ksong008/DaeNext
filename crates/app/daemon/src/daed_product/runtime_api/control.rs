@@ -34,6 +34,7 @@ pub(in crate::daed_product) fn api_runtime_reload_with_context(
     cancelled: impl Fn() -> bool,
 ) -> HttpResponse {
     let reload_started_at = Instant::now();
+    let op = operation_id();
     let before = context.runtime.policy_snapshot().map(|s| s.0);
     let failed = |error: &CoordinatedRuntimeReloadError| {
         reload_error(
@@ -64,12 +65,18 @@ pub(in crate::daed_product) fn api_runtime_reload_with_context(
                 Ok(plan) => plan,
                 Err(err) => {
                     let mut fields = BTreeMap::new();
+                    fields.insert("op_id".into(), op.clone());
+                    fields.insert(
+                        "elapsed_ms".into(),
+                        reload_started_at.elapsed().as_millis().to_string(),
+                    );
                     fields.insert("source".to_owned(), "api".to_owned());
                     fields.insert("dry".to_owned(), dry.to_string());
                     fields.insert("error".to_owned(), err.to_string());
-                    let _ = append_lifecycle_log_fields_for_config(
+                    let _ = operation_log(
                         &context.config_dir,
                         &context.state,
+                        "reload_preview",
                         "error",
                         err.api_log_message(),
                         fields,
@@ -83,6 +90,11 @@ pub(in crate::daed_product) fn api_runtime_reload_with_context(
             plan.report(Some(&context.config_dir), true)
         };
         let mut fields = BTreeMap::new();
+        fields.insert("op_id".into(), op.clone());
+        fields.insert(
+            "elapsed_ms".into(),
+            reload_started_at.elapsed().as_millis().to_string(),
+        );
         fields.insert("source".to_owned(), "api".to_owned());
         fields.insert("dry".to_owned(), "true".to_owned());
         fields.insert("applied".to_owned(), "false".to_owned());
@@ -90,9 +102,10 @@ pub(in crate::daed_product) fn api_runtime_reload_with_context(
             "elapsed".to_owned(),
             format!("{:?}", reload_started_at.elapsed()),
         );
-        let _ = append_lifecycle_log_fields_for_config(
+        let _ = operation_log(
             &context.config_dir,
             &context.state,
+            "reload_preview",
             "info",
             "[Reload] Preview finished",
             fields,
@@ -119,12 +132,18 @@ pub(in crate::daed_product) fn api_runtime_reload_with_context(
         Ok(applied) => applied,
         Err(err) => {
             let mut fields = BTreeMap::new();
+            fields.insert("op_id".into(), op.clone());
+            fields.insert(
+                "elapsed_ms".into(),
+                reload_started_at.elapsed().as_millis().to_string(),
+            );
             fields.insert("source".to_owned(), "api".to_owned());
             fields.insert("dry".to_owned(), "false".to_owned());
             fields.insert("error".to_owned(), err.to_string());
-            let _ = append_lifecycle_log_fields_for_config(
+            let _ = operation_log(
                 &context.config_dir,
                 &context.state,
+                "reload_result",
                 "error",
                 err.api_log_message(),
                 fields,
@@ -133,6 +152,11 @@ pub(in crate::daed_product) fn api_runtime_reload_with_context(
         }
     };
     let mut fields = BTreeMap::new();
+    fields.insert("op_id".into(), op.clone());
+    fields.insert(
+        "elapsed_ms".into(),
+        reload_started_at.elapsed().as_millis().to_string(),
+    );
     fields.insert("source".to_owned(), "api".to_owned());
     fields.insert("dry".to_owned(), "false".to_owned());
     fields.insert("applied".to_owned(), applied.applied.to_string());
@@ -141,9 +165,10 @@ pub(in crate::daed_product) fn api_runtime_reload_with_context(
         "elapsed".to_owned(),
         format!("{:?}", reload_started_at.elapsed()),
     );
-    let _ = append_lifecycle_log_fields_for_config(
+    let _ = operation_log(
         &context.config_dir,
         &context.state,
+        "reload_result",
         "info",
         "[Reload] Finished",
         fields,
@@ -185,9 +210,10 @@ pub(in crate::daed_product) fn api_runtime_stop(app: &AppState) -> HttpResponse 
             if let Some(elapsed_ms) = report["stopElapsedMs"].as_u64() {
                 fields.insert("stop_elapsed_ms".to_owned(), elapsed_ms.to_string());
             }
-            let _ = append_lifecycle_log_fields_for_config(
+            let _ = operation_log(
                 &app.config_dir,
                 &app.state,
+                "runtime_stopped",
                 "info",
                 "[Stop] runtime stopped by Rust daed",
                 fields,
@@ -202,12 +228,10 @@ pub(in crate::daed_product) fn api_runtime_stop(app: &AppState) -> HttpResponse 
 }
 
 pub(in crate::daed_product) fn api_get_runtime_log_level(app: &AppState) -> HttpResponse {
-    let level = get_metadata(&app.state, "runtime_log_level")
-        .unwrap_or_else(|_| Some(DEFAULT_RUNTIME_LOG_LEVEL.to_owned()))
-        .unwrap_or_else(|| DEFAULT_RUNTIME_LOG_LEVEL.to_owned());
-    let level =
-        normalize_runtime_log_level(&level).unwrap_or_else(|| DEFAULT_RUNTIME_LOG_LEVEL.to_owned());
-    HttpResponse::json(200, json!({"level": level}))
+    match current_runtime_log_level(&app.state) {
+        Ok(level) => HttpResponse::json(200, json!({"level":level})),
+        Err(e) => HttpResponse::json(500, json!({"error":e.to_string()})),
+    }
 }
 
 pub(in crate::daed_product) fn api_set_runtime_log_level(
@@ -218,20 +242,15 @@ pub(in crate::daed_product) fn api_set_runtime_log_level(
         Ok(body) => body,
         Err(err) => return HttpResponse::json(400, json!({"error": err})),
     };
-    let Some(level) = normalize_runtime_log_level(
-        body.get("level")
-            .and_then(Value::as_str)
-            .unwrap_or(DEFAULT_RUNTIME_LOG_LEVEL),
-    ) else {
-        return HttpResponse::json(400, json!({"error": "invalid log level"}));
+    let Some(level) = body
+        .get("level")
+        .and_then(Value::as_str)
+        .and_then(normalize_runtime_log_level)
+    else {
+        return HttpResponse::json(400, json!({"error":"invalid log level"}));
     };
-    if let Err(err) = set_metadata(&app.state, "runtime_log_level", &level) {
-        return HttpResponse::json(500, json!({"error": err.to_string()}));
-    }
-    if let Err(err) =
-        refresh_log_policy_and_reset_logs(&app.config_dir, &app.state, Some(&app.runtime))
-    {
-        return HttpResponse::json(500, json!({"error": err.to_string()}));
+    if let Err(e) = change_log_level(&app.config_dir, &app.state, &level) {
+        return HttpResponse::json(500, json!({"error":e.to_string()}));
     }
     HttpResponse::json(200, json!({"level": level}))
 }

@@ -302,3 +302,104 @@ fn lagged_runtime_resync_skips_stale_deltas_and_sends_shared_group() {
     drop(app);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn log_contract_filtered_cursor_and_clear_generation() {
+    let dir = std::env::temp_dir().join(format!("daed-sse-contract-{}", fastrand::u64(..)));
+    let app = Arc::new(test_app(&dir));
+    let state = &app.state;
+    save_exit_summary(state, "shutdown", "cleanup_incomplete", Some("op-7".into())).unwrap();
+    set_metadata(state, "unrelated", "keep").unwrap();
+    initialize_log_store(&dir, state).unwrap();
+    let writer = start_product_log_runtime_for_test(&dir, state).unwrap();
+    let read = || list_logs_value(&dir, state, None, Some("category=dns"), 500).unwrap();
+    let empty = read();
+    assert_eq!(empty["latestId"], 0);
+    assert_eq!(empty["generation"], "1");
+    assert_eq!(empty["lastExitSummary"]["opId"], "op-7");
+    for i in 1..=5000 {
+        let category = if i == 41 || i == 82 { "dns" } else { "tcp" };
+        writer
+            .append(
+                "error".into(),
+                "case",
+                BTreeMap::from([("category".into(), category.into())]),
+                true,
+            )
+            .unwrap();
+    }
+    let snap = read();
+    assert_eq!(snap["visibleCount"], 5000);
+    assert_eq!(snap["latestId"], 5000);
+    assert_eq!(snap["earliestId"], 1);
+    assert_eq!(snap["items"].as_array().unwrap().len(), 2);
+    let runtime = ProductSseRuntime::start_with_config(
+        ProductSseRuntimeConfig::for_test(),
+        Arc::downgrade(&app),
+        Arc::clone(&app.http_metrics),
+    )
+    .unwrap();
+    let subscribe = |cat: &str| {
+        let (server, client) = connected_streams();
+        let mut request = runtime_request();
+        (request.path, request.query) = split_path_query(&format!(
+            "/api/events/logs?after_id=0&generation=1&category={cat}"
+        ));
+        app.http_metrics.opened();
+        runtime
+            .submit(
+                1,
+                ProductSseStreamKind::Logs,
+                server,
+                request,
+                Arc::clone(&app.http_metrics),
+                &app.ui_runtime,
+            )
+            .unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(6)))
+            .unwrap();
+        client
+    };
+    let collect = |client: &mut TcpStream, needle: &str| {
+        let mut data = String::new();
+        let mut buf = [0; 4096];
+        while !data.contains(needle) {
+            let n = client.read(&mut buf).unwrap();
+            assert!(
+                n > 0 && data.len() < 64000,
+                "stream ended at {} waiting for {}",
+                data.len(),
+                needle
+            );
+            data.push_str(&String::from_utf8_lossy(&buf[..n]));
+        }
+        data
+    };
+    let mut client = subscribe("dns");
+    let data = collect(&mut client, r#""afterId":5000"#);
+    assert_eq!(data.matches("event: log.entry").count(), 2);
+    assert!(data.find(r#""id":41,"#).unwrap() < data.find(r#""id":82,"#).unwrap());
+    let mut unmatched = subscribe("health");
+    let skipped = collect(&mut unmatched, r#""afterId":5000"#);
+    assert!(!skipped.contains("event: log.entry"));
+    assert_eq!(api_clear_logs(&app).status, 200);
+    let reset = collect(&mut client, "event: log.reset");
+    assert!(reset.contains("log.reset"));
+    let cleared = read();
+    assert_eq!(cleared["generation"], "2");
+    assert_eq!(cleared["latestId"], 0);
+    assert_eq!(cleared["visibleCount"], 0);
+    assert_eq!(cleared["lastExitSummary"], Value::Null);
+    assert_eq!(get_metadata(state, "last_exit_summary").unwrap(), None);
+    assert_eq!(
+        get_metadata(state, "unrelated").unwrap().as_deref(),
+        Some("keep")
+    );
+    drop((client, unmatched, runtime, writer));
+    initialize_log_store(&dir, state).unwrap();
+    assert_eq!(read()["generation"], "3");
+    assert_eq!(read()["lastExitSummary"], Value::Null);
+    drop(app);
+    fs::remove_dir_all(dir).unwrap();
+}

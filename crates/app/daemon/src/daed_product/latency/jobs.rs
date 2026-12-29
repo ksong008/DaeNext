@@ -85,11 +85,13 @@ fn run_node_latency_job(
             run_node_latency_job_inner(job_id, cancellation, &context, nodes)
         },
         move || {
-            let _ = append_log_for_config(
+            let _ = operation_log(
                 &config_dir,
                 &log_state,
+                "probe_summary",
                 "info",
                 "node latency probe updated by Rust daed",
+                Default::default(),
             );
         },
     );

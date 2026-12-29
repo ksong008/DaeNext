@@ -2,8 +2,8 @@ use super::{
     AllocatorReclaimBusyKind, DEFAULT_SUBSCRIPTION_CRON_ENABLE, DEFAULT_SUBSCRIPTION_CRON_EXP,
     DEFAULT_SUBSCRIPTION_STATUS, HttpRequest, HttpResponse, Path, ProductControlRuntime,
     ProductRuntimeManager, SubscriptionRefreshOutcome, Value, allocator_reclaim_busy,
-    append_log_for_config, apply_runtime_after_subscription_change, integer_array, io, json,
-    json_body, notify_subscription_scheduler, now_text, refresh_subscription_from_remote,
+    apply_runtime_after_subscription_change, integer_array, io, json, json_body,
+    notify_subscription_scheduler, now_text, operation_log, refresh_subscription_from_remote,
     subscription_import_result, validate_subscription_cron_expression,
 };
 use control_api::subscription::{
@@ -30,6 +30,7 @@ pub(crate) fn create_subscription(
     runtime: &ProductRuntimeManager,
     request: &HttpRequest,
 ) -> HttpResponse {
+    let _operation = super::OperationScope::enter(super::operation_id());
     let _reclaim_busy = allocator_reclaim_busy(AllocatorReclaimBusyKind::Subscription);
     let body = match json_body(request) {
         Ok(body) => body,
@@ -84,8 +85,6 @@ pub(crate) fn create_subscription(
         Err(error) => return HttpResponse::json(400, json!({"error": error.to_string()})),
     };
     notify_subscription_scheduler();
-    let import_log_message = format!("subscription {id} imported");
-    let _ = append_log_for_config(config_dir, state, "info", &import_log_message);
     let import_report = refresh_subscription_from_remote(control_runtime, state, config_dir, id)
         .unwrap_or_else(|_| {
             json!({
@@ -107,6 +106,13 @@ pub(crate) fn create_subscription(
         subscription_import_result::subscription_import_response_value(id, link, &import_report);
     copy_subscription_refresh_fields(&import_report, &mut response);
     let outcome = SubscriptionRefreshOutcome::from_report(&import_report);
+    subscription_result(
+        config_dir,
+        state,
+        "subscription_create",
+        id,
+        outcome.fetched,
+    );
     apply_runtime_after_subscription_change(
         state,
         config_dir,
@@ -192,17 +198,21 @@ pub(crate) fn refresh_subscription(
     runtime: &ProductRuntimeManager,
     id: i64,
 ) -> HttpResponse {
+    let _operation = super::OperationScope::enter(super::operation_id());
     let _reclaim_busy = allocator_reclaim_busy(AllocatorReclaimBusyKind::Subscription);
     notify_subscription_scheduler();
-    match refresh_subscription_from_remote(control_runtime, state, config_dir, id) {
+    match refresh_subscription_from_remote(control_runtime, state, config_dir, id)
+        .inspect_err(|_| subscription_result(config_dir, state, "subscription_refresh", id, false))
+    {
         Ok(mut report) => {
             let outcome = SubscriptionRefreshOutcome::from_report(&report);
-            let (level, message) = if outcome.fetched {
-                ("info", format!("subscription {id} refreshed"))
-            } else {
-                ("warn", format!("subscription {id} refresh fetch failed"))
-            };
-            let _ = append_log_for_config(config_dir, state, level, &message);
+            subscription_result(
+                config_dir,
+                state,
+                "subscription_refresh",
+                id,
+                outcome.fetched,
+            );
             apply_runtime_after_subscription_change(
                 state,
                 config_dir,
@@ -236,12 +246,22 @@ pub(crate) fn delete_subscriptions(
     runtime: &ProductRuntimeManager,
     request: &HttpRequest,
 ) -> HttpResponse {
+    let _operation = super::OperationScope::enter(super::operation_id());
     let _reclaim_busy = allocator_reclaim_busy(AllocatorReclaimBusyKind::Subscription);
     let body = json_body(request).unwrap_or_else(|_| json!({}));
     let ids = integer_array(&body, "ids");
     let deletion =
         match control_api::subscription::delete_checked(state, &ids, body["confirmation"].as_str())
-        {
+            .inspect_err(|_| {
+                let _ = operation_log(
+                    config_dir,
+                    state,
+                    "subscription_delete",
+                    "error",
+                    "Subscription deletion failed",
+                    Default::default(),
+                );
+            }) {
             Ok(removed) => removed,
             Err(err) => return HttpResponse::json(500, json!({"error": err.to_string()})),
         };
@@ -249,6 +269,17 @@ pub(crate) fn delete_subscriptions(
         return HttpResponse::json(409, warning);
     }
     let removed = deletion.removed;
+    let _ = operation_log(
+        config_dir,
+        state,
+        "subscription_delete",
+        "info",
+        "Subscriptions removed",
+        std::collections::BTreeMap::from([
+            ("trigger".into(), "manual".into()),
+            ("removed".into(), removed.to_string()),
+        ]),
+    );
     let mut response = json!({"removed": removed});
     apply_runtime_after_subscription_change(
         state,
@@ -268,14 +299,28 @@ pub(crate) fn delete_subscription_by_id(
     runtime: &ProductRuntimeManager,
     id: i64,
 ) -> HttpResponse {
+    let _operation = super::OperationScope::enter(super::operation_id());
     let _reclaim_busy = allocator_reclaim_busy(AllocatorReclaimBusyKind::Subscription);
     let body = json_body(request).unwrap_or(Value::Null);
-    match control_api::subscription::delete_checked(state, &[id], body["confirmation"].as_str()) {
+    match control_api::subscription::delete_checked(state, &[id], body["confirmation"].as_str())
+        .inspect_err(|_| subscription_result(config_dir, state, "subscription_delete", id, false))
+    {
         Ok(deletion) => {
             if let Some(warning) = deletion.warning {
                 return HttpResponse::json(409, warning);
             }
             let removed = deletion.removed;
+            let _ = operation_log(
+                config_dir,
+                state,
+                "subscription_delete",
+                "info",
+                "Subscriptions removed",
+                std::collections::BTreeMap::from([
+                    ("trigger".into(), "manual".into()),
+                    ("removed".into(), removed.to_string()),
+                ]),
+            );
             let mut response = json!({"removed": removed});
             apply_runtime_after_subscription_change(
                 state,
@@ -325,4 +370,30 @@ fn subscription_tag_conflict_response() -> HttpResponse {
             "retryable": false,
         }),
     )
+}
+
+fn subscription_result(dir: &Path, state: &Path, code: &'static str, id: i64, success: bool) {
+    let level = if success {
+        "info"
+    } else if code == "subscription_delete" {
+        "error"
+    } else if super::open_state_connection(state)
+        .and_then(|conn| control_api::subscription::count_nodes_for_subscription(&conn, id))
+        .is_ok_and(|n| n == 0)
+    {
+        "error"
+    } else {
+        "warn"
+    };
+    let _ = operation_log(
+        dir,
+        state,
+        code,
+        level,
+        code,
+        std::collections::BTreeMap::from([
+            ("subscription_id".into(), id.to_string()),
+            ("trigger".into(), "manual".into()),
+        ]),
+    );
 }

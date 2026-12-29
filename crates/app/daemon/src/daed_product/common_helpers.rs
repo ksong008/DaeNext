@@ -29,7 +29,9 @@ fn request_token(request: &HttpRequest) -> Option<&str> {
         .filter(|value| !value.is_empty())
         .or_else(|| {
             if request.method == "GET"
-                && (request.path == "/api/events/runtime" || request.path == "/api/events/logs")
+                && (request.path == "/api/events/runtime"
+                    || (request.path == "/api/events/logs"
+                        && !request.query.contains_key("generation")))
             {
                 request
                     .query

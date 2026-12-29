@@ -34,6 +34,7 @@ impl ProductRuntimeStartupRecoverySupervisor {
             .name("product-runtime-startup-recovery".to_owned())
             .spawn(move || {
                 let mut last_attempt = None::<Instant>;
+                let mut waiting = false;
                 while !thread_stop.load(AtomicOrdering::Relaxed) {
                     let Some(runtime) = runtime.upgrade() else {
                         return;
@@ -47,6 +48,7 @@ impl ProductRuntimeStartupRecoverySupervisor {
                         && !runtime.is_running()
                         && should_restore_runtime_on_start(&state).unwrap_or(false)
                     {
+                        let _op = super::OperationScope::enter(super::operation_id());
                         let result = restore_runtime_from_state(
                             &runtime,
                             &state,
@@ -54,9 +56,24 @@ impl ProductRuntimeStartupRecoverySupervisor {
                             ProductRuntimeLifecycleLogMode::StartupRestore,
                         );
                         if let Err(err) = result {
-                            record_startup_runtime_restore_failure(&config_dir, &state, &err);
+                            if !waiting {
+                                record_startup_runtime_restore_failure(&config_dir, &state, &err);
+                                waiting = true;
+                            }
                             last_attempt = Some(Instant::now());
                         } else {
+                            waiting = false;
+                            let _ = super::operation_log(
+                                &config_dir,
+                                &state,
+                                "startup_result",
+                                "info",
+                                "Runtime restored",
+                                std::collections::BTreeMap::from([(
+                                    "source".into(),
+                                    "startup-recovery".into(),
+                                )]),
+                            );
                             last_attempt = None;
                         }
                     }

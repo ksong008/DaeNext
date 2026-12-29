@@ -111,9 +111,10 @@ pub(super) fn serve_forever(
         "elapsed".to_owned(),
         format!("{:?}", startup_started_at.elapsed()),
     );
-    let _ = append_lifecycle_log_fields_for_config(
+    let _ = operation_log(
         &app.config_dir,
         &app.state,
+        "startup_result",
         "info",
         "[Startup] Finished",
         fields,

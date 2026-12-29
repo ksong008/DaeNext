@@ -1,7 +1,6 @@
 use super::{
     BTreeMap, Instant, Path, ProductRuntimeLifecycleLogMode, ProductRuntimeManager,
-    SubscriptionRuntimeApplyResult, append_lifecycle_log_fields_for_config,
-    restore_runtime_from_state,
+    SubscriptionRuntimeApplyResult, operation_log, restore_runtime_from_state,
 };
 
 pub(super) fn apply_runtime_after_subscription_change(
@@ -21,7 +20,21 @@ pub(super) fn apply_runtime_after_subscription_change(
         Some(config_dir),
         ProductRuntimeLifecycleLogMode::ReloadSubscriptionRefresh,
     ) {
-        Ok(report) if report["coalesced"] == true => SubscriptionRuntimeApplyResult::default(),
+        Ok(report) if report["coalesced"] == true => {
+            let _ = operation_log(
+                config_dir,
+                state,
+                "reload_result",
+                "info",
+                "[Reload] Coalesced",
+                BTreeMap::from([
+                    ("source".into(), source.into()),
+                    ("coalesced".into(), "true".into()),
+                    ("applied".into(), "false".into()),
+                ]),
+            );
+            SubscriptionRuntimeApplyResult::default()
+        }
         Ok(report) => {
             let applied = report["applied"].as_bool().unwrap_or(true);
             let mut fields = BTreeMap::new();
@@ -31,9 +44,10 @@ pub(super) fn apply_runtime_after_subscription_change(
                 "elapsed".to_owned(),
                 format!("{:?}", reload_started_at.elapsed()),
             );
-            let _ = append_lifecycle_log_fields_for_config(
+            let _ = operation_log(
                 config_dir,
                 state,
+                "reload_result",
                 "info",
                 "[Reload] Finished",
                 fields,
@@ -49,9 +63,10 @@ pub(super) fn apply_runtime_after_subscription_change(
             let mut fields = BTreeMap::new();
             fields.insert("source".to_owned(), source.to_owned());
             fields.insert("error".to_owned(), error.clone());
-            let _ = append_lifecycle_log_fields_for_config(
+            let _ = operation_log(
                 config_dir,
                 state,
+                "reload_result",
                 "error",
                 "[Reload] Failed to reload",
                 fields,

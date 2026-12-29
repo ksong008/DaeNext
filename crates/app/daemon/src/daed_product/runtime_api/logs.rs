@@ -1,8 +1,7 @@
 use super::{
     AllocatorReclaimBusyKind, AppState, DEFAULT_LOG_QUERY_LIMIT, HttpRequest, HttpResponse, Value,
-    allocator_reclaim_busy, clear_log_file, io, json, json_body, list_logs_value,
-    log_settings_value, normalize_log_level_filter, refresh_log_policy_and_apply_log_limits,
-    update_log_limits,
+    allocator_reclaim_busy, io, json, json_body, log_settings_value, normalize_log_level_filter,
+    refresh_log_policy_and_apply_log_limits, update_log_limits,
 };
 
 const LARGE_CONTROL_LOG_QUERY_LIMIT: usize = 1_000;
@@ -12,12 +11,7 @@ pub(in crate::daed_product) fn api_logs(app: &AppState, request: &HttpRequest) -
         Ok(level) => level,
         Err(err) => return HttpResponse::json(400, json!({"error": err})),
     };
-    let query = request
-        .query
-        .get("q")
-        .and_then(|values| values.first())
-        .filter(|value| !value.is_empty())
-        .cloned();
+    let query = super::log_query_text(request);
     let limit = request
         .query
         .get("limit")
@@ -27,12 +21,13 @@ pub(in crate::daed_product) fn api_logs(app: &AppState, request: &HttpRequest) -
         .unwrap_or(DEFAULT_LOG_QUERY_LIMIT);
     let _reclaim_busy = (limit >= LARGE_CONTROL_LOG_QUERY_LIMIT)
         .then(|| allocator_reclaim_busy(AllocatorReclaimBusyKind::LargeControl));
-    match list_logs_value(
+    match super::list_log_range(
         &app.config_dir,
         &app.state,
         level.as_deref(),
         query.as_deref(),
         limit,
+        super::LogRange::new(request),
     ) {
         Ok(value) => HttpResponse::json(200, value),
         Err(err) => log_query_error_response(err),
@@ -60,6 +55,7 @@ pub(in crate::daed_product) fn log_query_error_response(err: io::Error) -> HttpR
 pub(in crate::daed_product) fn log_level_filter_from_request(
     request: &HttpRequest,
 ) -> Result<Option<String>, String> {
+    super::validate_log_query(request)?;
     let level = request
         .query
         .get("level")
@@ -69,7 +65,7 @@ pub(in crate::daed_product) fn log_level_filter_from_request(
 }
 
 pub(in crate::daed_product) fn api_clear_logs(app: &AppState) -> HttpResponse {
-    match clear_log_file(&app.config_dir).and_then(|()| app.runtime.clear_resident_event_log()) {
+    match super::clear_product_history(app) {
         Ok(()) => HttpResponse::json(200, json!({"cleared": true})),
         Err(err) => HttpResponse::json(500, json!({"error": err.to_string()})),
     }
@@ -89,6 +85,9 @@ pub(in crate::daed_product) fn api_set_log_settings(
     let body = match json_body(request) {
         Ok(body) => body,
         Err(err) => return HttpResponse::json(400, json!({"error": err})),
+    };
+    let Ok(_change) = super::LOG_POLICY_CHANGE.lock() else {
+        return HttpResponse::json(500, json!({"error":"log policy unavailable"}));
     };
     match update_log_limits(
         &app.state,

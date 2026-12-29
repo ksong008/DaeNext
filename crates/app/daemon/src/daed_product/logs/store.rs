@@ -36,8 +36,11 @@ type LogCount = (ProductLogFileIdentity, u64, i64);
 #[derive(Default)]
 pub(super) struct ProductLogStore {
     mutation: Mutex<()>,
+    pub(super) epoch: Mutex<Option<super::Epoch>>,
     scan: Mutex<()>,
     count: Mutex<Option<LogCount>>,
+    pub(super) committed: Mutex<Option<(ProductLogFileIdentity, u64, usize, u64, u64)>>,
+    pub(super) time_index: Mutex<std::collections::VecDeque<(ProductLogContentVersion, u64, u64)>>,
     pub(super) segment_cache: Mutex<SegmentCache>,
     pub(super) parsed_cache: Mutex<super::parsed_cache::ParsedLogCache>,
 }
@@ -145,6 +148,12 @@ pub(super) enum ProductLogSnapshotFile {
     Sealed(ProductLogSegmentFile),
 }
 impl ProductLogSnapshotFile {
+    pub(super) fn ids(&self) -> Option<(u64, u64)> {
+        match self {
+            Self::Sealed(s) => Some((s.first_id, s.last_id)),
+            Self::Active(_) => None,
+        }
+    }
     pub(super) fn sealed_version(&self) -> Option<ProductLogContentVersion> {
         match self {
             Self::Sealed(segment) => Some(segment.version),
@@ -199,6 +208,7 @@ impl DoubleEndedIterator for ProductLogSnapshotFiles {
 }
 
 pub(super) struct ProductLogSnapshot {
+    pub(super) bounds: super::LogBounds,
     pub(super) first_visible_id: u64,
     pub(super) files: ProductLogSnapshotFiles,
     pub(super) store: Arc<ProductLogStore>,
@@ -237,6 +247,7 @@ pub(super) fn with_product_log_snapshot<T>(
                 cached_log_visible_first_id(&product_log_file(config_dir))?.unwrap_or(0);
             (
                 ProductLogSnapshot {
+                    bounds: store.bounds_locked(config_dir)?,
                     first_visible_id,
                     files: ProductLogSnapshotFiles {
                         remaining: 0..segments.len(),
@@ -250,6 +261,7 @@ pub(super) fn with_product_log_snapshot<T>(
             )
         };
         let visible = snapshot.first_visible_id;
+        let generation = snapshot.bounds.generation;
         #[cfg(test)]
         observe_log_reader_enumeration();
         let result = scan(snapshot);
@@ -261,7 +273,8 @@ pub(super) fn with_product_log_snapshot<T>(
         }
         let stable = {
             let _guard = store.lock()?;
-            content_version(&product_log_dir(config_dir))? == directory_version
+            store.bounds_locked(config_dir)?.generation == generation
+                && content_version(&product_log_dir(config_dir))? == directory_version
                 && match (
                     active_version,
                     content_version(&product_log_file(config_dir))?,

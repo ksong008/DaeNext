@@ -89,7 +89,34 @@ fn run_product_log_worker(
     metrics: Arc<ProductLogRuntimeMetrics>,
     updates: tokio::sync::watch::Sender<u64>,
 ) {
-    while let Some(command) = queue.receive() {
+    let mut windows = super::aggregate::Windows::default();
+    while let Some(next) = queue.receive_until(windows.deadline()) {
+        if matches!(
+            next.as_ref().map(|c| &c.action),
+            Some(ProductLogAction::Clear | ProductLogAction::ClearPreservingLifecycle)
+        ) {
+            windows.clear();
+        } else if windows.deadline().is_some()
+            && !matches!(next.as_ref().map(|c|&c.action),Some(ProductLogAction::ReplacePolicy(policy)) if policy.runtime_level!=writer.policy.runtime_level)
+        {
+            let _ = windows.settle(Instant::now(), false, &mut writer, &metrics, &updates);
+        }
+        let Some(command) = next else { continue };
+        if matches!(&command.action,ProductLogAction::Append(r) if r.fields.contains_key("_aggregate"))
+        {
+            metrics.dequeued();
+            if let ProductLogAction::Append(request) = command.action {
+                let result =
+                    windows.accept(request, Instant::now(), &mut writer, &metrics, &updates);
+                if result.is_err() {
+                    metrics.failed();
+                    super::product_lost();
+                }
+                metrics.completed();
+                let _ = command.completion.send(result);
+            }
+            continue;
+        }
         if matches!(command.action, ProductLogAction::Append(_)) {
             let batch = queue.take_append_batch(command);
             let mut requests = Vec::with_capacity(batch.len());
@@ -119,6 +146,7 @@ fn run_product_log_worker(
                     }
                     Err(error) => {
                         metrics.failed();
+                        super::product_lost();
                         Err(error)
                     }
                 };
@@ -145,12 +173,19 @@ fn run_product_log_worker(
                 })
             }
             ProductLogAction::ReplacePolicy(policy) => {
-                writer.replace_policy(policy).map(|pruned| {
-                    if pruned {
-                        metrics.pruned();
-                        notify = true;
-                    }
-                })
+                let flushed = if writer.policy.runtime_level != policy.runtime_level {
+                    windows.settle(Instant::now(), true, &mut writer, &metrics, &updates)
+                } else {
+                    Ok(())
+                };
+                flushed
+                    .and_then(|()| writer.replace_policy(policy))
+                    .map(|pruned| {
+                        if pruned {
+                            metrics.pruned();
+                            notify = true;
+                        }
+                    })
             }
             ProductLogAction::ApplyLimits {
                 max_entries,
@@ -171,4 +206,5 @@ fn run_product_log_worker(
         metrics.completed();
         let _ = completion.send(result);
     }
+    let _ = windows.settle(Instant::now(), true, &mut writer, &metrics, &updates);
 }

@@ -59,28 +59,53 @@ impl ProductLogQueue {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(super) fn receive(&self) -> Option<ProductLogCommand> {
+        self.receive_until(None).flatten()
+    }
+    // Outer None denotes a closed queue. Some(None) denotes a window deadline.
+    pub(super) fn receive_until(
+        &self,
+        deadline: Option<Instant>,
+    ) -> Option<Option<ProductLogCommand>> {
         let mut state = self.guard(self.state.lock());
         loop {
             if let Some(command) = state.commands.pop_front() {
                 self.not_full.notify_one();
-                return Some(command);
+                return Some(Some(command));
             }
             if state.closed {
                 return None;
             }
-            state = self.guard(self.not_empty.wait(state));
+            if let Some(deadline) = deadline {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Some(None);
+                }
+                state = self.guard(
+                    self.not_empty
+                        .wait_timeout(state, left)
+                        .map(|(s, _)| s)
+                        .map_err(|e| PoisonError::new(e.into_inner().0)),
+                );
+            } else {
+                state = self.guard(self.not_empty.wait(state));
+            }
         }
     }
 
     pub(super) fn take_append_batch(&self, first: ProductLogCommand) -> Vec<ProductLogCommand> {
         let mut batch = vec![first];
         let mut state = self.guard(self.state.lock());
+        if matches!(&batch[0].action,ProductLogAction::Append(r) if r.fields.contains_key("_aggregate"))
+        {
+            return batch;
+        }
         while batch.len() < 32
             && state
                 .commands
                 .front()
-                .is_some_and(|command| matches!(command.action, ProductLogAction::Append(_)))
+                .is_some_and(|command| matches!(&command.action, ProductLogAction::Append(r) if !r.fields.contains_key("_aggregate")))
         {
             batch.push(state.commands.pop_front().expect("queue front"));
         }

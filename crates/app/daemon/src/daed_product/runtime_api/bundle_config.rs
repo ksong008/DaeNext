@@ -1,8 +1,8 @@
 use super::{
     AllocatorReclaimBusyKind, AllocatorReclaimReason, AppState,
     DEFAULT_IMPORTED_CONFIG_NAME_PREFIX, HttpRequest, HttpResponse, MAX_BUNDLE_BODY_BYTES, Map,
-    UserRecord, Value, allocator_reclaim_busy, allocator_request_reclaim, append_log_for_config,
-    export_bundle, import_bundle, import_dae_file, json, json_body, materialize_runtime,
+    UserRecord, Value, allocator_reclaim_busy, allocator_request_reclaim, export_bundle,
+    import_bundle, import_dae_file, json, json_body, materialize_runtime, operation_log,
     preview_dae_file,
 };
 
@@ -79,13 +79,24 @@ pub(in crate::daed_product) fn api_put_dae_config_file(
             .get("namePrefix")
             .and_then(Value::as_str)
             .unwrap_or(DEFAULT_IMPORTED_CONFIG_NAME_PREFIX);
-        match import_dae_file(&app.state, content, name_prefix, user) {
+        match import_dae_file(&app.state, content, name_prefix, user).inspect_err(|_| {
+            let _ = operation_log(
+                &app.config_dir,
+                &app.state,
+                "config_import",
+                "error",
+                "Config import failed",
+                Default::default(),
+            );
+        }) {
             Ok(outcome) => {
-                let _ = append_log_for_config(
+                let _ = operation_log(
                     &app.config_dir,
                     &app.state,
+                    "config_import",
                     "info",
                     "dae config file imported by Rust daed",
+                    Default::default(),
                 );
                 HttpResponse::json(
                     200,

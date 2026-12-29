@@ -96,7 +96,9 @@ pub(crate) fn resident_events_are_bridged_to_product_logs_with_runtime_level_fil
 
     let all = list_logs_value(&dir, &state, Some("all"), None, 500).unwrap();
     let items = all["items"].as_array().unwrap();
-    assert_eq!(items.len(), 2, "{all}");
+    assert_eq!(items.len(), 3, "{all}");
+    assert_eq!(items[0]["fields"]["bytes_client_to_proxy"], "128");
+    let items = &items[1..];
     assert_eq!(
         items[0]["message"],
         json!(format!(
@@ -104,17 +106,17 @@ pub(crate) fn resident_events_are_bridged_to_product_logs_with_runtime_level_fil
         ))
     );
     assert_eq!(items[0]["level"], json!("warn"));
-    assert_eq!(items[0]["fields"]["error"], json!(FLOW_FAILED_ERROR));
+    assert_eq!(items[0]["fields"]["error"], json!("[redacted]"));
     assert!(items[0]["fields"].get("network").is_none());
-    assert!(items[0]["fields"].get("event").is_none());
+    assert_eq!(items[0]["fields"]["event"], "tcp_connection_failed");
     assert_eq!(
         items[1]["message"],
         json!("resident dataplane tcp accept failed")
     );
     assert_eq!(items[1]["level"], json!("warn"));
-    assert_eq!(items[1]["fields"]["error"], json!(FLOW_ACCEPT_ERROR));
+    assert_eq!(items[1]["fields"]["error"], json!("[redacted]"));
 
-    set_metadata(&state, "runtime_log_level", "debug").unwrap();
+    set_metadata(&state, "runtime_log_level", "trace").unwrap();
     dispatch_resident_event_product_log(
         &dir,
         &state,
@@ -162,7 +164,7 @@ pub(crate) fn resident_events_are_bridged_to_product_logs_with_runtime_level_fil
         tcp["message"],
         json!(format!("{flow_source_display} <-> {FLOW_DIAL_TARGET}"))
     );
-    assert!(tcp["fields"].get("event").is_none());
+    assert_eq!(tcp["fields"]["event"], "tcp_connection_finished");
     assert_eq!(
         tcp["fields"]["network"],
         json!(expected_transport_network("tcp", &flow_destination))
@@ -199,7 +201,7 @@ pub(crate) fn resident_events_are_bridged_to_product_logs_with_runtime_level_fil
         legacy_fields,
     )
     .unwrap();
-    let debug = list_logs_value(&dir, &state, Some("debug"), None, 500).unwrap();
+    let debug = list_logs_value(&dir, &state, Some("all"), None, 2).unwrap();
     let items = debug["items"].as_array().unwrap();
     assert_eq!(items.len(), 2, "{debug}");
     assert_eq!(
@@ -220,7 +222,8 @@ pub(crate) fn resident_events_are_bridged_to_product_logs_with_runtime_level_fil
         assert_log_field_from_json(&items[0]["fields"], key, &udp_execution_descriptor[key]);
     }
     assert!(items[0]["fields"].get("graphId").is_none());
-    assert!(items[0]["fields"].get("request_len").is_none());
+    assert_eq!(items[0]["fields"]["request_len"], "64");
+    assert_eq!(items[0]["level"], "trace");
     assert_eq!(
         items[1]["message"],
         json!("resident dataplane tcp connection finished")
@@ -292,4 +295,100 @@ fn vision_flow_logs_preserve_command_and_actual_raw_io_evidence() {
     event["vision_unpadding_blocks"] = json!(0);
     let fields = resident_event_product_log_fields("tcp_connection_finished", &event);
     assert!(!fields.keys().any(|key| key.starts_with("vision_")));
+}
+
+// Explicit acceptance fixture, independent of the product registry at runtime.
+// Exercise the final projection and policy filter, including the legacy JSON
+// path, without coalescing rows or relying on a background writer.
+#[test]
+fn log_contract_capture_matrix() {
+    let expected = [
+        ("health_transition", "warn", false),
+        ("probe_detail", "debug", false),
+        ("tcp_listener_nonblocking_failed", "error", false),
+        ("tcp_async_listener_adopt_failed", "error", false),
+        ("tcp_listener_readiness_failed", "error", false),
+        ("tcp_admission_failed", "error", false),
+        ("tcp_flow_commit_failed", "warn", false),
+        ("tcp_accept_failed", "warn", false),
+        ("tcp_route_chosen", "trace", false),
+        ("tcp_connection_finished", "info", false),
+        ("tcp_connection_blocked", "info", false),
+        ("tcp_connection_failed", "warn", false),
+        ("tcp_worker_started", "debug", true),
+        ("tcp_worker_stopped", "debug", true),
+        ("udp_socket_nonblocking_failed", "error", false),
+        ("udp_session_manager_async_fd_failed", "error", false),
+        ("udp_recvmmsg_fallback", "debug", false),
+        ("udp_receive_failed", "warn", false),
+        ("udp_packet_skipped", "warn", false),
+        ("udp_packet_dropped", "warn", false),
+        ("udp_route_chosen", "trace", false),
+        ("udp_session_started", "debug", false),
+        ("udp_session_stopped", "info", false),
+        ("udp_packet_finished", "trace", false),
+        ("udp_reply_failed", "warn", false),
+        ("udp_exchange_failed", "warn", false),
+        ("udp_session_manager_started", "debug", true),
+        ("udp_session_manager_stopped", "debug", true),
+        ("udp_dns_packet_finished", "trace", false),
+        ("dns_bind_listener_start_failed", "error", false),
+        ("dns_bind_listener_started", "info", false),
+        ("dns_bind_listener_stopped", "info", false),
+        ("dns_bind_listener_task_failed", "warn", false),
+        ("dns_bind_runtime_stopped", "debug", false),
+        ("dns_bind_admission_wait", "debug", false),
+        ("dns_bind_accept_failed", "warn", false),
+        ("dns_bind_receive_failed", "warn", false),
+        ("dns_bind_overloaded", "warn", false),
+        ("dns_bind_dispatch_unavailable", "warn", false),
+        ("dns_bind_query_finished", "debug", false),
+        ("dns_bind_response_send_failed", "warn", false),
+        ("dns_bind_query_failed", "warn", false),
+        ("dns_path_chosen", "trace", false),
+        ("dns_resources_stopped", "debug", false),
+        ("resident_health_scheduler_task_failed", "warn", false),
+        ("resident_health_scheduler_started", "debug", true),
+        ("resident_health_scheduler_stopped", "debug", true),
+        ("resident_health_checker_started", "debug", true),
+        ("retired_resource_tasks_joined", "warn", false),
+        ("udp_admission_failed", "warn", false),
+        ("udp_reply_dropped", "warn", false),
+        ("dns_reply_dropped", "warn", false),
+    ];
+    let dir = std::env::temp_dir().join(format!("daed-log-matrix-{}", fastrand::u64(..)));
+    let state = dir.join("daed.db");
+    initialize_log_store(&dir, &state).unwrap();
+    let levels = ["error", "warn", "info", "debug", "trace"];
+    for (rank, level) in levels.into_iter().enumerate() {
+        set_metadata(&state, "runtime_log_level", level).unwrap();
+        let mut visible = Vec::new();
+        for (code, target, hidden) in expected {
+            let event = json!({"event": code});
+            assert_eq!(
+                resident_event_product_log_level(code, &event),
+                target,
+                "{code}"
+            );
+            assert_eq!(
+                resident_event_hidden_from_product_log(code),
+                hidden,
+                "{code}"
+            );
+            dispatch_resident_event_product_log(&dir, &state, &event, false).unwrap();
+            if !hidden && levels[..=rank].contains(&target) {
+                visible.push((code, target));
+            }
+        }
+        let page = list_logs_value(&dir, &state, None, None, 500).unwrap();
+        let rows = page["items"].as_array().unwrap();
+        assert_eq!(rows.len(), visible.len(), "capture {level}");
+        for (row, (code, target)) in rows.iter().zip(visible) {
+            assert_eq!(row["fields"]["event"], code);
+            assert_eq!(row["level"], target);
+            assert!(row["fields"]["category"].is_string() && row["fields"]["stage"].is_string());
+        }
+        clear_log_file(&dir).unwrap();
+    }
+    fs::remove_dir_all(dir).unwrap();
 }

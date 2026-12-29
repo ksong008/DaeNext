@@ -154,6 +154,19 @@ pub(super) fn sealed_entries(
     if ProductLogContentVersion::from_metadata(&reader.metadata()?) != version {
         return Err(super::store::snapshot_changed());
     }
+    let mut lo = u64::MAX;
+    let mut hi = 0;
+    for ts in entries.iter().filter_map(|e| super::log_seconds(&e.ts)) {
+        lo = lo.min(ts);
+        hi = hi.max(ts);
+    }
+    if lo <= hi {
+        let mut index = log_cache_lock(&store.time_index);
+        if index.len() >= 2048 {
+            index.pop_front();
+        }
+        index.push_back((version, lo, hi));
+    }
     let entries: Arc<[ProductLogEntry]> = entries.into();
     log_cache_lock(&store.parsed_cache).insert(
         version,

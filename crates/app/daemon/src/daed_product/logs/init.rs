@@ -1,7 +1,8 @@
+#[cfg(test)]
+use super::clear_log_file_preserving_startup_reload_logs;
 use super::{
     Arc, HashMap, Mutex, OnceLock, Path, PathBuf, ProductLogPolicy, ProductRuntimeManager,
-    ResidentEventLogDecision, ResidentEventMetadata, Value, clear_log_file,
-    clear_log_file_preserving_startup_reload_logs, dispatch_resident_event_product_log,
+    ResidentEventLogDecision, ResidentEventMetadata, Value, dispatch_resident_event_product_log,
     ensure_log_dir, ensure_state_schema, io, log_level_enabled, open_state_connection,
     product_log_runtime_for, prune_log_file, resident_event_product_log_level,
     resident_event_product_log_level_from_metadata, set_resident_event_log_policies,
@@ -13,7 +14,7 @@ pub(crate) static LOG_VISIBLE_FIRST_ID_CACHE: OnceLock<Mutex<HashMap<PathBuf, u6
 pub(crate) fn initialize_log_store(config_dir: &Path, state: &Path) -> io::Result<()> {
     ensure_state_schema(state)?;
     ensure_log_dir(config_dir)?;
-    clear_log_file_preserving_startup_reload_logs(config_dir)?;
+    super::boot_epoch(config_dir, state)?;
     let conn = open_state_connection(state)?;
     prune_log_file(config_dir, &conn)
 }
@@ -45,9 +46,10 @@ pub(crate) fn refresh_resident_event_log_policy(config_dir: &Path, state: &Path)
         } else {
             resident_event_product_log_level(event_name, event)
         };
+        let persist = log_level_enabled(level, &value_runtime_level);
         ResidentEventLogDecision {
-            persist: log_level_enabled(level, &value_runtime_level),
-            level: Some(level.to_owned()),
+            persist,
+            level: persist.then(|| level.to_owned()),
             max_entries: max_entries as usize,
             max_bytes: max_bytes as u64,
         }
@@ -66,15 +68,26 @@ pub(crate) fn refresh_resident_event_log_policy(config_dir: &Path, state: &Path)
     Ok(())
 }
 
-pub(crate) fn refresh_log_policy_and_reset_logs(
-    config_dir: &Path,
-    state: &Path,
-    runtime: Option<&ProductRuntimeManager>,
-) -> io::Result<()> {
-    refresh_resident_event_log_policy(config_dir, state)?;
-    clear_log_file(config_dir)?;
-    if let Some(runtime) = runtime {
-        runtime.clear_resident_event_log()?;
+pub(crate) static LOG_POLICY_CHANGE: Mutex<()> = Mutex::new(());
+
+pub(crate) fn change_log_level(config_dir: &Path, state: &Path, level: &str) -> io::Result<()> {
+    let _change = LOG_POLICY_CHANGE
+        .lock()
+        .map_err(|_| io::Error::other("log policy unavailable"))?;
+    let old = super::current_runtime_log_level(state)?;
+    if old == level {
+        return Ok(());
+    }
+    super::set_metadata(state, "runtime_log_level", level)?;
+    if let Err(e) = refresh_resident_event_log_policy(config_dir, state) {
+        super::set_metadata(state, "runtime_log_level", &old)
+            .and_then(|()| refresh_resident_event_log_policy(config_dir, state))
+            .map_err(|rollback| {
+                io::Error::other(format!(
+                    "log policy failed: {e}, recovery failed: {rollback}"
+                ))
+            })?;
+        return Err(e);
     }
     Ok(())
 }
