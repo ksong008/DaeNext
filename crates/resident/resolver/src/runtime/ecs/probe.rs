@@ -555,9 +555,10 @@ async fn read_echo(
             "ECS probe failed",
         )
     };
-    let mut tls = transport::tls_https::open_dns_boring_tls_stream_async(u, stream, &["http/1.1"], ctx)
-        .await
-        .map_err(|_| error())?;
+    let mut tls =
+        transport::tls_https::open_dns_boring_tls_stream_async(u, stream, &["http/1.1"], ctx)
+            .await
+            .map_err(|_| error())?;
     let request = format!(
         "GET {} HTTP/1.1\r\nHost: {}\r\nAccept: text/plain\r\nConnection: close\r\n\r\n",
         u.path, u.target.authority
