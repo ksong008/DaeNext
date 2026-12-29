@@ -267,6 +267,13 @@ pub(crate) fn token_query_auth_is_limited_to_event_streams() {
         );
     }
 
+    let mut modern = token_request("GET", "/api/events/logs", None, Some(&token));
+    modern.query.insert("generation".into(), vec!["1".into()]);
+    assert!(authenticate_request(&app, &modern).unwrap().is_none());
+    modern
+        .headers
+        .insert("authorization".into(), format!("Bearer {token}"));
+    assert!(authenticate_request(&app, &modern).unwrap().is_some());
     let request = token_request("GET", "/api/runtime/overview", None, Some(&token));
     assert!(authenticate_request(&app, &request).unwrap().is_none());
     fs::remove_dir_all(dir).unwrap();

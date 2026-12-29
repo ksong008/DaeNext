@@ -13,6 +13,7 @@ use self::queue::*;
 mod registry;
 pub(crate) use self::registry::product_log_runtime_for;
 use self::registry::{ensure_product_log_worker_stopped, register_product_log_runtime};
+mod aggregate;
 mod worker;
 use self::worker::*;
 mod writer;
@@ -87,6 +88,7 @@ impl ProductLogRuntime {
         config: ProductLogRuntimeConfig,
     ) -> io::Result<Arc<Self>> {
         let policy = ProductLogPolicy::load(state)?;
+        let _inventory = prepare_inventory(config_dir, state)?;
         let mut fallback = fallback::fallback_writers();
         fallback.retain(|(path, _)| *path != product_log_file(config_dir));
         let queue = Arc::new(ProductLogQueue::new(config.queue_capacity));
@@ -120,10 +122,11 @@ impl ProductLogRuntime {
         fields: BTreeMap<String, String>,
         respect_runtime_log_level: bool,
     ) -> io::Result<()> {
+        let (message, fields) = super::privacy::redact(message, fields);
         self.submit(ProductLogAction::Append(ProductLogAppendRequest {
             level,
-            message: trim_log_string(message, MAX_LOG_LINE_BYTES),
-            fields: trim_log_fields(fields, MAX_LOG_FIELD_VALUE_LEN),
+            message,
+            fields,
             respect_runtime_log_level,
         }))
     }
@@ -135,10 +138,11 @@ impl ProductLogRuntime {
         fields: BTreeMap<String, String>,
         respect_runtime_log_level: bool,
     ) -> io::Result<()> {
+        let (message, fields) = super::privacy::redact(message, fields);
         self.submit_detached(ProductLogAction::Append(ProductLogAppendRequest {
             level,
-            message: trim_log_string(message, MAX_LOG_LINE_BYTES),
-            fields: trim_log_fields(fields, MAX_LOG_FIELD_VALUE_LEN),
+            message,
+            fields,
             respect_runtime_log_level,
         }))
     }
@@ -162,6 +166,9 @@ impl ProductLogRuntime {
         })
     }
 
+    pub(crate) fn wake_readers(&self) {
+        self.updates.send_modify(|v| *v = v.wrapping_add(1));
+    }
     pub(crate) fn subscribe(&self) -> tokio::sync::watch::Receiver<u64> {
         self.updates.subscribe()
     }
@@ -171,6 +178,7 @@ impl ProductLogRuntime {
     }
 
     fn submit(&self, action: ProductLogAction) -> io::Result<()> {
+        let append = matches!(action, ProductLogAction::Append(_));
         let (completion, completed) = mpsc::sync_channel(1);
         self.metrics.enqueued();
         if let Err(error) = self.queue.submit(
@@ -178,6 +186,9 @@ impl ProductLogRuntime {
             self.config.submit_timeout,
         ) {
             self.metrics.enqueue_rollback();
+            if append {
+                product_lost();
+            }
             return Err(error);
         }
         match completed.recv_timeout(self.config.completion_timeout) {
@@ -198,7 +209,10 @@ impl ProductLogRuntime {
         self.metrics.enqueued();
         self.queue
             .submit(ProductLogCommand { action, completion }, Duration::ZERO)
-            .inspect_err(|_| self.metrics.enqueue_rollback())
+            .inspect_err(|_| {
+                product_lost();
+                self.metrics.enqueue_rollback()
+            })
     }
 }
 

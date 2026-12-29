@@ -24,6 +24,9 @@ pub(in crate::daed_product) fn apply_runtime_generation(
     latency_seed: &[Value],
     checkpoints: &mut dyn FaultCheckpoints<RuntimeApplyCheckpoint>,
 ) -> Result<(Value, Value), dataplane::facade::PolicyError> {
+    let _log_policy_change = LOG_POLICY_CHANGE
+        .lock()
+        .map_err(|_| "log policy unavailable".to_string())?;
     let runtime_log_level = runtime_log_level_for_config(&prepared.config);
     let process_transition = prepared.process_transition;
     let preflight_evidence = prepared.preflight_evidence;

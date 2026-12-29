@@ -137,12 +137,13 @@ pub(super) async fn stream_log_events_async(
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
     let after_id = log_event_after_id_from_request(request)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
-    let query = request
+    let range = super::LogRange::new(request);
+    let query = super::log_query_text(request);
+    let generation = request
         .query
-        .get("q")
-        .and_then(|values| values.first())
-        .map(|value| value.trim().to_ascii_lowercase())
-        .filter(|value| !value.is_empty());
+        .get("generation")
+        .and_then(|v| v.first())
+        .and_then(|s| s.parse::<u64>().ok());
     write_sse_headers(stream, request).await?;
     write_sse_retry(stream).await?;
 
@@ -159,10 +160,14 @@ pub(super) async fn stream_log_events_async(
     // path for external filesystem changes or a stopped writer runtime.
     let mut interval = tokio::time::interval(LOG_STREAM_POLL_INTERVAL * 10);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut backlog = false;
     let mut log_updates = product_log_update_receiver(&app.config_dir);
     loop {
         let mut reconcile = false;
-        if let Some(updates) = log_updates.as_mut() {
+        if backlog {
+            backlog = false;
+            tokio::task::yield_now().await;
+        } else if let Some(updates) = log_updates.as_mut() {
             enum LogStreamWake {
                 Stop,
                 Peer(io::Result<()>),
@@ -210,6 +215,11 @@ pub(super) async fn stream_log_events_async(
             Err(error) if is_transient_log_stream_error(&error) => continue,
             Err(error) => return Err(error),
         };
+        if let Some(g) = generation
+            && reset_needed(stream, app, g, last_seen_id).await?
+        {
+            return Ok(());
+        }
         if current_last_id < last_seen_id {
             last_seen_id = 0;
             cursor = ProductLogScanCursor::start();
@@ -226,15 +236,35 @@ pub(super) async fn stream_log_events_async(
                     Err(error) if is_transient_log_stream_error(&error) => break,
                     Err(error) => return Err(error),
                 };
+                if let Some(g) = generation
+                    && reset_needed(stream, app, g, last_seen_id).await?
+                {
+                    return Ok(());
+                }
+                let previous = last_seen_id;
                 cursor = batch.state.cursor;
                 if batch.state.max_seen_id > last_seen_id {
                     last_seen_id = batch.state.max_seen_id;
                 }
                 for entry in batch.entries {
-                    if log_entry_matches_filter(&entry, level.as_deref(), query.as_deref()) {
+                    if range.contains(&entry)
+                        && log_entry_matches_filter(&entry, level.as_deref(), query.as_deref())
+                    {
                         write_sse_event(stream, "log.entry", &log_entry_value(entry)).await?;
                     }
                 }
+                if let Some(g) = generation
+                    && last_seen_id > previous
+                {
+                    let b = super::log_bounds(&app.config_dir, &app.state)?;
+                    if b.generation != g {
+                        reset_needed(stream, app, g, last_seen_id).await?;
+                        return Ok(());
+                    }
+                    // write_sse_event flushes every complete frame, including prior matches.
+                    write_sse_event(stream,"log.cursor",&serde_json::json!({"generation":g.to_string(),"afterId":last_seen_id,"visibleCount":b.count,"droppedCount":super::log_losses()})).await?;
+                }
+                backlog = !batch.reached_eof && last_seen_id < current_last_id;
                 if batch.reached_eof || last_seen_id >= current_last_id {
                     break;
                 }
@@ -246,6 +276,36 @@ pub(super) async fn stream_log_events_async(
             last_heartbeat = Instant::now();
         }
     }
+}
+
+async fn reset_needed(
+    stream: &mut tokio::net::TcpStream,
+    app: &AppState,
+    g: u64,
+    id: u64,
+) -> io::Result<bool> {
+    let mut retries = 0;
+    let b = loop {
+        match super::log_bounds(&app.config_dir, &app.state) {
+            Ok(b) => break b,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock && retries < 100 => {
+                retries += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            Err(e) => return Err(e),
+        }
+    };
+    let reason = if g != b.generation {
+        "generation"
+    } else if id > b.latest {
+        "ahead"
+    } else if id.saturating_add(1) < b.earliest {
+        "pruned"
+    } else {
+        return Ok(false);
+    };
+    write_sse_event(stream,"log.reset",&serde_json::json!({"generation":b.generation.to_string(),"reason":reason,"earliestId":b.earliest,"latestId":b.latest})).await?;
+    Ok(true)
 }
 
 #[cfg(test)]

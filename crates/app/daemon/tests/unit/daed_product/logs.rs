@@ -194,7 +194,7 @@ pub(crate) fn resident_product_log_level_policy_is_explicit_by_event_class() {
     ));
 
     for event_name in [
-        "tcp_async_runtime_build_failed",
+        "tcp_listener_readiness_failed",
         "udp_socket_nonblocking_failed",
         "udp_session_manager_async_fd_failed",
     ] {
@@ -212,7 +212,7 @@ pub(crate) fn resident_product_log_level_policy_is_explicit_by_event_class() {
         "udp_packet_dropped",
         "udp_exchange_failed",
         "dns_bind_query_failed",
-        "resident_health_checker_runtime_failed",
+        "resident_health_scheduler_task_failed",
     ] {
         assert_eq!(
             resident_event_product_log_level(event_name, &json!({"event": event_name})),
@@ -233,21 +233,21 @@ pub(crate) fn resident_product_log_level_policy_is_explicit_by_event_class() {
             "tcp_connection_finished",
             &json!({"event": "tcp_connection_finished"})
         ),
-        "debug"
+        "info"
     );
     assert_eq!(
         resident_event_product_log_level(
             "udp_packet_finished",
             &json!({"event": "udp_packet_finished"})
         ),
-        "debug"
+        "trace"
     );
     assert_eq!(
         resident_event_product_log_level(
             "udp_session_stopped",
             &json!({"event": "udp_session_stopped"})
         ),
-        "debug"
+        "info"
     );
     assert_eq!(
         resident_event_product_log_level(
@@ -261,14 +261,14 @@ pub(crate) fn resident_product_log_level_policy_is_explicit_by_event_class() {
             "resident_fatal_error",
             &json!({"event": "resident_fatal_error"})
         ),
-        "fatal"
+        "error"
     );
     assert_eq!(
         resident_event_product_log_level(
             "resident_panic_error",
             &json!({"event": "resident_panic_error"})
         ),
-        "panic"
+        "error"
     );
 }
 
@@ -288,9 +288,14 @@ pub(crate) fn resident_trace_events_respect_runtime_trace_threshold() {
         "tcp_route_chosen",
         "udp_route_chosen",
         "dns_path_chosen",
-        "routing_native_match",
+        "udp_packet_finished",
     ] {
-        assert!(resident_event_trace_product_log(event_name));
+        assert_eq!(
+            dataplane::facade::EventSpec::resolve(event_name, Default::default())
+                .unwrap()
+                .level,
+            "trace"
+        );
         assert_eq!(
             resident_event_product_log_level(event_name, &json!({"event": event_name})),
             "trace",

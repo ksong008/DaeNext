@@ -245,6 +245,18 @@ pub trait SubscriptionSchedulerCallbacks: Send + Sync {
     ) -> SubscriptionSchedulerRuntimeApply;
 
     fn append_log(&self, config_dir: &Path, state: &Path, level: &str, message: &str);
+    fn log_result(
+        &self,
+        code: &'static str,
+        dir: &Path,
+        state: &Path,
+        id: Option<i64>,
+        level: &str,
+        message: &str,
+    ) {
+        let _ = (code, id);
+        self.append_log(dir, state, level, message);
+    }
 }
 
 #[derive(Debug)]
@@ -374,9 +386,11 @@ fn run_subscription_scheduler<C: SubscriptionSchedulerCallbacks + 'static>(
         "subscription_scheduler_started_at",
         &product_now_text(),
     );
-    callbacks.append_log(
+    callbacks.log_result(
+        "scheduler_started",
         &config_dir,
         &state,
+        None,
         "info",
         "subscription scheduler started by Rust daed",
     );
@@ -404,9 +418,11 @@ fn run_subscription_scheduler<C: SubscriptionSchedulerCallbacks + 'static>(
             Ok(None) => break,
             Ok(Some(_)) => {}
             Err(error) => {
-                callbacks.append_log(
+                callbacks.log_result(
+                    "scheduler_tick_failed",
                     &config_dir,
                     &state,
+                    None,
                     "error",
                     &format!("subscription scheduler tick failed: {error}"),
                 );
@@ -498,9 +514,11 @@ where
     drop(conn);
 
     for invalid in invalid_cron.take_changed(&scan.invalid_cron) {
-        callbacks.append_log(
+        callbacks.log_result(
+            "scheduler_cron_invalid",
             config_dir,
             state,
+            Some(invalid.id),
             "error",
             &format!(
                 "subscription {} scheduler cron error: {}",
@@ -536,9 +554,11 @@ where
                 if outcome.requests_runtime_apply() {
                     runtime_input_changes += 1;
                 }
-                callbacks.append_log(
+                callbacks.log_result(
+                    "subscription_refresh",
                     config_dir,
                     state,
+                    Some(subscription.id),
                     if outcome.fetched { "info" } else { "error" },
                     &format!(
                         "subscription {} {} by scheduler",
@@ -553,9 +573,11 @@ where
             }
             Err(error) => {
                 fetch_errors += 1;
-                callbacks.append_log(
+                callbacks.log_result(
+                    "subscription_refresh",
                     config_dir,
                     state,
+                    Some(subscription.id),
                     "error",
                     &format!(
                         "subscription {} scheduler refresh failed: {error}",

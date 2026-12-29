@@ -82,7 +82,7 @@ pub(super) struct ProductLogWriter {
     config_dir: PathBuf,
     store: Arc<ProductLogStore>,
     path: PathBuf,
-    policy: ProductLogPolicy,
+    pub(super) policy: ProductLogPolicy,
     file: Option<fs::File>,
     identity: Option<ProductLogFileIdentity>,
     size_bytes: u64,
@@ -170,11 +170,12 @@ impl ProductLogWriter {
         if self.policy == policy {
             return Ok(false);
         }
-        self.policy = policy;
         let store = Arc::clone(&self.store);
         let _guard = store.lock()?;
         self.ensure_current_file_locked()?;
+        let previous = std::mem::replace(&mut self.policy, policy);
         self.prune_if_over_limit_locked()
+            .inspect_err(|_| self.policy = previous)
     }
 
     pub(super) fn apply_limits(&mut self, max_entries: i64, max_bytes: i64) -> io::Result<bool> {
@@ -191,6 +192,7 @@ impl ProductLogWriter {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 if self.file.is_some() {
+                    self.store.replace_epoch()?;
                     remove_product_log_segments(&self.config_dir)?;
                     remove_product_log_visibility_file(&self.config_dir)?;
                 }
@@ -204,6 +206,9 @@ impl ProductLogWriter {
             || self.size_bytes != metadata.len()
         {
             if self.file.is_some() || self.identity.is_some_and(|old| old != current_identity) {
+                if self.identity != Some(current_identity) || self.size_bytes > metadata.len() {
+                    self.store.replace_epoch()?;
+                }
                 remove_product_log_segments(&self.config_dir)?;
                 remove_product_log_visibility_file(&self.config_dir)?;
             }
@@ -308,6 +313,15 @@ impl ProductLogWriter {
         set_log_visible_first_id(&self.path, self.first_visible_id)?;
         self.store
             .publish_count(self.identity, self.size_bytes, self.entry_count);
+        *log_lock(&self.store.committed)? = self.identity.map(|id| {
+            (
+                id,
+                self.size_bytes,
+                self.entry_count,
+                self.first_visible_id,
+                self.last_id,
+            )
+        });
         Ok(pruned)
     }
 

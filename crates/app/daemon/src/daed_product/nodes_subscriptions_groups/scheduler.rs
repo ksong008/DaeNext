@@ -21,6 +21,7 @@ pub(crate) fn start_subscription_scheduler(
     control_runtime: Arc<ProductControlRuntime>,
 ) -> io::Result<SubscriptionSchedulerHandle> {
     let callbacks = Arc::new(OwnedDaemonSubscriptionSchedulerCallbacks {
+        batch: Default::default(),
         control_runtime: Arc::clone(&control_runtime),
         runtime: Arc::clone(&runtime),
     });
@@ -30,6 +31,7 @@ pub(crate) fn start_subscription_scheduler(
 pub(crate) use control_api::subscription::SubscriptionSchedulerHandle;
 
 struct OwnedDaemonSubscriptionSchedulerCallbacks {
+    batch: std::sync::Mutex<Option<String>>,
     control_runtime: Arc<ProductControlRuntime>,
     runtime: Arc<ProductRuntimeManager>,
 }
@@ -50,6 +52,12 @@ impl SubscriptionSchedulerCallbacks for OwnedDaemonSubscriptionSchedulerCallback
         config_dir: &Path,
         requested: bool,
     ) -> SubscriptionSchedulerRuntimeApply {
+        let _op = self
+            .batch
+            .lock()
+            .ok()
+            .and_then(|mut batch| batch.take())
+            .map(super::OperationScope::enter);
         let result = apply_runtime_after_subscription_change(
             state,
             config_dir,
@@ -65,6 +73,37 @@ impl SubscriptionSchedulerCallbacks for OwnedDaemonSubscriptionSchedulerCallback
         }
     }
 
+    fn log_result(
+        &self,
+        code: &'static str,
+        dir: &Path,
+        state: &Path,
+        id: Option<i64>,
+        level: &str,
+        _message: &str,
+    ) {
+        let mut fields = std::collections::BTreeMap::from([("trigger".into(), "scheduler".into())]);
+        if code == "subscription_refresh"
+            && let Ok(mut batch) = self.batch.lock()
+        {
+            fields.insert(
+                "op_id".into(),
+                batch.get_or_insert_with(super::operation_id).clone(),
+            );
+        }
+        let mut level = level;
+        if let Some(id) = id {
+            fields.insert("subscription_id".into(), id.to_string());
+            if level == "error"
+                && super::open_state_connection(state)
+                    .and_then(|db| control_api::subscription::count_nodes_for_subscription(&db, id))
+                    .is_ok_and(|n| n > 0)
+            {
+                level = "warn";
+            }
+        }
+        let _ = super::operation_log(dir, state, code, level, code, fields);
+    }
     fn append_log(&self, config_dir: &Path, state: &Path, level: &str, message: &str) {
         let _ = append_log_for_config(config_dir, state, level, message);
     }

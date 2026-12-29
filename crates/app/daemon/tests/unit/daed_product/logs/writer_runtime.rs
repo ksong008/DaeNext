@@ -527,3 +527,95 @@ fn critical_resident_event_waits_for_product_capacity_and_is_written_once() {
     drop(runtime);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn log_contract_bounded_windows_and_level_barrier() {
+    let (dir, state) = writer_fixture("windows");
+    set_metadata(&state, "runtime_log_level", "warn").unwrap();
+    let rt = start_product_log_runtime_for_test(&dir, &state).unwrap();
+    let send = |id: u64| {
+        rt.append(
+            "warn".into(),
+            "overloaded",
+            BTreeMap::from([
+                ("event".into(), "dns_bind_overloaded".into()),
+                ("category".into(), "dns".into()),
+                ("stage".into(), "admit".into()),
+                ("target_id".into(), id.to_string()),
+                ("_aggregate".into(), "true".into()),
+                ("qname".into(), format!("{}.test", fastrand::u64(..))),
+            ]),
+            true,
+        )
+        .unwrap()
+    };
+    let read = || list_logs_value(&dir, &state, None, None, 500).unwrap();
+    for _ in 0..1000 {
+        send(0);
+    }
+    assert_eq!(read()["visibleCount"], 1);
+    assert_eq!(rt.snapshot()["aggregatedTotal"], 999);
+    let commands = rt.snapshot()["submittedTotal"].clone();
+    change_log_level(&dir, &state, "warn").unwrap();
+    assert_eq!(rt.snapshot()["submittedTotal"], commands);
+    change_log_level(&dir, &state, "error").unwrap();
+    let closed = read();
+    assert_eq!(closed["visibleCount"], 2);
+    assert_eq!(closed["items"][1]["fields"]["count"], "1000");
+    assert_eq!(closed["items"][1]["fields"]["additional"], "999");
+    assert!(closed["items"][1]["fields"].get("qname").is_none());
+    change_log_level(&dir, &state, "warn").unwrap();
+    for i in 1..=65 {
+        send(i);
+    }
+    assert_eq!(read()["visibleCount"], 67);
+    send(65);
+    rt.clear().unwrap();
+    change_log_level(&dir, &state, "error").unwrap();
+    assert_eq!(read()["visibleCount"], 0);
+    drop(rt);
+    fs::remove_dir_all(dir).unwrap();
+}
+#[test]
+fn log_contract_deadlines_are_fixed_and_idle_slots_expire() {
+    let (dir, state) = writer_fixture("deadline");
+    let mut writer =
+        ProductLogWriter::open(dir.clone(), ProductLogPolicy::load(&state).unwrap()).unwrap();
+    let mut windows = aggregate::Windows::default();
+    let metrics = ProductLogRuntimeMetrics::default();
+    let (updates, _) = tokio::sync::watch::channel(0);
+    let start = Instant::now();
+    for i in [0, 59] {
+        windows
+            .accept(
+                ProductLogAppendRequest {
+                    level: "error".into(),
+                    message: "case".into(),
+                    fields: BTreeMap::from([
+                        ("event".into(), "case".into()),
+                        ("category".into(), "dns".into()),
+                    ]),
+                    respect_runtime_log_level: true,
+                },
+                start + Duration::from_secs(i),
+                &mut writer,
+                &metrics,
+                &updates,
+            )
+            .unwrap();
+    }
+    assert_eq!(windows.deadline(), Some(start + Duration::from_secs(60)));
+    windows
+        .settle(
+            start + Duration::from_secs(60),
+            false,
+            &mut writer,
+            &metrics,
+            &updates,
+        )
+        .unwrap();
+    assert_eq!(windows.deadline(), None);
+    assert_eq!(metrics.snapshot()["appendedTotal"], 2);
+    drop(writer);
+    fs::remove_dir_all(dir).unwrap();
+}

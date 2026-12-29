@@ -1,10 +1,9 @@
 use super::{
     Arc, BTreeMap, BufRead, BufWriter, Connection, HashMap, LOG_LAST_ID_CACHE,
-    LOG_TAIL_ID_SCAN_BYTES, LOG_VISIBLE_FIRST_ID_CACHE, MAX_LOG_FIELD_VALUE_LEN,
-    MAX_LOG_LINE_BYTES, Mutex, PRODUCT_LOG_DIR, PRODUCT_LOG_DIR_ENV, PRODUCT_LOG_FILE, Path,
-    PathBuf, ProductLogContentVersion, Read, Seek, SeekFrom, Value, Write,
-    apply_product_log_limits_without_runtime, fs, io, json, log_cache_lock, log_lock,
-    log_settings_tuple, normalize_log_level_name, now_text, product_log_runtime_for,
+    LOG_TAIL_ID_SCAN_BYTES, LOG_VISIBLE_FIRST_ID_CACHE, MAX_LOG_LINE_BYTES, Mutex, PRODUCT_LOG_DIR,
+    PRODUCT_LOG_DIR_ENV, PRODUCT_LOG_FILE, Path, PathBuf, ProductLogContentVersion, Read, Seek,
+    SeekFrom, Value, Write, apply_product_log_limits_without_runtime, fs, io, json, log_cache_lock,
+    log_lock, log_settings_tuple, normalize_log_level_name, now_text, product_log_runtime_for,
     product_log_store, snapshot_changed, unix_now, with_product_log_snapshot,
 };
 #[cfg(test)]
@@ -355,17 +354,31 @@ pub(crate) fn encode_log_entry_line(
     message: &str,
     fields: BTreeMap<String, String>,
 ) -> io::Result<Vec<u8>> {
-    let mut message = trim_log_string(message, MAX_LOG_LINE_BYTES);
-    let mut fields = trim_log_fields(fields, MAX_LOG_FIELD_VALUE_LEN);
+    let (mut message, mut fields) = super::privacy::redact(message, fields);
     let mut line = encode_log_entry_json_line(id, level, &message, &fields)?;
     if line.len() > MAX_LOG_LINE_BYTES {
         message = trim_log_string(&message, MAX_LOG_LINE_BYTES / 2);
         fields = trim_log_fields(fields, 256);
+        fields.insert("truncated".into(), "true".into());
         line = encode_log_entry_json_line(id, level, &message, &fields)?;
     }
     if line.len() > MAX_LOG_LINE_BYTES {
         message = trim_log_string(&message, 1024);
-        fields.clear();
+        fields.retain(|k, _| {
+            matches!(
+                k.as_str(),
+                "event"
+                    | "category"
+                    | "stage"
+                    | "outcome"
+                    | "op_id"
+                    | "error_code"
+                    | "retain_on_boot"
+                    | "truncated"
+                    | "count"
+                    | "additional"
+            )
+        });
         line = encode_log_entry_json_line(id, level, &message, &fields)?;
     }
     Ok(line)
@@ -475,11 +488,12 @@ pub(crate) fn parse_log_entry_line(line: &str) -> Option<ProductLogEntry> {
         .into_iter()
         .map(|(key, value)| (key.into_owned(), value.into_owned()))
         .collect();
+    let (message, fields) = super::privacy::redact(&raw.message, fields);
     Some(ProductLogEntry {
         id,
         ts: raw.ts.into_owned(),
         level,
-        message: raw.message.into_owned(),
+        message,
         fields,
     })
 }
@@ -534,6 +548,9 @@ pub(crate) fn startup_reload_lifecycle_log_kind(message: &str) -> Option<&'stati
 }
 
 fn startup_reload_lifecycle_log_entry(entry: &ProductLogEntry) -> bool {
+    if let Some(flag) = entry.fields.get("retain_on_boot") {
+        return flag == "true";
+    }
     matches!(
         entry.fields.get("lifecycle").map(String::as_str),
         Some("startup" | "reload")
@@ -550,17 +567,26 @@ pub(crate) fn log_entry_matches_filter(
     level: Option<&str>,
     query: Option<&str>,
 ) -> bool {
-    if level.is_some_and(|level| level != entry.level) {
+    if level.is_some_and(|l| {
+        l.strip_suffix('+').map_or_else(
+            || l != entry.level,
+            |threshold| !super::log_level_enabled(&entry.level, threshold),
+        )
+    }) {
         return false;
     }
-    let Some(query) = query else {
-        return true;
-    };
-    if entry.message.to_ascii_lowercase().contains(query) {
-        return true;
-    }
-    entry.fields.iter().any(|(key, value)| {
-        key.to_ascii_lowercase().contains(query) || value.to_ascii_lowercase().contains(query)
+    query.unwrap_or("").split_whitespace().all(|term| {
+        if let Some((k, v)) = term.split_once('=') {
+            return !k.is_empty()
+                && entry
+                    .fields
+                    .iter()
+                    .any(|(key, value)| key.to_lowercase() == k && value.to_lowercase() == v);
+        }
+        entry.message.to_lowercase().contains(term)
+            || entry.fields.iter().any(|(key, value)| {
+                key.to_lowercase().contains(term) || value.to_lowercase().contains(term)
+            })
     })
 }
 

@@ -32,111 +32,32 @@ pub(crate) fn dispatch_resident_event_product_log(
 }
 
 pub(crate) fn resident_event_hidden_from_product_log(event_name: &str) -> bool {
-    matches!(
-        event_name,
-        "tcp_worker_started"
-            | "tcp_worker_stopped"
-            | "udp_session_manager_started"
-            | "udp_session_manager_stopped"
-            | "resident_health_scheduler_started"
-            | "resident_health_scheduler_stopped"
-            | "resident_health_checker_started"
-    )
+    dataplane::facade::EventSpec::resolve(event_name, Default::default()).is_some_and(|s| s.hidden)
 }
-
-pub(crate) fn resident_event_trace_product_log(event_name: &str) -> bool {
-    matches!(
-        event_name,
-        "tcp_route_chosen" | "udp_route_chosen" | "dns_path_chosen" | "routing_native_match"
-    )
-}
-
 pub(crate) fn resident_event_product_log_level(event_name: &str, event: &Value) -> &'static str {
-    if resident_event_trace_product_log(event_name) {
-        return "trace";
-    }
-    if event_name.contains("panic") {
-        return "panic";
-    }
-    if event_name.contains("fatal") {
-        return "fatal";
-    }
-    match event_name {
-        "tcp_listener_nonblocking_failed"
-        | "tcp_async_runtime_build_failed"
-        | "tcp_async_listener_adopt_failed"
-        | "udp_socket_nonblocking_failed"
-        | "udp_session_manager_start_failed"
-        | "udp_session_manager_async_fd_failed" => return "error",
-        "tcp_accept_failed"
-        | "tcp_connection_failed"
-        | "udp_receive_failed"
-        | "udp_packet_skipped"
-        | "udp_packet_dropped"
-        | "udp_reply_failed"
-        | "udp_exchange_failed"
-        | "dns_bind_listener_start_failed"
-        | "dns_bind_receive_failed"
-        | "dns_bind_response_send_failed"
-        | "dns_bind_query_failed"
-        | "dns_bind_accept_failed"
-        | "resident_health_checker_runtime_failed" => return "warn",
-        "dns_bind_listener_started" | "dns_bind_listener_stopped" => return "info",
-        "tcp_connection_finished" | "tcp_connection_blocked"
-            if resident_event_has_route_log_context(event) =>
-        {
-            return "info";
-        }
-        _ => {}
-    }
-    if event_name.contains("failed") || event_name.contains("error") {
-        return "warn";
-    }
-    "debug"
+    dataplane::facade::EventSpec::resolve(
+        event_name,
+        dataplane::facade::EventContext::from_value(event),
+    )
+    .map_or_else(
+        || {
+            if event_name.contains("panic") || event_name.contains("fatal") {
+                "error"
+            } else {
+                "debug"
+            }
+        },
+        |s| s.level,
+    )
 }
-
 pub(crate) fn resident_event_product_log_level_from_metadata(
     metadata: ResidentEventMetadata,
 ) -> &'static str {
-    match metadata.name() {
-        "tcp_route_chosen" | "udp_route_chosen" | "dns_path_chosen" | "routing_native_match" => {
-            "trace"
-        }
-        "tcp_connection_finished" | "tcp_connection_blocked"
-            if metadata.has_route_log_context() =>
-        {
-            "info"
-        }
-        _ => "debug",
-    }
+    metadata.spec().map_or("debug", |s| s.level)
 }
-
-pub(crate) fn resident_event_has_route_log_context(event: &Value) -> bool {
-    [
-        "network",
-        "outbound",
-        "proxy_group",
-        "outbound_kind",
-        "original_dst",
-    ]
-    .iter()
-    .any(|key| event.get(key).is_some_and(|value| !value.is_null()))
+fn resident_event_is_flow_diagnostic(name: &str) -> bool {
+    dataplane::facade::EventSpec::resolve(name, Default::default()).is_some_and(|s| s.flow)
 }
-
-pub(crate) fn resident_event_is_flow_diagnostic(event_name: &str) -> bool {
-    matches!(
-        event_name,
-        "tcp_connection_finished"
-            | "tcp_connection_failed"
-            | "tcp_connection_blocked"
-            | "udp_packet_finished"
-            | "udp_dns_packet_finished"
-            | "udp_packet_skipped"
-            | "udp_reply_failed"
-            | "udp_exchange_failed"
-    )
-}
-
 pub(crate) fn resident_event_product_log_message(event_name: &str, event: &Value) -> String {
     if resident_event_is_flow_diagnostic(event_name) {
         return resident_flow_event_product_log_message(event_name, event);
@@ -149,14 +70,76 @@ pub(crate) fn resident_event_product_log_fields(
     event: &Value,
 ) -> BTreeMap<String, String> {
     let mut fields = BTreeMap::new();
+    fields.insert("event".into(), event_name.into());
+    let ctx = dataplane::facade::EventContext::from_value(event);
+    if let Some(s) = dataplane::facade::EventSpec::resolve(event_name, ctx) {
+        let outcome = match event_name {
+            "tcp_connection_blocked" => "blocked",
+            "udp_packet_dropped" if ctx == dataplane::facade::EventContext::PolicyBlock => {
+                "blocked"
+            }
+            "udp_reply_dropped" | "dns_reply_dropped" => "reply_dropped",
+
+            "retired_resource_tasks_joined" if ctx == dataplane::facade::EventContext::Unknown => {
+                "unknown"
+            }
+            _ if ctx == dataplane::facade::EventContext::PlannedStop => "ok",
+            _ if matches!(s.level, "warn" | "error") || event_name.ends_with("_failed") => "failed",
+            _ => "ok",
+        };
+        for (k, v) in [
+            ("category", s.category),
+            ("stage", s.stage),
+            ("outcome", outcome),
+        ] {
+            fields.insert(k.into(), v.into());
+        }
+        if matches!(outcome, "failed" | "reply_dropped") {
+            fields.insert(
+                "error_code".into(),
+                if ctx == dataplane::facade::EventContext::Unknown {
+                    s.code.into()
+                } else {
+                    format!("{ctx:?}")
+                },
+            );
+        }
+        if s.retain_on_boot {
+            fields.insert("retain_on_boot".into(), "true".into());
+        }
+        if s.aggregate {
+            fields.insert("_aggregate".into(), "true".into());
+            if let Some(target) = event
+                .get("final_outbound")
+                .and_then(Value::as_u64)
+                .or_else(|| event.get("target_id").and_then(Value::as_u64))
+            {
+                fields.insert("target_id".into(), target.to_string());
+            }
+            if let Some(cause) = event
+                .get("cause")
+                .and_then(Value::as_str)
+                .filter(|c| matches!(*c, "queue_full" | "session_limit" | "session_unavailable"))
+            {
+                fields.insert("error_code".into(), cause.into());
+            }
+        }
+        if event_name == "udp_dns_packet_finished" || event_name == "dns_reply_dropped" {
+            fields.insert("service".into(), "dns".into());
+        }
+    }
     if resident_event_is_flow_diagnostic(event_name) {
         append_resident_flow_event_product_log_fields(&mut fields, event);
         return fields;
     }
-    fields.insert("event".to_owned(), event_name.to_owned());
+
     if let Some(object) = event.as_object() {
         for (key, value) in object {
-            if key == "event" || resident_product_log_field_hidden(key) {
+            if fields.contains_key(key)
+                || key.starts_with('_')
+                || value.is_null()
+                || resident_product_log_field_hidden(key)
+            {
                 continue;
             }
             fields.insert(key.to_owned(), product_log_field_value(value));
@@ -215,7 +198,33 @@ pub(crate) fn append_resident_flow_event_product_log_fields(
     {
         fields.insert("ip".to_owned(), value);
     }
-    for key in ["pid", "dscp", "pname", "mac", "error", "reason"] {
+    for key in [
+        "pid",
+        "dscp",
+        "pname",
+        "mac",
+        "error",
+        "reason",
+        "peer",
+        "elapsed_ms",
+        "reply_forwarded",
+        "request_bytes",
+        "response_bytes",
+        "uplink_bytes",
+        "downlink_bytes",
+        "client_to_remote_bytes",
+        "remote_to_client_bytes",
+        "bytes_client_to_direct",
+        "bytes_direct_to_client",
+        "bytes_client_to_proxy",
+        "bytes_proxy_to_client",
+        "bytes_client_to_remote",
+        "bytes_remote_to_client",
+        "request_len",
+        "response_len",
+        "response_drop_reason",
+        "op_id",
+    ] {
         if let Some(value) =
             resident_event_field_value(event, key).filter(|value| !value.is_empty())
         {
@@ -384,5 +393,17 @@ pub(crate) fn sanitize_resident_product_log_value(value: &Value) -> Value {
 }
 
 pub(crate) fn resident_product_log_field_hidden(key: &str) -> bool {
-    matches!(key, "graphId" | "graphIdentityHash" | "graphLinkHash")
+    matches!(
+        key,
+        "event_context"
+            | "priority"
+            | "residentLogLevel"
+            | "lifecycleClass"
+            | "severity"
+            | "eventSchemaVersion"
+            | "timestampUnix"
+            | "graphId"
+            | "graphIdentityHash"
+            | "graphLinkHash"
+    )
 }

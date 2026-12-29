@@ -187,14 +187,32 @@ pub(crate) fn logs_filter_level_all_case_insensitive_query_and_sse_event_name() 
         headers: HashMap::new(),
         body: br#"{"level":"debug"}"#.to_vec(),
     };
+    for invalid in [
+        json!({}),
+        json!({"level":null}),
+        json!({"level":1}),
+        json!({"level":""}),
+        json!({"level":"warn+"}),
+    ] {
+        let bad = HttpRequest {
+            method: "PATCH".into(),
+            path: request.path.clone(),
+            query: HashMap::new(),
+            headers: HashMap::new(),
+            body: invalid.to_string().into_bytes(),
+        };
+        assert_eq!(api_set_runtime_log_level(&app, &bad).status, 400);
+        assert_eq!(current_runtime_log_level(&state).unwrap(), "info");
+    }
+    assert_eq!(api_set_runtime_log_level(&app, &request).status, 200);
     let response = api_set_runtime_log_level(&app, &request);
     assert_eq!(response.status, 200);
     let after_debug_reset = list_logs_value(&dir, &state, Some("all"), None, 500).unwrap();
-    assert_eq!(after_debug_reset["items"].as_array().unwrap().len(), 0);
+    assert_eq!(after_debug_reset["items"].as_array().unwrap().len(), 3);
     append_log_for_config(&dir, &state, "debug", "debug runtime detail").unwrap();
     let debug = list_logs_value(&dir, &state, Some("debug"), None, 500).unwrap();
     assert_eq!(debug["items"].as_array().unwrap().len(), 1);
-    assert_eq!(debug["items"][0]["id"], json!(1));
+    assert_eq!(debug["items"][0]["id"], json!(4));
     assert_eq!(debug["items"][0]["level"], json!("debug"));
     assert_eq!(debug["items"][0]["message"], json!("debug runtime detail"));
 
@@ -211,13 +229,13 @@ pub(crate) fn logs_filter_level_all_case_insensitive_query_and_sse_event_name() 
     assert_eq!(response.status, 200);
     let after_level_change = list_logs_value(&dir, &state, Some("all"), None, 500).unwrap();
     let after_level_items = after_level_change["items"].as_array().unwrap();
-    assert_eq!(after_level_items.len(), 0, "{after_level_change}");
+    assert_eq!(after_level_items.len(), 6, "{after_level_change}");
     append_log_for_config(&dir, &state, "error", "error after stricter level").unwrap();
     let after_stricter_write = list_logs_value(&dir, &state, Some("all"), None, 500).unwrap();
-    assert_eq!(after_stricter_write["items"].as_array().unwrap().len(), 1);
-    assert_eq!(after_stricter_write["items"][0]["id"], json!(1));
+    assert_eq!(after_stricter_write["items"].as_array().unwrap().len(), 7);
+    assert_eq!(after_stricter_write["items"][6]["id"], json!(7));
     assert_eq!(
-        after_stricter_write["items"][0]["message"],
+        after_stricter_write["items"][6]["message"],
         json!("error after stricter level")
     );
 
@@ -241,18 +259,18 @@ pub(crate) fn logs_filter_level_all_case_insensitive_query_and_sse_event_name() 
     .replace("global {}", "global { log_level: error }");
     let config = build_runtime_config_from_content(&config_content).unwrap();
     set_runtime_log_level_from_config(&state, &config).unwrap();
-    refresh_log_policy_and_reset_logs(&dir, &state, Some(&app.runtime)).unwrap();
+    refresh_log_policy_and_apply_log_limits(&dir, &state, Some(&app.runtime)).unwrap();
     assert_eq!(current_runtime_log_level(&state).unwrap(), "error");
     let after_config_level = list_logs_value(&dir, &state, Some("all"), None, 500).unwrap();
     let config_items = after_config_level["items"].as_array().unwrap();
-    assert_eq!(config_items.len(), 0, "{after_config_level}");
+    assert_eq!(config_items.len(), 10, "{after_config_level}");
     append_log_for_config(&dir, &state, "info", "filtered after config level").unwrap();
     append_log_for_config(&dir, &state, "error", "error after config level").unwrap();
     let after_config_write = list_logs_value(&dir, &state, Some("all"), None, 500).unwrap();
-    assert_eq!(after_config_write["items"].as_array().unwrap().len(), 1);
-    assert_eq!(after_config_write["items"][0]["id"], json!(1));
+    assert_eq!(after_config_write["items"].as_array().unwrap().len(), 11);
+    assert_eq!(after_config_write["items"][10]["id"], json!(11));
     assert_eq!(
-        after_config_write["items"][0]["message"],
+        after_config_write["items"][10]["message"],
         json!("error after config level")
     );
 
@@ -313,4 +331,124 @@ pub(crate) fn product_log_level_contract_matches_logrus_compatibility() {
     assert!(log_level_enabled("debug", "debug"));
     assert!(!log_level_enabled("trace", "debug"));
     assert!(log_level_enabled("trace", "trace"));
+}
+
+#[test]
+fn log_contract_dns_rank_search_and_truncation() {
+    let dir = std::env::temp_dir().join(format!("daed-log-contract-{}", fastrand::u64(..)));
+    let state = dir.join("daed.db");
+    initialize_log_store(&dir, &state).unwrap();
+    set_metadata(&state, "runtime_log_level", "trace").unwrap();
+    for event in [
+        "dns_bind_query_finished",
+        "dns_path_chosen",
+        "dns_bind_query_failed",
+        "dns_bind_response_send_failed",
+    ] {
+        dispatch_resident_event_product_log(&dir,&state,&json!({"event":event,"qname":"Äx.示例","Error":"PRIVATE","errorMessage":"PRIVATE","headers":{"Authorization":"Bearer PRIVATE"},"error":"https://user:PRIVATE@test/?password=PRIVATE"}),false).unwrap();
+    }
+    for (level, n) in [
+        ("all", 4),
+        ("debug+", 3),
+        ("debug", 1),
+        ("trace", 1),
+        ("warn+", 2),
+    ] {
+        let data =
+            list_logs_value(&dir, &state, Some(level), Some("category=dns ÄX 示例"), 500).unwrap();
+        assert_eq!(data["items"].as_array().unwrap().len(), n);
+        assert_eq!(data["latestId"], 4);
+        assert!(!data.to_string().contains("PRIVATE"));
+    }
+    let data = list_logs_value(&dir, &state, None, Some("stage=route"), 500).unwrap();
+    assert_eq!(data["items"].as_array().unwrap().len(), 1);
+    assert!(
+        !fs::read_to_string(product_log_file(&dir))
+            .unwrap()
+            .contains("PRIVATE")
+    );
+    let mut fields = BTreeMap::from([
+        ("op_id".to_string(), "op-27".into()),
+        ("category".into(), "dns".into()),
+        ("event".into(), "dns_path_chosen".into()),
+        ("stage".into(), "route".into()),
+        ("outcome".into(), "ok".into()),
+        ("error_code".into(), "timeout".into()),
+        ("retain_on_boot".into(), "true".into()),
+    ]);
+    for i in 0..80 {
+        fields.insert(format!("detail{i}"), "中\n".repeat(400));
+    }
+    let line = encode_log_entry_line(5, "trace", &"中".repeat(9000), fields).unwrap();
+    assert!(line.len() <= 16384);
+    let v: Value = serde_json::from_slice(&line).unwrap();
+    let fields = &v["fields"];
+    assert_eq!(fields["truncated"], "true");
+    assert_eq!(fields["op_id"], "op-27");
+    assert_eq!(fields["event"], "dns_path_chosen");
+    assert_eq!(fields["retain_on_boot"], "true");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn log_contract_recover_pending_clear_and_snapshot_paging() {
+    let dir = std::env::temp_dir().join(format!("daed-log-epoch-{}", fastrand::u64(..)));
+    let state = dir.join("daed.db");
+    initialize_log_store(&dir, &state).unwrap();
+    set_metadata(&state, "unrelated", "survives").unwrap();
+    save_exit_summary(&state, "startup", "startup_failed", Some("op-1".into())).unwrap();
+    operation_log(
+        &dir,
+        &state,
+        "reload_result",
+        "info",
+        "new wording",
+        Default::default(),
+    )
+    .unwrap();
+    initialize_log_store(&dir, &state).unwrap();
+    let rt = start_product_log_runtime_for_test(&dir, &state).unwrap();
+    let read = |args: &str| {
+        let (path, query) = split_path_query(&format!("/api/logs?{args}"));
+        let req = HttpRequest {
+            method: "GET".into(),
+            path,
+            query,
+            headers: Default::default(),
+            body: vec![],
+        };
+        validate_log_query(&req).unwrap();
+        list_log_range(&dir, &state, None, None, 2, LogRange::new(&req)).unwrap()
+    };
+    let previous = read("");
+    assert_eq!(previous["lastExitSummary"]["opId"], "op-1");
+    assert_eq!(previous["visibleCount"], 1);
+    for _ in 0..3 {
+        rt.append("error".into(), "fixture", Default::default(), true)
+            .unwrap();
+    }
+    let page = read("");
+    assert_eq!(page["nextBeforeId"], 3);
+    assert_eq!(page["generation"], "2");
+    rt.append("error".into(), "newer", Default::default(), true)
+        .unwrap();
+    let old = read("generation=2&snapshot_id=4&before_id=3&earliest_id=1");
+    assert_eq!(old["items"][0]["id"], 1);
+    assert_eq!(old["items"][1]["id"], 2);
+    assert_eq!(read("generation=1&before_id=3")["gap"], true);
+    assert_eq!(read("to=1")["items"], json!([]));
+    assert_eq!(read("from=1")["items"].as_array().unwrap().len(), 2);
+    drop(rt);
+    set_metadata(&state, "log_clear_pending", "1").unwrap();
+    initialize_log_store(&dir, &state).unwrap();
+    let current = read("");
+    assert_eq!(current["generation"], "3");
+    assert_eq!(current["visibleCount"], 0);
+    assert!(current["lastExitSummary"].is_null());
+    assert_eq!(
+        get_metadata(&state, "unrelated").unwrap().as_deref(),
+        Some("survives")
+    );
+    assert!(get_metadata(&state, "log_clear_pending").unwrap().is_none());
+    fs::remove_dir_all(dir).unwrap();
 }

@@ -1,7 +1,6 @@
 use super::{
     BTreeMap, Instant, Path, Value, allocator_profile, append_product_log_without_runtime,
-    ensure_state_schema, io, normalize_log_level_name, product_log_runtime_for,
-    startup_reload_lifecycle_log_kind,
+    ensure_state_schema, io, normalize_log_level_name, operation_log, product_log_runtime_for,
 };
 pub(crate) fn append_log_for_config(
     config_dir: &Path,
@@ -12,6 +11,7 @@ pub(crate) fn append_log_for_config(
     append_log_fields_for_config(config_dir, state, level, message, BTreeMap::new())
 }
 
+#[cfg(test)]
 pub(crate) fn append_lifecycle_log_for_config(
     config_dir: &Path,
     state: &Path,
@@ -47,27 +47,20 @@ pub(crate) fn append_log_fields_for_config_detached(
     append_log_fields_for_config_with_policy(config_dir, state, &level, message, fields, true)
 }
 
+#[cfg(test)]
 pub(crate) fn append_lifecycle_log_fields_for_config(
     config_dir: &Path,
     state: &Path,
     level: &str,
     message: &str,
-    mut fields: BTreeMap<String, String>,
+    fields: BTreeMap<String, String>,
 ) -> io::Result<()> {
-    let kind = startup_reload_lifecycle_log_kind(message);
-    if let Some(kind) = kind {
-        fields
-            .entry("lifecycle".to_owned())
-            .or_insert_with(|| kind.to_owned());
-    }
-    append_log_fields_for_config_with_policy(
-        config_dir,
-        state,
-        level,
-        message,
-        fields,
-        kind.is_none(),
-    )
+    let code = if message.starts_with("[Reload]") {
+        "reload_result"
+    } else {
+        "startup_result"
+    };
+    operation_log(config_dir, state, code, level, message, fields)
 }
 
 pub(crate) fn append_startup_step_completed_for_config(
@@ -75,36 +68,16 @@ pub(crate) fn append_startup_step_completed_for_config(
     state: &Path,
     step: &str,
     started_at: Instant,
-    _fields: BTreeMap<String, String>,
-) -> io::Result<()> {
-    let mut fields = BTreeMap::new();
-    fields.insert("step".to_owned(), step.to_owned());
-    fields.insert("elapsed".to_owned(), format!("{:?}", started_at.elapsed()));
-    append_lifecycle_log_fields_for_config(
-        config_dir,
-        state,
-        "info",
-        "[Startup] step completed",
-        fields,
-    )
-}
-
-pub(crate) fn append_startup_step_failed_for_config(
-    config_dir: &Path,
-    state: &Path,
-    step: &str,
-    started_at: Instant,
-    error: &str,
     mut fields: BTreeMap<String, String>,
 ) -> io::Result<()> {
     fields.insert("step".to_owned(), step.to_owned());
     fields.insert("elapsed".to_owned(), format!("{:?}", started_at.elapsed()));
-    fields.insert("error".to_owned(), error.to_owned());
-    append_lifecycle_log_fields_for_config(
+    operation_log(
         config_dir,
         state,
-        "warn",
-        "[Startup] step failed",
+        "startup_step",
+        "debug",
+        "[Startup] step completed",
         fields,
     )
 }
@@ -119,43 +92,38 @@ pub(crate) fn append_startup_runtime_evidence_logs_for_config(
         .or_else(|| report.get("startupEvidence"))
         .unwrap_or(&Value::Null);
     let bpf_loader = evidence.get("bpfLoader").filter(|value| !value.is_null());
+    let mut summary = BTreeMap::new();
     if let Some(loader) = bpf_loader {
-        append_lifecycle_log_for_config(
+        operation_log(
             config_dir,
             state,
-            "info",
-            "The loading process takes about 120MB free memory, which will be released after loading. Insufficient memory will cause loading failure.",
+            "bpf_memory_hint",
+            "debug",
+            "BPF loading may temporarily require 120MB of free memory",
+            BTreeMap::new(),
         )?;
-        let mut fields = BTreeMap::new();
-        for (key, input) in [
-            ("object_source", "objectSource"),
-            ("default_object_source", "defaultObjectSource"),
-            ("kernel_ebpf_program_rewrite", "kernelEbpfProgramRewrite"),
-        ] {
-            insert_json_log_field(&mut fields, key, loader.get(input));
-        }
-        append_lifecycle_log_fields_for_config(
-            config_dir,
-            state,
-            "info",
-            "Rust/Aya BPF loader loaded",
-            fields,
-        )?;
+        insert_json_log_field(&mut summary, "object_source", loader.get("objectSource"));
+        insert_json_log_field(
+            &mut summary,
+            "kernel_ebpf_program_rewrite",
+            loader.get("kernelEbpfProgramRewrite"),
+        );
     }
-
-    if let Some(loaded) = evidence.get("loadedEbpf").filter(|loaded| {
-        json_scalar_to_u64(loaded.get("programCount")).unwrap_or(0) > 0
-            || json_scalar_to_u64(loaded.get("mapCount")).unwrap_or(0) > 0
-    }) {
-        let mut fields = BTreeMap::new();
-        insert_json_log_field(&mut fields, "program_count", loaded.get("programCount"));
-        insert_json_log_field(&mut fields, "map_count", loaded.get("mapCount"));
-        append_lifecycle_log_fields_for_config(
+    if let Some(loaded) = evidence.get("loadedEbpf") {
+        insert_json_log_field(&mut summary, "program_count", loaded.get("programCount"));
+        insert_json_log_field(&mut summary, "map_count", loaded.get("mapCount"));
+    }
+    if !summary.is_empty() {
+        if let Some(bindings) = evidence.get("bindings").and_then(Value::as_array) {
+            summary.insert("binding_count".into(), bindings.len().to_string());
+        }
+        operation_log(
             config_dir,
             state,
+            "bpf_loaded",
             "info",
             "Loaded eBPF programs and maps",
-            fields,
+            summary,
         )?;
     }
 
@@ -178,7 +146,7 @@ pub(crate) fn append_startup_runtime_evidence_logs_for_config(
             } else {
                 format!("Bind {program} via Rust/Aya on {interface}")
             };
-            append_lifecycle_log_fields_for_config(config_dir, state, "info", &message, fields)?;
+            operation_log(config_dir, state, "bpf_binding", "debug", &message, fields)?;
         }
     }
 
@@ -194,10 +162,11 @@ pub(crate) fn append_startup_runtime_evidence_logs_for_config(
             insert_json_log_field(&mut fields, "interface", routing.get("interface"));
             insert_json_log_field(&mut fields, "map", routing.get("mapName"));
             insert_json_log_field(&mut fields, "map_id", routing.get("mapId"));
-            append_lifecycle_log_fields_for_config(
+            operation_log(
                 config_dir,
                 state,
-                "info",
+                "routing_set_loaded",
+                "debug",
                 &format!("Routing match set len: {len}/{max_entries}"),
                 fields,
             )?;
@@ -222,14 +191,6 @@ pub(crate) fn json_scalar_to_string(value: Option<&Value>) -> Option<String> {
         Value::String(value) if !value.is_empty() => Some(value.clone()),
         Value::Number(value) => Some(value.to_string()),
         Value::Bool(value) => Some(value.to_string()),
-        _ => None,
-    }
-}
-
-pub(crate) fn json_scalar_to_u64(value: Option<&Value>) -> Option<u64> {
-    match value? {
-        Value::Number(value) => value.as_u64(),
-        Value::String(value) => value.parse().ok(),
         _ => None,
     }
 }
@@ -271,10 +232,11 @@ pub(crate) fn append_startup_reclaim_decision_log_for_config(
         "allocator_profile".to_owned(),
         allocator_profile().to_owned(),
     );
-    append_lifecycle_log_fields_for_config(
+    operation_log(
         config_dir,
         state,
-        "info",
+        "allocator_reclaim",
+        "debug",
         "[Startup] post-startup gc requested",
         fields,
     )

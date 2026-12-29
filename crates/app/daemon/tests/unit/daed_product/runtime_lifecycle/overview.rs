@@ -86,22 +86,18 @@ pub(crate) fn startup_runtime_evidence_logs_report_interfaces_generically() {
 
     let logs = list_logs_value(&dir, &state, Some("all"), None, 500).unwrap();
     let items = logs["items"].as_array().unwrap();
-    assert_eq!(items.len(), 6, "{logs}");
-    assert_eq!(
-        items[0]["message"],
-        json!(
-            "The loading process takes about 120MB free memory, which will be released after loading. Insufficient memory will cause loading failure."
-        )
-    );
-    assert_eq!(items[1]["message"], json!("Rust/Aya BPF loader loaded"));
-    assert_eq!(
-        items[1]["fields"]["object_source"],
-        json!("rust-aya-loader")
-    );
-    assert_eq!(
-        items[1]["fields"]["kernel_ebpf_program_rewrite"],
-        json!("true")
-    );
+    assert_eq!(items.len(), 1, "{logs}");
+    assert_eq!(items[0]["fields"]["event"], "bpf_loaded");
+    assert_eq!(items[0]["fields"]["binding_count"], "2");
+    assert_eq!(items[0]["fields"]["object_source"], "rust-aya-loader");
+    assert_eq!(items[0]["fields"]["kernel_ebpf_program_rewrite"], "true");
+    set_metadata(&state, "runtime_log_level", "debug").unwrap();
+    append_startup_runtime_evidence_logs_for_config(&dir, &state, &report).unwrap();
+    let all = list_logs_value(&dir, &state, Some("all"), None, 500).unwrap();
+    let items = all["items"].as_array().unwrap();
+    assert_eq!(items.len(), 6);
+    assert_eq!(items[1]["fields"]["event"], "bpf_memory_hint");
+    assert_eq!(items[1]["level"], "debug");
     assert_eq!(items[2]["message"], json!("Loaded eBPF programs and maps"));
     assert_eq!(items[2]["fields"]["program_count"], json!("1"));
     assert_eq!(

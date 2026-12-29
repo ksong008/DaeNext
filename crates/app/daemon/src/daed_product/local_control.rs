@@ -325,9 +325,10 @@ fn handle_local_control_reload(app: &AppState) -> Value {
                 "elapsed".to_owned(),
                 format!("{:?}", reload_started_at.elapsed()),
             );
-            let _ = append_lifecycle_log_fields_for_config(
+            let _ = operation_log(
                 &app.config_dir,
                 &app.state,
+                "reload_result",
                 "info",
                 "[Reload] Finished",
                 fields,
@@ -344,9 +345,10 @@ fn handle_local_control_reload(app: &AppState) -> Value {
             let mut fields = BTreeMap::new();
             fields.insert("source".to_owned(), "local-control".to_owned());
             fields.insert("error".to_owned(), err.clone());
-            let _ = append_lifecycle_log_fields_for_config(
+            let _ = operation_log(
                 &app.config_dir,
                 &app.state,
+                "reload_result",
                 "error",
                 "[Reload] Failed to reload",
                 fields,

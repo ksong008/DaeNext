@@ -44,12 +44,21 @@ pub(crate) fn normalize_log_level_filter(level: Option<&str>) -> io::Result<Opti
     if level.is_empty() || level.eq_ignore_ascii_case("all") {
         return Ok(None);
     }
-    normalize_log_level_name(level).map(Some).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("not a valid logrus Level: {level:?}"),
-        )
-    })
+    let base = level.strip_suffix('+').unwrap_or(level);
+    normalize_log_level_name(base)
+        .map(|s| {
+            Some(if level.ends_with('+') {
+                format!("{s}+")
+            } else {
+                s
+            })
+        })
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("not a valid logrus Level: {level:?}"),
+            )
+        })
 }
 
 pub(crate) fn normalize_log_level_name(level: &str) -> Option<String> {

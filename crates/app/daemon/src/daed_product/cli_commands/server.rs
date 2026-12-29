@@ -1,5 +1,6 @@
 use super::*;
 pub(crate) fn run_product_server_command(args: &[String], _version: &str) -> DaedProductOutput {
+    let _operation = OperationScope::enter(operation_id());
     let startup_started_at = Instant::now();
     let mut options = match parse_run_args(args) {
         Ok(options) => options,
@@ -12,6 +13,15 @@ pub(crate) fn run_product_server_command(args: &[String], _version: &str) -> Dae
     if let Err(err) = ensure_state_schema(&options.state) {
         return DaedProductOutput::error(format!("init state failed: {err}"));
     }
+    struct StartupGuard(PathBuf, bool);
+    impl Drop for StartupGuard {
+        fn drop(&mut self) {
+            if self.1 {
+                let _ = save_exit_summary(&self.0, "startup", "startup_failed", None);
+            }
+        }
+    }
+    let mut startup = StartupGuard(options.state.clone(), true);
     let geodata_paths = Arc::new(geodata::ProductGeodataPaths::from_environment());
     if let Err(err) =
         recover_product_durable_state(&options.state, &options.config_dir, &geodata_paths)
@@ -155,6 +165,7 @@ pub(crate) fn run_product_server_command(args: &[String], _version: &str) -> Dae
     let state = app.state.clone();
     let config_dir = app.config_dir.clone();
     let app = Arc::new(app);
+    startup.1 = false;
     let server_result = serve_forever(&options.listen, Arc::clone(&app), startup_started_at);
     shutdown.request(0);
     let scheduler_result = subscription_scheduler.shutdown();
@@ -219,9 +230,15 @@ pub(crate) fn run_product_server_command(args: &[String], _version: &str) -> Dae
         && control_result.is_ok()
         && stop_result.is_ok()
         && metadata_result.is_ok();
-    let _ = append_lifecycle_log_fields_for_config(
+    let op = operation_id();
+    if !shutdown_ok {
+        let _ = save_exit_summary(&state, "shutdown", "cleanup_incomplete", Some(op.clone()));
+    }
+    fields.insert("op_id".into(), op);
+    let _ = operation_log(
         &config_dir,
         &state,
+        "shutdown_result",
         if shutdown_ok { "info" } else { "error" },
         "[Stop] product shutdown completed",
         fields,
@@ -264,11 +281,13 @@ pub(crate) fn run_product_server_command(args: &[String], _version: &str) -> Dae
 }
 
 pub(crate) fn record_startup_runtime_restore_failure(config_dir: &Path, state: &Path, err: &str) {
-    let _ = append_lifecycle_log_for_config(
+    let _ = operation_log(
         config_dir,
         state,
+        "startup_result",
         "error",
-        &format!("[Startup] runtime restore waiting for host readiness: {err}"),
+        "[Startup] runtime restore waiting for host readiness",
+        BTreeMap::from([("error_code".into(), "runtime_restore_failed".into())]),
     );
     let _ = control_api::persistence::set_metadata_batch(
         state,
@@ -289,7 +308,7 @@ pub(crate) fn restore_runtime_from_state(
     let log_config_dir =
         config_dir.unwrap_or_else(|| state.parent().unwrap_or(Path::new(DEFAULT_CONFIG_DIR)));
     let lifecycle_started_at = Instant::now();
-    let source = log_mode.source();
+
     let control_plane_started_at = Instant::now();
     let reclaim_reason = if log_mode.is_startup() {
         AllocatorReclaimReason::StartupControlBuilt
@@ -307,30 +326,6 @@ pub(crate) fn restore_runtime_from_state(
         Ok(applied) => applied,
         Err(err) => {
             let error = err.to_string();
-            let mut fields = BTreeMap::new();
-            fields.insert("source".to_owned(), source.to_owned());
-            fields.insert("error".to_owned(), error.clone());
-            if log_mode.is_startup() {
-                let _ = append_startup_step_failed_for_config(
-                    log_config_dir,
-                    state,
-                    "control-plane.create.total",
-                    lifecycle_started_at,
-                    &error,
-                    fields.clone(),
-                );
-            }
-            let _ = append_lifecycle_log_fields_for_config(
-                log_config_dir,
-                state,
-                "error",
-                if log_mode.is_startup() {
-                    "[Startup] runtime restore failed"
-                } else {
-                    "[Reload] Failed to reload"
-                },
-                fields,
-            );
             return Err(error);
         }
     };

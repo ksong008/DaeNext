@@ -404,10 +404,11 @@ pub(crate) fn spawn_allocator_idle_reclaim_monitor(
                 {
                     fields.insert("releasedBytes".to_owned(), value.to_owned());
                 }
-                let _ = append_lifecycle_log_fields_for_config(
+                let _ = operation_log(
                     &app.config_dir,
                     &app.state,
-                    "info",
+                    "allocator_reclaim",
+                    "debug",
                     "[Startup] allocator reclaim evaluated",
                     fields,
                 );
