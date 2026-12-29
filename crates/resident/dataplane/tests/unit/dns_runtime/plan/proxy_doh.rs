@@ -112,25 +112,37 @@ async fn run(path: &Path) {
         }];
         let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server));
         let peer = tokio::spawn(async move {
-            let mut tls = acceptor
+            let tls = acceptor
                 .accept(listener.accept().await.unwrap().0)
                 .await
                 .unwrap();
             if !h2 {
-                let mut head = Vec::new();
-                while !head.ends_with(b"\r\n\r\n") {
-                    head.push(tls.read_u8().await.unwrap());
+                // Hold the second handshake until a third tunnel arrives.
+                let mut peers = vec![tls];
+                for round in 0..2 {
+                    if round == 1 {
+                        let a = listener.accept().await.unwrap().0;
+                        let b = listener.accept().await.unwrap().0;
+                        peers.push(acceptor.accept(a).await.unwrap());
+                        peers.push(acceptor.accept(b).await.unwrap());
+                    }
+                    for mut tls in peers.drain(..) {
+                        let mut head = Vec::new();
+                        while !head.ends_with(b"\r\n\r\n") {
+                            head.push(tls.read_u8().await.unwrap());
+                        }
+                        let body = reply(
+                            std::str::from_utf8(&head)
+                                .unwrap()
+                                .split_whitespace()
+                                .nth(1)
+                                .unwrap(),
+                        );
+                        tls.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/dns-message\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",body.len()).as_bytes()).await.unwrap();
+                        tls.write_all(&body).await.unwrap();
+                        tls.shutdown().await.unwrap();
+                    }
                 }
-                let body = reply(
-                    std::str::from_utf8(&head)
-                        .unwrap()
-                        .split_whitespace()
-                        .nth(1)
-                        .unwrap(),
-                );
-                tls.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/dns-message\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",body.len()).as_bytes()).await.unwrap();
-                tls.write_all(&body).await.unwrap();
-                tls.shutdown().await.unwrap();
                 return;
             }
             let mut server = h2::server::handshake(tls).await.unwrap();
@@ -175,7 +187,18 @@ async fn run(path: &Path) {
             cancellable.send(()).unwrap();
             let (last, stream) = other.accept().await.unwrap().unwrap();
             respond(stream, &last.uri().to_string());
-            let _ = time::timeout(Duration::from_secs(2), other.accept()).await;
+            let mut silent = Vec::new();
+            for _ in 0..3 {
+                silent.push(other.accept().await.unwrap().unwrap());
+            }
+            let tls = acceptor
+                .accept(listener.accept().await.unwrap().0)
+                .await
+                .unwrap();
+            let mut fresh = h2::server::handshake(tls).await.unwrap();
+            let (req, stream) = fresh.accept().await.unwrap().unwrap();
+            respond(stream, &req.uri().to_string());
+            let _ = time::timeout(Duration::from_secs(2), fresh.accept()).await;
             retired.await.unwrap();
         });
         let config_for = |proxy: SocketAddr| {
@@ -197,7 +220,11 @@ async fn run(path: &Path) {
                 &query,
                 p,
                 &p.forwarders,
-                ProxyDnsRequestContext::from_timeout(Duration::from_secs(3)),
+                ProxyDnsRequestContext::from_timeout(if (23..=25).contains(&i) {
+                    Duration::from_millis(230)
+                } else {
+                    Duration::from_secs(3)
+                }),
             )
             .await?;
             validate_dns_response_for_request(
@@ -236,9 +263,16 @@ async fn run(path: &Path) {
             via(&b, 22).await.unwrap();
             assert_eq!(relay.connections(), 2);
             assert_eq!(relay_b.connections(), 1);
+            for i in 23..=25 {
+                assert!(via(&b, i).await.is_err());
+                assert_eq!(relay_b.connections(), 1);
+            }
+            via(&b, 26).await.unwrap();
+            assert_eq!(relay_b.connections(), 2);
         } else {
             send(1).await.unwrap();
-            assert_eq!(relay.connections(), 1);
+            tokio::try_join!(send(2), send(3)).unwrap();
+            assert_eq!(relay.connections(), 3);
         }
         p.shutdown_forwarders(time::Instant::now() + Duration::from_secs(2))
             .await;

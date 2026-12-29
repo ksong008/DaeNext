@@ -89,18 +89,22 @@ impl ResidentDnsHttpsForwarder {
             };
             let connection = &lease.0;
             let mut sender = connection.sender.clone();
-            let error = match forward_dns_https_over_h2_async(
-                &self.upstream,
-                payload,
-                &mut sender,
-                context,
-            )
-            .await
-            {
+            let result =
+                forward_dns_https_over_h2_async(&self.upstream, payload, &mut sender, context)
+                    .await;
+            let expired = result.is_err() && time::Instant::now() >= context.deadline();
+            let timeouts = &connection.consecutive_timeouts;
+            let stalled = if expired {
+                timeouts.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 2
+            } else {
+                timeouts.store(0, std::sync::atomic::Ordering::Relaxed);
+                false
+            };
+            let error = match result {
                 Ok(answer) => return Ok(answer),
                 Err(error) => error,
             };
-            if error.is_connection() {
+            if error.is_connection() || stalled {
                 // Retire only this physical connection. Existing streams own Arc leases.
                 let mut state = self.h2.lock().await;
                 if state
@@ -111,7 +115,7 @@ impl ResidentDnsHttpsForwarder {
                     state.current.take();
                 }
                 drop(state);
-                if reused && !retried && !error.response_started {
+                if !expired && reused && !retried && !error.response_started {
                     context.ensure(Stage::Retry)?;
                     exchanges::retry()?;
                     retried = true;
@@ -140,16 +144,34 @@ impl ResidentDnsHttpsForwarder {
         if let Some(c) = self.reusable_proxy(context).await? {
             return Ok(Channel::H2(c, true));
         }
-        let _dial = time::timeout_at(context.deadline(), self.h2_open_lock.lock())
+        let dial = time::timeout_at(context.deadline(), self.h2_open_lock.lock())
             .await
             .map_err(|_| ProxyDnsRequestError::deadline(Stage::OwnerAcquire))?;
         if let Some(c) = self.reusable_proxy(context).await? {
             return Ok(Channel::H2(c, true));
         }
+        // Recheck after waiting for a cold dial. A known H1 peer can use
+        // concurrent one-shot tunnels until the next ALPN probe.
+        let h1 = self
+            .h2
+            .lock()
+            .await
+            .proxy_http1_until
+            .is_some_and(|until| time::Instant::now() < until);
+        let _dial = if h1 {
+            drop(dial);
+            None
+        } else {
+            Some(dial)
+        };
         let result = self
-            .negotiate_proxy(binding, transport, budget::handshake(context))
+            .negotiate_proxy(binding, transport, budget::handshake(context), h1)
             .await;
-        if let Err(err) = &result
+        if !h1 && matches!(result, Ok(Channel::Http1(..))) {
+            self.h2.lock().await.proxy_http1_until = Some(time::Instant::now() + IDLE);
+        }
+        if !h1
+            && let Err(err) = &result
             && !matches!(err.failure(), Failure::Cancelled | Failure::Deadline)
         {
             // Share a failed dial too, instead of making every waiter redial.
@@ -194,7 +216,13 @@ impl ResidentDnsHttpsForwarder {
         binding: &ResidentProxyBinding,
         transport: &dyn ResidentDnsProxyTcpTransport,
         context: ProxyDnsRequestContext,
+        http1_only: bool,
     ) -> Result<Channel, ProxyDnsRequestError> {
+        let alpn: &[&str] = if http1_only {
+            &["http/1.1"]
+        } else {
+            &["h2", "http/1.1"]
+        };
         let mut session = context
             .run_typed(
                 Stage::Connect,
@@ -219,14 +247,14 @@ impl ResidentDnsHttpsForwarder {
             .run(
                 Stage::Authenticate,
                 Failure::Network,
-                open_dns_tls_with_alpn(&self.upstream, stream, &["h2", "http/1.1"], context),
+                open_dns_tls_with_alpn(&self.upstream, stream, alpn, context),
             )
             .await?;
         if self.h2_permits.is_closed() {
             return Err(ProxyDnsRequestError::cancelled(Stage::OwnerAcquire));
         }
         match tls.get_ref().1.alpn_protocol() {
-            Some(b"h2") => {}
+            Some(b"h2") if !http1_only => {}
             None | Some(b"http/1.1") => return Ok(Channel::Http1(session, tls)),
             _ => {
                 return Err(ProxyDnsRequestError::new(
