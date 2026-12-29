@@ -78,7 +78,8 @@ pub(super) fn with_initialized_connection<T>(
             let snapshot = inspect_state_connection_read_only(&conn, false)?;
             Ok(snapshot.schema_current
                 && subscription_option_columns_ready(&conn)?
-                && latency_schema_ready(&conn)?)
+                && latency_schema_ready(&conn)?
+                && fixed_sources_ready(&conn)?)
         }) {
             Ok(ready) => ready,
             Err(error) => {
