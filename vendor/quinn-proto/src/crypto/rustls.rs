@@ -38,6 +38,7 @@ impl From<Side> for rustls::Side {
 pub struct TlsSession {
     version: Version,
     got_handshake_data: bool,
+    read_space: crate::packet::SpaceId,
     next_secrets: Option<Secrets>,
     inner: Connection,
     suite: Suite,
@@ -104,7 +105,24 @@ impl crypto::Session for TlsSession {
     }
 
     fn read_handshake(&mut self, buf: &[u8]) -> Result<bool, TransportError> {
-        self.inner.read_hs(buf).map_err(|e| {
+        self.read_handshake_in_space(buf, self.read_space)
+    }
+
+    fn read_handshake_in_space(
+        &mut self,
+        buf: &[u8],
+        packet_space: crate::packet::SpaceId,
+    ) -> Result<bool, TransportError> {
+        use crate::packet::SpaceId;
+        use rustls::quic::Space;
+
+        self.read_space = packet_space;
+        let space = match packet_space {
+            SpaceId::Initial => Space::Initial,
+            SpaceId::Handshake => Space::Handshake,
+            SpaceId::Data => Space::ApplicationData,
+        };
+        self.inner.read_hs_in_space(buf, space).map_err(|e| {
             if let Some(alert) = self.inner.alert() {
                 TransportError {
                     code: TransportErrorCode::crypto(alert.into()),
@@ -364,6 +382,7 @@ impl crypto::ClientConfig for QuicClientConfig {
         Ok(Box::new(TlsSession {
             version,
             got_handshake_data: false,
+            read_space: crate::packet::SpaceId::Initial,
             next_secrets: None,
             inner: rustls::quic::Connection::Client(
                 rustls::quic::ClientConnection::new(
@@ -520,6 +539,7 @@ impl crypto::ServerConfig for QuicServerConfig {
         Box::new(TlsSession {
             version,
             got_handshake_data: false,
+            read_space: crate::packet::SpaceId::Initial,
             next_secrets: None,
             inner: rustls::quic::Connection::Server(
                 rustls::quic::ServerConnection::new(self.inner.clone(), version, to_vec(params))

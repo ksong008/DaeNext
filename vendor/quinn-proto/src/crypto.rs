@@ -62,6 +62,16 @@ pub trait Session: Send + Sync + 'static {
     /// On success, returns `true` iff `self.handshake_data()` has been populated.
     fn read_handshake(&mut self, buf: &[u8]) -> Result<bool, TransportError>;
 
+    /// Read CRYPTO bytes with their packet number space. Backends that
+    /// track encryption levels internally can use the original entry point.
+    fn read_handshake_in_space(
+        &mut self,
+        buf: &[u8],
+        _space: crate::packet::SpaceId,
+    ) -> Result<bool, TransportError> {
+        self.read_handshake(buf)
+    }
+
     /// The peer's QUIC transport parameters
     ///
     /// These are only available after the first flight from the peer has been received.
