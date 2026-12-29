@@ -103,8 +103,7 @@ fn single_change(previous: &str, link: &str, protocol_changed: bool) -> Vec<&'st
         x.port.clone_from(&y.port);
         x.id.clone_from(&y.id);
         x.aid.clone_from(&y.aid);
-        // BoringSSL's canonical VMess link carries all comparable settings in the payload.
-        if x != y {
+        if x != y || stream::tcp_tls_trust_parameters(a).ne(stream::tcp_tls_trust_parameters(b)) {
             fields.push("parameters");
         }
     } else if let (Ok(mut x), Ok(y)) = (

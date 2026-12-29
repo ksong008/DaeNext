@@ -9,6 +9,7 @@ fn poisoned_connector_cache_is_rebuilt_while_active_contexts_remain_owned() {
         alpn: vec!["h2".to_owned()],
         allow_insecure: false,
         system_ca: None,
+        tcp_tls_trust: None,
         utls_fingerprint: None,
         ech: None,
         reality: None,

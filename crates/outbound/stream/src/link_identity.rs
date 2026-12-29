@@ -26,7 +26,27 @@ pub fn split_node_execution_key(key: &str) -> (&str, Option<&str>) {
 /// conventional URL fragment (notably VMess JSON links).
 pub fn canonical_link_without_display_name(link: &str) -> String {
     let (link, dns) = split_node_execution_key(link);
-    node_execution_key(canonical_base_link(link), dns)
+    let mut parameters = tcp_tls_trust_parameters(link).peekable();
+    let mut canonical = canonical_base_link(link);
+    if parameters.peek().is_some() && tcp_tls_trust_parameters(&canonical).next().is_none() {
+        let separator = if canonical.contains('?') { '&' } else { '?' };
+        canonical.push(separator);
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        query.extend_pairs(parameters);
+        canonical.push_str(&query.finish());
+    }
+    node_execution_key(canonical, dns)
+}
+
+pub const TCP_TLS_CA_PARAM: &str = "daeTlsCa";
+pub const TCP_TLS_PIN_PARAM: &str = "daeTlsPinSha256";
+
+pub fn tcp_tls_trust_parameters(
+    link: &str,
+) -> impl Iterator<Item = (std::borrow::Cow<'_, str>, std::borrow::Cow<'_, str>)> {
+    let query = link.split('#').next().unwrap_or_default().split_once('?');
+    url::form_urlencoded::parse(query.map_or("", |(_, query)| query).as_bytes())
+        .filter(|(name, _)| matches!(name.as_ref(), TCP_TLS_CA_PARAM | TCP_TLS_PIN_PARAM))
 }
 
 fn canonical_base_link(link: &str) -> String {

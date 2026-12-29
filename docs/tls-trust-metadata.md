@@ -1,5 +1,25 @@
 # TLS trust metadata
 
+## Node-specific TCP TLS verification
+
+Verified TCP TLS nodes can set either or both of these share-link query parameters.
+
+- `daeTlsCa` accepts one DER CA certificate encoded as unpadded base64url. The
+  configured CA replaces the system roots for that node.
+- `daeTlsPinSha256` accepts the 64 hexadecimal digits of the SHA-256 hash of
+  the DER leaf certificate. The configured pin is checked in addition to
+  certificate-chain, hostname, validity, and handshake signature verification.
+
+For example, append `&daeTlsPinSha256=<64 hex digits>` to a VLESS link with
+`security=tls` and existing query parameters. For a base64 VMess link, append
+the parameters after the encoded payload. These settings apply to the TLS
+endpoint reached by the node, including TLS WebSocket, HTTP Upgrade, HTTP/2
+and gRPC carriers. The service rejects these parameters on xHTTP, QUIC,
+REALITY, plaintext and insecure nodes. A changed CA or pin creates a new
+connection and TLS session cache identity at reload.
+
+## Chrome 152 trust metadata
+
 `fp=chrome_152` can use a local TLS trust manifest for TCP and XHTTP/H3. Set
 `DAE_TLS_TRUST_METADATA_FILE` to its absolute path in the daemon environment.
 The daemon uses the file together with its system CA bundle, including any

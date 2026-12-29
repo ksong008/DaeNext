@@ -304,6 +304,23 @@ fn adopt_direct_tcp_connection(
     TokioTcpStream::from_std(connected.stream).map_err(|err| format!("{adopt_context}: {err}"))
 }
 
+// Check the authenticated leaf on full and resumed handshakes before exposing the stream.
+fn check_node_pin(ssl: &SslRef, proxy: &ResidentProxyPlan) -> Result<(), String> {
+    let Some(pin) = proxy.tcp_tls_trust.as_ref().and_then(|t| t.leaf_pin()) else {
+        return Ok(());
+    };
+    let cert = ssl
+        .peer_certificate()
+        .ok_or("missing peer certificate for node leaf pin")?;
+    let actual = cert
+        .digest(boring::hash::MessageDigest::sha256())
+        .map_err(|_| "cannot digest peer certificate")?;
+    if actual.as_ref() != pin {
+        return Err("node TLS leaf pin mismatch".into());
+    }
+    Ok(())
+}
+
 async fn open_async_boring_resident_tls_client(
     proxy: &ResidentProxyPlan,
     policy: &ResidentTlsPolicy,
@@ -330,6 +347,7 @@ async fn open_async_boring_resident_tls_client(
         |tcp| async_boring_resident_tcp_stream_for_proxy(proxy, tcp),
     )
     .await?;
+    check_node_pin(tls.ssl(), proxy)?;
     Ok(AsyncVlessTlsClient {
         engine: AsyncVlessTlsEngine::Boring { tls },
     })
@@ -499,9 +517,12 @@ async fn open_async_boring_ech_resident_tls_attempt(
         ResidentEchHandshakeError::Failed("VLESS BoringSSL ECH handshake timeout".to_owned())
     })?;
     match result {
-        Ok(tls) if tls.ssl().ech_accepted() => Ok(AsyncVlessTlsClient {
-            engine: AsyncVlessTlsEngine::Boring { tls },
-        }),
+        Ok(tls) if tls.ssl().ech_accepted() => {
+            check_node_pin(tls.ssl(), proxy).map_err(ResidentEchHandshakeError::Failed)?;
+            Ok(AsyncVlessTlsClient {
+                engine: AsyncVlessTlsEngine::Boring { tls },
+            })
+        }
         Ok(_) => Err(ResidentEchHandshakeError::Failed(
             "VLESS BoringSSL handshake completed without accepting required ECH".to_owned(),
         )),

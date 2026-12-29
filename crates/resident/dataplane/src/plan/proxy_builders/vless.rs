@@ -331,6 +331,7 @@ pub(crate) fn build_vless_proxy_plan(
         vless_hysteria,
         tls: vless.tls,
         allow_insecure,
+        tcp_tls_trust: None,
         tls_fragment,
         utls_fingerprint,
         ech,

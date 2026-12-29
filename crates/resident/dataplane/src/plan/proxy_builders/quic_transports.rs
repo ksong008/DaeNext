@@ -44,6 +44,7 @@ fn quic_proxy_plan(
         vless_hysteria: None,
         tls: "quic".to_owned(),
         allow_insecure: endpoint.allow_insecure,
+        tcp_tls_trust: None,
         tls_fragment: None,
         utls_fingerprint: None,
         ech: None,

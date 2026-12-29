@@ -5,9 +5,16 @@ pub(super) fn boring_vless_connector(
     policy: &ResidentTlsPolicy,
 ) -> Result<Arc<ResidentBoringTlsContextEntry>, String> {
     require_tcp_tls_session_policy(policy)?;
+    if proxy.tcp_tls_trust != policy.tcp_tls_trust
+        || (proxy.tcp_tls_trust.is_some()
+            && (policy.verification.allow_insecure() || proxy.reality.is_some()))
+    {
+        return Err("node TLS trust requires a matching verified policy".into());
+    }
     let system_ca = proxy_system_ca_snapshot(proxy)?;
     if let Some(connector) = cached_connector_matching(|key| {
         key.protocol_namespace == proxy.protocol
+            && key.tcp_tls_trust == proxy.tcp_tls_trust.as_ref().map(|t| t.identity())
             && key.server_name == proxy.server_name
             && key.flow == proxy.flow
             && key.alpn == proxy.alpn
@@ -26,6 +33,7 @@ pub(super) fn boring_vless_connector(
     boring_connector_cached(
         key,
         "VLESS",
+        proxy.tcp_tls_trust.as_deref(),
         system_ca.as_deref(),
         policy.verification.allow_insecure(),
         boring_read_ahead_enabled(proxy),
@@ -41,6 +49,7 @@ pub(super) fn boring_vless_connector(
 fn boring_connector_cached(
     key: ResidentTlsClientConfigKey,
     context: &'static str,
+    node_trust: Option<&proxy_model::ResidentTcpTlsTrust>,
     system_ca: Option<&SystemCaSnapshot>,
     allow_insecure: bool,
     read_ahead: bool,
@@ -58,7 +67,9 @@ fn boring_connector_cached(
     }
     let mut builder = SslConnector::builder(SslMethod::tls())
         .map_err(|err| format!("create {context} BoringSSL connector: {err}"))?;
-    if let Some(system_ca) = system_ca {
+    if let Some(der) = node_trust.and_then(|t| t.ca_der()) {
+        builder.set_cert_store(tls::node_ca_root_store(der)?);
+    } else if let Some(system_ca) = system_ca {
         system_ca.install_boring_builder(&mut builder);
     }
     configure_boring_certificate_verification(&mut builder, allow_insecure);
@@ -92,6 +103,7 @@ pub(super) fn boring_xhttp_endpoint_connector(
     let system_ca = xhttp_endpoint_system_ca_snapshot(endpoint)?;
     if let Some(connector) = cached_connector_matching(|key| {
         key.protocol_namespace == "xhttp-endpoint"
+            && key.tcp_tls_trust.is_none()
             && key.server_name == endpoint.server_name
             && key.flow.is_empty()
             && key.alpn == endpoint.alpn
@@ -233,6 +245,7 @@ impl ResidentTlsClientConfigKey {
             server_name: proxy.server_name.clone(),
             flow: proxy.flow.clone(),
             alpn: proxy.alpn.clone(),
+            tcp_tls_trust: proxy.tcp_tls_trust.as_ref().map(|t| t.identity()),
             allow_insecure: proxy.allow_insecure,
             system_ca: system_ca.map(|snapshot| snapshot.identity().clone()),
             utls_fingerprint: proxy
@@ -256,6 +269,7 @@ impl ResidentTlsClientConfigKey {
             server_name: endpoint.server_name.clone(),
             flow: String::new(),
             alpn: endpoint.alpn.clone(),
+            tcp_tls_trust: None,
             allow_insecure: endpoint.allow_insecure,
             system_ca: system_ca.map(|snapshot| snapshot.identity().clone()),
             utls_fingerprint: endpoint
@@ -308,7 +322,13 @@ impl ResidentRealityConfigKey {
 fn proxy_system_ca_snapshot(
     proxy: &ResidentProxyPlan,
 ) -> Result<Option<Arc<SystemCaSnapshot>>, String> {
-    if proxy.allow_insecure || proxy.reality.is_some() {
+    if proxy.allow_insecure
+        || proxy.reality.is_some()
+        || proxy
+            .tcp_tls_trust
+            .as_ref()
+            .is_some_and(|t| t.ca_der().is_some())
+    {
         return Ok(None);
     }
     system_ca_snapshot()

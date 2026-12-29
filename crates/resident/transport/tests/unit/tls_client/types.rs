@@ -8,6 +8,7 @@ fn cache_key(flow: &str) -> ResidentTlsClientConfigKey {
         alpn: Vec::new(),
         allow_insecure: false,
         system_ca: None,
+        tcp_tls_trust: None,
         utls_fingerprint: None,
         ech: None,
         reality: None,

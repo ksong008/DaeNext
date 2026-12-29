@@ -83,6 +83,7 @@ fn build_basic_tcp_proxy_plan(
         vless_hysteria: None,
         tls: "none".to_owned(),
         allow_insecure: false,
+        tcp_tls_trust: None,
         tls_fragment: None,
         utls_fingerprint: None,
         ech: None,
@@ -154,6 +155,7 @@ pub(crate) fn build_http_proxy_plan(
     };
     let graph = resident_graph_identity(&link);
     Ok(ResidentProxyPlan {
+        tcp_tls_trust: None,
         node_dns: None,
         graph_id: graph.graph_id,
         graph_link_hash: graph.link_hash,

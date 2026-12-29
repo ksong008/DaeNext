@@ -749,6 +749,7 @@ fn base_proxy(
         vless_hysteria: None,
         tls: String::new(),
         allow_insecure: false,
+        tcp_tls_trust: None,
         tls_fragment: None,
         utls_fingerprint: Some(ResidentUtlsFingerprintPlan {
             source: "capture fp",
