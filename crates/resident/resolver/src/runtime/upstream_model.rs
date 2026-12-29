@@ -560,6 +560,7 @@ pub struct ResidentDnsHttpsForwarder {
 #[derive(Default)]
 pub struct ResidentDnsH2State {
     pub current: Option<Arc<ResidentDnsH2Forwarder>>,
+    pub(crate) proxy_http1_until: Option<time::Instant>,
     pub(crate) proxy_dial_failure: Option<(time::Instant, ProxyDnsRequestError)>,
     // Own every physical driver until it has actually been joined, including
     // retired connections whose accepted streams are still running.
