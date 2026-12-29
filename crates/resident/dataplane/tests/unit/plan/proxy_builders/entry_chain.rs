@@ -185,3 +185,34 @@ fn xhttp_child_is_rejected_by_the_typed_parent_chain_gate() {
     ));
     assert!(!resident_chain_child_supported(&child));
 }
+
+#[test]
+fn tcp_tls_trust_accepts_a_single_ca_and_isolates_pin_and_ca_identity() {
+    let a = signed_tls_certificate_chain("localhost", TestCertificateValidity::Current).unwrap();
+    let b = signed_tls_certificate_chain("localhost", TestCertificateValidity::Current).unwrap();
+    let der = a.root_certificate.to_der().unwrap();
+    let mut trailing = der.clone();
+    trailing.push(0);
+    for invalid in [
+        a.leaf_identity.certificate_der().unwrap().to_vec(),
+        trailing,
+    ] {
+        let encoded = URL_SAFE_NO_PAD.encode(invalid);
+        let err = plan(format!("{VLESS}443?security=tls&daeTlsCa={encoded}")).unwrap_err();
+        assert!(err.contains("DER CA certificate"));
+    }
+    let identity = |ca: &[u8], byte: &str| {
+        let encoded = URL_SAFE_NO_PAD.encode(ca);
+        let pin = byte.repeat(32);
+        let node = plan(format!(
+            "{VLESS}443?security=tls&daeTlsCa={encoded}&daeTlsPinSha256={pin}"
+        ))
+        .unwrap();
+        node.tcp_tls_trust.as_ref().unwrap().identity()
+    };
+    assert_ne!(identity(&der, "12"), identity(&der, "34"));
+    assert_ne!(
+        identity(&der, "12"),
+        identity(&b.root_certificate.to_der().unwrap(), "12")
+    );
+}
