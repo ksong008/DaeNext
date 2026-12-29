@@ -638,6 +638,21 @@ physical owner and the same five SockMap cookies. The legacy
 `production_bpf_owner_continuity_verified`. Neither check demonstrates
 transfer to a different physical owner.
 
+## Groups, health checks and diagnostics
+
+Verified TCP TLS nodes support [custom CAs and leaf pins](docs/tls-trust-metadata.md#node-specific-tcp-tls-verification).
+
+- Dynamic groups can filter subscription nodes by name. Fixed groups can track
+  a node across refreshes and flag ambiguous changes for review. Subscription
+  exclusions run at import and refresh, before group selection.
+- Set `tcp_check_http_method` globally or per group. Set the global
+  `tcp_check_http_status` to a list such as `'200,302'` to accept either code.
+  By default, 2xx responses pass. A `generate_N` path expects exactly N.
+  The first route waits for health data only up to a bounded deadline.
+- Manual latency jobs support scoped runs and cancellation. Runtime log
+  snapshots and live events share filters, including transparent DNS traces
+  and operation outcomes.
+
 ## DNS configuration
 
 See [DNS policies](docs/dns-policies.md) for Bootstrap, upstream protocols,
@@ -647,6 +662,79 @@ The [example configuration](example.dae) shows where each setting belongs.
 
 New DaedNext global settings leave [emergency DNS](docs/dns-policies.md#emergency-dns)
 disabled. To opt in, enter a fallback address independent of your primary resolvers.
+
+### EDNS Client Subnet
+
+ECS is opt-in. A resolver can use the supplied network prefix to select a CDN
+edge. The prefix also reveals part of an egress address to that resolver.
+Enable it only for trusted upstreams. If response rules can redirect a query,
+check all reachable resolvers. The request rule's ECS target can also apply to
+a redirected query.
+
+This example sends queries to one DoH server. For `media.example`, the resolver
+gets a prefix from the `media` proxy group. The DNS connection still follows
+the normal routing policy for the DoH server. Replace `media` with an existing
+group and set the probe URL to a trusted HTTPS service that returns the caller's
+public IP as plain text.
+
+```dae
+dns {
+  bootstrap: '119.29.29.29:53'
+  upstream {
+    remote: 'https://8.8.8.8/dns-query'
+  }
+  ecs {
+    enabled: 'true'
+    default: 'off'
+    client: 'keep'
+    proxy_probe: 'https://api64.ipify.org/'
+    upstream.remote: 'auto'
+  }
+  routing {
+    request {
+      qname(suffix:media.example) -> route(remote, ecs:'proxy_group:media')
+      qname(full:private.example) -> route(remote, ecs:'off')
+      fallback: remote
+    }
+  }
+}
+```
+
+- A request rule or `fallback` can use `route(resolver, ecs:'target')`.
+  It overrides `upstream.<tag>`, which overrides `default`. `inherit` uses
+  the parent policy. `off` disables injection. With `client: 'keep'`, the
+  resolver still forwards an existing client prefix.
+- `auto` follows the DNS transport's egress. Use `direct`, `proxy_group:<name>`
+  or `node:<id>` to choose another egress, or `manual:<public CIDR>` for a
+  fixed prefix. Set `direct_probe` for direct paths and `proxy_probe` for proxy
+  paths. The example only configures proxy probing. For a group target,
+  choose a group with one active node. Multi-node random groups cannot
+  supply a single representative prefix.
+- Automatic probing runs in the background for eligible public UDP, TCP,
+  TCP+UDP, DoT, DoH, DoQ and DoH3 upstreams. Local upstream addresses and paths
+  without HTTPS probe support are excluded from `auto`. If no valid observation
+  is available, the query proceeds without a generated prefix. Check that
+  bootstrap returns AAAA records for the probe hostname before relying on
+  IPv6. Defaults are /24 for IPv4, /56 for IPv6 and a 600-second refresh
+  interval.
+- `dns.ecs` applies to Internet-class queries handled by the resolver outside
+  DNS views. Views have their own ECS settings. Views, `asis` forwarding and
+  other query classes bypass the `client` setting.
+- `client: 'keep'` preserves an incoming ECS option. `strip` removes the
+  supplied subnet before applying policy, preserves a client's /0 opt-out
+  and limits any replacement to the same family and prefix length or shorter.
+- The cache separates effective request prefixes, including negative answers.
+  Each name, type and resolver context holds up to eight prefix slots.
+  Queries with a retained client option or an uncertain egress can bypass
+  cache reuse.
+  Debug events named `dns_ecs` report the policy source, target, masked prefix,
+  probe status and cache outcome. A resolver may infer a subnet even without
+  an ECS option, so a TXT echo alone cannot prove injection.
+
+Encrypted queries use 128-byte padding blocks after ECS processing. Proxied
+DoH can reuse HTTP/2 across prefixes on the same upstream and proxy path.
+If ALPN selects HTTP/1.1, the request uses the negotiated tunnel. DoQ sends
+a zero DNS ID and checks the response ID before restoring the client's ID.
 
 ## DNS Cache
 
