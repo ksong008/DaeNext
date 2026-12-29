@@ -375,11 +375,10 @@ fn subscription_tag_conflict_response() -> HttpResponse {
 fn subscription_result(dir: &Path, state: &Path, code: &'static str, id: i64, success: bool) {
     let level = if success {
         "info"
-    } else if code == "subscription_delete" {
-        "error"
-    } else if super::open_state_connection(state)
-        .and_then(|conn| control_api::subscription::count_nodes_for_subscription(&conn, id))
-        .is_ok_and(|n| n == 0)
+    } else if code == "subscription_delete"
+        || super::open_state_connection(state)
+            .and_then(|conn| control_api::subscription::count_nodes_for_subscription(&conn, id))
+            .is_ok_and(|n| n == 0)
     {
         "error"
     } else {
