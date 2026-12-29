@@ -644,6 +644,9 @@ Verified TCP TLS nodes support [custom CAs and leaf pins](docs/tls-trust-metadat
 - Dynamic groups can filter subscription nodes by name. Fixed groups can track
   a node across refreshes and flag ambiguous changes for review. Subscription
   exclusions run at import and refresh, before group selection.
+- During migration, a fixed group can retain a single explicit node when
+  its old subscription filters match no other node. Review ambiguous groups
+  and explicitly select a node before applying a configuration that uses them.
 - Set `tcp_check_http_method` globally or per group. Set the global
   `tcp_check_http_status` to a list such as `'200,302'` to accept either code.
   By default, 2xx responses pass. A `generate_N` path expects exactly N.
@@ -667,8 +670,9 @@ disabled. To opt in, enter a fallback address independent of your primary resolv
 ECS is opt-in. A resolver can use the supplied network prefix to select a CDN
 edge. The prefix also reveals part of an egress address to that resolver.
 Enable it only for trusted upstreams. If response rules can redirect a query,
-check all reachable resolvers. The request rule's ECS target can also apply to
-a redirected query.
+check each destination's upstream and default settings. A redirected query
+uses its destination policy. The request rule's override ends at the first
+response redirect, including a redirect to a resolver group.
 
 This example sends queries to one DoH server. For `media.example`, the resolver
 gets a prefix from the `media` proxy group. The DNS connection still follows
@@ -716,9 +720,9 @@ dns {
   bootstrap returns AAAA records for the probe hostname before relying on
   IPv6. Defaults are /24 for IPv4, /56 for IPv6 and a 600-second refresh
   interval.
-- `dns.ecs` applies to Internet-class queries handled by the resolver outside
-  DNS views. Views have their own ECS settings. Views, `asis` forwarding and
-  other query classes bypass the `client` setting.
+- Automatic injection applies to Internet-class queries outside DNS views.
+  Views can supply their own fixed prefix. Client privacy limits also apply
+  to views, pass-through forwarding and other query classes.
 - `client: 'keep'` preserves an incoming ECS option. `strip` removes the
   supplied subnet before applying policy, preserves a client's /0 opt-out
   and limits any replacement to the same family and prefix length or shorter.
