@@ -7,9 +7,8 @@ use ::storage::{
     open_state_connection, running_runtime_state, selected_id, set_value_at_path, sqlite_io_error,
 };
 use ::subscription::{
-    apply_group_node_ids, apply_group_subscription_ids, group_policy_params_value,
-    replace_group_policy_params, subscription_node_row_value as node_row_value,
-    subscription_row_value,
+    apply_group_node_ids, group_policy_params_value, replace_group_policy_params,
+    subscription_node_row_value as node_row_value, subscription_row_value,
 };
 use config_apply::{
     build_runtime_config_from_content, prepare_runtime_materialization_plan_with_connection,

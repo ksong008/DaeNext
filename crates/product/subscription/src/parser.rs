@@ -23,6 +23,29 @@ pub fn validate_mieru_node_link(link: &str) -> Result<(), &'static str> {
 }
 
 pub fn parse_node_link(link: &str, tag: Option<&str>) -> ParsedNodeLink {
+    if let Some((parent, rest)) = link.split_once("->") {
+        let first = parse_single(parent.trim(), None);
+        let hops = rest.split("->").map(|s| parse_single(s.trim(), None));
+        let protocol = first.protocol.clone();
+        let mut display_name = first.display_name;
+        let mut address = first.address;
+        for hop in hops {
+            address.push_str("->");
+            address.push_str(&hop.address);
+            display_name = hop.display_name;
+        }
+        return ParsedNodeLink {
+            display_name: tag.map(decode_node_label).unwrap_or(display_name),
+            address,
+            protocol,
+            stable_key: StableNodeKey::from_link(link),
+            normalized_link: None,
+        };
+    }
+    parse_single(link, tag)
+}
+
+fn parse_single(link: &str, tag: Option<&str>) -> ParsedNodeLink {
     if let Some(parsed) = parse_node_link_with_outbound_parser(link, tag) {
         return parsed;
     }
@@ -64,6 +87,19 @@ pub fn parse_node_link(link: &str, tag: Option<&str>) -> ParsedNodeLink {
 fn parse_node_link_with_outbound_parser(link: &str, tag: Option<&str>) -> Option<ParsedNodeLink> {
     let tag = tag.map(decode_node_label);
     let trimmed = link.trim();
+    if trimmed.starts_with("ssr://")
+        && let Ok(parsed) = stream::shadowsocks::ShadowsocksRLink::parse(trimmed)
+    {
+        return Some(ParsedNodeLink {
+            display_name: tag
+                .or_else(|| non_empty(parsed.name.clone()))
+                .unwrap_or_else(|| format!("ssr-{}", parsed.address())),
+            address: parsed.server,
+            protocol: "ssr".to_owned(),
+            stable_key: StableNodeKey::from_link(trimmed),
+            normalized_link: (link != trimmed).then(|| trimmed.to_owned()),
+        });
+    }
     if trimmed.starts_with("mierus://")
         && let Ok(parsed) = stream::mieru::MieruProfile::parse(trimmed)
     {

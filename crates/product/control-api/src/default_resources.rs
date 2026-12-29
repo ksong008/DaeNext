@@ -6,7 +6,7 @@ use ::storage::{
     ProductUserRecord, ensure_state_schema, open_state_connection, selected_id,
     selected_section_raw, set_json_storage, sqlite_io_error,
 };
-use ::subscription::{apply_group_node_ids, apply_group_subscription_ids};
+use ::subscription::apply_group_node_ids;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 use service_base::{
@@ -200,34 +200,8 @@ fn ensure_default_resources_with_connection(conn: &Connection, body: &Value) -> 
                 group_changed = true;
             }
         }
-        if body.get("subscriptionIds").is_some() {
-            let ids = integer_array(body, "subscriptionIds");
-            let name_filter_regex = body
-                .get("nameFilterRegex")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(str::to_owned);
-            let desired = ids
-                .iter()
-                .map(|id| (*id, name_filter_regex.clone()))
-                .collect::<BTreeSet<_>>();
-            if group_subscription_binding_set(conn, group_id)? != desired {
-                conn.execute(
-                    "DELETE FROM group_subscriptions WHERE group_id = ?1",
-                    params![group_id],
-                )
-                .map_err(sqlite_io_error)?;
-                apply_group_subscription_ids(
-                    conn,
-                    group_id,
-                    &ids,
-                    name_filter_regex.as_deref(),
-                    true,
-                )?;
-                group_changed = true;
-            }
-        }
+        group_changed |=
+            crate::group_filter_preview::initialize_group_bindings(conn, group_id, body)?;
     }
     if group_changed {
         conn.execute(
@@ -290,32 +264,6 @@ pub(crate) fn group_node_id_set(conn: &Connection, group_id: i64) -> io::Result<
         .map_err(sqlite_io_error)?;
     let rows = stmt
         .query_map(params![group_id], |row| row.get::<_, i64>(0))
-        .map_err(sqlite_io_error)?;
-    let mut out = BTreeSet::new();
-    for row in rows {
-        out.insert(row.map_err(sqlite_io_error)?);
-    }
-    Ok(out)
-}
-
-pub(crate) fn group_subscription_binding_set(
-    conn: &Connection,
-    group_id: i64,
-) -> io::Result<BTreeSet<(i64, Option<String>)>> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT subscription_id, name_filter_regex FROM group_subscriptions WHERE group_id = ?1",
-        )
-        .map_err(sqlite_io_error)?;
-    let rows = stmt
-        .query_map(params![group_id], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, Option<String>>(1)?
-                    .map(|value| value.trim().to_owned())
-                    .filter(|value| !value.is_empty()),
-            ))
-        })
         .map_err(sqlite_io_error)?;
     let mut out = BTreeSet::new();
     for row in rows {

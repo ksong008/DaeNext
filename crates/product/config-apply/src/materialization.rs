@@ -193,8 +193,21 @@ impl RuntimeInputs {
         self.routing.3
     }
 
+    pub fn invalid_group_names(&self) -> Vec<&str> {
+        self.resources
+            .groups
+            .iter()
+            .filter(|g| {
+                let n = self.resources.node_tags(g).iter().len();
+                n == 0 || (g.fixed && n != 1)
+            })
+            .map(|g| g.name.as_str())
+            .collect()
+    }
+
     pub fn desired_report(&self) -> Value {
         json!({
+            "blockedGroups": self.invalid_group_names(),
             "config": {"id": self.config.0, "version": self.config.3},
             "dns": {"id": self.dns.0, "version": self.dns.3},
             "routing": {"id": self.routing.0, "version": self.routing.3},
@@ -227,6 +240,18 @@ impl RuntimeInputs {
     }
 
     fn render(self) -> io::Result<(RuntimeMaterializationPlan, RuntimeResources, usize)> {
+        // A refresh can empty a valid binding. Fail before building or publishing
+        // the replacement generation and identify every affected routing target.
+        let empty = self
+            .resources
+            .groups
+            .iter()
+            .filter(|g| self.resources.node_tags(g).iter().len() == 0)
+            .map(|g| format!("group {} has no matched nodes", g.name))
+            .collect::<Vec<_>>();
+        if !empty.is_empty() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, empty.join(", ")));
+        }
         let started = Instant::now();
         let generated_at = now_text();
         let (content, header_len) = crate::rendering::render_snapshot(

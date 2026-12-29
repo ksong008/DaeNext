@@ -12,6 +12,7 @@ pub(super) use control_api::{
 };
 mod subscriptions_api;
 pub(super) use self::subscriptions_api::*;
+#[cfg(test)]
 pub(super) use control_api::subscription::{delete_subscription, delete_subscriptions_by_ids};
 mod subscription_runtime_apply;
 use self::subscription_runtime_apply::*;

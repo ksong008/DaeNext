@@ -49,6 +49,34 @@ struct DaemonSubscriptionRefreshCallbacks<'a> {
 }
 
 impl SubscriptionRefreshCallbacks for DaemonSubscriptionRefreshCallbacks<'_> {
+    fn fixed_node_updated(
+        &self,
+        state: &Path,
+        dir: &Path,
+        source: i64,
+        event: &control_api::subscription::FixedNodeUpdate,
+    ) {
+        let fields = std::collections::BTreeMap::from([
+            ("subscription_id".into(), source.to_string()),
+            ("group_id".into(), event.group_id.to_string()),
+            ("node_id".into(), event.node_id.to_string()),
+            ("changed_fields".into(), event.fields.join(",")),
+            ("event".into(), "fixed_node_update".into()),
+            ("category".into(), "subscription".into()),
+            ("stage".into(), "follow".into()),
+            ("outcome".into(), "ok".into()),
+            ("retain_on_boot".into(), "false".into()),
+        ]);
+        let level = if event.important { "warn" } else { "info" };
+        let _ = super::append_log_fields_for_config(
+            dir,
+            state,
+            level,
+            "Fixed node updated by subscription",
+            fields,
+        );
+    }
+
     fn fetch_subscription(
         &self,
         state: &Path,

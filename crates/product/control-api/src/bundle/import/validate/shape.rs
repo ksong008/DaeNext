@@ -5,9 +5,9 @@ mod references;
 pub(super) fn validate_bundle_shape(body: &Value) -> io::Result<()> {
     let root = required_object(body, "bundle")?;
     if let Some(version) = root.get("schemaVersion")
-        && version.as_i64() != Some(1)
+        && !matches!(version.as_i64(), Some(1..=4))
     {
-        return invalid("bundle schemaVersion must be 1");
+        return invalid("bundle schemaVersion must be 1, 2, 3 or 4");
     }
     if let Some(mode) = root.get("mode") {
         require_string(mode, "bundle mode")?;
@@ -51,6 +51,43 @@ pub(super) fn validate_bundle_shape(body: &Value) -> io::Result<()> {
     references::validate_subscription_fields(subscriptions)?;
     references::validate_node_references(nodes, &subscription_ids)?;
     references::validate_group_references(groups, &node_ids, &subscription_ids)?;
+    for group in groups {
+        let pool = ::storage::pool::Pool::parse(group)?;
+        if let Some(follow) = group.get("followSubscriptionUpdates")
+            && (!follow.is_boolean() || group["policy"] != "fixed" || body["schemaVersion"] != 4)
+        {
+            return invalid(
+                "followSubscriptionUpdates requires a fixed group and bundle version 4",
+            );
+        }
+        if pool != Default::default() && !matches!(body["schemaVersion"].as_i64(), Some(3 | 4)) {
+            return invalid("group pools require bundle schemaVersion 3");
+        }
+        pool.compile()?;
+        if group["policy"] == "fixed"
+            && (pool != Default::default()
+                || group["subscriptionBindings"]
+                    .as_array()
+                    .is_some_and(|a| !a.is_empty()))
+        {
+            return invalid("fixed requires a direct node");
+        }
+    }
+    for binding in groups
+        .iter()
+        .flat_map(|g| g["subscriptionBindings"].as_array().into_iter().flatten())
+    {
+        let (_, rule) = crate::group_filter_preview::parse_binding(binding)?;
+        if rule.extended()
+            && !matches!(
+                root.get("schemaVersion").and_then(Value::as_i64),
+                Some(2..=4)
+            )
+        {
+            return invalid("advanced subscription filters require bundle schemaVersion 2");
+        }
+        rule.compile()?;
+    }
     Ok(())
 }
 

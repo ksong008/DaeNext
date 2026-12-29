@@ -96,7 +96,9 @@ pub(super) fn api_subscriptions(
     match request.method.as_str() {
         "GET" => get_subscription(&app.state, id),
         "PUT" | "PATCH" => update_subscription(&app.state, request, id),
-        "DELETE" => delete_subscription_by_id(&app.state, &app.config_dir, &app.runtime, id),
+        "DELETE" => {
+            delete_subscription_by_id(request, &app.state, &app.config_dir, &app.runtime, id)
+        }
         _ => HttpResponse::json(405, json!({"error": "method not allowed"})),
     }
 }
@@ -123,6 +125,12 @@ pub(super) fn api_groups(app: &AppState, request: &HttpRequest, api_path: &str) 
     let Some(id) = parts.first().and_then(|value| value.parse::<i64>().ok()) else {
         return HttpResponse::json(400, json!({"error": "invalid group id"}));
     };
+    if parts.len() == 3 && parts[1] == "fixed" && parts[2] == "ack" {
+        return match request.method.as_str() {
+            "POST" => control_api::acknowledge_fixed_warning(&app.state, request, id),
+            _ => HttpResponse::json(405, json!({"error":"method not allowed"})),
+        };
+    }
     if parts.len() == 2 && parts[1] == "nodes" {
         return match request.method.as_str() {
             "POST" => update_group_nodes(&app.state, request, id, true),
@@ -133,6 +141,7 @@ pub(super) fn api_groups(app: &AppState, request: &HttpRequest, api_path: &str) 
     }
     if parts.len() == 2 && parts[1] == "subscriptions" {
         return match request.method.as_str() {
+            "PUT" => control_api::replace_group_subscriptions(&app.state, request, id),
             "POST" => update_group_subscriptions(&app.state, request, id, true),
             "DELETE" => update_group_subscriptions(&app.state, request, id, false),
             _ => HttpResponse::json(405, json!({"error": "method not allowed"})),

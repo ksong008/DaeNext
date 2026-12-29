@@ -35,7 +35,6 @@ fn cross_subscription_same_display_name_uses_unique_runtime_identity() {
         INSERT INTO groups(id, name, policy, version) VALUES(21, 'fixed_source_a', 'fixed', 1);
         INSERT INTO groups(id, name, policy, version) VALUES(22, 'min_source_a', 'min', 1);
         INSERT INTO groups(id, name, policy, version) VALUES(23, 'random_source_a', 'random', 1);
-        INSERT INTO group_subscriptions(group_id, subscription_id) VALUES(21, 11);
         INSERT INTO group_subscriptions(group_id, subscription_id) VALUES(22, 11);
         INSERT INTO group_subscriptions(group_id, subscription_id) VALUES(23, 11);
         "#,
@@ -63,6 +62,7 @@ fn cross_subscription_same_display_name_uses_unique_runtime_identity() {
         )
         .unwrap();
     }
+    apply_group_node_ids(&conn, 21, &[31], true).unwrap();
     drop(conn);
 
     let nodes = list_all_nodes_value(fixture.state()).unwrap();

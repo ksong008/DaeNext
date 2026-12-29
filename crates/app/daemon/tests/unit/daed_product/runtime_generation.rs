@@ -763,3 +763,48 @@ fn general_state_exposes_desired_active_and_generation_consistency() {
         assert_eq!(pending["modified"], json!(true));
     });
 }
+
+#[test]
+fn empty_referenced_pool_blocks_only_publication_until_repaired() {
+    with_product_runtime_fake_start_override(true, || {
+        let fx = CommittedRuntimeFixture::new("runtime-pool-preflight");
+        let db = fx.product.connection();
+        db.execute_batch("BEGIN;
+           INSERT INTO groups(id,name,policy,version,fixed_issue) VALUES
+             (1,'pin','fixed',2,'identity_changed'),(2,'unused','min',7,NULL);
+           UPDATE routings SET routing='routing { fallback: pin }',version=version+1 WHERE selected=1;
+           COMMIT;").unwrap();
+        let reload = || {
+            coordinate_runtime_reload(
+                &fx.runtime,
+                fx.product.state(),
+                Some(&fx.config_dir),
+                RuntimeApplyIntent::ApiReload,
+                &[],
+                AllocatorReclaimReason::ReloadCompleted,
+            )
+        };
+        let revision = || {
+            general_state_report(fx.product.state(),&fx.config_dir,&fx.runtime,false).unwrap()["runtimeRevision"].clone()
+        };
+        assert!(reload().is_err());
+        fx.assert_previous_generation_is_intact();
+        let before = revision();
+        assert_eq!(before["activeProductGeneration"], fx.generation);
+        assert_eq!(before["desired"]["blockedGroups"], json!(["pin"]));
+        assert_eq!(before["desired"]["groupVersionSum"], 2);
+        assert_eq!(before["pending"], true);
+        db.execute_batch("BEGIN;
+           INSERT INTO nodes(id,name,address,protocol,link) VALUES(1,'HK','192.0.2.1','socks5','socks5://192.0.2.1:1080#HK');
+           INSERT INTO group_nodes(group_id,node_id) VALUES(1,1);
+           UPDATE groups SET fixed_issue=NULL,version=version+1 WHERE id=1;
+           COMMIT;").unwrap();
+        reload().unwrap();
+        let after = revision();
+        assert_ne!(after["activeProductGeneration"], fx.generation);
+        assert_eq!(after["desired"]["blockedGroups"], json!([]));
+        assert_eq!(after["active"]["groupVersionSum"], 3);
+        assert_eq!(after["desiredMatchesActive"], true);
+        assert_eq!(after["pending"], false);
+    });
+}

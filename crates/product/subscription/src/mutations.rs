@@ -112,6 +112,11 @@ pub fn create_subscription_record(
     match result {
         Ok(_) => {
             let id = conn.last_insert_rowid();
+            conn.execute(
+                "UPDATE groups SET version=version+1 WHERE subscription_scope='all'",
+                [],
+            )
+            .map_err(SubscriptionMutationError::Database)?;
             conn.commit().map_err(SubscriptionMutationError::Database)?;
             Ok(id)
         }
@@ -191,9 +196,35 @@ pub fn delete_subscription(state: &Path, id: i64) -> io::Result<usize> {
 }
 
 pub fn delete_subscriptions_by_ids(state: &Path, ids: &[i64]) -> io::Result<usize> {
+    delete_inner(state, ids, None, true).map(|out| out.removed)
+}
+
+pub struct Deletion {
+    pub removed: usize,
+    pub warning: Option<serde_json::Value>,
+    pub runtime_changed: bool,
+}
+
+pub fn delete_checked(
+    state: &Path,
+    ids: &[i64],
+    confirmation: Option<&str>,
+) -> io::Result<Deletion> {
+    delete_inner(state, ids, confirmation, false)
+}
+fn delete_inner(
+    state: &Path,
+    ids: &[i64],
+    confirmation: Option<&str>,
+    unattended: bool,
+) -> io::Result<Deletion> {
     let ids = ids.iter().copied().collect::<BTreeSet<_>>();
     if ids.is_empty() {
-        return Ok(0);
+        return Ok(Deletion {
+            removed: 0,
+            warning: None,
+            runtime_changed: false,
+        });
     }
 
     let _guard = subscription_write_guard()?;
@@ -202,8 +233,26 @@ pub fn delete_subscriptions_by_ids(state: &Path, ids: &[i64]) -> io::Result<usiz
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(sqlite_io_error)?;
     let affected_groups = affected_group_ids(&tx, &ids)?;
+    let before = group_impacts(&tx, &affected_groups)?;
+    let mut dirty = affected_groups.clone();
+    for sid in &ids {
+        let mut query=tx.prepare_cached("SELECT group_id FROM group_subscription_exclusions WHERE subscription_id=?1 UNION SELECT group_id FROM group_subscriptions WHERE subscription_id=?1").map_err(sqlite_io_error)?;
+        for row in query
+            .query_map([sid], |r| r.get::<_, i64>(0))
+            .map_err(sqlite_io_error)?
+        {
+            dirty.insert(row.map_err(sqlite_io_error)?);
+        }
+    }
+    let revision = storage::current_runtime_external_input_version(&tx)?;
+    let mut runtime_changed = false;
     let mut removed = 0_usize;
-    for id in ids {
+    for &id in &ids {
+        tx.execute(
+            "DELETE FROM group_subscription_exclusions WHERE subscription_id=?1",
+            [id],
+        )
+        .map_err(sqlite_io_error)?;
         tx.execute(
             "DELETE FROM group_nodes
              WHERE node_id IN (SELECT id FROM nodes WHERE subscription_id = ?1)",
@@ -229,7 +278,38 @@ pub fn delete_subscriptions_by_ids(state: &Path, ids: &[i64]) -> io::Result<usiz
         );
     }
     if removed != 0 {
-        for group_id in affected_groups {
+        let after = group_impacts(&tx, &affected_groups)?;
+        let mut blocked = Vec::new();
+        for (gid, (name, old, version, used, fixed)) in &before {
+            let count = after.get(gid).map(|v| v.1).unwrap_or_default();
+            if count != *old && *used {
+                runtime_changed = true;
+            }
+            if (*used || *fixed) && *old > 0 && count == 0 {
+                blocked.push(serde_json::json!({"id":gid,"name":name,"version":version,"fixed":fixed,"referenced":used}));
+            }
+        }
+        if !blocked.is_empty() {
+            use sha2::{Digest, Sha256};
+            let key = format!(
+                "{:x}",
+                Sha256::digest(
+                    serde_json::json!([ids, revision, blocked])
+                        .to_string()
+                        .as_bytes()
+                )
+            );
+            if !unattended && confirmation != Some(&key) {
+                return Ok(Deletion {
+                    removed: 0,
+                    runtime_changed: false,
+                    warning: Some(
+                        serde_json::json!({"code":"empty_groups","groups":blocked,"confirmation":key,"error":"Removing these subscriptions leaves groups empty"}),
+                    ),
+                });
+            }
+        }
+        for group_id in dirty {
             tx.execute(
                 "UPDATE groups SET version = version + 1 WHERE id = ?1",
                 params![group_id],
@@ -242,7 +322,37 @@ pub fn delete_subscriptions_by_ids(state: &Path, ids: &[i64]) -> io::Result<usiz
     if removed != 0 {
         notify_subscription_scheduler();
     }
-    Ok(removed)
+    Ok(Deletion {
+        removed,
+        warning: None,
+        runtime_changed,
+    })
+}
+
+type Impacts = std::collections::BTreeMap<i64, (String, i64, i64, bool, bool)>;
+fn group_impacts(conn: &Connection, ids: &BTreeSet<i64>) -> io::Result<Impacts> {
+    let mut out = Impacts::new();
+    if ids.is_empty() {
+        return Ok(out);
+    }
+    let summary =
+        crate::group_summary_batch::summarize_groups(conn, &Default::default(), Some(ids))?;
+    for g in summary["items"].as_array().into_iter().flatten() {
+        if let Some(gid) = g["id"].as_i64().filter(|id| ids.contains(id)) {
+            let used = g["referenced"] == true || storage::running_group_references_id(conn, gid)?;
+            out.insert(
+                gid,
+                (
+                    g["name"].as_str().unwrap_or_default().to_owned(),
+                    g["materializedCandidateCount"].as_i64().unwrap_or_default(),
+                    g["version"].as_i64().unwrap_or_default(),
+                    used,
+                    g["policy"] == "fixed",
+                ),
+            );
+        }
+    }
+    Ok(out)
 }
 
 fn affected_group_ids(conn: &Connection, ids: &BTreeSet<i64>) -> io::Result<BTreeSet<i64>> {
@@ -250,7 +360,7 @@ fn affected_group_ids(conn: &Connection, ids: &BTreeSet<i64>) -> io::Result<BTre
     for id in ids {
         let mut statement = conn
             .prepare_cached(
-                "SELECT group_id FROM group_subscriptions WHERE subscription_id = ?1
+                "SELECT group_id FROM effective_group_sources WHERE subscription_id = ?1
                  UNION
                  SELECT group_id FROM group_nodes
                  WHERE node_id IN (SELECT id FROM nodes WHERE subscription_id = ?1)",

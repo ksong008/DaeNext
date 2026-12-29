@@ -101,14 +101,28 @@ fn pooled_metadata_serializes_parallel_transactions_and_read_only_copy_includes_
 }
 
 #[test]
-fn current_v2_adds_optional_subscription_dns_atomically_even_on_cached_connections() {
+fn v2_upgrades_filters_and_optional_subscription_dns_atomically_even_on_cached_connections() {
     let (dir, path) = fixture();
     let external = open_state_connection(&path).unwrap();
     external
         .execute_batch(
             "INSERT INTO subscriptions (link,tag) VALUES ('fixture', 'original');
          ALTER TABLE subscriptions DROP COLUMN fetch_dns;
-         ALTER TABLE subscriptions DROP COLUMN node_dns;",
+         ALTER TABLE subscriptions DROP COLUMN node_dns;
+         INSERT INTO groups(id,name,policy) VALUES (1,'asia','min');
+         INSERT INTO group_subscriptions(group_id,subscription_id,name_filter_regex)
+            SELECT 1,id,'(?i)HK' FROM subscriptions;
+         DROP VIEW effective_group_sources;
+         DROP TRIGGER legacy_fixed_policy;
+         DROP TRIGGER pin_removed;
+         DROP TRIGGER pool_remove_group;
+         DROP TABLE group_subscription_exclusions;
+         ALTER TABLE groups DROP COLUMN fixed_issue;
+         ALTER TABLE groups DROP COLUMN node_filter_json;
+         ALTER TABLE groups DROP COLUMN subscription_scope;
+         ALTER TABLE group_nodes DROP COLUMN stable_identity;
+         ALTER TABLE group_subscriptions DROP COLUMN name_filter_json;
+         PRAGMA user_version=2;",
         )
         .unwrap();
     assert_eq!(state_schema_version(&external).unwrap(), 2);
@@ -143,7 +157,67 @@ fn current_v2_adds_optional_subscription_dns_atomically_even_on_cached_connectio
         )
         .unwrap();
     assert!(retained);
-    assert_eq!(state_schema_version(&external).unwrap(), 2);
+    assert_eq!(
+        state_schema_version(&external).unwrap(),
+        STATE_SCHEMA_VERSION
+    );
+    assert!(external.query_row("SELECT name_filter_regex='(?i)HK' AND name_filter_json IS NULL FROM group_subscriptions WHERE group_id=1",[],|r|r.get::<_,bool>(0)).unwrap());
     drop(external);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn v4_fixed_groups_migrate_as_strict_and_keep_their_snapshot() {
+    let (dir, path) = fixture();
+    let db = open_state_connection(&path).unwrap();
+    db.execute_batch("ALTER TABLE groups DROP COLUMN fixed_follow;
+        ALTER TABLE group_nodes DROP COLUMN pending_warning;
+        INSERT INTO groups(id,name,policy,version) VALUES(1,'old','fixed',5);
+        INSERT INTO subscriptions(id,link) VALUES(1,'source');
+        INSERT INTO nodes(id,name,link,address,protocol,subscription_id) VALUES(1,'HK','demo','192.0.2.1','trojan',1);
+        INSERT INTO group_nodes(group_id,node_id,source_subscription_id,stable_identity) VALUES(1,1,1,'v1:fixture');
+        PRAGMA user_version=4;").unwrap();
+    drop(db);
+    ensure_state_schema(&path).unwrap();
+    let db = open_state_connection(&path).unwrap();
+    assert_eq!(state_schema_version(&db).unwrap(), STATE_SCHEMA_VERSION);
+    let row = db.query_row("SELECT g.fixed_follow,gn.pending_warning,g.version,gn.stable_identity FROM groups g JOIN group_nodes gn ON gn.group_id=g.id",[],|r|Ok((r.get::<_,bool>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?))).unwrap();
+    assert_eq!(row, (false, None, 5, "v1:fixture".to_owned()));
+    drop(db);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn v5_only_last_important_subscription_change_survives() {
+    let (dir, path) = fixture();
+    let db = open_state_connection(&path).unwrap();
+    db.execute_batch("ALTER TABLE group_nodes DROP COLUMN pending_warning;
+        ALTER TABLE groups ADD COLUMN fixed_changes TEXT NOT NULL DEFAULT '[]';
+        INSERT INTO groups(id,name,policy,version,fixed_follow) VALUES(1,'old','fixed',5,1);
+        INSERT INTO subscriptions(id,link) VALUES(1,'source');
+        INSERT INTO nodes(id,name,link,address,protocol,subscription_id) VALUES(1,'HK','demo','192.0.2.1','trojan',1);
+        INSERT INTO group_nodes(group_id,node_id,source_subscription_id,stable_identity) VALUES(1,1,1,'v1:fixture');
+        PRAGMA user_version=5;").unwrap();
+    let history = serde_json::json!([
+        {"at":"time4","important":false,"manual":false,"fields":["address"]},
+        {"at":"time3","important":true,"manual":true,"fields":["parameters"]},
+        {"at":"time2","important":true,"manual":false,"fields":["auth"],"extra":"obsolete"},
+        {"at":"time1","important":true,"manual":false,"fields":["protocol"]}
+    ]);
+    db.execute("UPDATE groups SET fixed_changes=?1", [history.to_string()])
+        .unwrap();
+    drop(db);
+    ensure_state_schema(&path).unwrap();
+    let db = open_state_connection(&path).unwrap();
+    let raw: String = db
+        .query_row("SELECT pending_warning FROM group_nodes", [], |r| r.get(0))
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(v["updatedAt"], "time2");
+    assert_eq!(v["changedFields"], serde_json::json!(["auth"]));
+    assert_eq!(v["changeId"].as_str().unwrap().len(), 32);
+    assert_eq!(v.as_object().unwrap().len(), 3);
+    assert!(db.prepare("SELECT fixed_changes FROM groups").is_err());
+    drop(db);
     fs::remove_dir_all(dir).unwrap();
 }
