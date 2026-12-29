@@ -6,9 +6,6 @@ use std::sync::Arc;
 pub const TIMEOUT_MS: i64 = 10_000;
 
 fn update_moving_average(current: i64, sample: i64) -> i64 {
-    if current <= 0 {
-        return sample;
-    }
     ((i128::from(current) + i128::from(sample)) / 2)
         .clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
 }
@@ -65,6 +62,17 @@ pub struct Collection {
     pub last_success_at_unix: i64,
     pub last_failure_at_unix: i64,
     pub last_unknown_at_unix: i64,
+}
+
+impl Collection {
+    fn append_success(&mut self, latency: i64) {
+        self.moving_average_ms = if self.latencies10.is_empty() {
+            latency
+        } else {
+            update_moving_average(self.moving_average_ms, latency)
+        };
+        self.latencies10.append(latency);
+    }
 }
 
 impl Default for Collection {
@@ -163,9 +171,7 @@ impl Dialer {
     pub fn restore_health_snapshot(&mut self, typ: NetworkType, snapshot: DialerHealthSnapshot) {
         let collection = self.must_get_collection(typ);
         if let Some(latency_ms) = snapshot.latency_ms {
-            collection.latencies10.append(latency_ms);
-            collection.moving_average_ms =
-                update_moving_average(collection.moving_average_ms, latency_ms);
+            collection.append_success(latency_ms);
         }
         collection.alive = match snapshot.health_state {
             HealthState::Alive => true,
@@ -191,9 +197,7 @@ impl Dialer {
     ) {
         let collection = self.must_get_collection(typ);
         if let Some(latency) = latency_ms {
-            collection.latencies10.append(latency);
-            collection.moving_average_ms =
-                update_moving_average(collection.moving_average_ms, latency);
+            collection.append_success(latency);
         }
         collection.alive = latency_ms.is_some();
         collection.checked_at_unix = checked_at_unix;

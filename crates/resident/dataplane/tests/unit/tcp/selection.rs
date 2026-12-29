@@ -1,7 +1,7 @@
 use super::*;
 
-#[test]
-fn resident_tcp_selection_allows_builtin_direct_without_proxy_plan() {
+#[tokio::test]
+async fn resident_tcp_selection_allows_builtin_direct_without_proxy_plan() {
     let router = tcp_router_for_test(fallback_matcher("user:2", 0), TcpDialMode::DomainPlusPlus);
     let peer = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 10), 43100));
     let dst = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(198, 51, 100, 20), 443));
@@ -15,6 +15,7 @@ fn resident_tcp_selection_allows_builtin_direct_without_proxy_plan() {
                 ..BpfRoutingResult::default()
             },
         )
+        .await
         .unwrap();
     let TcpSelection::Direct(selection) = selection else {
         panic!("expected direct selection");
@@ -28,8 +29,8 @@ fn resident_tcp_selection_allows_builtin_direct_without_proxy_plan() {
     assert!(selection.mptcp);
 }
 
-#[test]
-fn resident_tcp_selection_defaults_zero_mark_to_control_plane_mark() {
+#[tokio::test]
+async fn resident_tcp_selection_defaults_zero_mark_to_control_plane_mark() {
     let mut proxies = BTreeMap::new();
     proxies.insert(
         OutboundIndex::USER_DEFINED_MIN.value(),
@@ -56,6 +57,7 @@ fn resident_tcp_selection_defaults_zero_mark_to_control_plane_mark() {
                 ..BpfRoutingResult::default()
             },
         )
+        .await
         .unwrap();
     let TcpSelection::Direct(selection) = selection else {
         panic!("expected direct selection");
@@ -66,8 +68,8 @@ fn resident_tcp_selection_defaults_zero_mark_to_control_plane_mark() {
     );
 }
 
-#[test]
-fn resident_tcp_selection_reroutes_control_plane_result_to_direct() {
+#[tokio::test]
+async fn resident_tcp_selection_reroutes_control_plane_result_to_direct() {
     let router = tcp_router_for_test(
         fallback_matcher("direct", 0x77),
         TcpDialMode::DomainPlusPlus,
@@ -84,6 +86,7 @@ fn resident_tcp_selection_reroutes_control_plane_result_to_direct() {
                 ..BpfRoutingResult::default()
             },
         )
+        .await
         .unwrap();
     let TcpSelection::Direct(selection) = selection else {
         panic!("expected direct selection after userspace reroute");
@@ -98,8 +101,8 @@ fn resident_tcp_selection_reroutes_control_plane_result_to_direct() {
     assert!(selection.route.userspace_route_executed);
 }
 
-#[test]
-fn resident_tcp_selection_returns_block_without_proxy_plan() {
+#[tokio::test]
+async fn resident_tcp_selection_returns_block_without_proxy_plan() {
     let router = tcp_router_for_test(fallback_matcher("user:2", 0), TcpDialMode::Ip);
     let peer = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 10), 43100));
     let dst = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(198, 51, 100, 20), 443));
@@ -113,6 +116,7 @@ fn resident_tcp_selection_returns_block_without_proxy_plan() {
                 ..BpfRoutingResult::default()
             },
         )
+        .await
         .unwrap();
     let TcpSelection::Block(selection) = selection else {
         panic!("expected block selection");
@@ -121,8 +125,8 @@ fn resident_tcp_selection_returns_block_without_proxy_plan() {
     assert_eq!(selection.route.final_mark, 0x1234);
 }
 
-#[test]
-fn resident_tcp_selection_still_rejects_missing_user_proxy_plan() {
+#[tokio::test]
+async fn resident_tcp_selection_still_rejects_missing_user_proxy_plan() {
     let router = tcp_router_for_test(fallback_matcher("user:2", 0), TcpDialMode::Ip);
     let peer = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 10), 43100));
     let dst = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(198, 51, 100, 20), 443));
@@ -136,13 +140,14 @@ fn resident_tcp_selection_still_rejects_missing_user_proxy_plan() {
                 ..BpfRoutingResult::default()
             },
         )
+        .await
         .unwrap_err();
     assert!(err.contains("no Rust proxy plan is available"));
     assert!(err.contains("unsupported protocol"));
 }
 
-#[test]
-fn resident_tcp_selection_keeps_ip_target_when_domain_plus_plus_has_no_sniffed_domain() {
+#[tokio::test]
+async fn resident_tcp_selection_keeps_ip_target_when_domain_plus_plus_has_no_sniffed_domain() {
     let router = tcp_router_for_test(
         fallback_matcher("direct", 0x77),
         TcpDialMode::DomainPlusPlus,
@@ -160,6 +165,7 @@ fn resident_tcp_selection_keeps_ip_target_when_domain_plus_plus_has_no_sniffed_d
                 ..BpfRoutingResult::default()
             },
         )
+        .await
         .unwrap();
     let TcpSelection::Proxy(selection) = selection else {
         panic!("expected proxy selection");
@@ -178,8 +184,8 @@ fn resident_tcp_selection_keeps_ip_target_when_domain_plus_plus_has_no_sniffed_d
     assert_eq!(selection.route.final_mark, 0x55);
 }
 
-#[test]
-fn resident_tcp_selection_domain_mode_requires_real_domain() {
+#[tokio::test]
+async fn resident_tcp_selection_domain_mode_requires_real_domain() {
     let router = tcp_router_for_test(fallback_matcher("direct", 0x77), TcpDialMode::Domain);
     let peer = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 10), 43100));
     let dst = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(91, 108, 56, 177), 443));
@@ -191,6 +197,7 @@ fn resident_tcp_selection_domain_mode_requires_real_domain() {
 
     let selection = router
         .select_from_routing_result(peer, dst, "www.example.com", initial)
+        .await
         .unwrap();
     let TcpSelection::Proxy(selection) = selection else {
         panic!("expected proxy selection");
@@ -200,6 +207,7 @@ fn resident_tcp_selection_domain_mode_requires_real_domain() {
 
     let selection = router
         .select_from_routing_result_with_domain_real(peer, dst, "www.example.com", initial, true)
+        .await
         .unwrap();
     let TcpSelection::Proxy(selection) = selection else {
         panic!("expected proxy selection");
@@ -210,8 +218,8 @@ fn resident_tcp_selection_domain_mode_requires_real_domain() {
     assert_eq!(selection.route.final_mark, 0x55);
 }
 
-#[test]
-fn resident_tcp_selection_uses_destination_ip_family_for_proxy_group() {
+#[tokio::test]
+async fn resident_tcp_selection_uses_destination_ip_family_for_proxy_group() {
     let sections = ::config::parser::parse_config(
         r#"
         global {
@@ -276,6 +284,7 @@ fn resident_tcp_selection_uses_destination_ip_family_for_proxy_group() {
                 ..BpfRoutingResult::default()
             },
         )
+        .await
         .unwrap();
     let TcpSelection::Proxy(v4_selection) = v4_selection else {
         panic!("expected IPv4 proxy selection");
@@ -292,6 +301,7 @@ fn resident_tcp_selection_uses_destination_ip_family_for_proxy_group() {
                 ..BpfRoutingResult::default()
             },
         )
+        .await
         .unwrap();
     let TcpSelection::Proxy(v6_selection) = v6_selection else {
         panic!("expected IPv6 proxy selection");
@@ -299,8 +309,8 @@ fn resident_tcp_selection_uses_destination_ip_family_for_proxy_group() {
     assert_eq!(v6_selection.proxy.node_tag, "node_b");
 }
 
-#[test]
-fn resident_tcp_router_and_runtime_summary_share_group_selector_state() {
+#[tokio::test]
+async fn resident_tcp_router_and_runtime_summary_share_group_selector_state() {
     let sections = ::config::parser::parse_config(
         r#"
         global {
@@ -356,6 +366,7 @@ fn resident_tcp_router_and_runtime_summary_share_group_selector_state() {
                 ..BpfRoutingResult::default()
             },
         )
+        .await
         .unwrap();
     let TcpSelection::Proxy(selection) = selection else {
         panic!("expected proxy selection");
@@ -377,6 +388,7 @@ fn resident_tcp_router_and_runtime_summary_share_group_selector_state() {
                 ..BpfRoutingResult::default()
             },
         )
+        .await
         .unwrap();
     let TcpSelection::Proxy(selection) = selection else {
         panic!("expected proxy selection");

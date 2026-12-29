@@ -27,6 +27,7 @@ pub(super) async fn run_resident_group_health_check_round_async(
     group: Arc<plan::ResidentProxyGroupPlan>,
     stop: SharedResidentStopSignal,
     concurrency: usize,
+    spacing: Duration,
     candidate_admission: Arc<tokio::sync::Semaphore>,
     dns: Arc<dns::ResidentDnsPlan>,
     owners: ResidentTransportOwnerRegistries,
@@ -43,6 +44,7 @@ pub(super) async fn run_resident_group_health_check_round_async(
         group,
         &candidates,
         concurrency.max(1),
+        spacing,
         stop,
         candidate_admission,
         dns,
@@ -54,10 +56,12 @@ pub(super) async fn run_resident_group_health_check_round_async(
     status
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_resident_group_health_checks_concurrent_async(
     group: Arc<plan::ResidentProxyGroupPlan>,
     candidates: &[plan::ResidentProxyProbePlan],
     concurrency: usize,
+    spacing: Duration,
     stop: SharedResidentStopSignal,
     candidate_admission: Arc<tokio::sync::Semaphore>,
     dns: Arc<dns::ResidentDnsPlan>,
@@ -66,29 +70,60 @@ async fn run_resident_group_health_checks_concurrent_async(
     if stop.load(Ordering::Relaxed) {
         return HealthCheckRoundStatus::Cancelled;
     }
-    run_bounded_health_futures_continuously(
-        candidates.iter().cloned(),
-        concurrency,
-        move |candidate| {
-            let group = Arc::clone(&group);
-            let stop = Arc::clone(&stop);
-            let candidate_admission = Arc::clone(&candidate_admission);
-            let dns = Arc::clone(&dns);
-            let owners = owners.clone();
-            async move {
-                run_resident_candidate_health_check_until_stopped(
-                    &group,
-                    &candidate,
-                    stop,
-                    candidate_admission,
-                    dns,
-                    owners,
-                )
-                .await
+    let pacer = HealthPacer::new(spacing);
+    run_bounded_health_futures_continuously(candidates.iter().cloned(), concurrency, |candidate| {
+        let group = Arc::clone(&group);
+        let stop = Arc::clone(&stop);
+        let candidate_admission = Arc::clone(&candidate_admission);
+        let dns = Arc::clone(&dns);
+        let owners = owners.clone();
+        let pacer = &pacer;
+        async move {
+            if !pacer.admit(&stop).await {
+                return HealthCheckRoundStatus::Cancelled;
             }
-        },
-    )
+            run_resident_candidate_health_check_until_stopped(
+                &group,
+                &candidate,
+                stop,
+                candidate_admission,
+                dns,
+                owners,
+            )
+            .await
+        }
+    })
     .await
+}
+
+// Serialize admission, not probing. Reserve no global candidate slot while sleeping.
+// Base the next start on actual admission so slow nodes cannot create catch-up bursts.
+struct HealthPacer {
+    spacing: Duration,
+    next: tokio::sync::Mutex<tokio::time::Instant>,
+}
+
+impl HealthPacer {
+    fn new(spacing: Duration) -> Self {
+        Self {
+            spacing,
+            next: tokio::sync::Mutex::new(tokio::time::Instant::now()),
+        }
+    }
+    async fn admit(&self, stop: &SharedResidentStopSignal) -> bool {
+        if self.spacing.is_zero() {
+            return !stop.load(Ordering::Relaxed);
+        }
+        let mut next = self.next.lock().await;
+        if *next > tokio::time::Instant::now() {
+            tokio::select! {
+                _=wait_until_stopped_async(stop.clone())=>return false,
+                _=tokio::time::sleep_until(*next)=>{}
+            }
+        }
+        *next = tokio::time::Instant::now() + self.spacing;
+        !stop.load(Ordering::Relaxed)
+    }
 }
 
 async fn run_bounded_health_futures_continuously<I, F, Fut>(
@@ -456,6 +491,7 @@ async fn probe_resident_candidate_tcp_target_endpoint_async(
         &candidate.tcp_check.host,
         &candidate.tcp_check.path,
         &candidate.tcp_check.method,
+        &candidate.tcp_check.expected_status,
         candidate.tcp_probe_timeout,
         owners.hysteria2(),
         owners.tuic(),

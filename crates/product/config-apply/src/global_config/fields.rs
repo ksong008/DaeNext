@@ -35,6 +35,7 @@ pub(super) const FIELDS: &[Field] = &[
     field("logLevel", "log_level", Text),
     field("tcpCheckUrl", "tcp_check_url", List),
     field("tcpCheckHttpMethod", "tcp_check_http_method", Text),
+    field("tcpCheckHttpStatus", "tcp_check_http_status", Text),
     field("udpCheckDns", "udp_check_dns", List),
     field("checkInterval", "check_interval", Text),
     field("checkTolerance", "check_tolerance", Text),
@@ -189,7 +190,13 @@ fn collect_fields(mut read: impl FnMut(&Field) -> Option<Value>) -> Value {
     Value::Object(
         FIELDS
             .iter()
-            .filter_map(|field| read(field).map(|value| (field.json_key.to_owned(), value)))
+            .filter_map(|field| {
+                let mut value = read(field)?;
+                if field.json_key == "tcpCheckHttpMethod" && value != "GET" {
+                    value = Value::from("HEAD");
+                }
+                Some((field.json_key.to_owned(), value))
+            })
             .collect(),
     )
 }

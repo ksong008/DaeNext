@@ -38,6 +38,7 @@ pub(crate) async fn probe_native_proxy_tcp_async(
     host: &str,
     path: &str,
     method: &str,
+    expected: &[u16],
     timeout: Duration,
     hysteria2_owner_registry: Option<Hysteria2OwnerRegistryHandle>,
     tuic_owner_registry: Option<TuicOwnerRegistryHandle>,
@@ -101,8 +102,16 @@ pub(crate) async fn probe_native_proxy_tcp_async(
             ));
         }
     };
-    let probe_result =
-        probe_native_tcp_tunnel(&mut *tunnel, scheme, host, path, method, owner_deadline).await;
+    let probe_result = probe_native_tcp_tunnel(
+        &mut *tunnel,
+        scheme,
+        host,
+        path,
+        method,
+        expected,
+        owner_deadline,
+    )
+    .await;
     let response_elapsed = probe_result
         .as_ref()
         .ok()

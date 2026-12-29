@@ -1,7 +1,7 @@
 use super::*;
 
 impl ResidentTcpRouter {
-    pub fn select_from_routing_result(
+    pub async fn select_from_routing_result(
         &self,
         peer: SocketAddr,
         original_dst: SocketAddr,
@@ -15,5 +15,6 @@ impl ResidentTcpRouter {
             initial,
             false,
         )
+        .await
     }
 }

@@ -170,7 +170,7 @@
             "1.1.1.1",
             "https://two.example/check"
           ],
-          "tcp_check_http_method": "CONNECT",
+          "tcp_check_http_method": "HEAD",
           "udp_check_dns": [
             "dns.one:53"
           ],

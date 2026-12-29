@@ -72,7 +72,7 @@ routing {
 
     let config = build_config(&output.sections).unwrap();
     assert_eq!(config.global.log_level, "debug");
-    assert_eq!(config.global.tcp_check_http_method, "POST");
+    assert_eq!(config.global.tcp_check_http_method, "HEAD");
     assert_eq!(config.node, ["nested:socks5://nested"]);
     assert_eq!(config.routing.rules.len(), 2);
     assert_eq!(

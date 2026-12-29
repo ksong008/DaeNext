@@ -9,42 +9,7 @@ pub(super) struct ResidentUdpFamilyProbeResult {
     pub(super) message: Option<String>,
 }
 
-pub(super) async fn probe_resident_candidate_udp_families(
-    candidate: &plan::ResidentProxyProbePlan,
-    stop: Option<&SharedResidentStopSignal>,
-    dns: Arc<dns::ResidentDnsPlan>,
-) -> Result<Vec<ResidentUdpFamilyProbeResult>, HealthCheckRoundStatus> {
-    let targets = match stop {
-        Some(stop) => {
-            tokio::select! {
-                _ = wait_until_stopped_async(Arc::clone(stop)) => {
-                    return Err(HealthCheckRoundStatus::Cancelled);
-                }
-                targets = candidate.udp_check.resolver.resolve() => targets,
-            }
-        }
-        None => candidate.udp_check.resolver.resolve().await,
-    };
-    let (ipv4, ipv6) = tokio::join!(
-        Box::pin(probe_udp_family(
-            candidate,
-            NetworkType::DNS_UDP4,
-            targets.ipv4,
-            stop,
-            Arc::clone(&dns),
-        )),
-        Box::pin(probe_udp_family(
-            candidate,
-            NetworkType::DNS_UDP6,
-            targets.ipv6,
-            stop,
-            dns,
-        )),
-    );
-    Ok(vec![ipv4?, ipv6?])
-}
-
-async fn probe_udp_family(
+pub(super) async fn probe_udp_family(
     candidate: &plan::ResidentProxyProbePlan,
     network_type: NetworkType,
     family: plan::ResidentHealthTargetFamily,

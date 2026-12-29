@@ -338,8 +338,8 @@ fn tcp_router_for_test(
     .unwrap()
 }
 
-#[test]
-fn explicit_tcp_dns_route_selects_configured_outbound_without_a_sniffed_domain() {
+#[tokio::test]
+async fn explicit_tcp_dns_route_selects_configured_outbound_without_a_sniffed_domain() {
     let router = tcp_router_for_test(fallback_matcher("direct", 0), TcpDialMode::Domain);
     let peer = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 11), 43100));
     let original_dst = SocketAddr::V4(SocketAddrV4::new(
@@ -358,6 +358,7 @@ fn explicit_tcp_dns_route_selects_configured_outbound_without_a_sniffed_domain()
     ));
     let selection = router
         .select_from_routing_result(peer, original_dst, "", initial_route)
+        .await
         .unwrap();
     let TcpSelection::Proxy(selection) = selection else {
         panic!("explicit TCP DNS route must retain its configured outbound");

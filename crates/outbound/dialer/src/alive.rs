@@ -86,8 +86,8 @@ impl AliveDialerSet {
                 .and_then(|collection| collection.latencies10.avg()),
             SelectionPolicy::MinMovingAverage => dialers[index]
                 .collection(self.network_type)
-                .map(|collection| collection.moving_average_ms)
-                .filter(|latency| *latency > 0),
+                .filter(|c| !c.latencies10.is_empty() || c.moving_average_ms > 0)
+                .map(|collection| collection.moving_average_ms),
             _ => None,
         };
 
@@ -122,14 +122,15 @@ impl AliveDialerSet {
             Some(current) if current == index => {
                 let worsened = !alive || sorting_latency > self.min_latency_ms;
                 self.min_latency_ms = sorting_latency;
-                if worsened {
-                    if !alive {
-                        self.min_index = None;
-                    }
+                if !alive {
+                    self.min_index = None;
                     self.recalc_min();
-                    if !alive {
-                        self.ensure_min_candidate(None);
-                    }
+                    self.ensure_min_candidate(None);
+                } else if worsened
+                    && let Some(&(best, _)) = self.latency_order.first()
+                    && best <= sorting_latency.saturating_sub(self.tolerance_ms)
+                {
+                    self.recalc_min();
                 }
             }
             _ => {}

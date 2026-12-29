@@ -89,6 +89,7 @@ impl ResidentProxyGroupPlan {
                 host: tcp_check_host.clone(),
                 path: "/".to_owned(),
                 method: "HEAD".to_owned(),
+                expected_status: Vec::new(),
                 resolver: ResidentHealthTargetResolver::new(
                     tcp_check_host,
                     80,

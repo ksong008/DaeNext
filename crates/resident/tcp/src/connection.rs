@@ -51,13 +51,15 @@ pub async fn handle_tcp_connection_async_or_handoff(
             domain: String::new(),
             error: None,
         };
-        let selection = router.select_from_routing_result_with_domain_real(
-            peer,
-            original_dst,
-            &sniff.domain,
-            initial_route,
-            false,
-        )?;
+        let selection = router
+            .select_from_routing_result_with_domain_real(
+                peer,
+                original_dst,
+                &sniff.domain,
+                initial_route,
+                false,
+            )
+            .await?;
         (sniff, selection)
     } else {
         let sniff = sniff_initial_tcp_payload_async(&mut inbound, sniffing_timeout).await?;

@@ -112,6 +112,7 @@ fn resident_health_check_round_cancelled_before_probe_does_not_seed_latency_stat
         Arc::clone(&group),
         &candidates,
         2,
+        Duration::ZERO,
         stop,
         Arc::new(tokio::sync::Semaphore::new(2)),
         Arc::new(dns::ResidentDnsPlan::asis(0)),
@@ -364,5 +365,23 @@ fn failed_hostname_probe_preserves_unknown_family() {
     assert_eq!(
         result.message.as_deref(),
         Some("health.example:80: resolve failed")
+    );
+}
+
+#[tokio::test]
+async fn paced_admission_spreads_starts_and_can_be_cancelled() {
+    let stop = crate::ResidentStopSignal::shared();
+    let pacer = HealthPacer::new(Duration::from_millis(25));
+    let start = tokio::time::Instant::now();
+    let (a, b, c) = tokio::join!(pacer.admit(&stop), pacer.admit(&stop), pacer.admit(&stop));
+    assert!(a && b && c);
+    assert!(start.elapsed() >= Duration::from_millis(50));
+    let slow = HealthPacer::new(Duration::from_secs(30));
+    assert!(slow.admit(&stop).await);
+    stop.store(true, Ordering::Release);
+    assert!(
+        !tokio::time::timeout(Duration::from_millis(150), slow.admit(&stop))
+            .await
+            .unwrap()
     );
 }

@@ -362,3 +362,124 @@ fn health_scheduler_explicit_refresh_reports_full_and_closed() {
     drop(receiver);
     assert_eq!(handle.refresh(1), Err("health_unavailable"));
 }
+
+#[test]
+fn periodic_sweep_spreads_candidate_starts_across_one_interval() {
+    assert_eq!(
+        periodic_spacing(Duration::from_secs(30), 100),
+        Duration::from_millis(300)
+    );
+    assert_eq!(
+        periodic_spacing(Duration::from_secs(30), 1),
+        Duration::from_secs(30)
+    );
+    assert!(periodic_spacing(Duration::ZERO, 0).is_zero());
+}
+
+#[tokio::test]
+async fn a_pending_v6_response_does_not_block_the_first_ipv4_connection() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    async fn line(s: &mut tokio::net::TcpStream) -> String {
+        let mut req = Vec::new();
+        while !req.ends_with(b"\r\n\r\n") && req.len() < 2048 {
+            req.push(s.read_u8().await.unwrap());
+        }
+        String::from_utf8(req)
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap()
+            .to_owned()
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let config = parse_test_config(&format!(
+        r#"
+        global {{
+            lan_interface: daerust0
+            check_interval: 0s
+            tcp_check_http_method: POST
+            tcp_check_url: 'http://localhost/generate_204?t=2,127.0.0.1,::1'
+            resident_tcp_probe_timeout_ms: 3000
+            udp_check_dns: '127.0.0.1:9'
+        }}
+        node {{
+            node_a: 'http://{address}#node_a'
+        }}
+        group {{
+            proxy {{
+                filter: name(node_a)
+                policy: min_moving_avg
+            }}
+        }}
+        routing {{ fallback: proxy }}
+    "#
+    ));
+    let plan = build_resident_dataplane_plan(&config).unwrap();
+    let group = Arc::new(plan.default_proxy_group().unwrap().clone());
+    let stop = ResidentStopSignal::shared();
+    group.begin_health_bootstrap();
+    let waiter = group
+        .health_bootstrap
+        .initial_wait(NetworkType::TCP4, true)
+        .unwrap();
+    let round = tokio::spawn(run_resident_group_health_check_round_async(
+        group.clone(),
+        stop.clone(),
+        1,
+        Duration::ZERO,
+        Arc::new(tokio::sync::Semaphore::new(1)),
+        Arc::new(dns::ResidentDnsPlan::asis(0)),
+        ResidentTransportOwnerRegistries::default(),
+    ));
+    let mut pending = None;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        for _ in 0..2 {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let dest = line(&mut s).await;
+            s.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                .await
+                .unwrap();
+            assert_eq!(line(&mut s).await, "HEAD /generate_204?t=2 HTTP/1.1");
+            if dest.contains("127.0.0.1") {
+                s.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                    .await
+                    .unwrap();
+            } else {
+                pending = Some(s);
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let mut stalled = pending.unwrap();
+    tokio::time::timeout(Duration::from_millis(800), waiter)
+        .await
+        .unwrap();
+    assert_eq!(
+        group
+            .select_proxy_for_tcp_runtime(NetworkType::TCP4, true)
+            .unwrap()
+            .node_tag,
+        "node_a"
+    );
+    assert!(
+        group
+            .select_proxy_for_tcp_runtime(NetworkType::TCP6, true)
+            .is_err()
+    );
+    assert!(!round.is_finished());
+    stalled
+        .write_all(b"HTTP/1.1 302 Found\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(4), round)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        group
+            .select_proxy_for_tcp_runtime(NetworkType::TCP6, true)
+            .is_err()
+    );
+}

@@ -41,6 +41,8 @@ fn every_global_field_round_trips_through_both_spellings_and_config_text() {
     let mut expected = json!({});
     for field in FIELDS {
         let value = match field.kind {
+            Kind::Text if field.json_key == "tcpCheckHttpMethod" => json!("GET"),
+            Kind::Text if field.json_key == "tcpCheckHttpStatus" => json!("200,302"),
             Kind::Text => json!("example"),
             Kind::List => json!(["a", "b"]),
             Kind::Bool => json!(true),
@@ -65,4 +67,24 @@ fn fallback_resolver_round_trip_keeps_empty_and_pre_upgrade_values() {
         assert_eq!(normalize_global_value(Some(&input.to_string())), input);
     }
     assert_eq!(normalize_global_value(Some("global {}")), json!({}));
+}
+
+#[test]
+fn old_check_methods_load_as_head_in_both_formats() {
+    for method in [
+        "OPTIONS", "TRACE", "CONNECT", "POST", "PATCH", "DELETE", "PUT", "HEAD", "GET",
+    ] {
+        let expected = if method == "GET" { "GET" } else { "HEAD" };
+        for raw in [
+            format!("global {{ tcp_check_http_method: '{method}' }}"),
+            format!(r#"{{"tcpCheckHttpMethod":"{method}"}}"#),
+        ] {
+            let value = crate::normalize_global_value(Some(&raw));
+            assert_eq!(value["tcpCheckHttpMethod"], expected);
+            assert!(
+                crate::render_global_config_text(&value)
+                    .contains(&format!("tcp_check_http_method:'{expected}'"))
+            );
+        }
+    }
 }

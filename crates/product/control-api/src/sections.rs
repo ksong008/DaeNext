@@ -291,10 +291,16 @@ pub fn section_request_value(kind: SectionKind, body: &Value) -> String {
     {
         return render_global_config_text(parsed_global);
     }
-    body.get(kind.request_value_key())
+    let raw = body
+        .get(kind.request_value_key())
         .and_then(Value::as_str)
-        .map(str::to_owned)
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if kind == SectionKind::Config
+        && let Some(migrated) = config_apply::upgrade_check_method(raw)
+    {
+        return migrated;
+    }
+    raw.to_owned()
 }
 
 pub(crate) fn validate_dns_write(raw: &str) -> Result<(), String> {

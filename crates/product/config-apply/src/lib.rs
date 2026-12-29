@@ -62,7 +62,8 @@ pub use transition::*;
 mod global_config;
 mod health_seed;
 pub use global_config::{
-    GlobalNormalizeResult, display_global_config_text, normalize_global_result,
-    normalize_global_value, parse_boolish, render_global_config_text,
+    GlobalNormalizeResult, display_global_config_text, migrate_check_methods,
+    normalize_global_result, normalize_global_value, parse_boolish, render_global_config_text,
+    upgrade_check_method,
 };
 pub use health_seed::runtime_health_seed_snapshots;

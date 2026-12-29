@@ -551,3 +551,33 @@ pub(super) fn resident_dataplane_latency_policies_ignore_failed_health_probe_lat
 
 #[path = "latency/health_seed.rs"]
 mod health_seed;
+
+#[test]
+fn tolerance_is_preserved_when_current_gets_slower_but_is_alive() {
+    for policy in ["min", "min_avg10", "min_moving_avg"] {
+        let cfg = two_node_latency_config(
+            "check_tolerance: 50ms",
+            &format!("filter: name(node_a, node_b)\npolicy: {policy}"),
+        );
+        let plan = build_resident_dataplane_plan(&cfg).unwrap();
+        let g = plan.default_proxy_group().unwrap();
+        for (i, (tag, ms, expected)) in [
+            ("node_a", Some(100), "node_a"),
+            ("node_b", Some(90), "node_a"),
+            ("node_a", Some(102), "node_a"),
+            ("node_a", None, "node_b"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            g.record_check_result(tag, NetworkType::TCP4, ms, 1 + i as i64)
+                .unwrap();
+            assert_eq!(
+                g.select_proxy_for_tcp_runtime(NetworkType::TCP4, true)
+                    .unwrap()
+                    .node_tag,
+                expected
+            );
+        }
+    }
+}

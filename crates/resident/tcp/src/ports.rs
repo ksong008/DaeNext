@@ -49,6 +49,16 @@ pub struct ResidentTcpProxySelectionError {
 pub trait ResidentTcpProxySelector: Send + Sync {
     fn proxy_count(&self) -> usize;
 
+    // Called only after a miss. The selector owns bootstrap state and admission.
+    fn wait_for_initial_proxy(
+        &self,
+        _outbound: u8,
+        _network_type: NetworkType,
+        _strict_ip_version: bool,
+    ) -> Option<Pin<Box<dyn Future<Output = ()> + Send + '_>>> {
+        None
+    }
+
     fn select_proxy(
         &self,
         outbound: u8,

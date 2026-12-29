@@ -1,4 +1,6 @@
 mod directives;
+mod method_migration;
+pub use method_migration::{migrate_check_methods, upgrade_check_method};
 mod fields;
 mod render;
 
