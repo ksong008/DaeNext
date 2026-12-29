@@ -263,8 +263,8 @@ async fn resolve(
         Some(p) => crate::edns::client_subnet(request, p.settings.strip)?,
         None => None,
     };
-    let request = match stripped.as_deref() {
-        Some(wire) => &DnsPacketView::parse(wire).map_err(|e| e.to_string())?,
+    let request = match &stripped {
+        Some(client) => &DnsPacketView::parse(&client.wire).map_err(|e| e.to_string())?,
         None => request,
     };
     let normalized = terminating
@@ -277,7 +277,8 @@ async fn resolve(
     };
     let mut key = response_cache::scoped_key(base, request, action, original_dst);
     let primary_question = terminating && stripped.is_none() && key.base.view_id == 0;
-    let session = policy.and_then(|p| p.prepare(plan, action, request, &mut key));
+    let session =
+        policy.and_then(|p| p.prepare(plan, action, request, &mut key, stripped.as_ref()));
     if stripped.is_some() {
         key.bypass_reuse();
     }

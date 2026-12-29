@@ -25,7 +25,7 @@ fn mask_before_comparing_and_fail_closed() {
     assert_eq!(e.refresh, now + interval);
     e.finish(now + interval, interval, None);
     assert!(e.prefix.is_none());
-    assert_eq!(e.refresh, now + interval + Duration::from_secs(10));
+    assert!((8500..=10000).contains(&(e.refresh - (now + interval)).as_millis()));
 }
 
 #[tokio::test]
@@ -213,7 +213,7 @@ fn repeated_switches_back_off_independently_of_failures() {
         assert_eq!(obs.failures, 0);
     }
     obs.finish(now, Duration::from_secs(600), None);
-    assert_eq!(obs.refresh - now, Duration::from_secs(10));
+    assert!((8500..=10000).contains(&(obs.refresh - now).as_millis()));
     assert_eq!(obs.cancellations, 0);
     obs.finish(
         now,
@@ -221,4 +221,96 @@ fn repeated_switches_back_off_independently_of_failures() {
         observed_prefix(b"9.9.9.9", false, 24),
     );
     assert_eq!(obs.failures, 0);
+}
+
+#[test]
+fn failure_delay_is_jittered_after_applying_both_caps() {
+    let now = Instant::now();
+    for interval in [60u64, 600] {
+        let mut o = Observation::empty(now);
+        let mut delays = std::collections::BTreeSet::new();
+        fastrand::seed(2345);
+        for attempt in 0..24 {
+            o.finish(now, Duration::from_secs(interval), None);
+            let limit = interval.min(10 << attempt.min(5));
+            let ms = o.refresh.duration_since(now).as_millis();
+            assert!((u128::from(limit) * 850..=u128::from(limit) * 1000).contains(&ms));
+            if attempt >= 5 {
+                delays.insert(ms);
+            }
+        }
+        assert!(delays.len() > 1);
+    }
+}
+#[tokio::test]
+async fn observed_prefix_respects_client_limit_on_wire_and_in_partition() {
+    use tokio::net::TcpListener;
+    for bits in [0, 16, 24] {
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = server.local_addr().unwrap();
+        let mut cfg = crate::runtime::ecs::tests::configured(
+            addr,
+            "enabled: 'true'\nclient: 'strip'\ndefault: 'auto'\ndirect_probe: 'https://8.8.8.8/ip'",
+        );
+        cfg.dns.upstream[0] = format!("main:tcp://{addr}");
+        let mut plan = ResidentDnsPlan::asis(0);
+        plan.ecs = Policy::compile(&cfg).unwrap();
+        let r = &plan.ecs.as_ref().unwrap().probes;
+        let mut obs = Observation::empty(Instant::now());
+        obs.finish(
+            Instant::now(),
+            r.interval,
+            observed_prefix(b"8.8.4.37", false, 24),
+        );
+        let path = Path::new(&Target {
+            target: addr,
+            selection: Direct { mark: plan.mark },
+        });
+        r.observations.lock().unwrap().entries.insert(path, obs);
+        for sem in &r.slots {
+            sem.clone().try_acquire_many_owned(4).unwrap().forget();
+        }
+        let upstreams = parse_dns_upstreams(&cfg, r.interval).unwrap();
+        plan.request_default_action =
+            parse_request_default_action(&cfg.dns.routing.request.fallback, &upstreams.by_tag)
+                .unwrap();
+        let raw = build_dns_query_packet(71, "privacy.example", 1).unwrap();
+        let question = crate::edns::ecs_query(
+            &DnsPacketView::parse(&raw).unwrap(),
+            &IpPrefix::new("1.1.1.0".parse().unwrap(), bits).unwrap(),
+        )
+        .unwrap();
+        let upstream = async {
+            let (mut stream, _) = server.accept().await.unwrap();
+            let mut wire = vec![0; stream.read_u16().await.unwrap() as usize];
+            stream.read_exact(&mut wire).await.unwrap();
+            match bits {
+                0 => assert_eq!(&wire[2..], &question[2..]),
+                16 => assert!(wire.ends_with(&[0, 8, 0, 6, 0, 1, 16, 0, 8, 8])),
+                _ => assert!(wire.ends_with(&[0, 8, 0, 7, 0, 1, 24, 0, 8, 8, 4])),
+            }
+            let reply = crate::runtime::tests::a_response_for_query(&wire, [192, 0, 2, 7]);
+            stream.write_u16(reply.len() as u16).await.unwrap();
+            stream.write_all(&reply).await.unwrap();
+        };
+        let (reply, ()) = time::timeout(Duration::from_secs(2), async {
+            tokio::join!(
+                handle_resident_dns_udp_async(&plan, addr, &question),
+                upstream
+            )
+        })
+        .await
+        .unwrap();
+        let answer = reply.unwrap();
+        assert_eq!(answer[3] & 15, 0);
+        assert_eq!(DnsPacketView::parse(&answer).unwrap().answer_count(), 1);
+        assert!(answer.windows(4).any(|v| v == [192, 0, 2, 7]));
+        let parts = plan.ecs.as_ref().unwrap().partitions.lock().unwrap();
+        if bits == 0 {
+            assert!(parts.is_empty());
+        } else {
+            assert!(parts.contains_key(&vec![(0, observed_prefix(b"8.8.4.37", false, bits))]));
+        }
+        assert_eq!(plan.cache.entry_count().unwrap(), 0);
+    }
 }
