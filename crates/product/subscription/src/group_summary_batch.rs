@@ -170,3 +170,39 @@ fn runtime_selection_field(runtime_selection: Option<&Value>, field: &str) -> Va
         .cloned()
         .unwrap_or(Value::Null)
 }
+
+pub(crate) fn group_probe_members(conn: &Connection, id: i64) -> io::Result<(String, Vec<i64>)> {
+    let data = GroupSummaryDataset::load(conn)?;
+    let group = data
+        .groups
+        .iter()
+        .find(|group| group.id == id)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "unknown group"))?;
+    let mut tags = HashSet::new();
+    let mut ids = Vec::new();
+    let mut include = |row: &GroupCandidateRow| {
+        if tags.insert(service_base::runtime_node_tag(&row.node))
+            && let Some(id) = row.node["id"].as_i64()
+        {
+            ids.push(id);
+        }
+    };
+    for row in data.direct_candidates.get(&id).into_iter().flatten() {
+        include(row);
+    }
+    let pool = group.pool.compile()?;
+    for binding in data.bindings.get(&id).into_iter().flatten() {
+        let rule = binding.rule.compile()?;
+        for row in data
+            .subscription_candidates
+            .get(&binding.subscription_id)
+            .into_iter()
+            .flatten()
+        {
+            if pool.matches_node(&row.node, &rule) {
+                include(row);
+            }
+        }
+    }
+    Ok((group.name.clone(), ids))
+}

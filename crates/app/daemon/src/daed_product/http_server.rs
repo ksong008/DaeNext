@@ -327,6 +327,7 @@ pub(super) fn handle_stream(
     if matches!(
         route,
         ProductApiRoute::RuntimeEvents
+            | ProductApiRoute::LatencyEvents
             | ProductApiRoute::LogEvents
             | ProductApiRoute::RuntimeReload
     ) || geodata.is_some()
@@ -482,6 +483,23 @@ fn detach_sse_stream(
             return Ok(ProductHttpConnectionResult::Closed);
         }
         ProductSseStreamKind::Logs
+    } else if request.path == "/api/events/latency" {
+        let parse = |field: &str| {
+            let values = request.query.get(field)?;
+            let [s] = values.as_slice() else { return None };
+            s.parse::<u64>()
+                .ok()
+                .filter(|n| *n > 0 && *n <= i64::MAX as u64 && n.to_string() == *s)
+        };
+        let (Some(job_id), Some(after_seq), 2) =
+            (parse("job_id"), parse("after_seq"), request.query.len())
+        else {
+            let response =
+                HttpResponse::json(400, json!({"error":"job_id and after_seq required"}));
+            write_http_response_for_request(&mut stream, &request, &response, false)?;
+            return Ok(ProductHttpConnectionResult::Closed);
+        };
+        ProductSseStreamKind::Latency { job_id, after_seq }
     } else {
         ProductSseStreamKind::Runtime
     };

@@ -124,6 +124,10 @@ impl ResidentProxyGroupPlan {
         }
         Self {
             group_name,
+            health_generation: 0,
+            observed: (0..candidates.len() * NETWORK_TYPE_COLLECTION_COUNT)
+                .map(|_| AtomicU64::new(0))
+                .collect(),
             group_policy: ResidentGroupPolicyPlan::Fixed { index: 0 },
             matched_candidate_count: 1,
             candidates,

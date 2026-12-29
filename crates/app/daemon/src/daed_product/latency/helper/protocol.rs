@@ -33,6 +33,8 @@ pub(super) struct LatencyProbeHelperConfig {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct LatencyProbeHelperRequest {
+    #[serde(default)]
+    job_id: u64,
     #[serde(rename = "schemaVersion")]
     pub(super) schema_version: u64,
     pub(super) scope: String,
@@ -52,6 +54,7 @@ struct LatencyProbeHelperConfigRef<'a> {
 
 #[derive(Serialize)]
 struct LatencyProbeHelperRequestRef<'a> {
+    job_id: u64,
     #[serde(rename = "schemaVersion")]
     schema_version: u64,
     scope: &'static str,
@@ -64,6 +67,7 @@ struct LatencyProbeHelperRequestRef<'a> {
 }
 
 pub(super) fn encode_latency_probe_helper_request(
+    job_id: u64,
     config_content: &str,
     config_source: LatencyProbeConfigSource,
     reload_generation: u64,
@@ -71,6 +75,7 @@ pub(super) fn encode_latency_probe_helper_request(
     links: &[String],
 ) -> Result<Vec<u8>, serde_json::Error> {
     serde_json::to_vec(&LatencyProbeHelperRequestRef {
+        job_id,
         schema_version: 1,
         scope: "manual-latency-probe",
         reload_generation,
@@ -104,17 +109,25 @@ pub(crate) fn latency_probe_helper_response_from_request(input: &[u8]) -> Result
 pub(crate) fn latency_probe_helper_response_lines_from_request<W: Write>(
     input: &[u8],
     mut writer: W,
+    cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<(), String> {
     let request = latency_probe_helper_request_from_input(input)?;
     let config = build_runtime_config_from_content(&request.config.content)?;
+    let mut seq = 0u64;
+    let job_id = request.job_id.to_string();
     crate::production_runtime_owner::run_resident_manual_latency_probe_helper_streaming(
         &config,
         &request.requested_links,
         request.reload_generation,
         request.concurrency.max(1),
+        cancel,
         |snapshot| {
-            serde_json::to_writer(&mut writer, &snapshot)
-                .map_err(|err| format!("write latency probe helper stream snapshot: {err}"))?;
+            seq += 1;
+            serde_json::to_writer(
+                &mut writer,
+                &json!({"type":"result","job_id":job_id,"seq":seq,"error_kind":snapshot["error_kind"],"snapshot":snapshot}),
+            )
+            .map_err(|err| format!("write latency probe helper stream snapshot: {err}"))?;
             writer
                 .write_all(b"\n")
                 .map_err(|err| format!("write latency probe helper stream newline: {err}"))?;
@@ -123,7 +136,19 @@ pub(crate) fn latency_probe_helper_response_lines_from_request<W: Write>(
                 .map_err(|err| format!("flush latency probe helper stream: {err}"))?;
             Ok(())
         },
+    )?;
+    let reason = if cancel.load(std::sync::atomic::Ordering::Acquire) {
+        "cancelled"
+    } else {
+        "completed"
+    };
+    writeln!(
+        writer,
+        "{}",
+        json!({"type":"end","job_id":job_id,"seq":seq,"reason":reason})
     )
+    .and_then(|_| writer.flush())
+    .map_err(|_| "helper end write failed".to_owned())
 }
 
 fn latency_probe_helper_request_from_input(
@@ -145,6 +170,9 @@ fn latency_probe_helper_request_from_input(
     }
     if LatencyProbeConfigSource::parse(&request.config.source).is_none() {
         return Err("unsupported latency probe helper config source".to_owned());
+    }
+    if request.concurrency > 128 {
+        return Err("manual probe concurrency exceeds limit".into());
     }
     Ok(request)
 }

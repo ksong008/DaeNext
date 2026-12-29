@@ -14,7 +14,8 @@ mod vmess;
 
 use self::basic_tcp::open_basic_native_tcp_tunnel;
 use self::check::probe_native_tcp_tunnel;
-use self::errors::{NativeTcpProbeError, NativeTcpProbeFailure, NativeTcpProbeStage};
+pub(crate) use self::errors::NativeTcpProbeFailure;
+use self::errors::{NativeTcpProbeError, NativeTcpProbeStage};
 use self::frame_tls::open_frame_tls_native_tcp_tunnel;
 use self::quic_stream::open_quic_stream_native_tcp_tunnel;
 use self::shadowsocks::open_shadowsocks_native_tcp_tunnel;
@@ -43,7 +44,7 @@ pub(crate) async fn probe_native_proxy_tcp_async(
     juicity_owner_registry: Option<JuicityOwnerRegistryHandle>,
     anytls_owner_registry: Option<AnyTlsOwnerRegistryHandle>,
     caller: QuicEndpointCallerClass,
-) -> Result<Duration, String> {
+) -> Result<Duration, NativeTcpProbeFailure> {
     let attempt_started = Instant::now();
     let owner_deadline =
         runtime_control::AbsoluteDeadline::from_now(std::time::Instant::now(), timeout);
@@ -61,8 +62,7 @@ pub(crate) async fn probe_native_proxy_tcp_async(
             owner_deadline,
         ),
     )
-    .await
-    .map_err(|error| error.to_string())?;
+    .await?;
     let mut tunnel = match opened {
         Ok(tunnel) => tunnel,
         Err(NativeTcpProbeError::NotAdmitted) => {
@@ -74,28 +74,31 @@ pub(crate) async fn probe_native_proxy_tcp_async(
                     binding.plan().net,
                     binding.plan().tls
                 ),
-            )
-            .to_string());
+            ));
         }
         Err(NativeTcpProbeError::Open(error)) => {
-            return Err(
-                NativeTcpProbeFailure::new(NativeTcpProbeStage::ProtocolOpen, error).to_string(),
-            );
+            return Err(NativeTcpProbeFailure::new(
+                NativeTcpProbeStage::ProtocolOpen,
+                error,
+            ));
         }
         Err(NativeTcpProbeError::OwnerAcquire(error)) => {
-            return Err(
-                NativeTcpProbeFailure::new(NativeTcpProbeStage::OwnerAcquire, error).to_string(),
-            );
+            return Err(NativeTcpProbeFailure::new(
+                NativeTcpProbeStage::OwnerAcquire,
+                error,
+            ));
         }
         Err(NativeTcpProbeError::Connect(error)) => {
-            return Err(
-                NativeTcpProbeFailure::new(NativeTcpProbeStage::Connect, error).to_string(),
-            );
+            return Err(NativeTcpProbeFailure::new(
+                NativeTcpProbeStage::Connect,
+                error,
+            ));
         }
         Err(NativeTcpProbeError::Security(error)) => {
-            return Err(
-                NativeTcpProbeFailure::new(NativeTcpProbeStage::Security, error).to_string(),
-            );
+            return Err(NativeTcpProbeFailure::new(
+                NativeTcpProbeStage::Security,
+                error,
+            ));
         }
     };
     let probe_result =
@@ -119,8 +122,8 @@ pub(crate) async fn probe_native_proxy_tcp_async(
         })
     });
     match (probe_result, cleanup_result) {
-        (Err(error), _) => Err(error.to_string()),
-        (Ok(()), Err(error)) => Err(error.to_string()),
+        (Err(error), _) => Err(error),
+        (Ok(()), Err(error)) => Err(error),
         (Ok(()), Ok(())) => Ok(response_elapsed.unwrap_or_default()),
     }
 }

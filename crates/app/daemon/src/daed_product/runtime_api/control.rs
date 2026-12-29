@@ -112,11 +112,7 @@ pub(in crate::daed_product) fn api_runtime_reload_with_context(
         &context.state,
         Some(&context.config_dir),
         RuntimeApplyIntent::ApiReload,
-        || {
-            std::borrow::Cow::Owned(
-                stored_successful_node_latency_seed_snapshots(&context.state).unwrap_or_default(),
-            )
-        },
+        || std::borrow::Cow::Borrowed(&[]),
         AllocatorReclaimReason::ReloadCompleted,
         cancelled,
     ) {

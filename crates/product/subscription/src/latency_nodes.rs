@@ -3,8 +3,6 @@ use std::io;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::all_node_ids;
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LatencyProbeNode {
     pub id: i64,
@@ -59,11 +57,16 @@ pub fn latency_probe_nodes_for_ids(
     conn: &Connection,
     ids: &[i64],
 ) -> io::Result<Vec<LatencyProbeNode>> {
-    let target_ids = if ids.is_empty() {
-        all_node_ids(conn)?
-    } else {
-        ids.to_vec()
-    };
+    if ids.is_empty() || ids.iter().any(|id| *id <= 0) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "positive node ids required",
+        ));
+    }
+    let target_ids = ids
+        .iter()
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>();
     let mut nodes = Vec::with_capacity(target_ids.len());
     for id in target_ids {
         let node = conn

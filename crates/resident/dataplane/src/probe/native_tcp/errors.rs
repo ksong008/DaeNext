@@ -28,7 +28,8 @@ impl NativeTcpProbeStage {
 }
 
 #[derive(Debug)]
-pub(super) struct NativeTcpProbeFailure {
+pub(crate) struct NativeTcpProbeFailure {
+    timed_out: bool,
     stage: NativeTcpProbeStage,
     detail: String,
 }
@@ -38,11 +39,26 @@ impl NativeTcpProbeFailure {
         Self {
             stage,
             detail: detail.into(),
+            timed_out: false,
         }
     }
 
     pub(super) fn deadline(stage: NativeTcpProbeStage) -> Self {
-        Self::new(stage, "deadline elapsed")
+        Self {
+            timed_out: true,
+            ..Self::new(stage, "deadline elapsed")
+        }
+    }
+    pub(crate) fn error_kind(&self) -> &'static str {
+        if self.timed_out {
+            return "timeout";
+        }
+        match self.stage {
+            NativeTcpProbeStage::Security => "tls_error",
+            NativeTcpProbeStage::Connect => "connect_error",
+            NativeTcpProbeStage::RequestWrite | NativeTcpProbeStage::ResponseRead => "http_error",
+            _ => "unknown",
+        }
     }
 }
 

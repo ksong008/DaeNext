@@ -86,12 +86,13 @@ fn load_policy_params(conn: &Connection) -> io::Result<HashMap<i64, Vec<Value>>>
 fn load_direct_candidates(conn: &Connection) -> io::Result<HashMap<i64, Vec<GroupCandidateRow>>> {
     let mut stmt = conn
         .prepare(
-            "SELECT n.id, n.link, n.name, n.address, n.protocol, n.tag, n.subscription_id,
+            &format!("SELECT n.id, n.link, n.name, n.address, n.protocol, n.tag, n.subscription_id,
                     gn.group_id, l.latency_ms, COALESCE(l.alive, 0)
              FROM group_nodes gn
              JOIN nodes n ON n.id = gn.node_id
              LEFT JOIN node_latency_results l ON l.node_id = n.id
-             WHERE NOT EXISTS(SELECT 1 FROM groups g WHERE g.id=gn.group_id AND g.policy='fixed' AND g.fixed_issue IS NOT NULL) ORDER BY gn.group_id, n.id",
+              AND unixepoch()-unixepoch(l.tested_at) BETWEEN 0 AND {}-1 AND EXISTS(SELECT 1 FROM node_latency_dimensions d WHERE d.node_id=n.id AND d.tested_at=l.tested_at)
+             WHERE NOT EXISTS(SELECT 1 FROM groups g WHERE g.id=gn.group_id AND g.policy='fixed' AND g.fixed_issue IS NOT NULL) ORDER BY gn.group_id, n.id",crate::LATENCY_TTL_SEC),
         )
         .map_err(sqlite_io_error)?;
     let rows = stmt
@@ -145,14 +146,15 @@ fn load_subscription_candidates(
 ) -> io::Result<HashMap<i64, Vec<GroupCandidateRow>>> {
     let mut stmt = conn
         .prepare(
-            "SELECT n.id, n.link, n.name, n.address, n.protocol, n.tag, n.subscription_id,
+            &format!("SELECT n.id, n.link, n.name, n.address, n.protocol, n.tag, n.subscription_id,
                     l.latency_ms, COALESCE(l.alive, 0)
              FROM nodes n
              JOIN (
                  SELECT DISTINCT subscription_id FROM effective_group_sources
              ) used ON used.subscription_id = n.subscription_id
              LEFT JOIN node_latency_results l ON l.node_id = n.id
-             ORDER BY n.subscription_id, n.id",
+              AND unixepoch()-unixepoch(l.tested_at) BETWEEN 0 AND {}-1 AND EXISTS(SELECT 1 FROM node_latency_dimensions d WHERE d.node_id=n.id AND d.tested_at=l.tested_at)
+             ORDER BY n.subscription_id, n.id",crate::LATENCY_TTL_SEC),
         )
         .map_err(sqlite_io_error)?;
     let rows = stmt

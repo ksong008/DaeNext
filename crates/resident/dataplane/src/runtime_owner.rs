@@ -101,7 +101,6 @@ pub(crate) struct ResidentRuntimeOwner {
 
 #[derive(Clone)]
 pub struct ResidentManualProbeHandle {
-    groups: Arc<[Arc<plan::ResidentProxyGroupPlan>]>,
     manual_probe_index: Arc<ResidentManualProbeIndex>,
     reload_generation: u64,
     resource_config: ResidentRuntimeResourceConfig,
@@ -446,12 +445,11 @@ impl ResidentRuntimeOwner {
 
     pub(crate) fn manual_probe_handle(
         &self,
-        groups: Arc<[Arc<plan::ResidentProxyGroupPlan>]>,
+
         manual_probe_index: &Arc<ResidentManualProbeIndex>,
         resource_config: &ResidentRuntimeResourceConfig,
     ) -> ResidentManualProbeHandle {
         ResidentManualProbeHandle {
-            groups,
             manual_probe_index: Arc::clone(manual_probe_index),
             reload_generation: self.physical.id.get(),
             resource_config: resource_config.clone(),

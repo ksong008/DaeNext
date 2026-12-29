@@ -28,6 +28,9 @@ impl ResidentProxyGroupPlan {
                         last_unknown_at_unix: 0,
                     });
                 ResidentProxyLatencySnapshot {
+                    generation: 0,
+                    obs_seq: 0,
+                    group: self.group_name.clone(),
                     node_tag: candidate.binding.plan().node_tag.clone(),
                     graph_id: candidate.binding.plan().graph_id.clone(),
                     link_hash: candidate.link_hash.clone(),
@@ -75,5 +78,30 @@ impl ResidentProxyGroupPlan {
             })?
             .record_check_result(index, network_type, latency_ms, checked_at_unix);
         Ok(())
+    }
+}
+
+impl ResidentProxyGroupPlan {
+    pub(crate) fn record_health_state(
+        &self,
+        node_tag: &str,
+        network_type: NetworkType,
+        health_state: HealthState,
+        latency_ms: Option<i64>,
+        checked_at_unix: i64,
+    ) -> Result<(), String> {
+        let candidate = self
+            .probe_candidates
+            .iter()
+            .find(|c| c.node_tag.as_str() == node_tag)
+            .ok_or("unknown candidate")?;
+        self.commit_health(
+            self.dispatch_health(candidate, network_type),
+            network_type,
+            health_state,
+            latency_ms,
+            checked_at_unix,
+            &crate::ResidentStopSignal::shared(),
+        )
     }
 }

@@ -1,27 +1,27 @@
+mod events;
 use std::fmt;
 use std::io;
 use std::path::Path;
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicBool, Ordering},
 };
 
 use serde_json::{Value, json};
 use service_base::product_now_text;
 
-use crate::{LatencyPersistenceQueue, NodeLatencyWrite};
-
 #[derive(Debug, Default)]
 pub struct LatencyJobManager {
-    next_id: AtomicU64,
+    pub(crate) admission: Mutex<()>,
     current: Mutex<Option<LatencyJobRecord>>,
-    pub persistence: LatencyPersistenceQueue,
 }
 
 #[derive(Clone, Debug)]
 pub struct LatencyJobCancellation {
     job_id: u64,
     requested: Arc<AtomicBool>,
+    forced: Arc<AtomicBool>,
+    aborted: Arc<AtomicBool>,
 }
 
 #[derive(Clone, Debug)]
@@ -36,7 +36,11 @@ pub struct LatencyJobRecord {
     started_at: Option<String>,
     finished_at: Option<String>,
     message: Option<String>,
-    persist_pending: usize,
+    caller: i64,
+    key: String,
+    saved: usize,
+    feed: events::Feed,
+    revision: u64,
     cancellation: LatencyJobCancellation,
 }
 
@@ -45,25 +49,6 @@ pub enum LatencyJobCancelError {
     NoCurrentJob,
     JobIdMismatch { expected: u64, current: u64 },
     ManagerUnavailable,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LatencyJobAdmissionKind {
-    Started,
-    Existing,
-}
-
-impl LatencyJobAdmissionKind {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Started => "started",
-            Self::Existing => "existing",
-        }
-    }
-
-    pub const fn should_spawn(self) -> bool {
-        matches!(self, Self::Started)
-    }
 }
 
 impl fmt::Display for LatencyJobCancelError {
@@ -86,6 +71,8 @@ impl LatencyJobCancellation {
         Self {
             job_id,
             requested: Arc::new(AtomicBool::new(false)),
+            forced: Arc::default(),
+            aborted: Arc::default(),
         }
     }
 
@@ -97,47 +84,63 @@ impl LatencyJobCancellation {
         self.requested.load(Ordering::Acquire)
     }
 
+    // A failed writer or stale generation must stop a long-lived helper
+    // without changing the job's terminal reason to user cancellation.
+    pub fn abort_execution(&self) {
+        self.aborted.store(true, Ordering::Release);
+    }
+    pub fn should_stop(&self) -> bool {
+        self.is_requested() || self.aborted.load(Ordering::Acquire)
+    }
+    pub fn mark_forced(&self) {
+        self.forced.store(true, Ordering::Release);
+    }
     fn request(&self) {
         self.requested.store(true, Ordering::Release);
     }
 }
 
 impl LatencyJobManager {
-    pub fn start_or_current(
-        &self,
-        total: usize,
-    ) -> io::Result<(LatencyJobRecord, LatencyJobAdmissionKind)> {
+    pub(crate) fn install(&self, job: LatencyJobRecord) -> io::Result<()> {
         let mut current = self
             .current
             .lock()
-            .map_err(|_| io::Error::other("latency job manager lock poisoned"))?;
-        if let Some(job) = current.as_ref()
-            && job.blocks_new_job()
+            .map_err(|_| io::Error::other("job manager poisoned"))?;
+        if current
+            .as_ref()
+            .is_some_and(LatencyJobRecord::blocks_new_job)
         {
-            return Ok((job.clone(), LatencyJobAdmissionKind::Existing));
+            return Err(io::Error::other("job busy"));
         }
-        let id = self
-            .next_id
-            .fetch_add(1, Ordering::Relaxed)
-            .saturating_add(1);
-        let job = LatencyJobRecord {
-            id,
-            status: "queued",
-            total,
-            completed: 0,
-            succeeded: 0,
-            failed: 0,
-            queued_at: product_now_text(),
-            started_at: None,
-            finished_at: None,
-            message: None,
-            persist_pending: self.persistence.pending_count(),
-            cancellation: LatencyJobCancellation::new(id),
-        };
-        *current = Some(job.clone());
-        Ok((job, LatencyJobAdmissionKind::Started))
+        *current = Some(job);
+        Ok(())
     }
-
+    pub(crate) fn matching(
+        &self,
+        caller: i64,
+        key: Option<&str>,
+        id: Option<u64>,
+    ) -> io::Result<Option<Value>> {
+        Ok(self
+            .current
+            .lock()
+            .map_err(|_| io::Error::other("job manager poisoned"))?
+            .as_ref()
+            .filter(|j| {
+                key.is_none_or(|k| j.caller == caller && j.key == k)
+                    && id.is_none_or(|id| id == j.id)
+            })
+            .map(LatencyJobRecord::to_value))
+    }
+    pub(crate) fn busy(&self) -> io::Result<Option<Value>> {
+        Ok(self
+            .current
+            .lock()
+            .map_err(|_| io::Error::other("job manager poisoned"))?
+            .as_ref()
+            .filter(|j| j.blocks_new_job())
+            .map(LatencyJobRecord::to_value))
+    }
     pub fn current_value(&self) -> Value {
         let (current, poisoned) = match self.current.lock() {
             Ok(current) => (current, false),
@@ -172,10 +175,12 @@ impl LatencyJobManager {
                 current: job.id,
             });
         }
-        if job.blocks_new_job() {
+        if matches!(job.status, "queued" | "running") {
+            job.revision += 1;
             job.cancellation.request();
             job.status = "cancelling";
             job.message = Some("manual latency probe cancellation requested".to_owned());
+            job.publish(true);
         }
         Ok(job.clone())
     }
@@ -188,90 +193,70 @@ impl LatencyJobManager {
             job.status = "running";
             job.started_at = Some(product_now_text());
             job.message = Some("manual latency probe running".to_owned());
+            job.publish(true);
         });
     }
 
-    pub fn mark_finished(&self, id: u64, completed: usize, succeeded: usize, failed: usize) {
-        let persist_pending = self.persistence.pending_count();
+    pub fn mark_progress(&self, id: u64, completed: usize, succeeded: usize) {
         self.update_job(id, |job| {
-            job.status = "finished";
-            job.completed = completed;
-            job.succeeded = succeeded;
-            job.failed = failed;
-            job.finished_at = Some(product_now_text());
-            job.persist_pending = persist_pending;
-            job.message = Some(if persist_pending == 0 {
-                "manual latency probe finished".to_owned()
-            } else {
-                format!(
-                    "manual latency probe finished; {persist_pending} result(s) pending persistence"
-                )
-            });
-        });
-    }
-
-    pub fn mark_cancelled(&self, id: u64, completed: usize, succeeded: usize, failed: usize) {
-        let persist_pending = self.persistence.pending_count();
-        self.update_job(id, |job| {
-            job.status = "cancelled";
-            job.completed = completed.min(job.total);
-            job.succeeded = succeeded.min(job.completed);
-            job.failed = failed.min(job.completed.saturating_sub(job.succeeded));
-            job.finished_at = Some(product_now_text());
-            job.persist_pending = persist_pending;
-            job.message = Some("manual latency probe cancelled".to_owned());
-        });
-    }
-
-    pub fn mark_progress(&self, id: u64, completed: usize, succeeded: usize, failed: usize) {
-        self.update_job(id, |job| {
-            if !job.accepts_progress() {
+            if !matches!(job.status, "running" | "cancelling") || completed <= job.completed {
                 return;
             }
-            job.status = "running";
             job.completed = completed.min(job.total);
             job.succeeded = succeeded.min(job.completed);
-            job.failed = failed.min(job.completed.saturating_sub(job.succeeded));
-            job.message = Some(format!(
-                "manual latency probe running ({}/{})",
-                job.completed, job.total
-            ));
-        });
+            job.failed = job.completed - job.succeeded;
+            job.feed.dirty = true;
+        })
     }
-
-    pub fn mark_failed(&self, id: u64, message: String) {
-        let persist_pending = self.persistence.pending_count();
+    // The worker calls this once after all children and readers have joined.
+    // Publish terminal state only after the SQLite connection has closed.
+    pub fn finish(&self, id: u64, state: &Path, error: Option<String>) -> bool {
+        let mut terminal = None;
         self.update_job(id, |job| {
-            job.status = "failed";
-            job.finished_at = Some(product_now_text());
-            job.message = Some(message);
-            job.persist_pending = persist_pending;
-        });
-    }
-
-    pub fn queue_and_flush_latency_results(
-        &self,
-        id: u64,
-        state: &Path,
-        results: &[NodeLatencyWrite],
-    ) {
-        let pending = match self.persistence.queue(results) {
-            Ok(_) => self.persistence.flush(state).pending,
-            Err(_) => self.persistence.pending_count(),
-        };
-        self.update_job(id, |job| job.persist_pending = pending);
-    }
-
-    pub fn flush_pending_latency_results(&self, id: u64, state: &Path) {
-        let report = self.persistence.flush(state);
-        self.update_job(id, |job| {
-            job.persist_pending = report.pending;
-            if let Some(error) = report.error {
-                job.message = Some(format!("manual latency probe persistence pending: {error}"));
+            if !matches!(job.status, "queued" | "running" | "cancelling") {
+                return;
             }
+            let cancelled = job.cancellation.is_requested();
+            job.status = "finalizing";
+            job.publish(true);
+            let mut t = job.clone();
+            t.status = if cancelled {
+                "cancelled"
+            } else if error.is_some() || t.completed != t.total || t.saved != t.completed {
+                "failed"
+            } else {
+                "completed"
+            };
+            t.message = error.or_else(|| {
+                Some(
+                    if t.saved < t.completed {
+                        "persistence incomplete"
+                    } else if t.completed < t.total && !cancelled {
+                        "incomplete probe results"
+                    } else {
+                        t.status
+                    }
+                    .to_owned(),
+                )
+            });
+            t.finished_at = Some(product_now_text());
+            t.revision += 1;
+            // Reserve the terminal sequence while the SQLite snapshot is written.
+            t.feed.seq += 1;
+            terminal = Some(t);
         });
+        let Some(mut t) = terminal else { return false };
+        if crate::latency_admission::persist_terminal(state, &t).is_err() {
+            if t.status != "cancelled" {
+                t.status = "failed";
+            }
+            t.message = Some("job snapshot persistence failed".to_owned());
+        }
+        let ok = t.status == "completed";
+        t.enqueue_frame();
+        self.update_job(id, |job| *job = t);
+        ok
     }
-
     fn update_job(&self, id: u64, update: impl FnOnce(&mut LatencyJobRecord)) {
         // Keep the job/token identity for cancellation and terminal accounting.
         // Poison remains sticky so admission cannot launch a second worker.
@@ -282,19 +267,40 @@ impl LatencyJobManager {
         let Some(job) = current.as_mut().filter(|job| job.id == id) else {
             return;
         };
-        update(job);
+        if job.blocks_new_job() {
+            job.revision += 1;
+            update(job);
+        }
     }
 }
 
 impl LatencyJobRecord {
+    pub(crate) fn queued(id: u64, total: usize, caller: i64, key: String) -> Self {
+        Self {
+            id,
+            total,
+            caller,
+            key,
+            status: "queued",
+            completed: 0,
+            succeeded: 0,
+            failed: 0,
+            saved: 0,
+            feed: events::Feed::default(),
+            revision: 1,
+            queued_at: product_now_text(),
+            started_at: None,
+            finished_at: None,
+            message: None,
+            cancellation: LatencyJobCancellation::new(id),
+        }
+    }
     fn blocks_new_job(&self) -> bool {
-        matches!(self.status, "queued" | "running" | "cancelling")
+        matches!(
+            self.status,
+            "queued" | "running" | "cancelling" | "finalizing"
+        )
     }
-
-    fn accepts_progress(&self) -> bool {
-        matches!(self.status, "queued" | "running") && !self.cancellation.is_requested()
-    }
-
     pub fn id(&self) -> u64 {
         self.id
     }
@@ -304,19 +310,29 @@ impl LatencyJobRecord {
     }
 
     pub fn to_value(&self) -> Value {
+        let mut v = self.summary();
+        v["unfinished_ids"] = json!(self.feed.unfinished);
+        v["failed_ids"] = json!(self.feed.failed);
+        v
+    }
+    fn summary(&self) -> Value {
         json!({
-            "id": self.id,
-            "status": self.status,
-            "total": self.total,
-            "completed": self.completed,
-            "succeeded": self.succeeded,
-            "failed": self.failed,
-            "queuedAt": self.queued_at,
-            "startedAt": self.started_at,
-            "finishedAt": self.finished_at,
-            "message": self.message,
-            "persistPending": self.persist_pending,
-        })
+                          "id": self.id,"snapshot_seq":self.feed.seq,
+               "partial":self.feed.partial,"timeouts":self.feed.timeouts,
+                          "status": self.status,
+        "result_transactions":self.feed.batch_count,"max_batch_us":self.feed.max_batch_us,
+                          "total": self.total,
+                          "completed": self.completed,
+                          "succeeded": self.succeeded,
+                          "failed": self.failed,
+                          "queuedAt": self.queued_at,
+                          "startedAt": self.started_at,
+                          "finishedAt": self.finished_at,
+                          "message": self.message,
+                          "job_id":self.id.to_string(),"revision":self.revision,"retryWindowSeconds":86400,
+                          "unfinished":self.total-self.completed,"saved":self.saved,"persistPending":self.completed.saturating_sub(self.saved),
+                          "forced":self.cancellation.forced.load(Ordering::Acquire),
+                      })
     }
 }
 

@@ -232,98 +232,55 @@ pub(super) enum ProductRuntimeProbeHandle {
 }
 
 impl ProductRuntimeProbeHandle {
-    pub(super) fn probe_node_latencies_streaming_without_group_update<F, C>(
+    pub(super) fn probe_node_latencies_streaming_without_group_update(
         &self,
         control_runtime: &ProductControlRuntime,
         links: &[String],
-        mut should_cancel: C,
-        mut on_snapshots: F,
-    ) -> bool
-    where
-        F: FnMut(&[Value]),
-        C: FnMut() -> bool,
-    {
+        cancel: &LatencyJobCancellation,
+        mut on_snapshot: impl FnMut(&Value),
+    ) -> io::Result<()> {
+        if cancel.is_requested() {
+            return Ok(());
+        }
         match self {
             Self::Resident {
                 handle,
-                config_content,
+                config_content: Some(config),
             } => {
-                if let Some(config_content) = config_content.as_deref() {
-                    match run_latency_probe_helper_streaming(
-                        LatencyProbeHelperInput::active_runtime(config_content),
-                        handle.reload_generation(),
-                        handle.probe_concurrency(),
-                        handle.probe_timeout(),
-                        links,
-                        &mut should_cancel,
-                        |snapshot| on_snapshots(std::slice::from_ref(snapshot)),
-                    ) {
-                        Ok(LatencyProbeHelperStreamOutcome::Completed) => false,
-                        Ok(LatencyProbeHelperStreamOutcome::Cancelled) => true,
-                        Err(err) => {
-                            let failures = latency_probe_failure_snapshots_for_unseen_links(
-                                links,
-                                handle.reload_generation(),
-                                "manual latency probe helper failed",
-                                &err.message,
-                                &err.seen_links,
-                            );
-                            if !failures.is_empty() {
-                                on_snapshots(&failures);
-                            }
-                            false
-                        }
-                    }
-                } else {
-                    if should_cancel() {
-                        return true;
-                    }
-                    let snapshots = handle.probe_node_latencies_without_group_update(links);
-                    if should_cancel() {
-                        return true;
-                    }
-                    on_snapshots(&snapshots);
-                    false
-                }
+                return run_latency_probe_helper_streaming(
+                    LatencyProbeHelperInput::active_runtime(config),
+                    handle.reload_generation(),
+                    handle.probe_concurrency(),
+                    handle.probe_timeout(),
+                    links,
+                    cancel,
+                    on_snapshot,
+                )
+                .map(|_| ())
+                .map_err(|e| io::Error::other(e.message));
             }
-            Self::Fake => {
-                if should_cancel() {
-                    return true;
-                }
-                let snapshots = fake_runtime_probe_node_latencies(control_runtime, links);
-                if should_cancel() {
-                    return true;
-                }
-                on_snapshots(&snapshots);
-                false
+            Self::Resident { .. } => {
+                return Err(io::Error::other("active probe configuration unavailable"));
+            }
+            Self::Fake => (),
+        }
+        for link in links {
+            if cancel.should_stop() {
+                break;
+            }
+            for snapshot in
+                fake_runtime_probe_node_latencies(control_runtime, std::slice::from_ref(link))
+            {
+                on_snapshot(&snapshot);
             }
         }
-    }
-
-    pub(super) fn apply_latency_probe_snapshots_to_groups(&self, snapshots: &[Value]) {
-        if let Self::Resident { handle, .. } = self {
-            handle.apply_latency_probe_snapshots_to_groups(snapshots);
-        }
+        Ok(())
     }
 
     pub(super) fn probe_generation(&self) -> Option<u64> {
         match self {
             Self::Resident { handle, .. } => Some(handle.reload_generation()),
             Self::Fake => None,
-        }
-    }
-
-    pub(super) fn probe_batch_size(&self, unique_link_count: usize) -> usize {
-        match self {
-            Self::Resident {
-                handle,
-                config_content: Some(_),
-            } => latency_probe_helper_parent_chunk_size(
-                handle.probe_concurrency(),
-                unique_link_count,
-            ),
-            Self::Resident { handle, .. } => handle.probe_concurrency(),
-            Self::Fake => 8,
         }
     }
 }
@@ -667,6 +624,11 @@ impl ProductRuntimeManager {
     }
 
     // Drop the manager guard before walking health state or serializing.
+    pub(super) fn refresh_group_health(&self, name: &str) -> Result<u64, &'static str> {
+        self.selector_reader()
+            .ok_or("health_unavailable")?
+            .refresh_group_health(name)
+    }
     fn selector_reader(&self) -> Option<Arc<ResidentProductionRuntimeReadHandle>> {
         let inner = self.inner().lock().ok()?;
         match inner.runtime.as_ref()? {

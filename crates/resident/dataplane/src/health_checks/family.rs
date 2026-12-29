@@ -22,6 +22,8 @@ async fn run_resident_candidate_family_health_checks_scoped(
     owners: ResidentTransportOwnerRegistries,
     dns: Arc<dns::ResidentDnsPlan>,
 ) -> HealthCheckRoundStatus {
+    let tcp_observations = [NetworkType::TCP4, NetworkType::TCP6]
+        .map(|network| group.dispatch_health(candidate, network));
     let tcp_results = match super::tcp_family_probe::probe_resident_candidate_tcp_families(
         candidate,
         Some(&stop),
@@ -33,16 +35,19 @@ async fn run_resident_candidate_family_health_checks_scoped(
         Ok(results) => results,
         Err(status) => return status,
     };
-    for result in tcp_results {
-        let _ = group.record_health_state(
-            &candidate.node_tag,
+    for (obs, result) in tcp_observations.into_iter().zip(tcp_results) {
+        let _ = group.commit_health(
+            obs,
             result.network_type,
             result.health_state,
             result.latency_ms,
             unix_now_secs(),
+            &stop,
         );
     }
 
+    let udp_observations = [NetworkType::DNS_UDP4, NetworkType::DNS_UDP6]
+        .map(|network| group.dispatch_health(candidate, network));
     let udp_results = match super::udp_family_probe::probe_resident_candidate_udp_families(
         candidate,
         Some(&stop),
@@ -53,13 +58,14 @@ async fn run_resident_candidate_family_health_checks_scoped(
         Ok(results) => results,
         Err(status) => return status,
     };
-    for result in udp_results {
-        let _ = group.record_health_state(
-            &candidate.node_tag,
+    for (obs, result) in udp_observations.into_iter().zip(udp_results) {
+        let _ = group.commit_health(
+            obs,
             result.network_type,
             result.health_state,
             result.latency_ms,
             unix_now_secs(),
+            &stop,
         );
     }
     HealthCheckRoundStatus::Completed

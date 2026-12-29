@@ -85,7 +85,7 @@ fn latency_probe_node(id: i64, link: impl Into<String>) -> LatencyProbeNode {
 }
 
 #[test]
-pub(crate) fn stored_successful_latency_seed_snapshots_skip_failures_and_redact_links() {
+pub(crate) fn latency_diagnostics_have_explicit_dimensions_and_redact_links() {
     let dir = std::env::temp_dir().join(format!("daed-product-latency-seed-{}", fastrand::u64(..)));
     fs::create_dir_all(&dir).unwrap();
     let state = dir.join("state.db");
@@ -95,7 +95,7 @@ pub(crate) fn stored_successful_latency_seed_snapshots_skip_failures_and_redact_
     insert_config_node(&conn, 12, "two", "socks://127.0.0.1:1081#two", None);
     store_node_latency_result(
         &conn,
-        &NodeLatencyWrite {
+        &NodeLatencyWrite {job_id:None,target:"fixture".into(),families:vec![serde_json::json!({"family":"ipv4","probeType":"tcp","networkDimension":"tcp4","alive":true,"latencyMs":10})],
             node_id: 11,
             node_link: "socks://127.0.0.1:1080#one".to_owned(),
             probe_generation: None,
@@ -109,7 +109,7 @@ pub(crate) fn stored_successful_latency_seed_snapshots_skip_failures_and_redact_
     .unwrap();
     store_node_latency_result(
         &conn,
-        &NodeLatencyWrite {
+        &NodeLatencyWrite {job_id:None,target:"fixture".into(),families:vec![serde_json::json!({"family":"ipv4","probeType":"tcp","networkDimension":"tcp4","alive":true,"latencyMs":10})],
             node_id: 12,
             node_link: "socks://127.0.0.1:1081#two".to_owned(),
             probe_generation: None,
@@ -122,25 +122,41 @@ pub(crate) fn stored_successful_latency_seed_snapshots_skip_failures_and_redact_
     )
     .unwrap();
 
-    let snapshots = stored_successful_node_latency_seed_snapshots(&state).unwrap();
-
-    assert_eq!(snapshots.len(), 1);
-    assert_eq!(snapshots[0]["displayName"], json!("one"));
+    let snapshots = list_stored_node_latencies_value(&state).unwrap();
+    assert_eq!(snapshots["items"][0]["familyResults"][0]["family"], "ipv4");
     assert_eq!(
-        snapshots[0]["linkHash"],
-        json!(runtime_link_hash("socks://127.0.0.1:1080#one"))
+        snapshots["items"][0]["familyResults"][0]["probeType"],
+        "tcp"
     );
-    assert_eq!(snapshots[0]["latencyMs"], json!(37));
-    assert_eq!(snapshots[0]["alive"], json!(true));
-    assert_eq!(snapshots[0]["checkedAtUnix"], json!(42));
-    assert!(snapshots[0].get("link").is_none(), "{:?}", snapshots[0]);
-    assert!(!snapshots[0].to_string().contains("127.0.0.1:1080"));
+    assert!(!snapshots.to_string().contains("127.0.0.1"));
+    store_node_latency_result(&conn,&NodeLatencyWrite{
+        job_id:None,target:"fixture".into(),node_id:11,node_link:"socks://127.0.0.1:1080#one".into(),
+        probe_generation:None,desired_state_revision:None,latency_ms:None,alive:false,tested_at:iso8601_utc(50),message:None,
+        families:vec![
+         json!({"family":"ipv4","probeType":"tcp","networkDimension":"tcp4","alive":false,"error_kind":"timeout","message":"opaque failure"}),
+         json!({"family":"ipv6","probeType":"tcp","networkDimension":"tcp6","alive":false,"healthState":"unavailable"})
+        ],
+    }).unwrap();
+    let failed = list_stored_node_latencies_value(&state).unwrap();
+    let rows = &failed["items"][0]["familyResults"];
+    assert_eq!(rows[0]["lastSuccessMs"], 10);
+    assert_eq!(rows[0]["lastSuccessAt"], iso8601_utc(42));
+    assert_eq!(rows[0]["status"], "timeout");
+    assert_eq!(rows[0]["error_kind"], "timeout");
+    assert_eq!(rows[1]["error_kind"], "unsupported_family");
+    assert_eq!(rows[1]["status"], "not_applicable");
+    assert!(rows[1]["lastSuccessMs"].is_null());
+    conn.execute("DELETE FROM node_latency_dimensions", [])
+        .unwrap();
+    let history = list_stored_node_latencies_value(&state).unwrap();
+    assert_eq!(history["items"][0]["needsRetest"], true);
+    assert_eq!(history["items"][0]["alive"], false);
 
     fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
-pub(crate) fn empty_latency_probe_ids_select_all_nodes() {
+pub(crate) fn empty_latency_probe_ids_rejected() {
     let dir = std::env::temp_dir().join(format!("daed-product-latency-{}", fastrand::u64(..)));
     fs::create_dir_all(&dir).unwrap();
     let state = dir.join("state.db");
@@ -149,7 +165,8 @@ pub(crate) fn empty_latency_probe_ids_select_all_nodes() {
     insert_config_node(&conn, 11, "one", "socks://127.0.0.1:1080#one", None);
     insert_config_node(&conn, 12, "two", "socks://127.0.0.1:1081#two", None);
 
-    let nodes = latency_probe_nodes_for_ids(&conn, &[]).unwrap();
+    assert!(latency_probe_nodes_for_ids(&conn, &[]).is_err());
+    let nodes = latency_probe_nodes_for_ids(&conn, &[11, 12]).unwrap();
     assert_eq!(
         nodes.iter().map(|node| node.id).collect::<Vec<_>>(),
         vec![11, 12]
@@ -183,7 +200,11 @@ pub(crate) fn latency_snapshot_setup_failure_is_one_job_failure_without_node_poi
         product_test_control_runtime(),
         Arc::clone(&runtime),
         Arc::clone(&jobs),
-        &[],
+        1,
+        control_api::subscription::LatencyRequest::parse(
+            br#"{"scope":"all","client_request_id":"setup"}"#,
+        )
+        .unwrap(),
     )
     .unwrap();
 
@@ -197,7 +218,7 @@ pub(crate) fn latency_snapshot_setup_failure_is_one_job_failure_without_node_poi
     let mut current = current_node_latency_job_value(&jobs);
     for _ in 0..50 {
         let status = current["job"]["status"].as_str().unwrap_or_default();
-        if status != "queued" && status != "running" {
+        if !matches!(status, "queued" | "running" | "finalizing") {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -227,97 +248,6 @@ pub(crate) fn latency_snapshot_setup_failure_is_one_job_failure_without_node_poi
         .unwrap_or(0);
     assert!(reclaim_after > reclaim_before);
 
-    fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-pub(crate) fn latency_job_cancellation_is_scoped_to_the_expected_job() {
-    let jobs = LatencyJobManager::default();
-    let (job, admission) = jobs.start_or_current(3).unwrap();
-    assert_eq!(admission, LatencyJobAdmissionKind::Started);
-    let job_id = job.to_value()["id"].as_u64().unwrap();
-
-    let mismatch = cancel_node_latency_job_value(&jobs, job_id.saturating_add(1)).unwrap_err();
-    assert!(mismatch.to_string().contains("does not match"));
-    assert_eq!(jobs.current_value()["status"].as_str(), Some("queued"));
-
-    let cancelled = cancel_node_latency_job_value(&jobs, job_id).unwrap();
-    assert_eq!(cancelled["job"]["id"].as_u64(), Some(job_id));
-    assert_eq!(cancelled["job"]["status"].as_str(), Some("cancelling"));
-
-    let (same_job, admission) = jobs.start_or_current(9).unwrap();
-    assert_eq!(admission, LatencyJobAdmissionKind::Existing);
-    assert_eq!(same_job.to_value()["id"].as_u64(), Some(job_id));
-}
-
-#[test]
-pub(crate) fn concurrent_latency_admission_starts_exactly_one_job() {
-    const CALLERS: usize = 16;
-    let jobs = Arc::new(LatencyJobManager::default());
-    let barrier = Arc::new(std::sync::Barrier::new(CALLERS));
-    let callers = (0..CALLERS)
-        .map(|_| {
-            let jobs = Arc::clone(&jobs);
-            let barrier = Arc::clone(&barrier);
-            thread::spawn(move || {
-                barrier.wait();
-                let (job, admission) = jobs.start_or_current(34).unwrap();
-                (job.to_value()["id"].as_u64().unwrap(), admission)
-            })
-        })
-        .collect::<Vec<_>>();
-    let admissions = callers
-        .into_iter()
-        .map(|caller| caller.join().unwrap())
-        .collect::<Vec<_>>();
-
-    let canonical_id = admissions[0].0;
-    assert!(admissions.iter().all(|(id, _)| *id == canonical_id));
-    assert_eq!(
-        admissions
-            .iter()
-            .filter(|(_, admission)| *admission == LatencyJobAdmissionKind::Started)
-            .count(),
-        1
-    );
-    assert_eq!(
-        admissions
-            .iter()
-            .filter(|(_, admission)| *admission == LatencyJobAdmissionKind::Existing)
-            .count(),
-        CALLERS - 1
-    );
-}
-
-#[test]
-pub(crate) fn enqueue_latency_probe_reports_the_canonical_existing_job() {
-    let dir = std::env::temp_dir().join(format!(
-        "daed-product-latency-existing-{}",
-        fastrand::u64(..)
-    ));
-    fs::create_dir_all(&dir).unwrap();
-    let state = dir.join("state.db");
-    ensure_state_schema(&state).unwrap();
-    let conn = open_state_connection(&state).unwrap();
-    insert_config_node(&conn, 11, "one", "socks://127.0.0.1:1080#one", None);
-    drop(conn);
-    let jobs = Arc::new(LatencyJobManager::default());
-    let (existing, admission) = jobs.start_or_current(1).unwrap();
-    assert_eq!(admission, LatencyJobAdmissionKind::Started);
-
-    let response = enqueue_node_latency_job(
-        &state,
-        &dir,
-        product_test_control_runtime(),
-        Arc::new(ProductRuntimeManager::new()),
-        Arc::clone(&jobs),
-        &[],
-    )
-    .unwrap();
-
-    assert_eq!(response["admission"], "existing");
-    assert_eq!(response["job"]["id"], existing.to_value()["id"]);
-    assert_eq!(response["job"]["status"], "queued");
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -358,9 +288,16 @@ pub(crate) fn latency_probe_helper_stream_accepts_runtime_config_request() {
         "concurrency": 8,
     });
     let mut output = Vec::new();
-    latency_probe_helper_response_lines_from_request(request.to_string().as_bytes(), &mut output)
-        .unwrap();
-    assert!(output.is_empty());
+    latency_probe_helper_response_lines_from_request(
+        request.to_string().as_bytes(),
+        &mut output,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output).unwrap()["type"],
+        "end"
+    );
 }
 
 #[test]
@@ -395,69 +332,15 @@ pub(crate) fn latency_probe_link_chunks_preserve_unique_order_and_node_mapping()
 }
 
 #[test]
-pub(crate) fn latency_probe_helper_parent_chunk_size_bounds_process_work() {
-    assert_eq!(latency_probe_helper_parent_chunk_size(0, 0), 1);
-    assert_eq!(latency_probe_helper_parent_chunk_size(0, 27), 4);
-    assert_eq!(latency_probe_helper_parent_chunk_size(8, 1), 1);
-    assert_eq!(latency_probe_helper_parent_chunk_size(8, 27), 27);
-    assert_eq!(latency_probe_helper_parent_chunk_size(32, 129), 128);
-
-    let make_nodes = |count, port_base: i64, prefix: &str| {
-        (0..count)
-            .map(|index| {
-                latency_probe_node(
-                    index,
-                    format!("socks://127.0.0.1:{}#{prefix}-{index}", port_base + index),
-                )
-            })
-            .collect::<Vec<_>>()
-    };
-
-    let nodes = make_nodes(27, 10_000, "node");
-    let chunks = latency_probe_link_chunks(
-        &nodes,
-        latency_probe_helper_parent_chunk_size(8, latency_probe_unique_link_count(&nodes)),
-    );
-    assert_eq!(chunks.iter().map(Vec::len).collect::<Vec<_>>(), vec![27]);
-
-    let nodes = make_nodes(50, 20_000, "many");
-    let chunks = latency_probe_link_chunks(
-        &nodes,
-        latency_probe_helper_parent_chunk_size(8, latency_probe_unique_link_count(&nodes)),
-    );
-    assert_eq!(
-        chunks.iter().map(Vec::len).collect::<Vec<_>>(),
-        vec![32, 18]
-    );
-
-    let nodes = make_nodes(129, 30_000, "large");
-    let chunks = latency_probe_link_chunks(
-        &nodes,
-        latency_probe_helper_parent_chunk_size(8, latency_probe_unique_link_count(&nodes)),
-    );
-    assert_eq!(
-        chunks.iter().map(Vec::len).collect::<Vec<_>>(),
-        vec![32, 32, 32, 32, 1]
-    );
-}
-
-#[test]
-pub(crate) fn latency_probe_helper_parent_chunk_size_uses_unique_link_count() {
-    let mut nodes = (0..27)
-        .map(|index| {
-            latency_probe_node(
-                index,
-                format!("socks://127.0.0.1:{}#node-{index}", 10_000 + index),
-            )
-        })
+pub(crate) fn latency_probe_single_dispatch_deduplicates_large_inputs() {
+    let mut nodes = (0..1000)
+        .map(|i| latency_probe_node(i, format!("socks://127.0.0.1:{}#node-{i}", i + 10000)))
         .collect::<Vec<_>>();
-    nodes.push(latency_probe_node(1000, "socks://127.0.0.1:10000#node-0"));
-    assert_eq!(latency_probe_unique_link_count(&nodes), 27);
-    let chunks = latency_probe_link_chunks(
-        &nodes,
-        latency_probe_helper_parent_chunk_size(8, latency_probe_unique_link_count(&nodes)),
-    );
-    assert_eq!(chunks.iter().map(Vec::len).collect::<Vec<_>>(), vec![27]);
+    nodes.push(latency_probe_node(1001, "socks://127.0.0.1:10000#node-0"));
+    let links = latency_probe_unique_links(&nodes);
+    assert_eq!(links.len(), 1000);
+    assert_eq!(latency_probe_unique_link_count(&nodes), links.len());
+    assert_eq!(latency_probe_nodes_for_links(&nodes, &links).len(), 1001);
 }
 
 #[test]
@@ -467,31 +350,6 @@ pub(crate) fn latency_probe_helper_timeout_scales_with_parallel_batches() {
     let large = latency_probe_helper_timeout(8, 80, tcp_timeout);
     assert!(small >= std::time::Duration::from_secs(20));
     assert!(large > small);
-}
-
-#[test]
-pub(crate) fn latency_probe_failure_snapshots_only_cover_unseen_links() {
-    let links = vec![
-        "socks://127.0.0.1:1080#one".to_owned(),
-        "socks://127.0.0.1:1081#two".to_owned(),
-    ];
-    let mut seen = LatencyProbeSeenLinks::default();
-    seen.record_snapshot(&fake_runtime_tcp_latency_snapshot(&links[0]));
-    assert_eq!(seen.len(), 1);
-    let failures = latency_probe_failure_snapshots_for_unseen_links(
-        &links,
-        7,
-        "manual latency probe helper failed",
-        "stream interrupted",
-        &seen,
-    );
-
-    assert_eq!(failures.len(), 1);
-    assert_eq!(
-        failures[0]["linkHash"].as_str(),
-        Some(runtime_link_hash(&links[1]).as_str())
-    );
-    assert_eq!(failures[0]["alive"].as_bool(), Some(false));
 }
 
 #[test]
@@ -513,7 +371,8 @@ pub(crate) fn runtime_latency_snapshots_map_to_node_ids_by_link() {
             "latencyMs": 37,
             "alive": true,
             "reloadGeneration": 7,
-            "checkedAtUnix": 42,
+            "checkedAtUnix": 42,"executionIdentity":control_api::subscription::runtime_execution_identity(&nodes[0].link),"targetIdentity":"fixture",
+            "familyResults":[{"family":"ipv4","probeType":"tcp","networkDimension":"tcp4","latencyMs":37,"alive":true}],
             "message": "37ms",
         }),
         json!({
@@ -596,7 +455,8 @@ pub(crate) fn runtime_latency_failure_snapshot_is_tested_with_message() {
         },
         "latencyMs": null,
         "alive": false,
-        "checkedAtUnix": 84,
+        "checkedAtUnix": 84,"executionIdentity":control_api::subscription::runtime_execution_identity(&nodes[0].link),"targetIdentity":"fixture",
+        "familyResults":[{"family":"ipv6","probeType":"tcp","networkDimension":"tcp6","latencyMs":null,"alive":false}],
         "message": "connect failed",
     })];
     assert!(snapshots[0].get("link").is_none());
@@ -611,7 +471,7 @@ pub(crate) fn runtime_latency_failure_snapshot_is_tested_with_message() {
 }
 
 #[test]
-pub(crate) fn runtime_latency_failed_snapshot_with_placeholder_latency_keeps_message() {
+pub(crate) fn runtime_latency_failed_snapshot_with_placeholder_and_no_family_is_invalid() {
     let nodes = vec![latency_probe_node(22, "socks://127.0.0.1:1080#one")];
     let snapshots = vec![json!({
         "name": "one",
@@ -628,15 +488,8 @@ pub(crate) fn runtime_latency_failed_snapshot_with_placeholder_latency_keeps_mes
         "message": "TLS handshake failed unexpected EOF",
     })];
     let (results, tested_ids) = runtime_node_latency_results_for_nodes(&nodes, &snapshots);
-    assert_eq!(results.len(), 1);
-    assert_eq!(results[0].node_id, 22);
-    assert_eq!(results[0].latency_ms, Some(10000));
-    assert!(!results[0].alive);
-    assert_eq!(
-        results[0].message.as_deref(),
-        Some("TLS handshake failed unexpected EOF")
-    );
-    assert!(tested_ids.contains(&22));
+    assert!(results.is_empty());
+    assert!(tested_ids.is_empty());
 }
 
 #[test]

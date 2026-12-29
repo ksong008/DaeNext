@@ -204,6 +204,17 @@ async fn run_product_sse_job(
         return;
     };
     let _ = match kind {
+        ProductSseStreamKind::Latency { job_id, after_seq } => {
+            super::streams::stream_latency_events(
+                &mut stream,
+                &app,
+                &request,
+                stop,
+                job_id,
+                after_seq,
+            )
+            .await
+        }
         ProductSseStreamKind::Logs => {
             stream_log_events_async(&mut stream, &app, &request, stop).await
         }

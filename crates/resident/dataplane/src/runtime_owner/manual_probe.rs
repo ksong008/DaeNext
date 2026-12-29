@@ -42,98 +42,6 @@ impl ResidentManualProbeHandle {
         runtime.shutdown();
         snapshots
     }
-
-    pub fn apply_latency_probe_snapshots_to_groups(&self, snapshots: &[Value]) {
-        if self.groups.is_empty() || snapshots.is_empty() {
-            return;
-        }
-        for snapshot in snapshots {
-            if snapshot.get("admission").is_some() {
-                continue;
-            }
-            if snapshot
-                .get("reloadGeneration")
-                .and_then(Value::as_u64)
-                .is_some_and(|generation| generation != self.reload_generation)
-            {
-                continue;
-            }
-            let Some(link_hash) = latency_snapshot_link_hash(snapshot) else {
-                continue;
-            };
-            let Some(links) = self.manual_probe_index.links_for_hash(link_hash) else {
-                continue;
-            };
-            let checked_at = snapshot
-                .get("checkedAtUnix")
-                .and_then(Value::as_i64)
-                .unwrap_or_else(unix_now_secs);
-            if let Some(family_results) = snapshot.get("familyResults").and_then(Value::as_array) {
-                for family_result in family_results {
-                    let Some(network_type) = health_snapshot_network_type(family_result) else {
-                        continue;
-                    };
-                    let Some(health_state) = family_result
-                        .get("healthState")
-                        .and_then(Value::as_str)
-                        .and_then(dialer::HealthState::parse)
-                    else {
-                        continue;
-                    };
-                    let latency_ms = family_result.get("latencyMs").and_then(Value::as_i64);
-                    for link in &links {
-                        for group in self.groups.iter() {
-                            let _ = group.record_manual_health_state_for_link(
-                                link,
-                                network_type,
-                                health_state,
-                                latency_ms,
-                                checked_at,
-                            );
-                        }
-                    }
-                }
-                continue;
-            }
-            let latency_ms = latency_snapshot_group_latency_ms(snapshot);
-            let Some(network_type) = latency_snapshot_group_network_type(snapshot) else {
-                continue;
-            };
-            for link in &links {
-                for group in self.groups.iter() {
-                    let _ = group.record_manual_latency_result_for_link(
-                        link,
-                        network_type,
-                        latency_ms,
-                        checked_at,
-                    );
-                }
-            }
-        }
-    }
-}
-
-pub(super) fn latency_snapshot_group_latency_ms(snapshot: &Value) -> Option<i64> {
-    let latency_ms = snapshot.get("latencyMs").and_then(Value::as_i64);
-    let alive = snapshot
-        .get("alive")
-        .and_then(Value::as_bool)
-        .unwrap_or_else(|| latency_ms.is_some());
-    if alive { latency_ms } else { None }
-}
-
-pub(super) fn latency_snapshot_group_network_type(snapshot: &Value) -> Option<NetworkType> {
-    health_snapshot_network_type(snapshot)
-}
-
-fn health_snapshot_network_type(snapshot: &Value) -> Option<NetworkType> {
-    if let Some(dimension) = snapshot.get("networkDimension").and_then(Value::as_str) {
-        return NetworkType::from_dimension_name(dimension);
-    }
-    let raw = snapshot.get("networkType").and_then(Value::as_str)?;
-    [NetworkType::TCP4, NetworkType::TCP6]
-        .into_iter()
-        .find(|network_type| network_type.string_without_dns() == raw)
 }
 
 pub fn run_resident_manual_latency_probe_helper(
@@ -166,19 +74,25 @@ pub fn run_resident_manual_latency_probe_helper_streaming<F>(
     links: &[String],
     reload_generation: u64,
     concurrency: usize,
+    cancel: &std::sync::atomic::AtomicBool,
     mut on_snapshot: F,
 ) -> Result<(), String>
 where
     F: FnMut(Value) -> Result<(), String>,
 {
+    if cancel.load(Ordering::Acquire) {
+        return Ok(());
+    }
     let mut execution = ManualProbeExecution::start(config, links, reload_generation, concurrency)?;
+    let plans = execution.take_plans();
     let result = probe_resident_manual_latency_snapshots_streaming(
         execution.runtime(),
-        execution.plans(),
+        plans,
         links,
         reload_generation,
         concurrency,
         execution.registries(),
+        cancel,
         &mut on_snapshot,
     );
     let shutdown = execution.shutdown();
@@ -280,11 +194,12 @@ fn probe_resident_manual_latency_snapshots(
 
 fn probe_resident_manual_latency_snapshots_streaming<F>(
     runtime: &tokio::runtime::Runtime,
-    manual_probe_plans: &BTreeMap<String, Result<plan::ResidentProxyProbePlan, String>>,
+    mut manual_probe_plans: BTreeMap<String, Result<plan::ResidentProxyProbePlan, String>>,
     links: &[String],
     reload_generation: u64,
     concurrency: usize,
     owners: ResidentTransportOwnerRegistries,
+    cancel: &std::sync::atomic::AtomicBool,
     on_snapshot: &mut F,
 ) -> Result<(), String>
 where
@@ -296,7 +211,7 @@ where
     let requested = links
         .iter()
         .filter(|link| !link.is_empty())
-        .cloned()
+        .map(String::as_str)
         .collect::<HashSet<_>>();
     if requested.is_empty() {
         return Ok(());
@@ -305,17 +220,20 @@ where
     let checked_at = unix_now_secs();
     let mut tasks = Vec::new();
     for link in requested {
-        match manual_probe_plans.get(&link) {
-            Some(Ok(candidate)) => tasks.push(candidate.clone()),
+        if cancel.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        match manual_probe_plans.remove(link) {
+            Some(Ok(candidate)) => tasks.push(candidate),
             Some(Err(err)) => on_snapshot(manual_probe_unavailable_snapshot(
-                &link,
+                link,
                 "native outbound probe not admitted for this node",
-                err,
+                &err,
                 checked_at,
                 reload_generation,
             ))?,
             None => on_snapshot(manual_probe_unavailable_snapshot(
-                &link,
+                link,
                 "node is not present in the current runtime config",
                 "materialize/reload runtime before testing this node",
                 checked_at,
@@ -330,6 +248,9 @@ where
 
     let mut task_queue = std::collections::VecDeque::from(tasks);
     runtime.block_on(async {
+        if cancel.load(Ordering::Acquire) {
+            return Ok(());
+        }
         let mut handles = tokio::task::JoinSet::new();
         fill_manual_probe_join_set(
             &mut handles,
@@ -338,10 +259,27 @@ where
             reload_generation,
             owners.clone(),
         );
-        while let Some(result) = handles.join_next().await {
-            if let Ok(value) = result {
-                on_snapshot(value)?;
+        while !handles.is_empty() {
+            if cancel.load(Ordering::Acquire) {
+                handles.abort_all();
+                while let Some(result) = handles.join_next().await {
+                    if let Ok(value) = result {
+                        on_snapshot(value)?
+                    }
+                }
+                break;
             }
+            let result = tokio::select! {
+                result=handles.join_next()=>result,
+                _=tokio::time::sleep(Duration::from_millis(20))=>continue,
+            };
+            if let Some(result) = result {
+                on_snapshot(result.map_err(|_| "probe task failed".to_owned())?)?;
+            }
+            if cancel.load(Ordering::Acquire) {
+                continue;
+            }
+
             fill_manual_probe_join_set(
                 &mut handles,
                 &mut task_queue,

@@ -5,7 +5,6 @@ pub(crate) struct ResidentManualProbeIndex {
     config: Option<Arc<Config>>,
     reload_generation: u64,
     plans_by_identity: Mutex<BTreeMap<String, Result<plan::ResidentProxyProbePlan, String>>>,
-    links_by_hash: Mutex<BTreeMap<String, Vec<String>>>,
 }
 
 impl ResidentManualProbeIndex {
@@ -14,7 +13,6 @@ impl ResidentManualProbeIndex {
             config: Some(config),
             reload_generation,
             plans_by_identity: Mutex::new(BTreeMap::new()),
-            links_by_hash: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -29,13 +27,6 @@ impl ResidentManualProbeIndex {
                 .or_insert_with(|| self.plan_for_link(link));
         }
         plans
-    }
-
-    pub(crate) fn links_for_hash(&self, link_hash: &str) -> Option<Vec<String>> {
-        self.links_by_hash
-            .lock()
-            .ok()
-            .and_then(|links| links.get(link_hash).cloned())
     }
 
     pub(crate) fn cached_plan_count(&self) -> usize {
@@ -79,20 +70,5 @@ impl ResidentManualProbeIndex {
         if let Ok(mut plans) = self.plans_by_identity.lock() {
             plans.entry(identity).or_insert_with(|| plan.clone());
         }
-        let Ok(candidate) = plan else {
-            return;
-        };
-        if let Ok(mut links_by_hash) = self.links_by_hash.lock() {
-            let links = links_by_hash
-                .entry(candidate.link_hash.as_ref().clone())
-                .or_default();
-            if !links.iter().any(|existing| existing == link) {
-                links.push(link.to_owned());
-            }
-        }
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/unit/runtime_owner/manual_probe_index/helpers.rs"]
-mod test_helpers;

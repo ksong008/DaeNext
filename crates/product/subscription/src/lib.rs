@@ -12,6 +12,8 @@ mod group_summary_batch;
 mod helper_process;
 mod helper_protocol;
 mod import_result;
+mod latency_admission;
+pub use latency_admission::*;
 mod latency_executor;
 mod latency_identity;
 mod latency_job_state;

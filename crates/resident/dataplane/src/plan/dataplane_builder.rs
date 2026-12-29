@@ -500,6 +500,10 @@ fn resident_proxy_plans(
                 .or_insert(index);
         }
         let group_plan = ResidentProxyGroupPlan {
+            health_generation: 0,
+            observed: (0..candidates.len() * NETWORK_TYPE_COLLECTION_COUNT)
+                .map(|_| std::sync::atomic::AtomicU64::new(0))
+                .collect(),
             group_name: group.name.clone(),
             group_policy,
             matched_candidate_count,

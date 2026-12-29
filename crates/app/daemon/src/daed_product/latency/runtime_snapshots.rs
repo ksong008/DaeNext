@@ -21,7 +21,8 @@ fn fake_runtime_tcp_latency_snapshot_on_control(
 ) -> Value {
     let checked_at = unix_now() as i64;
     let started = Instant::now();
-    let probe = fake_runtime_tcp_connect(control_runtime, link);
+    let mut family = None;
+    let probe = fake_runtime_tcp_connect(control_runtime, link, &mut family);
     let latency_ms = probe
         .as_ref()
         .ok()
@@ -40,13 +41,15 @@ fn fake_runtime_tcp_latency_snapshot_on_control(
         "alive": latency_ms.is_some(),
         "checkedAtUnix": checked_at,
         "message": probe.err(),
-        "scope": "fake-runtime-tcp-check",
+        "scope": "fake-runtime-tcp-check","targetIdentity":link_hash,"family":family,"probeType":"tcp",
+        "familyResults":[{"family":family,"probeType":"tcp","networkDimension":family.map(|v|if v=="ipv4"{"tcp4"}else{"tcp6"}),"latencyMs":latency_ms,"alive":latency_ms.is_some()}],
     })
 }
 
 fn fake_runtime_tcp_connect(
     control_runtime: &ProductControlRuntime,
     link: &str,
+    family: &mut Option<&'static str>,
 ) -> Result<(), String> {
     let (link, node_dns) = ::stream::link_identity::split_node_execution_key(link);
     let url = url::Url::parse(link).map_err(|err| format!("parse node link: {err}"))?;
@@ -71,6 +74,7 @@ fn fake_runtime_tcp_connect(
             .map_err(|err| format!("resolve node endpoint: {err}"))?
     };
     for addr in addrs {
+        *family = Some(if addr.is_ipv4() { "ipv4" } else { "ipv6" });
         match TcpStream::connect_timeout(&addr, Duration::from_millis(500)) {
             Ok(_) => return Ok(()),
             Err(err) => last_error = Some(err),

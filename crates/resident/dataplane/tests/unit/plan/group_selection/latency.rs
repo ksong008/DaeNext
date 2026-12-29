@@ -1,5 +1,4 @@
 use super::*;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 fn two_node_latency_config(global_extra: &str, group_body: &str) -> Config {
     let node_a = socks5_endpoint_fixture_url(FixtureEndpoint::Primary);
@@ -506,7 +505,7 @@ pub(super) fn resident_dataplane_min_policy_applies_add_latency_to_sorting_only(
 }
 
 #[test]
-pub(super) fn resident_dataplane_latency_policies_ignore_failed_manual_probe_latency() {
+pub(super) fn resident_dataplane_latency_policies_ignore_failed_health_probe_latency() {
     for policy in ["min", "min_avg10", "min_moving_avg"] {
         let group_body = format!(
             r#"
@@ -531,12 +530,7 @@ pub(super) fn resident_dataplane_latency_policies_ignore_failed_manual_probe_lat
         );
 
         group
-            .record_manual_latency_result_for_link(
-                &socks5_endpoint_fixture_url(FixtureEndpoint::Secondary),
-                NetworkType::TCP4,
-                None,
-                3,
-            )
+            .record_health_state("node_b", NetworkType::TCP4, HealthState::Dead, None, 3)
             .unwrap();
         assert_eq!(
             group.select_proxy_for_tcp().unwrap().node_tag,

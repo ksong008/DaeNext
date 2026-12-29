@@ -87,6 +87,11 @@ impl ResidentProxyGroupPlan {
                         let snapshot =
                             ResidentDialerLatencySnapshotState::from_dialer(dialer, network_type);
                         ResidentProxyLatencySnapshot {
+                            generation: self.health_generation,
+                            group: self.group_name.clone(),
+                            obs_seq: self
+                                .observation_slot(index, network_type)
+                                .load(Ordering::Relaxed),
                             node_tag: candidate.binding.plan().node_tag.clone(),
                             graph_id: candidate.binding.plan().graph_id.clone(),
                             link_hash: candidate.link_hash.clone(),
@@ -127,14 +132,39 @@ impl ResidentProxyGroupPlan {
         None
     }
 
-    pub(crate) fn record_health_state(
+    fn observation_slot(&self, index: usize, network: NetworkType) -> &AtomicU64 {
+        &self.observed[index * NETWORK_TYPE_COLLECTION_COUNT + network.collection_index()]
+    }
+    pub(crate) fn dispatch_health(
         &self,
-        node_tag: &str,
+        candidate: &ResidentProxyProbePlan,
+        network: NetworkType,
+    ) -> HealthObservation {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        HealthObservation {
+            generation: self.health_generation,
+            seq: NEXT.fetch_add(1, Ordering::Relaxed),
+            node_tag: candidate.node_tag.clone(),
+            execution: candidate.execution_identity.clone(),
+            network,
+            target: if matches!(network, NetworkType::TCP4 | NetworkType::TCP6) {
+                candidate.tcp_check.identity(candidate.tcp_probe_timeout)
+            } else {
+                candidate.udp_check.identity()
+            },
+        }
+    }
+
+    pub(crate) fn commit_health(
+        &self,
+        obs: HealthObservation,
         network_type: NetworkType,
         health_state: HealthState,
         latency_ms: Option<i64>,
         checked_at_unix: i64,
+        stop: &crate::SharedResidentStopSignal,
     ) -> Result<(), String> {
+        let node_tag = obs.node_tag.as_str();
         let Some(index) = self.candidate_index_by_node_tag.get(node_tag).copied() else {
             return Err(format!(
                 "resident dataplane group {} has no admitted candidate named {node_tag}",
@@ -147,6 +177,16 @@ impl ResidentProxyGroupPlan {
                 self.group_name
             )
         })?;
+        let slot = self.observation_slot(index, network_type);
+        if stop.load(Ordering::Acquire)
+            || obs.generation != self.health_generation
+            || obs.network != network_type
+            || self.candidates[index].execution_identity != *obs.execution
+            || self.health_target_identity(network_type).as_deref() != Some(obs.target.as_str())
+            || obs.seq <= slot.load(Ordering::Relaxed)
+        {
+            return Err("stale or mismatched health observation".into());
+        }
         record_selector_health_state(
             &mut selector,
             index,
@@ -156,82 +196,24 @@ impl ResidentProxyGroupPlan {
             checked_at_unix,
         )
         .map_err(|err| format!("resident dataplane group {} {err}", self.group_name))?;
-        drop(selector);
+        slot.store(obs.seq, Ordering::Relaxed);
         self.health_bootstrap.observe(index, health_state);
         Ok(())
-    }
-
-    pub(crate) fn record_manual_latency_result_for_link(
-        &self,
-        link: &str,
-        network_type: NetworkType,
-        latency_ms: Option<i64>,
-        checked_at_unix: i64,
-    ) -> Result<usize, String> {
-        self.record_manual_health_state_for_link(
-            link,
-            network_type,
-            if latency_ms.is_some() {
-                HealthState::Alive
-            } else {
-                HealthState::Dead
-            },
-            latency_ms,
-            checked_at_unix,
-        )
-    }
-
-    pub(crate) fn record_manual_health_state_for_link(
-        &self,
-        link: &str,
-        network_type: NetworkType,
-        health_state: HealthState,
-        latency_ms: Option<i64>,
-        checked_at_unix: i64,
-    ) -> Result<usize, String> {
-        let indexes = self
-            .candidates
-            .iter()
-            .enumerate()
-            .filter_map(|(index, candidate)| (candidate.link.as_ref() == link).then_some(index))
-            .collect::<Vec<_>>();
-        if indexes.is_empty() {
-            return Ok(0);
-        }
-        let mut selector = self.selector.write().map_err(|_| {
-            format!(
-                "resident dataplane group {} selector lock is poisoned",
-                self.group_name
-            )
-        })?;
-        for index in &indexes {
-            record_selector_health_state(
-                &mut selector,
-                *index,
-                network_type,
-                health_state,
-                latency_ms,
-                checked_at_unix,
-            )
-            .map_err(|err| format!("resident dataplane group {} {err}", self.group_name))?;
-            self.health_bootstrap.observe(*index, health_state);
-        }
-        Ok(indexes.len())
     }
 
     pub(crate) fn apply_health_seed_snapshot(&self, snapshot: &Value) -> Result<usize, String> {
         if !self.group_policy.needs_alive_state() {
             return Ok(0);
         }
-        let execution_identity = snapshot
-            .get("executionIdentity")
-            .and_then(Value::as_str)
-            .filter(|identity| !identity.is_empty());
-        let legacy_link_hash =
-            latency_seed_snapshot_link_hash(snapshot).filter(|identity| !identity.is_empty());
-        if execution_identity.is_none() && legacy_link_hash.is_none() {
+        if snapshot["seedSource"] != "runtime" || snapshot["group"] != self.group_name {
             return Ok(0);
         }
+        let Some(execution_identity) = snapshot["executionIdentity"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+        else {
+            return Ok(0);
+        };
         let Some(network_type) = health_seed_snapshot_network_type(snapshot) else {
             return Ok(0);
         };
@@ -240,14 +222,10 @@ impl ResidentProxyGroupPlan {
             .and_then(Value::as_i64)
             .filter(|value| *value > 0)
             .unwrap_or(0);
-        if snapshot.get("seedSource").and_then(Value::as_str) == Some("database")
-            && !self.database_health_seed_is_fresh(checked_at_unix)
-        {
+        let Some(target) = self.health_target_identity(network_type) else {
             return Ok(0);
-        }
-        if let Some(target_identity) = snapshot.get("targetIdentity").and_then(Value::as_str)
-            && self.health_target_identity(network_type).as_deref() != Some(target_identity)
-        {
+        };
+        if checked_at_unix <= 0 || snapshot["targetIdentity"] != target {
             return Ok(0);
         }
         let health_state = snapshot
@@ -274,13 +252,7 @@ impl ResidentProxyGroupPlan {
             .iter()
             .enumerate()
             .filter_map(|(index, candidate)| {
-                let matches = execution_identity
-                    .map(|identity| candidate.execution_identity == identity)
-                    .unwrap_or_else(|| {
-                        legacy_link_hash
-                            .map(|identity| candidate.link_hash == identity)
-                            .unwrap_or(false)
-                    });
+                let matches = candidate.execution_identity == execution_identity;
                 matches.then_some(index)
             })
             .collect::<Vec<_>>();
@@ -331,22 +303,18 @@ impl ResidentProxyGroupPlan {
             )
         })?;
         for index in &indexes {
+            // Seeds are only used to initialize a new generation, never to overwrite an observation.
+            if self
+                .observation_slot(*index, network_type)
+                .load(Ordering::Relaxed)
+                != 0
+            {
+                continue;
+            }
             selector.restore_health_snapshot(*index, network_type, restored);
             self.health_bootstrap.observe(*index, health_state);
         }
         Ok(indexes.len())
-    }
-
-    fn database_health_seed_is_fresh(&self, checked_at_unix: i64) -> bool {
-        if checked_at_unix <= 0 || self.check_interval.is_zero() {
-            return false;
-        }
-        let ttl_seconds = self
-            .check_interval
-            .saturating_mul(RESIDENT_HEALTH_DATABASE_SEED_TTL_INTERVALS)
-            .as_secs()
-            .min(i64::MAX as u64) as i64;
-        resident_group_now_secs().saturating_sub(checked_at_unix) <= ttl_seconds
     }
 }
 

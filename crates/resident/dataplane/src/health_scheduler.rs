@@ -34,10 +34,24 @@ pub(crate) struct ResidentHealthResuscitationHandle {
 }
 
 impl ResidentHealthResuscitationHandle {
+    // An explicit request schedules a whole round and shares scheduler admission.
+    pub(crate) fn refresh(&self, outbound: u8) -> Result<(), &'static str> {
+        self.sender
+            .try_send(ResidentHealthResuscitationRequest {
+                outbound,
+                network_type: None,
+            })
+            .map_err(|e| match e {
+                TrySendError::Full(_) => "health_queue_full",
+                TrySendError::Closed(_) => "health_unavailable",
+            })?;
+        self.metrics.health_resuscitation_queued();
+        Ok(())
+    }
     pub(crate) fn trigger(&self, outbound: u8, network_type: NetworkType) {
         let request = ResidentHealthResuscitationRequest {
             outbound,
-            network_type: network_type.into(),
+            network_type: Some(network_type.into()),
         };
         match self.sender.try_send(request) {
             Ok(()) => self.metrics.health_resuscitation_queued(),

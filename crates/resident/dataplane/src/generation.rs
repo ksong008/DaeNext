@@ -23,6 +23,10 @@ pub(crate) struct BoundDns {
 /// Execution handles bound to a specific publication. Each connection
 /// borrows only its own transport and resource lease.
 pub(crate) struct GenerationServices {
+    pub(crate) health_refresh: Option<(
+        crate::health_scheduler::ResidentHealthResuscitationHandle,
+        BTreeMap<String, u8>,
+    )>,
     pub(crate) tcp_router: Arc<ResidentTcpRouter>,
     pub(crate) dns: Arc<BoundDns>,
     pub(crate) udp: udp::UdpGenerationServices,

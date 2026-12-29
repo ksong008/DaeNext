@@ -24,6 +24,7 @@ mod tests;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ProductSseStreamKind {
     Logs,
+    Latency { job_id: u64, after_seq: u64 },
     Runtime,
 }
 

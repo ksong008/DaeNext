@@ -288,7 +288,6 @@ pub(crate) fn restore_runtime_from_state(
         config_dir.unwrap_or_else(|| state.parent().unwrap_or(Path::new(DEFAULT_CONFIG_DIR)));
     let lifecycle_started_at = Instant::now();
     let source = log_mode.source();
-    let latency_seed = stored_successful_node_latency_seed_snapshots(state).unwrap_or_default();
     let control_plane_started_at = Instant::now();
     let reclaim_reason = if log_mode.is_startup() {
         AllocatorReclaimReason::StartupControlBuilt
@@ -300,7 +299,7 @@ pub(crate) fn restore_runtime_from_state(
         state,
         config_dir,
         log_mode.apply_intent(),
-        &latency_seed,
+        &[],
         reclaim_reason,
     ) {
         Ok(applied) => applied,

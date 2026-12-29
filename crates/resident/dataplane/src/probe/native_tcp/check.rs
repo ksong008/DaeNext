@@ -74,5 +74,9 @@ fn map_http_probe_error(error: super::super::ResidentTcpProbeHttpError) -> Nativ
         ResidentTcpProbeHttpStage::Write => NativeTcpProbeStage::RequestWrite,
         ResidentTcpProbeHttpStage::Read => NativeTcpProbeStage::ResponseRead,
     };
-    NativeTcpProbeFailure::new(stage, error.detail)
+    if error.timed_out {
+        NativeTcpProbeFailure::deadline(stage)
+    } else {
+        NativeTcpProbeFailure::new(stage, error.detail)
+    }
 }

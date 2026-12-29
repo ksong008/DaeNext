@@ -9,6 +9,11 @@ use storage::ensure_state_schema;
 fn poisoned_pending_results_survive_failed_flush_and_newer_results_win() {
     let queue = LatencyPersistenceQueue::default();
     let result = |node_id, latency_ms| NodeLatencyWrite {
+        job_id: None,
+        target: "fixture".into(),
+        families: vec![
+            serde_json::json!({"family":"ipv4","probeType":"tcp","networkDimension":"tcp4","alive":true,"latencyMs":10}),
+        ],
         node_id,
         latency_ms: Some(latency_ms),
         node_link: format!("socks://127.0.0.1:1080#{node_id}"),
@@ -84,7 +89,7 @@ fn persistence_queue_keeps_only_the_latest_result_for_each_node() {
     let queue = LatencyPersistenceQueue::default();
     queue
         .queue(&[
-            NodeLatencyWrite {
+            NodeLatencyWrite {job_id:None,target:"fixture".into(),families:vec![serde_json::json!({"family":"ipv4","probeType":"tcp","networkDimension":"tcp4","alive":true,"latencyMs":10})],
                 node_id: 7,
                 node_link: "socks://127.0.0.1:1080#old".to_owned(),
                 probe_generation: Some(1),
@@ -94,7 +99,7 @@ fn persistence_queue_keeps_only_the_latest_result_for_each_node() {
                 tested_at: "old".to_owned(),
                 message: None,
             },
-            NodeLatencyWrite {
+            NodeLatencyWrite {job_id:None,target:"fixture".into(),families:vec![serde_json::json!({"family":"ipv4","probeType":"tcp","networkDimension":"tcp4","alive":true,"latencyMs":10})],
                 node_id: 7,
                 node_link: "socks://127.0.0.1:1081#new".to_owned(),
                 probe_generation: Some(2),
@@ -121,7 +126,7 @@ fn selected_state_results_cannot_outlive_their_job_in_the_retry_queue() {
         Arc::new(runtime_desired_state_revision_from_connection(&fixture.connection()).unwrap());
     let queue = LatencyPersistenceQueue::default();
     let error = queue
-        .queue(&[NodeLatencyWrite {
+        .queue(&[NodeLatencyWrite {job_id:None,target:"fixture".into(),families:vec![serde_json::json!({"family":"ipv4","probeType":"tcp","networkDimension":"tcp4","alive":true,"latencyMs":10})],
             node_id: 1,
             node_link: "socks://127.0.0.1:1080#one".to_owned(),
             probe_generation: None,
@@ -158,7 +163,7 @@ fn persistence_failure_keeps_results_pending_until_a_later_flush() {
 
     let queue = LatencyPersistenceQueue::default();
     queue
-        .queue(&[NodeLatencyWrite {
+        .queue(&[NodeLatencyWrite {job_id:None,target:"fixture".into(),families:vec![serde_json::json!({"family":"ipv4","probeType":"tcp","networkDimension":"tcp4","alive":true,"latencyMs":10})],
             node_id: 1,
             node_link: "socks://127.0.0.1:1080#one".to_owned(),
             probe_generation: None,
@@ -216,7 +221,7 @@ fn stale_probe_generation_is_discarded_without_becoming_pending_again() {
     drop(conn);
     let queue = LatencyPersistenceQueue::default();
     queue
-        .queue(&[NodeLatencyWrite {
+        .queue(&[NodeLatencyWrite {job_id:None,target:"fixture".into(),families:vec![serde_json::json!({"family":"ipv4","probeType":"tcp","networkDimension":"tcp4","alive":true,"latencyMs":10})],
             node_id: 1,
             node_link: "socks://127.0.0.1:1080#one".to_owned(),
             probe_generation: Some(1),
@@ -243,7 +248,7 @@ fn stale_probe_generation_is_discarded_without_becoming_pending_again() {
     );
 
     queue
-        .queue(&[NodeLatencyWrite {
+        .queue(&[NodeLatencyWrite {job_id:None,target:"fixture".into(),families:vec![serde_json::json!({"family":"ipv4","probeType":"tcp","networkDimension":"tcp4","alive":true,"latencyMs":10})],
             node_id: 1,
             node_link: "socks://127.0.0.1:1080#one".to_owned(),
             probe_generation: Some(2),
@@ -283,6 +288,11 @@ fn selected_state_results_require_stopped_runtime_and_matching_revision() {
     .unwrap();
     let revision = Arc::new(runtime_desired_state_revision_from_connection(&conn).unwrap());
     let result = |latency_ms| NodeLatencyWrite {
+        job_id: None,
+        target: "fixture".into(),
+        families: vec![
+            serde_json::json!({"family":"ipv4","probeType":"tcp","networkDimension":"tcp4","alive":true,"latencyMs":10}),
+        ],
         node_id: 1,
         node_link: "socks://127.0.0.1:1080#one".to_owned(),
         probe_generation: None,
@@ -323,6 +333,11 @@ fn selected_state_results_require_stopped_runtime_and_matching_revision() {
     )
     .unwrap();
     let running_result = NodeLatencyWrite {
+        job_id: None,
+        target: "fixture".into(),
+        families: vec![
+            serde_json::json!({"family":"ipv4","probeType":"tcp","networkDimension":"tcp4","alive":true,"latencyMs":10}),
+        ],
         desired_state_revision: Some(current_revision),
         ..result(33)
     };
@@ -358,7 +373,7 @@ fn queued_write_becomes_stale_while_database_is_busy_and_is_not_retried_forever(
     drop(conn);
     let queue = LatencyPersistenceQueue::default();
     queue
-        .queue(&[NodeLatencyWrite {
+        .queue(&[NodeLatencyWrite {job_id:None,target:"fixture".into(),families:vec![serde_json::json!({"family":"ipv4","probeType":"tcp","networkDimension":"tcp4","alive":true,"latencyMs":10})],
             node_id: 1,
             node_link: "socks://127.0.0.1:1080#one".to_owned(),
             probe_generation: Some(1),

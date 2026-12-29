@@ -7,6 +7,7 @@ pub(super) struct ResidentTcpFamilyProbeResult {
     pub(super) health_state: HealthState,
     pub(super) latency_ms: Option<i64>,
     pub(super) message: Option<String>,
+    pub(super) error_kind: Option<&'static str>,
 }
 
 impl ResidentTcpFamilyProbeResult {
@@ -17,11 +18,13 @@ impl ResidentTcpFamilyProbeResult {
     pub(super) fn to_json(&self) -> Value {
         json!({
             "networkType": self.network_type.string_without_dns(),
+            "family":probe_dimensions(self.network_type).0,"probeType":probe_dimensions(self.network_type).1,
             "networkDimension": self.network_type.dimension_name(),
             "healthState": self.health_state.as_str(),
             "latencyMs": self.latency_ms,
             "alive": self.alive(),
             "message": self.message,
+            "error_kind":self.error_kind,
         })
     }
 }
@@ -32,6 +35,10 @@ pub(super) async fn probe_resident_candidate_tcp_families(
     owners: ResidentTransportOwnerRegistries,
     caller: QuicEndpointCallerClass,
 ) -> Result<Vec<ResidentTcpFamilyProbeResult>, HealthCheckRoundStatus> {
+    // Manual probes have one deadline across resolution, both families and
+    // address fallback. Background checks retain their separate policy.
+    let end = tokio::time::Instant::now() + candidate.tcp_probe_timeout;
+    let deadline = stop.is_none().then_some(end);
     let targets = match stop {
         Some(stop) => {
             tokio::select! {
@@ -41,10 +48,19 @@ pub(super) async fn probe_resident_candidate_tcp_families(
                 targets = candidate.tcp_check.resolver.resolve() => targets,
             }
         }
-        None => candidate.tcp_check.resolver.resolve().await,
+        None => match tokio::time::timeout_at(end, candidate.tcp_check.resolver.resolve()).await {
+            Ok(targets) => targets,
+            Err(_) => {
+                return Ok(vec![
+                    timed_out(NetworkType::TCP4),
+                    timed_out(NetworkType::TCP6),
+                ]);
+            }
+        },
     };
     let (ipv4, ipv6) = tokio::join!(
-        Box::pin(probe_tcp_family(
+        Box::pin(probe_with_budget(
+            deadline,
             candidate,
             NetworkType::TCP4,
             targets.ipv4,
@@ -52,7 +68,8 @@ pub(super) async fn probe_resident_candidate_tcp_families(
             owners.clone(),
             caller,
         )),
-        Box::pin(probe_tcp_family(
+        Box::pin(probe_with_budget(
+            deadline,
             candidate,
             NetworkType::TCP6,
             targets.ipv6,
@@ -62,6 +79,34 @@ pub(super) async fn probe_resident_candidate_tcp_families(
         )),
     );
     Ok(vec![ipv4?, ipv6?])
+}
+
+fn timed_out(network_type: NetworkType) -> ResidentTcpFamilyProbeResult {
+    ResidentTcpFamilyProbeResult {
+        network_type,
+        health_state: HealthState::Dead,
+        latency_ms: None,
+        message: Some("manual probe deadline elapsed".into()),
+        error_kind: Some("timeout"),
+    }
+}
+async fn probe_with_budget(
+    deadline: Option<tokio::time::Instant>,
+    candidate: &plan::ResidentProxyProbePlan,
+    network_type: NetworkType,
+    family: plan::ResidentHealthTargetFamily,
+    stop: Option<&SharedResidentStopSignal>,
+    owners: ResidentTransportOwnerRegistries,
+    caller: QuicEndpointCallerClass,
+) -> Result<ResidentTcpFamilyProbeResult, HealthCheckRoundStatus> {
+    let probe = probe_tcp_family(candidate, network_type, family, stop, owners, caller);
+    if let Some(end) = deadline {
+        tokio::time::timeout_at(end, probe)
+            .await
+            .unwrap_or_else(|_| Ok(timed_out(network_type)))
+    } else {
+        probe.await
+    }
 }
 
 async fn probe_tcp_family(
@@ -76,6 +121,7 @@ async fn probe_tcp_family(
         plan::ResidentHealthTargetFamily::Present(addrs) => {
             let mut best_latency = None::<i64>;
             let mut failures = Vec::new();
+            let mut failure_kind = "unknown";
             for addr in addrs {
                 if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
                     return Err(HealthCheckRoundStatus::Cancelled);
@@ -110,21 +156,30 @@ async fn probe_tcp_family(
                 };
                 match result {
                     Ok(latency) => {
+                        if stop.is_none() {
+                            best_latency = Some(latency);
+                            break;
+                        }
                         best_latency = Some(best_latency.map_or(latency, |best| best.min(latency)));
                     }
-                    Err(err) => failures.push(format!("{}: {err}", target.target)),
+                    Err(err) => {
+                        failure_kind = err.error_kind();
+                        failures.push(format!("{}: {err}", target.target));
+                    }
                 }
             }
             Ok(match best_latency {
                 Some(latency_ms) => ResidentTcpFamilyProbeResult {
                     network_type,
                     health_state: HealthState::Alive,
+                    error_kind: None,
                     latency_ms: Some(latency_ms),
                     message: None,
                 },
                 None => ResidentTcpFamilyProbeResult {
                     network_type,
                     health_state: HealthState::Dead,
+                    error_kind: Some(failure_kind),
                     latency_ms: None,
                     message: Some(if failures.is_empty() {
                         "TCP health target family had no probe result".to_owned()
@@ -137,12 +192,14 @@ async fn probe_tcp_family(
         plan::ResidentHealthTargetFamily::Absent => Ok(ResidentTcpFamilyProbeResult {
             network_type,
             health_state: HealthState::Unavailable,
+            error_kind: Some("unsupported_family"),
             latency_ms: None,
             message: Some("TCP health target has no address in this family".to_owned()),
         }),
         plan::ResidentHealthTargetFamily::Unknown(err) => Ok(ResidentTcpFamilyProbeResult {
             network_type,
             health_state: HealthState::Unknown,
+            error_kind: Some("dns_error"),
             latency_ms: None,
             message: Some(err),
         }),
@@ -166,7 +223,9 @@ fn prefer_tcp_family_result(
     current: &ResidentTcpFamilyProbeResult,
 ) -> bool {
     match (next.latency_ms, current.latency_ms) {
-        (Some(next_latency), Some(current_latency)) => next_latency < current_latency,
+        (Some(_), Some(_)) => {
+            next.network_type == NetworkType::TCP4 && current.network_type != NetworkType::TCP4
+        }
         (Some(_), None) => true,
         (None, Some(_)) => false,
         (None, None) => {

@@ -216,10 +216,13 @@ async fn probe_resident_candidate_tcp_latency_snapshot_scoped(
         "latencyMs": latency_ms,
         "alive": latency_ms.is_some(),
         "healthState": preferred_health_state,
+        "error_kind":preferred_tcp_family_probe_result(&probe.family_results).and_then(|r|r.error_kind),
         "checkedAtUnix": checked_at,
         "message": probe.message,
         "networkType": network_type,
         "networkDimension": network_dimension,
+        "family":probe.network_type.map(|n|probe_dimensions(n).0),
+        "probeType":"tcp","targetIdentity":candidate.tcp_check.identity(candidate.tcp_probe_timeout),
         "familyResults": family_results,
         "scope": "proxy-tcp-check",
     })
@@ -276,9 +279,18 @@ pub(crate) fn manual_probe_unavailable_snapshot(
         "latencyMs": Value::Null,
         "alive": false,
         "checkedAtUnix": checked_at,
+        "error_kind":"unknown",
         "message": format!("{reason}: {detail}"),
         "scope": "proxy-tcp-check",
     })
+}
+
+pub(crate) fn probe_dimensions(network: NetworkType) -> (&'static str, &'static str) {
+    let raw = network.string_without_dns();
+    (
+        if raw.ends_with('4') { "ipv4" } else { "ipv6" },
+        if raw.starts_with("udp") { "udp" } else { "tcp" },
+    )
 }
 
 pub(crate) fn resident_latency_snapshot_json(
@@ -299,6 +311,8 @@ pub(crate) fn resident_latency_snapshot_json(
         "executionIdentity": execution_identity,
         "linkIdentity": latency_link_identity_value(display_name, link_hash, redacted_source),
         "probeExecutor": resident_probe_executor_value(graph_id, reload_generation),
+        "seedSource":"runtime","generation":snapshot.generation,"obsSeq":snapshot.obs_seq,"group":snapshot.group,
+        "family":probe_dimensions(snapshot.network_type).0,"probeType":probe_dimensions(snapshot.network_type).1,
         "networkType": snapshot.network_type.string_without_dns(),
         "networkDimension": snapshot.network_type.dimension_name(),
         "latencyMs": snapshot.latency_ms,
@@ -434,7 +448,7 @@ async fn probe_resident_candidate_tcp_target_endpoint_async(
     target: &plan::ResidentTcpCheckTarget,
     owners: ResidentTransportOwnerRegistries,
     caller: QuicEndpointCallerClass,
-) -> Result<i64, String> {
+) -> Result<i64, crate::probe::NativeTcpProbeFailure> {
     let elapsed = probe_native_proxy_tcp_async(
         candidate.binding.clone(),
         &candidate.tcp_check.scheme,
