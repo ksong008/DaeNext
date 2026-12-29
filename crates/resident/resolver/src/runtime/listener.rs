@@ -48,6 +48,31 @@ impl ResidentDnsPlan {
             .await
     }
 
+    pub async fn local_tcp_diagnostic(
+        &self,
+        local: SocketAddr,
+        peer: SocketAddr,
+        request: &[u8],
+        diagnostic: bool,
+    ) -> Result<(Vec<u8>, Option<ResidentDnsTraceSummary>), String> {
+        if diagnostic {
+            let r = self.local_tcp(local, peer, request).await?;
+            return Ok((r.response, Some(r.trace)));
+        }
+        views::CLIENT
+            .scope(peer.ip(), async move {
+                let wire = match check_query(request)? {
+                    CheckedQuery::Reply(wire) => wire,
+                    CheckedQuery::Query(view, _) => {
+                        handle_resident_dns_request_without_preference(self, local, &view, None)
+                            .await?
+                    }
+                };
+                Ok((wire, None))
+            })
+            .await
+    }
+
     pub fn local_udp(
         &self,
         local: SocketAddr,

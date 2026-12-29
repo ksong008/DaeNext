@@ -178,19 +178,7 @@ pub(super) async fn handle_resident_dns_tcp_bind_connection_async(
             writer_result = &mut writer_task => {
                 writer_finished = true;
                 abort_pending = true;
-                if let Err(error) = writer_result {
-                    append_event(
-                        &event_file,
-                        &event_lock,
-                        json!({
-                            "event": "dns_bind_response_send_failed",
-                            "local_addr": local_addr.to_string(),
-                            "peer": peer.to_string(),
-                            "network": "tcp",
-                            "error": error,
-                        }),
-                    );
-                }
+                let _=writer_result;
                 break;
             }
             Some(_) = tasks.join_next(), if !tasks.is_empty() => {}
@@ -231,7 +219,7 @@ pub(super) async fn handle_resident_dns_tcp_bind_connection_async(
                             let _ = response_tx
                                 .send(ResidentDnsTcpBindResponse {
                                     request,
-                                    result: Err(error),
+                                    result: Err(error),diagnostic:DnsDiagnostic{trace:false,started:None},
                                     _request_id_guard: None,
                                 })
                                 .await;
@@ -259,12 +247,11 @@ pub(super) async fn handle_resident_dns_tcp_bind_connection_async(
                 let response_tx = response_tx.clone();
                 tasks.spawn(async move {
                     let _permit = permit;
-                    let result =
-                        dns.local_tcp(local_addr,peer,&request).await;
+                    let diagnostic=DnsDiagnostic::begin(); let result=dns.local_tcp_diagnostic(local_addr,peer,&request,diagnostic.trace).await;
                     let _ = response_tx
                         .send(ResidentDnsTcpBindResponse {
                             request,
-                            result,
+                            result, diagnostic,
                             _request_id_guard: request_id_guard,
                         })
                         .await;
@@ -285,7 +272,8 @@ pub(super) async fn handle_resident_dns_tcp_bind_connection_async(
 
 struct ResidentDnsTcpBindResponse {
     request: Vec<u8>,
-    result: Result<ResidentDnsQueryResult, String>,
+    result: Result<(Vec<u8>, Option<ResidentDnsTraceSummary>), String>,
+    diagnostic: DnsDiagnostic,
     _request_id_guard: Option<ResidentDnsTcpRequestIdGuard>,
 }
 
@@ -338,93 +326,61 @@ async fn run_resident_dns_tcp_bind_writer_async(
     event_file: PathBuf,
     event_lock: Arc<Mutex<()>>,
 ) -> Result<(), String> {
-    while let Some(response) = responses.recv().await {
-        match response.result {
-            Ok(result) => {
-                let response_len = result.response.len();
-                if let Err(error) =
-                    write_dns_tcp_payload_bind_timeout_async(&mut writer, &result.response).await
-                {
+    let result: Result<(), String> = async {
+        while let Some(response) = responses.recv().await {
+            match response.result {
+                Ok((wire, path)) => {
+                    write_dns_tcp_payload_bind_timeout_async(&mut writer, &wire).await?;
+                    metrics.add_download(wire.len());
+                    response.diagnostic.complete(
+                        &event_file,
+                        &event_lock,
+                        local_addr,
+                        peer,
+                        "tcp",
+                        &response.request,
+                        &wire,
+                        wire.len() + 2,
+                        path.as_ref(),
+                    );
+                }
+                Err(error) => {
+                    write_resident_dns_tcp_bind_failure_response(
+                        &mut writer,
+                        &response.request,
+                        metrics.as_ref(),
+                    )
+                    .await?;
                     append_event_with_metadata(
                         &event_file,
                         &event_lock,
-                        ResidentEventMetadata::new(ResidentEventKind::DnsPathChosen),
+                        ResidentEventMetadata::new(ResidentEventKind::DnsBindQueryFailed),
                         || {
-                            dns_path_chosen_event(DnsPathChosenEventInput {
-                                local_addr,
-                                peer,
-                                network: "tcp",
-                                handler: "resident-dns-tcp",
-                                request_bytes: response.request.len(),
-                                response_bytes: response_len,
-                                sent_bytes: None,
-                                send_error: Some(&error),
-                                trace: &result.trace,
+                            json!({
+                                "event": "dns_bind_query_failed",
+                                "local_addr": local_addr.to_string(),
+                                "peer": peer.to_string(),
+                                "network": "tcp",
+                                "request_bytes": response.request.len(),
+                                "error": error,
                             })
                         },
                     );
-                    return Err(error);
                 }
-                metrics.add_download(response_len);
-                append_event_with_metadata(
-                    &event_file,
-                    &event_lock,
-                    ResidentEventMetadata::new(ResidentEventKind::DnsPathChosen),
-                    || {
-                        dns_path_chosen_event(DnsPathChosenEventInput {
-                            local_addr,
-                            peer,
-                            network: "tcp",
-                            handler: "resident-dns-tcp",
-                            request_bytes: response.request.len(),
-                            response_bytes: response_len,
-                            sent_bytes: Some(response_len + 2),
-                            send_error: None,
-                            trace: &result.trace,
-                        })
-                    },
-                );
-                append_event_with_metadata(
-                    &event_file,
-                    &event_lock,
-                    ResidentEventMetadata::new(ResidentEventKind::DnsBindQueryFinished),
-                    || {
-                        json!({
-                            "event": "dns_bind_query_finished",
-                            "local_addr": local_addr.to_string(),
-                            "peer": peer.to_string(),
-                            "network": "tcp",
-                            "request_bytes": response.request.len(),
-                            "response_bytes": response_len,
-                            "sent_bytes": response_len + 2,
-                            "handler": "resident-dns-tcp",
-                        })
-                    },
-                );
-            }
-            Err(error) => {
-                write_resident_dns_tcp_bind_failure_response(
-                    &mut writer,
-                    &response.request,
-                    metrics.as_ref(),
-                )
-                .await?;
-                append_event(
-                    &event_file,
-                    &event_lock,
-                    json!({
-                        "event": "dns_bind_query_failed",
-                        "local_addr": local_addr.to_string(),
-                        "peer": peer.to_string(),
-                        "network": "tcp",
-                        "request_bytes": response.request.len(),
-                        "error": error,
-                    }),
-                );
             }
         }
+        Ok(())
     }
-    Ok(())
+    .await;
+    if let Err(error) = &result {
+        append_event_with_metadata(
+            &event_file,
+            &event_lock,
+            ResidentEventMetadata::new(ResidentEventKind::DnsBindResponseSendFailed),
+            || json!({"event":"dns_bind_response_send_failed","local_addr":local_addr,"peer":peer,"network":"tcp","error":error}),
+        );
+    }
+    result
 }
 
 async fn write_resident_dns_tcp_bind_failure_response(

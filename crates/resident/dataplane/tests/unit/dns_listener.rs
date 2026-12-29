@@ -151,7 +151,7 @@ fn dns_path_chosen_event_exposes_trace_summary_fields() {
     assert_eq!(event["qclass"], qclass);
     assert_eq!(event["cache"], trace.cache);
     assert_eq!(event["routing"], trace.request_routing);
-    assert_eq!(event["request_routing"], trace.request_routing);
+    assert!(event.get("request_routing").is_none());
     assert_eq!(event["response_routing"], trace.response_routing);
     assert_eq!(event["upstream"], json!(upstream));
     assert_eq!(event["upstream_scheme"], json!(upstream_scheme));
@@ -342,4 +342,151 @@ async fn udp_protocol_reply_budget_is_bounded_and_refills_per_listener() {
     assert!(b.allow_error(start));
     assert!(a.allow_error(start + std::time::Duration::from_millis(4)));
     assert!(!a.allow_error(start + std::time::Duration::from_millis(4)));
+}
+
+#[tokio::test]
+async fn log_contract_tcp_udp_choose_one_dns_result_per_success() {
+    use ::lifecycle::events::{
+        ResidentEventLogDecision, set_event_log_policies, set_event_log_sink,
+    };
+    let out = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&out);
+    set_event_log_sink(Some(Arc::new(move |e| {
+        if e["peer"] == dns_bind_test_addr().to_string() {
+            captured.lock().unwrap().push(e.clone());
+        }
+    })));
+    let view = DnsPacketView::parse(QUERY).unwrap();
+    let plan = ResidentDnsPlan::asis(0);
+    let path = ResidentDnsTraceSummary::from_request(&plan, &view).unwrap();
+    for network in ["tcp", "udp"] {
+        for (trace, debug) in [(false, false), (false, true), (true, true)] {
+            set_event_log_policies(
+                None,
+                Some(Arc::new(move |m| ResidentEventLogDecision {
+                    persist: if m.name() == "dns_path_chosen" {
+                        trace
+                    } else {
+                        debug
+                    },
+                    ..Default::default()
+                })),
+            );
+            let diag = DnsDiagnostic::begin();
+            assert_eq!(diag.trace, trace);
+            diag.complete(
+                std::path::Path::new("unused"),
+                &Mutex::new(()),
+                dns_bind_test_addr(),
+                dns_bind_test_addr(),
+                network,
+                QUERY,
+                QUERY,
+                QUERY.len(),
+                trace.then_some(&path),
+            );
+            let rows = std::mem::take(&mut *out.lock().unwrap());
+            assert_eq!(rows.len(), usize::from(debug));
+            if debug {
+                assert_eq!(
+                    rows[0]["event"],
+                    if trace {
+                        "dns_path_chosen"
+                    } else {
+                        "dns_bind_query_finished"
+                    }
+                );
+                assert_eq!(rows[0].get("transport_attempts").is_some(), trace);
+                assert!(rows[0]["qname"].is_string());
+                assert!(rows[0]["elapsed_ms"].is_number());
+            }
+        }
+    }
+    // Drive the transparent adapters against a local, unprivileged upstream.
+    let socket = TokioUdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let addr = socket.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let mut buf = [0u8; 512];
+        loop {
+            let (n, client) = socket.recv_from(&mut buf).await.unwrap();
+            let wire = dns_a_response_for_test(&buf[..n], [192, 0, 2, 7]);
+            socket.send_to(&wire, client).await.unwrap();
+        }
+    });
+    let cfg = format!(
+        "global {{}}
+routing {{}}
+dns {{
+upstream {{ primary: 'udp://{addr}' }}
+routing {{ request {{ fallback: primary }} }}
+}}"
+    );
+    let sections = ::config::parser::parse_config(&cfg).unwrap();
+    let config = ::config::schema::build_config(&sections).unwrap();
+    let geo = ResidentGeodataStore::new(Vec::<PathBuf>::new());
+    let plan = Arc::new(
+        build_resident_dns_plan_with_refresh_interval(&config, &geo, Duration::from_secs(60))
+            .unwrap(),
+    );
+    let log = TransparentDnsLog::new(PathBuf::from("unused"), Arc::default());
+    let tcp = crate::tcp::ResidentTcpDnsResolverPort::with_log(
+        ::resolver::ResidentDnsResolver::new(plan.clone()),
+        log.clone(),
+    );
+    let udp = ::resolver::ResidentDnsDispatcher::new(plan);
+    for network in ["tcp", "udp"] {
+        for level in ["info", "debug", "trace"] {
+            set_event_log_policies(
+                None,
+                Some(Arc::new(move |m| ResidentEventLogDecision {
+                    persist: level == "trace"
+                        || (level == "debug" && m.name() == "dns_bind_query_finished"),
+                    ..Default::default()
+                })),
+            );
+            let domain = format!("{network}-{level}.example");
+            let request = dns_query_for_test(1234, &domain);
+            let response = time::timeout(Duration::from_secs(3), async {
+                if network == "tcp" {
+                    tcp.query_tcp_from(dns_bind_test_addr(), addr, &request)
+                        .await
+                } else {
+                    log.query(
+                        TransparentResolver::Udp(&udp),
+                        dns_bind_test_addr(),
+                        addr,
+                        &request,
+                    )
+                    .await
+                }
+            })
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(dns_packet_id_for_test(&response), 1234);
+            assert_eq!(response[3] & 15, 0);
+            let rows = std::mem::take(&mut *out.lock().unwrap());
+            assert_eq!(rows.len(), usize::from(level != "info"));
+            if let Some(row) = rows.first() {
+                assert_eq!(row["network"], network);
+                assert_eq!(row["service"], "transparent-dns");
+                assert_eq!(
+                    row["event"],
+                    if level == "trace" {
+                        "dns_path_chosen"
+                    } else {
+                        "dns_bind_query_finished"
+                    }
+                );
+                assert_eq!(row["qname"].as_str().unwrap().trim_end_matches('.'), domain);
+                assert!(row.get("sent_bytes").is_none());
+                assert_eq!(row.get("transport_attempts").is_some(), level == "trace");
+            }
+        }
+    }
+    server.abort();
+    set_event_log_policies(None, None);
+    set_event_log_sink(None);
 }

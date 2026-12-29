@@ -94,12 +94,7 @@ fn handle_proxy_shard_packet(
             let Some(session) =
                 create_proxy_session(key, upstream, context, drivers, next_actor_id)
             else {
-                append_route_event(
-                    context,
-                    route_event.take().or_else(build_event),
-                    false,
-                    UDP_ROUTE_REASON_LIMIT,
-                );
+                append_route_event(context, None, false, UDP_ROUTE_REASON_LIMIT);
                 return;
             };
             if route_event.is_none() {
@@ -122,12 +117,7 @@ fn handle_proxy_shard_packet(
             }
             UdpSessionSend::Full(_returned) => {
                 context.metrics.udp_session_queue_full();
-                append_route_event(
-                    context,
-                    route_event.take().or_else(build_event),
-                    false,
-                    UDP_ROUTE_REASON_QUEUE_FULL,
-                );
+                append_route_event(context, None, false, UDP_ROUTE_REASON_QUEUE_FULL);
                 return;
             }
             UdpSessionSend::Closed(returned) => {
@@ -139,12 +129,7 @@ fn handle_proxy_shard_packet(
             }
         }
     }
-    append_route_event(
-        context,
-        route_event.or_else(build_event),
-        false,
-        UDP_ROUTE_REASON_SESSION_UNAVAILABLE,
-    );
+    append_route_event(context, None, false, UDP_ROUTE_REASON_SESSION_UNAVAILABLE);
 }
 
 fn handle_direct_shard_packet(
@@ -177,12 +162,7 @@ fn handle_direct_shard_packet(
             std::collections::hash_map::Entry::Vacant(entry) => {
                 let Some(session) = create_direct_session(&key, context, drivers, next_actor_id)
                 else {
-                    append_route_event(
-                        context,
-                        route_event.take().or_else(build_event),
-                        false,
-                        UDP_ROUTE_REASON_LIMIT,
-                    );
+                    append_route_event(context, None, false, UDP_ROUTE_REASON_LIMIT);
                     return;
                 };
                 if route_event.is_none() {
@@ -202,12 +182,7 @@ fn handle_direct_shard_packet(
             }
             UdpSessionSend::Full(_returned) => {
                 context.metrics.udp_session_queue_full();
-                append_route_event(
-                    context,
-                    route_event.take().or_else(build_event),
-                    false,
-                    UDP_ROUTE_REASON_QUEUE_FULL,
-                );
+                append_route_event(context, None, false, UDP_ROUTE_REASON_QUEUE_FULL);
                 return;
             }
             UdpSessionSend::Closed(returned) => {
@@ -219,12 +194,7 @@ fn handle_direct_shard_packet(
             }
         }
     }
-    append_route_event(
-        context,
-        route_event.or_else(build_event),
-        false,
-        UDP_ROUTE_REASON_SESSION_UNAVAILABLE,
-    );
+    append_route_event(context, None, false, UDP_ROUTE_REASON_SESSION_UNAVAILABLE);
 }
 
 fn build_proxy_route_event(
@@ -263,6 +233,23 @@ fn append_route_event(
     task_queued: bool,
     reason: &str,
 ) {
+    if !task_queued {
+        ::lifecycle::events::append_event_with_metadata(
+            &context.event_file,
+            &context.event_lock,
+            ResidentEventMetadata::new(ResidentEventKind::UdpAdmissionFailed),
+            || {
+                let cause = match reason {
+                    UDP_ROUTE_REASON_LIMIT => "session_limit",
+                    UDP_ROUTE_REASON_QUEUE_FULL => "queue_full",
+                    UDP_ROUTE_REASON_SESSION_UNAVAILABLE => "session_unavailable",
+                    _ => "udp_admission_failed",
+                };
+                json!({"event":"udp_admission_failed","cause":cause,"reason":reason,"task_queued":false})
+            },
+        );
+        return;
+    }
     let Some((admission, mut event)) = route_event else {
         return;
     };

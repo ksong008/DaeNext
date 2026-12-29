@@ -4,6 +4,20 @@ use super::{ResidentEventLogDecision, current_unix, event_log_decision};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ResidentEventKind {
+    HealthTransition,
+    ProbeDetail,
+    TcpConnectionFailed,
+    UdpAdmissionFailed,
+    UdpReplyDropped,
+    DnsReplyDropped,
+    RetiredResourceTasksJoined,
+    DnsBindListenerStartFailed,
+    DnsBindListenerTaskFailed,
+    DnsBindQueryFailed,
+    DnsBindResponseSendFailed,
+    DnsBindOverloaded,
+    DnsBindDispatchUnavailable,
+
     DnsBindQueryFinished,
     DnsPathChosen,
     TcpRouteChosen,
@@ -29,6 +43,20 @@ pub enum ResidentEventKind {
 impl ResidentEventKind {
     pub const fn name(self) -> &'static str {
         match self {
+            Self::HealthTransition => "health_transition",
+            Self::ProbeDetail => "probe_detail",
+            Self::TcpConnectionFailed => "tcp_connection_failed",
+            Self::UdpAdmissionFailed => "udp_admission_failed",
+            Self::UdpReplyDropped => "udp_reply_dropped",
+            Self::DnsReplyDropped => "dns_reply_dropped",
+            Self::RetiredResourceTasksJoined => "retired_resource_tasks_joined",
+            Self::DnsBindListenerStartFailed => "dns_bind_listener_start_failed",
+            Self::DnsBindListenerTaskFailed => "dns_bind_listener_task_failed",
+            Self::DnsBindQueryFailed => "dns_bind_query_failed",
+            Self::DnsBindResponseSendFailed => "dns_bind_response_send_failed",
+            Self::DnsBindOverloaded => "dns_bind_overloaded",
+            Self::DnsBindDispatchUnavailable => "dns_bind_dispatch_unavailable",
+
             Self::DnsBindQueryFinished => "dns_bind_query_finished",
             Self::DnsPathChosen => "dns_path_chosen",
             Self::TcpRouteChosen => "tcp_route_chosen",
@@ -54,6 +82,18 @@ impl ResidentEventKind {
 
     const fn lifecycle_class(self) -> ResidentEventLifecycleClass {
         match self {
+            Self::HealthTransition | Self::ProbeDetail => ResidentEventLifecycleClass::Health,
+            Self::TcpConnectionFailed
+            | Self::UdpAdmissionFailed
+            | Self::UdpReplyDropped
+            | Self::DnsReplyDropped
+            | Self::RetiredResourceTasksJoined
+            | Self::DnsBindListenerStartFailed
+            | Self::DnsBindListenerTaskFailed
+            | Self::DnsBindQueryFailed
+            | Self::DnsBindResponseSendFailed
+            | Self::DnsBindOverloaded
+            | Self::DnsBindDispatchUnavailable => ResidentEventLifecycleClass::Error,
             Self::TcpRouteChosen | Self::TcpConnectionFinished | Self::TcpConnectionBlocked => {
                 ResidentEventLifecycleClass::Flow
             }
@@ -95,6 +135,7 @@ impl ResidentEventKind {
 pub struct ResidentEventMetadata {
     kind: ResidentEventKind,
     route_log_context: bool,
+    ctx: super::EventContext,
 }
 
 impl ResidentEventMetadata {
@@ -102,9 +143,17 @@ impl ResidentEventMetadata {
         Self {
             kind,
             route_log_context: false,
+            ctx: super::EventContext::Unknown,
         }
     }
 
+    pub const fn with_context(mut self, ctx: super::EventContext) -> Self {
+        self.ctx = ctx;
+        self
+    }
+    pub fn spec(self) -> Option<super::EventSpec> {
+        super::EventSpec::resolve(self.name(), self.ctx)
+    }
     pub const fn with_route_log_context(mut self) -> Self {
         self.route_log_context = true;
         self
@@ -127,8 +176,8 @@ impl ResidentEventMetadata {
     }
 
     /// Whether the event is retained even when filtered by the log level.
-    pub const fn lossless(self) -> bool {
-        self.class().is_lossless(self.severity())
+    pub fn lossless(self) -> bool {
+        self.spec().is_some_and(|s| s.is_critical)
     }
 }
 
@@ -299,7 +348,9 @@ pub(super) struct ResidentEvent {
     decision: ResidentEventLogDecision,
     class: ResidentEventLifecycleClass,
     severity: ResidentEventSeverity,
-    session_start: bool,
+    ctx: super::EventContext,
+    critical: bool,
+    known: bool,
 }
 
 impl ResidentEvent {
@@ -308,14 +359,26 @@ impl ResidentEvent {
         let class = ResidentEventLifecycleClass::from_event_name(event_name);
         let severity = ResidentEventSeverity::from_event_name(event_name, class);
         let decision = event_log_decision(&value);
-        let session_start =
-            event_name.eq_ignore_ascii_case(ResidentEventKind::UdpSessionStarted.name());
+        let ctx = super::EventContext::from_value(&value);
+        let spec = super::EventSpec::resolve(event_name, ctx);
+        let critical = spec.map_or_else(
+            || {
+                severity == ResidentEventSeverity::Fatal
+                    || matches!(
+                        class,
+                        ResidentEventLifecycleClass::Reload | ResidentEventLifecycleClass::Startup
+                    )
+            },
+            |s| s.is_critical,
+        );
         Self {
             value: EventBody::Ready(value),
             decision,
             class,
             severity,
-            session_start,
+            ctx,
+            critical,
+            known: spec.is_some(),
         }
     }
 
@@ -335,7 +398,9 @@ impl ResidentEvent {
             decision,
             class,
             severity,
-            session_start: metadata.kind == ResidentEventKind::UdpSessionStarted,
+            ctx: metadata.ctx,
+            critical: metadata.lossless(),
+            known: true,
         }
     }
 
@@ -350,7 +415,9 @@ impl ResidentEvent {
             decision,
             class: metadata.class(),
             severity,
-            session_start: metadata.kind == ResidentEventKind::UdpSessionStarted,
+            ctx: metadata.ctx,
+            critical: metadata.lossless(),
+            known: true,
         }
     }
 
@@ -369,17 +436,14 @@ impl ResidentEvent {
     }
 
     pub(super) fn lossless(&self) -> bool {
-        self.class.is_lossless(self.severity)
+        self.critical || (!self.known && self.class.is_lossless(self.severity))
     }
 
     /// Retain the public Startup classification and filtering of per-flow UDP
     /// starts without letting them take the runtime's lifecycle reserve.
     pub(super) fn is_critical(&self) -> bool {
-        self.severity == ResidentEventSeverity::Fatal
-            || self.class == ResidentEventLifecycleClass::Reload
-            || (self.class == ResidentEventLifecycleClass::Startup && !self.session_start)
+        self.critical
     }
-
     pub(super) fn should_persist(&self) -> bool {
         self.decision.persist || self.lossless()
     }
@@ -390,6 +454,9 @@ impl ResidentEvent {
             EventBody::Deferred(record) => record.into_value(),
         };
         if let Value::Object(map) = &mut value {
+            if self.ctx != super::EventContext::Unknown {
+                map.insert("event_context".into(), json!(format!("{:?}", self.ctx)));
+            }
             map.entry("eventSchemaVersion".to_owned())
                 .or_insert_with(|| json!(1));
             map.entry("timestampUnix".to_owned())

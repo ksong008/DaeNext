@@ -76,6 +76,39 @@ async fn handle_resident_dns_bind_trace_async(
     Ok(result)
 }
 
+// Transparent queries retain the original transport and destination, including
+// as-is routes and UDP response sizing. Only Trace collects the transport path.
+pub(super) async fn trace_transparent(
+    plan: &ResidentDnsPlan,
+    peer: SocketAddr,
+    original_dst: SocketAddr,
+    payload: &[u8],
+    transport: ResidentDnsAsisTransport,
+) -> Result<ResidentDnsQueryResult, String> {
+    let request = parse_request(payload)?;
+    views::CLIENT
+        .scope(peer.ip(), async {
+            let trace = ResidentDnsTraceSummary::from_request(plan, &request)?;
+            let (result, attempts) = capture_dns_transport_trace_async(
+                handle_resident_dns_request_without_preference_trace(
+                    plan,
+                    original_dst,
+                    &request,
+                    Some(transport),
+                    trace,
+                ),
+            )
+            .await;
+            let mut result = result?;
+            if transport == ResidentDnsAsisTransport::Udp {
+                result.response = crate::udp_response::fit_udp_response(&request, result.response)?;
+            }
+            result.trace.transport_attempts = attempts;
+            Ok(result)
+        })
+        .await
+}
+
 async fn handle_resident_dns_request_async(
     plan: &ResidentDnsPlan,
     original_dst: SocketAddr,

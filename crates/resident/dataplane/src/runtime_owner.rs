@@ -570,14 +570,24 @@ impl ResidentRuntimeOwner {
                 finished,
                 Instant::now() + RESIDENT_RUNTIME_RESOURCE_DRAIN_GRACE,
             );
-            append_event(
+            use ::lifecycle::events::{EventContext, ResidentEventKind, ResidentEventMetadata};
+            let ctx = if joined.panicked == 0 && joined.timed_out == 0 {
+                EventContext::Clean
+            } else {
+                EventContext::Incomplete
+            };
+            ::lifecycle::events::append_event_with_metadata(
                 &self.event_file,
                 &self.event_lock,
-                json!({
-                    "event": "retired_resource_tasks_joined", "joined": joined.joined,
-                    "cancelled": joined.cancelled, "panicked": joined.panicked,
-                    "timedOut": joined.timed_out, "tasks": joined.results,
-                }),
+                ResidentEventMetadata::new(ResidentEventKind::RetiredResourceTasksJoined)
+                    .with_context(ctx),
+                || {
+                    json!({
+                        "event": "retired_resource_tasks_joined", "joined": joined.joined,
+                        "cancelled": joined.cancelled, "panicked": joined.panicked,
+                        "timedOut": joined.timed_out, "tasks": joined.results,
+                    })
+                },
             );
             self.async_tasks.extend(joined.pending);
         }

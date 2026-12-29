@@ -61,17 +61,30 @@ use super::{
     record_resident_task_completion, resident_normalized_socket_addr, resident_socket_addr_display,
     run_until_resident_stop, shutdown_resident_task_set,
 };
+use crate::dns_listener::{TransparentDnsLog, TransparentResolver};
 
 pub(crate) use ::tcp::*;
 
 #[derive(Clone)]
 pub(crate) struct ResidentTcpDnsResolverPort {
     resolver: ResidentDnsResolver,
+    log: TransparentDnsLog,
 }
 
 impl ResidentTcpDnsResolverPort {
+    #[cfg(test)]
     pub(crate) fn shared(resolver: ResidentDnsResolver) -> SharedResidentTcpDnsResolver {
-        Arc::new(Self { resolver })
+        Self::with_log(
+            resolver,
+            TransparentDnsLog::new(PathBuf::new(), Arc::default()),
+        )
+    }
+
+    pub(crate) fn with_log(
+        resolver: ResidentDnsResolver,
+        log: TransparentDnsLog,
+    ) -> SharedResidentTcpDnsResolver {
+        Arc::new(Self { resolver, log })
     }
 }
 
@@ -94,7 +107,12 @@ impl ResidentTcpDnsResolver for ResidentTcpDnsResolverPort {
         original_dst: SocketAddr,
         request: &'a [u8],
     ) -> ResidentTcpDnsFuture<'a, Result<Vec<u8>, String>> {
-        Box::pin(self.resolver.query_tcp_from(peer, original_dst, request))
+        Box::pin(self.log.query(
+            TransparentResolver::Tcp(&self.resolver),
+            peer,
+            original_dst,
+            request,
+        ))
     }
 
     fn query_tcp<'a>(

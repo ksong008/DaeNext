@@ -5,6 +5,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use super::*;
+use crate::dns_listener::{TransparentDnsLog, TransparentResolver};
 
 struct ResidentDnsFastPathRequest {
     packet: UdpOriginalDstPacket,
@@ -60,6 +61,7 @@ impl ResidentDnsFastPathDispatcher {
         metrics: Arc<ResidentDataplaneMetrics>,
         concurrency: usize,
         queue_depth: usize,
+        log: TransparentDnsLog,
     ) -> Self {
         let (sender, receiver) = mpsc::channel(queue_depth.max(1));
         let (stop, stop_receiver) = oneshot::channel();
@@ -74,6 +76,7 @@ impl ResidentDnsFastPathDispatcher {
                 receiver,
                 stop_receiver,
                 concurrency.max(1),
+                log,
             )
             .await
         });
@@ -155,13 +158,16 @@ async fn run_resident_dns_fast_path_dispatcher(
     receiver: mpsc::Receiver<ResidentDnsFastPathRequest>,
     stop: oneshot::Receiver<()>,
     concurrency: usize,
+    log: TransparentDnsLog,
 ) -> usize {
+    let log = &log;
     run_bounded_dns_futures(receiver, stop, concurrency, move |request| {
         run_resident_dns_fast_path_request(
             dns.clone(),
             udp_reply.clone(),
             Arc::clone(&metrics),
             request,
+            log,
         )
     })
     .await
@@ -211,12 +217,14 @@ async fn run_resident_dns_fast_path_request(
     udp_reply: UdpReplyHandle,
     metrics: Arc<ResidentDataplaneMetrics>,
     request: ResidentDnsFastPathRequest,
+    log: &TransparentDnsLog,
 ) {
     let active = ResidentDnsFastPathActiveGuard::new(Arc::clone(&metrics));
     let mut failed = false;
     let response = match time::timeout(
         RESIDENT_UDP_RESPONSE_TIMEOUT,
-        dns.query_udp_from(
+        log.query(
+            TransparentResolver::Udp(&dns),
             request.packet.peer,
             request.original_dst,
             &request.packet.payload,
