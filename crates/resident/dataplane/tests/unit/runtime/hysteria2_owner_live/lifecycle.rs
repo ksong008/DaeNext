@@ -187,6 +187,27 @@ async fn multi_owner_shutdown_drains_endpoints_concurrently_and_reconciles_owner
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ten_no_response_nodes_release_all_endpoint_resources() {
+    // Saturating the process-wide QUIC admission budget would starve other
+    // protocols' handshake and cancellation fixtures running in parallel.
+    const CHILD: &str = "DAE_TEST_HY2_SATURATED_ENDPOINTS";
+    if std::env::var_os(CHILD).is_none() {
+        let name = concat!(
+            module_path!(),
+            "::ten_no_response_nodes_release_all_endpoint_resources"
+        );
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name.split_once("::").unwrap().1, "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+            "{} {}",
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
+        return;
+    }
     let blackhole = std::net::UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, 0)).unwrap();
     let authority = format!("localhost:{}", blackhole.local_addr().unwrap().port());
     let generation = 9_916;
