@@ -256,7 +256,7 @@ pub(super) async fn stream_log_events_async(
                 if let Some(g) = generation
                     && last_seen_id > previous
                 {
-                    let b = super::log_bounds(&app.config_dir, &app.state)?;
+                    let b = read_bounds(|| super::log_bounds(&app.config_dir, &app.state)).await?;
                     if b.generation != g {
                         reset_needed(stream, app, g, last_seen_id).await?;
                         return Ok(());
@@ -284,17 +284,7 @@ async fn reset_needed(
     g: u64,
     id: u64,
 ) -> io::Result<bool> {
-    let mut retries = 0;
-    let b = loop {
-        match super::log_bounds(&app.config_dir, &app.state) {
-            Ok(b) => break b,
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock && retries < 100 => {
-                retries += 1;
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            }
-            Err(e) => return Err(e),
-        }
-    };
+    let b = read_bounds(|| super::log_bounds(&app.config_dir, &app.state)).await?;
     let reason = if g != b.generation {
         "generation"
     } else if id > b.latest {
@@ -347,6 +337,21 @@ pub(super) async fn stream_latency_events(
             _=stop.changed()=>return Ok(()),
             peer=wait_sse_peer_closed(stream)=>return peer,
             _=tokio::time::sleep(std::time::Duration::from_millis(30))=>{}
+        }
+    }
+}
+
+// Clearing the log briefly hides the generation. Use the same bounded
+// wait before emitting a cursor as before deciding whether to send reset.
+pub(super) async fn read_bounds<T>(mut read: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let mut retries = 0;
+    loop {
+        match read() {
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock && retries < 100 => {
+                retries += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            result => return result,
         }
     }
 }

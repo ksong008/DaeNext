@@ -99,3 +99,31 @@ fn unix_utc(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64
     let days = era * 146_097 + doe - 719_468;
     (days * 86_400 + hour * 3_600 + minute * 60 + second) as u64
 }
+
+#[test]
+fn scheduler_callback_retains_safe_reason_and_one_failed_suffix() {
+    use crate::daed_product::{
+        initialize_log_store, list_logs_value, product_test_control_runtime,
+    };
+    let dir = std::env::temp_dir().join(format!("daed-scheduler-log-{}", fastrand::u64(..)));
+    let state = dir.join("daed.db");
+    initialize_log_store(&dir, &state).unwrap();
+    let callbacks = OwnedDaemonSubscriptionSchedulerCallbacks {
+        batch: Default::default(),
+        control_runtime: product_test_control_runtime(),
+        runtime: Arc::new(ProductRuntimeManager::new()),
+    };
+    callbacks.log_result(
+        "scheduler_tick_failed",
+        &dir,
+        &state,
+        None,
+        "error",
+        "scheduler: database is locked",
+    );
+    let logs = list_logs_value(&dir, &state, None, None, 10).unwrap();
+    let item = &logs["items"][0];
+    assert_eq!(item["fields"]["error_code"], "scheduler_tick_failed");
+    assert_eq!(item["message"], "scheduler: database is locked");
+    fs::remove_dir_all(dir).unwrap();
+}

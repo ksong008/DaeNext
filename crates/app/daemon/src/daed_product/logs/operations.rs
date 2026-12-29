@@ -85,9 +85,13 @@ pub(crate) fn operation_log(
         fields.insert(k.into(), v.into());
     }
     if failed {
-        fields
-            .entry("error_code".into())
-            .or_insert_with(|| format!("{code}_failed"));
+        fields.entry("error_code".into()).or_insert_with(|| {
+            if code.ends_with("_failed") {
+                code.to_owned()
+            } else {
+                format!("{code}_failed")
+            }
+        });
     }
     append_log_fields_for_config_with_policy(dir, state, level, message, fields, !final_result)
 }

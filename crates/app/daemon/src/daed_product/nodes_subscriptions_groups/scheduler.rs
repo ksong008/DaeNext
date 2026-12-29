@@ -80,7 +80,7 @@ impl SubscriptionSchedulerCallbacks for OwnedDaemonSubscriptionSchedulerCallback
         state: &Path,
         id: Option<i64>,
         level: &str,
-        _message: &str,
+        message: &str,
     ) {
         let mut fields = std::collections::BTreeMap::from([("trigger".into(), "scheduler".into())]);
         if code == "subscription_refresh"
@@ -102,7 +102,7 @@ impl SubscriptionSchedulerCallbacks for OwnedDaemonSubscriptionSchedulerCallback
                 level = "warn";
             }
         }
-        let _ = super::operation_log(dir, state, code, level, code, fields);
+        let _ = super::operation_log(dir, state, code, level, message, fields);
     }
     fn append_log(&self, config_dir: &Path, state: &Path, level: &str, message: &str) {
         let _ = append_log_for_config(config_dir, state, level, message);

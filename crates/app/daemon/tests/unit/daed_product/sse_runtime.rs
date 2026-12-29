@@ -403,3 +403,29 @@ fn log_contract_filtered_cursor_and_clear_generation() {
     drop(app);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn log_cursor_waits_for_clear_and_propagates_permanent_errors() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let mut calls = 0;
+    let next = rt
+        .block_on(super::streams::read_bounds(|| {
+            calls += 1;
+            if calls == 1 {
+                Err(std::io::ErrorKind::WouldBlock.into())
+            } else {
+                Ok(42)
+            }
+        }))
+        .unwrap();
+    assert_eq!((calls, next), (2, 42));
+    let err = rt
+        .block_on(super::streams::read_bounds::<()>(|| {
+            Err(std::io::ErrorKind::InvalidData.into())
+        }))
+        .unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+}
