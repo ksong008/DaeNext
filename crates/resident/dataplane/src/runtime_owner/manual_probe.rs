@@ -84,14 +84,11 @@ where
         return Ok(());
     }
     let mut execution = ManualProbeExecution::start(config, links, reload_generation, concurrency)?;
-    let plans = execution.take_plans();
     let result = probe_resident_manual_latency_snapshots_streaming(
-        execution.runtime(),
-        plans,
+        &mut execution,
         links,
         reload_generation,
         concurrency,
-        execution.registries(),
         cancel,
         &mut on_snapshot,
     );
@@ -193,12 +190,10 @@ fn probe_resident_manual_latency_snapshots(
 }
 
 fn probe_resident_manual_latency_snapshots_streaming<F>(
-    runtime: &tokio::runtime::Runtime,
-    mut manual_probe_plans: BTreeMap<String, Result<plan::ResidentProxyProbePlan, String>>,
+    execution: &mut ManualProbeExecution,
     links: &[String],
     reload_generation: u64,
     concurrency: usize,
-    owners: ResidentTransportOwnerRegistries,
     cancel: &std::sync::atomic::AtomicBool,
     on_snapshot: &mut F,
 ) -> Result<(), String>
@@ -217,6 +212,7 @@ where
         return Ok(());
     }
 
+    let mut manual_probe_plans = execution.take_plans();
     let checked_at = unix_now_secs();
     let mut tasks = Vec::new();
     for link in requested {
@@ -247,7 +243,8 @@ where
     }
 
     let mut task_queue = std::collections::VecDeque::from(tasks);
-    runtime.block_on(async {
+    let owners = execution.registries();
+    execution.runtime().block_on(async {
         if cancel.load(Ordering::Acquire) {
             return Ok(());
         }
