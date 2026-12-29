@@ -331,6 +331,7 @@ pub(crate) fn parse_dns<'a, M: InputMode>(section: M::Value<'a, Section>) -> Res
         items,
     } = M::section_parts(section);
     let mut dns = Dns::default();
+    let mut seen_ecs = false;
     for item in items {
         let item = M::item_parts(item);
         match item {
@@ -369,6 +370,13 @@ pub(crate) fn parse_dns<'a, M: InputMode>(section: M::Value<'a, Section>) -> Res
             ItemInput::Section(child) => match child.get().name.as_str() {
                 "hosts" => dns.hosts = parse_string_section::<M>(child)?,
                 "views" => dns.views = parse_string_section::<M>(child)?,
+                "ecs" => {
+                    if seen_ecs {
+                        return Err("duplicate dns.ecs".into());
+                    }
+                    seen_ecs = true;
+                    dns.ecs = parse_string_section::<M>(child)?;
+                }
                 "resolver" => dns.resolver = parse_string_section::<M>(child)?,
                 "fixed_domain_ttl" => dns.fixed_domain_ttl = parse_string_section::<M>(child)?,
                 "upstream" => dns.upstream = parse_string_section::<M>(child)?,
@@ -379,6 +387,9 @@ pub(crate) fn parse_dns<'a, M: InputMode>(section: M::Value<'a, Section>) -> Res
         }
     }
     dns.check_bootstrap_listener()?;
+    if !dns.ecs.is_empty() {
+        crate::ecs::Settings::parse(&dns)?;
+    }
     Ok(dns)
 }
 

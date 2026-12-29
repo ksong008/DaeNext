@@ -212,6 +212,7 @@ pub struct Dns {
     pub resolver: Vec<KeyableString>,
     pub hosts: Vec<KeyableString>,
     pub views: Vec<KeyableString>,
+    pub ecs: Vec<KeyableString>,
     pub stale_retention: u32,
     pub prefetch: bool,
     pub fixed_domain_ttl: Vec<KeyableString>,

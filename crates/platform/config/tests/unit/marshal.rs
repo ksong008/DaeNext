@@ -159,3 +159,38 @@ fn dns_prefetch_and_ordered_upstream_actions_round_trip() {
     let rebuilt = build_config(&parse_config(&marshaled).unwrap()).unwrap();
     assert_eq!(rebuilt.dns, original.dns);
 }
+
+#[test]
+fn dns_ecs_config_roundtrips_and_rejects_unsafe_settings() {
+    let parse = |options: &str| {
+        let source = format!(
+            "global {{}}\nrouting {{}}\ndns {{\nupstream {{\nmain: 'https://8.8.8.8:8443/dns-query'\n}}\necs {{\n{options}\n}}\n}}"
+        );
+        build_config(&parse_config(&source).unwrap())
+    };
+    let cfg = parse(
+        "enabled: 'true'\nclient: 'strip'\nupstream.main: 'manual 8.8.8.0/24 2606:4700::/56'",
+    )
+    .unwrap();
+    let text = marshal_config(&cfg, 2).unwrap();
+    let rebuilt = build_config(&parse_config(&text).unwrap()).unwrap();
+    assert_eq!(cfg.dns.ecs, rebuilt.dns.ecs);
+    for bad in [
+        "direct_probe: 'https://127.0.0.1'",
+        "direct_probe: 'https://[::1]'",
+        "proxy_probe: 'https://8.8.8.8:0'",
+        "direct_probe: 'https://echo.example/ip'",
+        "enabled: 'true'\ndefault: 'auto'",
+        "upstream.missing: 'off'",
+        "ipv6: '64'",
+        "refresh: '1'",
+        "client: 'replace'",
+        "default: 'manual 192.168.0.1'",
+        "default: 'manual 8.8.8.8/32'",
+        "proxy_probe: 'http://example.org'",
+        "direct_probe: 'https://user@example.org/'",
+        "enabled: 'true'\nenabled: 'false'",
+    ] {
+        assert!(parse(bad).is_err(), "{bad}");
+    }
+}

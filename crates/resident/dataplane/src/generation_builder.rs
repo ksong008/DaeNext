@@ -194,6 +194,7 @@ pub(super) fn build_resident_dataplane_generation(
     );
     let dns = Arc::new(
         dns_plan
+            .with_ecs_events(owner.event_file(), owner.event_lock())
             .with_udp_runtime_resources_and_transports(
                 dns_udp_runtime,
                 Arc::clone(&metrics),

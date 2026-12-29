@@ -105,6 +105,9 @@ pub fn select_dns_upstream_targets(
     l4proto: L4Proto,
 ) -> Result<(Vec<ResidentDnsUpstreamRoutedTarget>, Vec<String>), String> {
     let targets = targets.as_ref();
+    if let Some(selected) = ecs::pinned(upstream.index, targets, l4proto) {
+        return Ok(selected);
+    }
     if let &[target] = targets {
         return select_dns_upstream_route_candidate(plan, upstream, target, l4proto, 0)
             .map(|candidate| (vec![candidate.into_routed_target()], Vec::new()))

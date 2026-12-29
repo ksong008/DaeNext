@@ -67,9 +67,9 @@ mod xhttp;
 pub use self::resolver::{
     ResolvedHostAddrs, SocketAddressResolutionError, SocketCandidateAttemptError,
     SocketCandidateFailure, TcpCandidateRacePolicy, authority_from_host_port,
-    resolve_host_addrs_with_bootstrap_dns_ttl, resolve_host_addrs_with_configured_fallback_dns_ttl,
-    resolve_node_candidates, resolve_socket_addr_candidates, try_socket_addr_candidates,
-    try_tcp_socket_addr_candidates,
+    resolve_bootstrap_family, resolve_host_addrs_with_bootstrap_dns_ttl,
+    resolve_host_addrs_with_configured_fallback_dns_ttl, resolve_node_candidates,
+    resolve_socket_addr_candidates, try_socket_addr_candidates, try_tcp_socket_addr_candidates,
 };
 pub use anytls_frame::AnyTlsFrameReader;
 pub use anytls_owner::{

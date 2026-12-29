@@ -68,6 +68,8 @@ async fn forward_dns_h3_to_routed_target_async(
     forwarders: &Arc<ResidentDnsForwarderCache>,
     context: ProxyDnsRequestContext,
 ) -> Result<Vec<u8>, ResidentDnsTransportError> {
+    let request = ecs::outgoing(upstream, &remote, payload)?;
+    let payload = request.payload();
     let started_at = std::time::Instant::now();
     let target = remote.target;
     let route = dns_transport_route_name(&remote.selection);
@@ -106,7 +108,7 @@ async fn forward_dns_h3_to_routed_target_async(
         started_at,
         error: result.as_ref().err().map(ToString::to_string),
     });
-    result
+    request.finish(result)
 }
 
 async fn forward_dns_h3_cached(

@@ -100,6 +100,7 @@ registry! {
     "dns_bind_receive_failed", "dns", "receive", "warn", "A";
     "dns_bind_overloaded", "dns", "admit", "warn", "A";
     "dns_bind_dispatch_unavailable", "dns", "dispatch", "warn", "A";
+    "dns_ecs", "dns", "ecs", "debug", "";
     "dns_bind_query_finished", "dns", "query", "debug", "";
     "dns_bind_response_send_failed", "dns", "reply", "warn", "A";
     "dns_bind_query_failed", "dns", "query", "warn", "A";

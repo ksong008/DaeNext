@@ -12,7 +12,7 @@ pub mod route;
 mod tcp_multiplex;
 pub mod tcp_udp;
 
-mod tls_https;
+pub(super) mod tls_https;
 pub mod udp_multiplex;
 pub mod wire;
 

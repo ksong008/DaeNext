@@ -38,6 +38,7 @@ use ::transport::{
 use proxy_model::{ResidentProxyBinding, effective_so_mark_from_dae};
 
 pub(crate) mod budget;
+mod ecs;
 mod emergency;
 mod health;
 mod prefetch;
@@ -261,6 +262,7 @@ pub struct ResidentDnsPlan {
     emergency: Option<Arc<emergency::Emergency>>,
     prefetch: Option<Arc<prefetch::Prefetch>>,
     views: Arc<views::Views>,
+    ecs: Option<Arc<ecs::Policy>>,
     pub request_actions: Vec<ResidentDnsRequestAction>,
     pub request_default_action: ResidentDnsRequestAction,
     pub response_actions: Vec<ResidentDnsResponseAction>,
@@ -445,6 +447,7 @@ impl ResidentDnsPlan {
         let mark = effective_so_mark_from_dae(mark);
         Self {
             views: Arc::default(),
+            ecs: None,
             prefetch: None,
             emergency: None,
             policy: Arc::new(ResidentDnsPolicy {
@@ -505,6 +508,9 @@ impl ResidentDnsPlan {
     }
 
     pub async fn shutdown_forwarders(&self, deadline: time::Instant) -> Value {
+        if let Some(ecs) = &self.ecs {
+            ecs.shutdown();
+        }
         self.forwarders.shutdown(deadline).await
     }
 
@@ -629,6 +635,7 @@ pub fn build_resident_dns_plan_with_refresh_interval(
     let emergency = emergency::Emergency::compile(config, &upstreams, so_mark_from_dae)?;
     Ok(ResidentDnsPlan {
         emergency,
+        ecs: ecs::Policy::compile(config)?,
         views: Arc::new(views::Views::compile(config, &named, &upstreams)?),
         prefetch: config
             .dns

@@ -197,7 +197,7 @@ fn subnet(prefix: &::routing::IpPrefix) -> Vec<u8> {
     data
 }
 
-/// Only a configured, static prefix may be disclosed to the upstream.
+/// Only a validated policy prefix may be disclosed to the upstream.
 /// Never forward client ECS in a policy which supplies its own prefix.
 pub(crate) fn ecs_query(
     request: &DnsPacketView<'_>,
@@ -220,11 +220,14 @@ pub(crate) fn ecs_query(
     Ok(wire)
 }
 
+/// Return the advertised scope after verifying and removing our option.
+/// RFC 7871 permits a scope longer than the submitted source prefix.
 pub(crate) fn finish_ecs(
     request: &DnsPacketView<'_>,
     wire: &mut Vec<u8>,
     prefix: &::routing::IpPrefix,
-) -> Result<(), String> {
+) -> Result<Option<u8>, String> {
+    let mut scope = None;
     let view = DnsPacketView::parse(wire).map_err(|e| e.to_string())?;
     if let Some(opt) = inspect(&view)? {
         if opt.version != 0
@@ -240,20 +243,20 @@ pub(crate) fn finish_ecs(
             return Err("unsupported ECS response OPT".into());
         }
         let mut options = &wire[opt.offset + 11..];
-        let mut found = false;
+        let max_bits = if prefix.addr().is_ipv4() { 32 } else { 128 };
         while !options.is_empty() {
             let end = 4 + usize::from(u16::from_be_bytes([options[2], options[3]]));
             if options[..2] == [0, 8] {
                 let mut expected = subnet(prefix);
                 let value = &options[4..end];
-                if found || value.len() != expected.len() || value[3] > prefix.bits() {
+                if scope.is_some() || value.len() != expected.len() || value[3] > max_bits {
                     return Err("invalid ECS scope".into());
                 }
                 expected[3] = value[3];
                 if value != expected {
                     return Err("ECS response subnet mismatch".into());
                 }
-                found = true;
+                scope = Some(value[3]);
             }
             options = &options[end..];
         }
@@ -261,5 +264,66 @@ pub(crate) fn finish_ecs(
         wire.truncate(opt.offset);
         wire[10..12].copy_from_slice(&(n - 1).to_be_bytes());
     }
-    render_opt(request, wire)
+    render_opt(request, wire)?;
+    Ok(scope)
+}
+
+/// Validate EDNS option 8 before forwarding. Only remove it from a single
+/// final OPT, so no offsets in subsequent records or signatures can change.
+pub(crate) fn client_subnet(
+    request: &DnsPacketView<'_>,
+    strip: bool,
+) -> Result<Option<Vec<u8>>, String> {
+    let Some(opt) = inspect(request)? else {
+        return Ok(None);
+    };
+    let packet = request.packet();
+    let start = opt.offset + 11;
+    let end = start + usize::from(u16::from_be_bytes([packet[start - 2], packet[start - 1]]));
+    let mut pos = start;
+    let mut range = None;
+    if opt.version != 0 {
+        return Err("unsupported EDNS version".into());
+    }
+    while pos < end {
+        let next = pos + 4 + usize::from(u16::from_be_bytes([packet[pos + 2], packet[pos + 3]]));
+        if packet[pos..pos + 2] == [0, 8] {
+            let option = &packet[pos + 4..next];
+            if range.is_some() || option.len() < 4 {
+                return Err("invalid or duplicate client ECS".into());
+            }
+            let max = match &option[..2] {
+                [0, 1] => 32,
+                [0, 2] => 128,
+                _ => return Err("invalid client ECS family".into()),
+            };
+            let bits = option[2];
+            if bits > max
+                || option[3] != 0
+                || option.len() != 4 + usize::from(bits).div_ceil(8)
+                || (!bits.is_multiple_of(8)
+                    && option
+                        .last()
+                        .is_some_and(|last| last & (0xff >> (bits % 8)) != 0))
+            {
+                return Err("invalid client ECS prefix".into());
+            }
+            range = Some(pos..next);
+        }
+        pos = next;
+    }
+    let Some(range) = range.filter(|_| strip) else {
+        return Ok(None);
+    };
+    if end != packet.len()
+        || request.answer_offset() != opt.offset
+        || packet[6..12] != [0, 0, 0, 0, 0, 1]
+    {
+        return Err("cannot safely remove client ECS".into());
+    }
+    let mut out = packet.to_vec();
+    out.drain(range);
+    let len = (out.len() - start) as u16;
+    out[start - 2..start].copy_from_slice(&len.to_be_bytes());
+    Ok(Some(out))
 }

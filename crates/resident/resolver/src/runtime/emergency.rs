@@ -256,7 +256,7 @@ async fn probe_transport(plan: &ResidentDnsPlan, upstream: &ResidentDnsUpstream)
 }
 
 pub(super) fn eligible(key: &DnsCacheKey, request: &DnsPacketView<'_>) -> bool {
-    if key.view_id != 0
+    if (key.view_id != 0 && !ecs::managed(key.view_id))
         || key.qclass != 1
         || request.packet()[2] & 1 == 0
         || dns::DnsRequestReuse::from_request(request).is_none()
