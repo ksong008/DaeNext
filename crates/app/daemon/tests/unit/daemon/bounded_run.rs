@@ -1,4 +1,5 @@
 use super::*;
+use crate::tests::command_root::CommandRoot;
 #[test]
 pub(super) fn run_report_executes_bounded_lifecycle_and_smokes() {
     check_bounded_report(false);
@@ -44,10 +45,7 @@ fn assert_reload_status(report: &Value, requested: bool) {
 }
 
 fn check_bounded_report(reload: bool) {
-    let root = std::env::temp_dir().join(format!(
-        "dae-daemon-run-report-test-{reload}-{}",
-        std::process::id()
-    ));
+    let root = CommandRoot::new(&format!("dae-daemon-run-report-test-{reload}"));
     let config = root.join("config").join("run.dae");
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
     std::fs::write(
@@ -55,7 +53,7 @@ fn check_bounded_report(reload: bool) {
         "global {\n  log_level: info\n}\n\nrouting {\n  pname(NetworkManager) -> direct\n}\n",
     )
     .unwrap();
-    let mut options = RunOptions::under_root(&root, &config);
+    let mut options = RunOptions::under_root(&*root, &config);
     options.reload_smoke = reload;
     options.disable_timestamp = true;
     options.disable_sudo = true;
@@ -137,7 +135,6 @@ fn check_bounded_report(reload: bool) {
             .iter()
             .any(|row| row.as_str().unwrap() == "production-runtime-owner")
     );
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
@@ -146,10 +143,7 @@ pub(super) fn daemon_runner_run_command_outputs_json() {
 }
 
 fn check_bounded_command(reload: bool) {
-    let root = std::env::temp_dir().join(format!(
-        "dae-daemon-run-runner-test-{reload}-{}",
-        std::process::id()
-    ));
+    let root = CommandRoot::new(&format!("dae-daemon-run-runner-test-{reload}"));
     let config = root.join("config").join("run.dae");
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
     std::fs::write(
@@ -326,15 +320,11 @@ fn check_bounded_command(reload: bool) {
             .as_bool()
             .unwrap()
     );
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
 pub(super) fn daemon_runner_run_command_derives_active_dns_target_from_config() {
-    let root = std::env::temp_dir().join(format!(
-        "dae-daemon-run-active-dns-settings-test-{}",
-        std::process::id()
-    ));
+    let root = CommandRoot::new("dae-daemon-run-active-dns-settings-test");
     let config = root.join("config").join("run.dae");
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
     let configured_dns_host = "localhost";
@@ -383,5 +373,4 @@ pub(super) fn daemon_runner_run_command_derives_active_dns_target_from_config() 
             .unwrap(),
         u64::from(configured_dns_port)
     );
-    let _ = std::fs::remove_dir_all(root);
 }

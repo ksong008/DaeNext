@@ -1,4 +1,5 @@
 use super::*;
+use crate::tests::command_root::CommandRoot;
 #[test]
 pub(super) fn daemon_runner_validate_command_accepts_a_valid_restricted_config() {
     #[cfg(unix)]
@@ -47,7 +48,7 @@ pub(super) fn daemon_runner_run_command_requires_config() {
 
 #[test]
 pub(super) fn daemon_runner_run_command_rejects_missing_config_file() {
-    let root = std::env::temp_dir().join(format!("dae-daemon-run-missing-{}", std::process::id()));
+    let root = CommandRoot::new("dae-daemon-run-missing");
     let output = run_with_args_and_version(
         [
             "run".to_owned(),
@@ -60,15 +61,11 @@ pub(super) fn daemon_runner_run_command_rejects_missing_config_file() {
     );
     assert_eq!(output.exit_code, 1);
     assert!(output.stderr.contains("run config does not exist"));
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
 pub(super) fn daemon_runner_run_command_requires_ack_for_production_dataplane_smoke() {
-    let root = std::env::temp_dir().join(format!(
-        "dae-daemon-run-dataplane-noack-{}",
-        std::process::id()
-    ));
+    let root = CommandRoot::new("dae-daemon-run-dataplane-noack");
     let config = root.join("config").join("run.dae");
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
     std::fs::write(
@@ -90,15 +87,11 @@ pub(super) fn daemon_runner_run_command_requires_ack_for_production_dataplane_sm
     );
     assert_eq!(output.exit_code, 1);
     assert!(output.stderr.contains("--ack-root-gate"));
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
 pub(super) fn daemon_runner_run_command_requires_ack_for_production_runtime_owner() {
-    let root = std::env::temp_dir().join(format!(
-        "dae-daemon-run-production-runtime-noack-{}",
-        std::process::id()
-    ));
+    let root = CommandRoot::new("dae-daemon-run-production-runtime-noack");
     let config = root.join("config").join("run.dae");
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
     std::fs::write(
@@ -120,15 +113,11 @@ pub(super) fn daemon_runner_run_command_requires_ack_for_production_runtime_owne
     );
     assert_eq!(output.exit_code, 1);
     assert!(output.stderr.contains("--ack-root-gate"));
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
 pub(super) fn daemon_runner_run_command_rejects_active_tcp_without_owner() {
-    let root = std::env::temp_dir().join(format!(
-        "dae-daemon-run-active-tcp-without-owner-{}",
-        std::process::id()
-    ));
+    let root = CommandRoot::new("dae-daemon-run-active-tcp-without-owner");
     let config = root.join("config").join("run.dae");
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
     std::fs::write(&config, "global {\n  log_level: info\n}\n").unwrap();
@@ -147,15 +136,11 @@ pub(super) fn daemon_runner_run_command_rejects_active_tcp_without_owner() {
     );
     assert_eq!(output.exit_code, 1);
     assert!(output.stderr.contains("--execute-production-runtime-owner"));
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
 pub(super) fn daemon_runner_run_command_rejects_reload_parity_without_active_tcp() {
-    let root = std::env::temp_dir().join(format!(
-        "dae-daemon-run-reload-parity-without-tcp-{}",
-        std::process::id()
-    ));
+    let root = CommandRoot::new("dae-daemon-run-reload-parity-without-tcp");
     let config = root.join("config").join("run.dae");
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
     std::fs::write(&config, "global {\n  log_level: info\n}\n").unwrap();
@@ -179,15 +164,11 @@ pub(super) fn daemon_runner_run_command_rejects_reload_parity_without_active_tcp
             .stderr
             .contains("--execute-production-runtime-active-tcp")
     );
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
 pub(super) fn daemon_runner_run_command_rejects_active_udp_without_active_tcp() {
-    let root = std::env::temp_dir().join(format!(
-        "dae-daemon-run-active-udp-without-tcp-{}",
-        std::process::id()
-    ));
+    let root = CommandRoot::new("dae-daemon-run-active-udp-without-tcp");
     let config = root.join("config").join("run.dae");
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
     std::fs::write(&config, "global {\n  log_level: info\n}\n").unwrap();
@@ -211,15 +192,11 @@ pub(super) fn daemon_runner_run_command_rejects_active_udp_without_active_tcp() 
             .stderr
             .contains("--execute-production-runtime-active-tcp")
     );
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
 pub(super) fn daemon_runner_run_command_rejects_active_dns_without_active_udp() {
-    let root = std::env::temp_dir().join(format!(
-        "dae-daemon-run-active-dns-without-udp-{}",
-        std::process::id()
-    ));
+    let root = CommandRoot::new("dae-daemon-run-active-dns-without-udp");
     let config = root.join("config").join("run.dae");
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
     std::fs::write(
@@ -248,15 +225,11 @@ pub(super) fn daemon_runner_run_command_rejects_active_dns_without_active_udp() 
             .stderr
             .contains("--execute-production-runtime-active-udp")
     );
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
 pub(super) fn daemon_runner_run_command_rejects_active_dns_without_configured_target() {
-    let root = std::env::temp_dir().join(format!(
-        "dae-daemon-run-active-dns-no-target-{}",
-        std::process::id()
-    ));
+    let root = CommandRoot::new("dae-daemon-run-active-dns-no-target");
     let config = root.join("config").join("run.dae");
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
     std::fs::write(
@@ -288,15 +261,11 @@ pub(super) fn daemon_runner_run_command_rejects_active_dns_without_configured_ta
         "{}",
         output.stderr
     );
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
 pub(super) fn daemon_runner_run_command_rejects_removed_matched_benchmark_flag() {
-    let root = std::env::temp_dir().join(format!(
-        "dae-daemon-run-matched-benchmark-noack-{}",
-        std::process::id()
-    ));
+    let root = CommandRoot::new("dae-daemon-run-matched-benchmark-noack");
     let config = root.join("config").join("run.dae");
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
     std::fs::write(&config, "global {\n  log_level: info\n}\n").unwrap();
@@ -318,5 +287,4 @@ pub(super) fn daemon_runner_run_command_rejects_removed_matched_benchmark_flag()
             .stderr
             .contains("unsupported run argument: --execute-matched-default-benchmark")
     );
-    let _ = std::fs::remove_dir_all(root);
 }

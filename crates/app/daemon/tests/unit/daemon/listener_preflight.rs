@@ -1,10 +1,8 @@
 use super::*;
+use crate::tests::command_root::CommandRoot;
 #[test]
 pub(super) fn listener_ebpf_preflight_uses_temporary_loopback_scope() {
-    let root = std::env::temp_dir().join(format!(
-        "dae-listener-ebpf-preflight-daemon-test-{}",
-        std::process::id()
-    ));
+    let root = CommandRoot::new("dae-listener-ebpf-preflight-daemon-test");
     let report = listener_ebpf_preflight_report(&root).unwrap();
     assert!(
         report["isolated_listener_preflight_harness_available"]
@@ -43,15 +41,11 @@ pub(super) fn listener_ebpf_preflight_uses_temporary_loopback_scope() {
             .unwrap()
     );
     assert!(!report["benchmark_executable_now"].as_bool().unwrap());
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
 pub(super) fn daemon_runner_listener_ebpf_preflight_command_outputs_json() {
-    let root = std::env::temp_dir().join(format!(
-        "dae-listener-ebpf-preflight-runner-test-{}",
-        std::process::id()
-    ));
+    let root = CommandRoot::new("dae-listener-ebpf-preflight-runner-test");
     let output = run_with_args_and_version(
         [
             "listener-ebpf-preflight".to_owned(),
@@ -74,5 +68,4 @@ pub(super) fn daemon_runner_listener_ebpf_preflight_command_outputs_json() {
             .unwrap()
     );
     assert!(!json["true_rust_native_daemon_admitted"].as_bool().unwrap());
-    let _ = std::fs::remove_dir_all(root);
 }

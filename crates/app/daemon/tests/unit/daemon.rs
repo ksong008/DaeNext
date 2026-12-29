@@ -1,3 +1,5 @@
+#[path = "../support/command_root.rs"]
+pub(crate) mod command_root;
 use serde_json::Value;
 
 use crate::{
