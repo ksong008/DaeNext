@@ -32,6 +32,8 @@ impl ProductLogFileIdentity {
 }
 
 type LogCount = (ProductLogFileIdentity, u64, i64);
+// File identity, committed bytes, entry count and visible ID range.
+type CommittedLog = (ProductLogFileIdentity, u64, usize, u64, u64);
 
 #[derive(Default)]
 pub(super) struct ProductLogStore {
@@ -39,7 +41,7 @@ pub(super) struct ProductLogStore {
     pub(super) epoch: Mutex<Option<super::Epoch>>,
     scan: Mutex<()>,
     count: Mutex<Option<LogCount>>,
-    pub(super) committed: Mutex<Option<(ProductLogFileIdentity, u64, usize, u64, u64)>>,
+    pub(super) committed: Mutex<Option<CommittedLog>>,
     pub(super) time_index: Mutex<std::collections::VecDeque<(ProductLogContentVersion, u64, u64)>>,
     pub(super) segment_cache: Mutex<SegmentCache>,
     pub(super) parsed_cache: Mutex<super::parsed_cache::ParsedLogCache>,
