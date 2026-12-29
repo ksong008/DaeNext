@@ -642,3 +642,9 @@ mod rules;
 mod selection;
 #[path = "plan/tcp_udp.rs"]
 mod tcp_udp;
+
+#[path = "plan/proxy_doh.rs"]
+mod proxy_doh;
+
+#[path = "plan/quic_ecs.rs"]
+mod quic_ecs;

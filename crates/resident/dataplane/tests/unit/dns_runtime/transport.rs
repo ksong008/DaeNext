@@ -10,4 +10,4 @@ mod proxied;
 #[path = "transport/proxy.rs"]
 mod proxy;
 #[path = "transport/support.rs"]
-mod test_support;
+pub(super) mod test_support;
