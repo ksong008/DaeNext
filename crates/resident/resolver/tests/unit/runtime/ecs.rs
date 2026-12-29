@@ -436,3 +436,60 @@ impl policies::Slot {
 
 #[path = "ecs/policies.rs"]
 mod policy_tests;
+
+#[tokio::test]
+async fn truncated_udp_falls_through_only_for_tcp_udp_with_the_same_single_ecs() {
+    use tokio::net::TcpListener;
+    for scheme in ["tcp+udp", "udp"] {
+        let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let addr = udp.local_addr().unwrap();
+        let tcp = TcpListener::bind(addr).await.unwrap();
+        let mut cfg = configured(addr, "enabled: 'true'\ndefault: 'manual:8.8.4.0/24'");
+        cfg.dns.upstream[0] = format!("main:{scheme}://{addr}");
+        let mut plan = ResidentDnsPlan::asis(0);
+        plan.ecs = Policy::compile(&cfg).unwrap();
+        let us = parse_dns_upstreams(&cfg, Duration::from_secs(30)).unwrap();
+        plan.request_default_action =
+            parse_request_default_action(&cfg.dns.routing.request.fallback, &us.by_tag).unwrap();
+        let wire = build_dns_query_packet(0x8888, "tc.example", 1).unwrap();
+        let expected = crate::edns::ecs_query(
+            &DnsPacketView::parse(&wire).unwrap(),
+            &IpPrefix::new("8.8.4.0".parse().unwrap(), 24).unwrap(),
+        )
+        .unwrap();
+        let serve = async {
+            let mut buf = [0; 512];
+            let (n, c) = udp.recv_from(&mut buf).await.unwrap();
+            assert_eq!(&buf[2..n], &expected[2..]);
+            let mut reply = wire.clone();
+            reply[..2].copy_from_slice(&buf[..2]);
+            reply[2..4].copy_from_slice(&0x8380u16.to_be_bytes());
+            udp.send_to(&reply, c).await.unwrap();
+            if let Ok(Ok((mut peer, _))) =
+                time::timeout(Duration::from_millis(800), tcp.accept()).await
+            {
+                let mut p = vec![0; peer.read_u16().await.unwrap() as usize];
+                peer.read_exact(&mut p).await.unwrap();
+                assert_eq!(&p[2..], &expected[2..]);
+                let reply = a_response_for_query(&p, [192, 0, 2, 1]);
+                peer.write_u16(reply.len() as u16).await.unwrap();
+                peer.write_all(&reply).await.unwrap();
+                true
+            } else {
+                false
+            }
+        };
+        let (result, retry) = time::timeout(Duration::from_secs(4), async {
+            tokio::join!(handle_resident_dns_udp_async(&plan, addr, &wire), serve)
+        })
+        .await
+        .unwrap();
+        let response = result.unwrap();
+        assert_eq!(retry, scheme == "tcp+udp");
+        if retry {
+            assert!(response.ends_with(&[192, 0, 2, 1]));
+        } else {
+            assert_ne!(response[2] & 2, 0);
+        }
+    }
+}

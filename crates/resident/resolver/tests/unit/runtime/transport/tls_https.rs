@@ -233,7 +233,8 @@ dns {
     let ctx = ProxyDnsRequestContext::from_timeout(Duration::from_secs(2));
     let send = async |wire: &[u8], sender: &mut h2::client::SendRequest<Bytes>, prefix: [u8; 3]| {
         let attempt = ecs::outgoing(&upstream, &target, wire).unwrap();
-        assert!(attempt.payload().ends_with(&prefix));
+        assert_eq!(attempt.payload().len() % 128, 0);
+        assert!(attempt.payload().windows(3).any(|p| p == prefix));
         let result = forward_dns_https_over_h2_async(&upstream, attempt.payload(), sender, ctx)
             .await
             .unwrap();
@@ -251,6 +252,7 @@ dns {
                 IpPrefix::new(IpAddr::from([prefix[0], prefix[1], prefix[2], 0]), 24).unwrap();
             let payload =
                 crate::edns::ecs_query(&DnsPacketView::parse(wire).unwrap(), &subnet).unwrap();
+            let payload = crate::edns::pad_query(&payload).unwrap().unwrap();
             let expected = build_doh_request(
                 H2_DOH_TEST_AUTHORITY,
                 H2_DOH_TEST_AUTHORITY,

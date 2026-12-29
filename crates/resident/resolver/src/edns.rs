@@ -360,3 +360,78 @@ pub(crate) fn inspect_client_subnet(
         false,
     ))
 }
+
+/// RFC 8467 counts the DNS message, excluding HTTP and stream framing.
+/// Only rewrite ordinary queries with no additional RR other than a final OPT.
+/// Moving a signed or compressed additional record can invalidate the packet.
+pub(crate) fn pad_query(wire: &[u8]) -> Result<Option<Vec<u8>>, String> {
+    let view = DnsPacketView::parse(wire).map_err(|e| e.to_string())?;
+    if wire[2] & 0xf8 != 0 || wire[4..10] != [0, 1, 0, 0, 0, 0] {
+        return Ok(None);
+    }
+    let start = view.answer_offset();
+    let mut out = match inspect(&view)? {
+        None if start == wire.len() => {
+            let mut out = wire.to_vec();
+            out[11] = 1;
+            out.extend([0, 0, 41, 4, 208, 0, 0, 0, 0, 0, 0]);
+            out
+        }
+        Some(opt)
+            if opt.offset == start
+                && opt.version == 0
+                && opt.extended_rcode == 0
+                && wire[10..12] == [0, 1] =>
+        {
+            let mut out = wire[..start + 11].to_vec();
+            let mut options = &wire[start + 11..];
+            while !options.is_empty() {
+                let end = 4 + usize::from(u16::from_be_bytes([options[2], options[3]]));
+                if options[..2] != [0, 12] {
+                    out.extend_from_slice(&options[..end]);
+                }
+                options = &options[end..];
+            }
+            out
+        }
+        _ => return Ok(None),
+    };
+    let total = (out.len() + 4).next_multiple_of(128);
+    if total > usize::from(u16::MAX) {
+        return Ok(None);
+    }
+    let n = total - out.len() - 4;
+    out.extend([0, 12]);
+    out.extend((n as u16).to_be_bytes());
+    out.resize(total, 0);
+    out[start + 9..start + 11].copy_from_slice(&((total - start - 11) as u16).to_be_bytes());
+    Ok(Some(out))
+}
+
+/// Remove the OPT we added when an EDNS-unaware client sent a plain query.
+/// Never mask an extended response code by removing its OPT.
+pub(crate) fn remove_padding_offer(wire: &mut Vec<u8>) -> Result<(), String> {
+    if wire.get(10..12) == Some(&[0, 0]) {
+        return Ok(());
+    }
+    let view = DnsPacketView::parse(wire).map_err(|e| e.to_string())?;
+    if let Some(opt) = inspect(&view)? {
+        let end = opt.offset
+            + 11
+            + usize::from(u16::from_be_bytes([
+                wire[opt.offset + 9],
+                wire[opt.offset + 10],
+            ]));
+        if end != wire.len() || opt.extended_rcode != 0 || opt.version != 0 {
+            return Err("cannot safely remove upstream padding OPT".to_owned());
+        }
+        let n = u16::from_be_bytes([wire[10], wire[11]]);
+        wire.truncate(opt.offset);
+        wire[10..12].copy_from_slice(&(n - 1).to_be_bytes());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/edns.rs"]
+mod tests;

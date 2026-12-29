@@ -91,7 +91,7 @@ async fn tcp_uses_observed_prefix_for_selected_mark_without_external_probes() {
     let addr = server.local_addr().unwrap();
     let mut cfg = crate::runtime::ecs::tests::configured(
         addr,
-        "enabled: 'true'\ndefault: 'auto'\ndirect_probe: 'https://8.8.8.8/ip'",
+        "enabled: 'true'\ndefault: 'direct'\ndirect_probe: 'https://8.8.8.8/ip'",
     );
     cfg.dns.upstream[0] = format!("main:tcp://{addr}");
     let mut plan = ResidentDnsPlan::asis(0);
@@ -252,7 +252,7 @@ async fn observed_prefix_respects_client_limit_on_wire_and_in_partition() {
         let addr = server.local_addr().unwrap();
         let mut cfg = crate::runtime::ecs::tests::configured(
             addr,
-            "enabled: 'true'\nclient: 'strip'\ndefault: 'auto'\ndirect_probe: 'https://8.8.8.8/ip'",
+            "enabled: 'true'\nclient: 'strip'\ndefault: 'direct'\ndirect_probe: 'https://8.8.8.8/ip'",
         );
         cfg.dns.upstream[0] = format!("main:tcp://{addr}");
         let mut plan = ResidentDnsPlan::asis(0);
@@ -406,4 +406,90 @@ fn atomic_read_never_pairs_an_old_binding_with_a_new_tag() {
         }
     });
     assert_eq!(snapshot.read(&targets[1], now + LIMIT), None);
+}
+
+#[tokio::test]
+async fn public_auto_uses_one_observation_across_protocols_and_freezes_tc_retry() {
+    let addr: SocketAddr = "8.8.8.8:53".parse().unwrap();
+    let mut cfg = crate::runtime::ecs::tests::configured(
+        addr,
+        "enabled: 'true'\ndefault: 'auto'\ndirect_probe: 'https://8.8.8.8/ip'",
+    );
+    let mut plan = ResidentDnsPlan::asis(0);
+    plan.ecs = Policy::compile(&cfg).unwrap();
+    let policy = plan.ecs.as_ref().unwrap();
+    let r = &policy.probes;
+    let _guard = r.slots[0].clone().try_acquire_many_owned(4).unwrap();
+    let t = Target {
+        target: addr,
+        selection: Direct { mark: plan.mark },
+    };
+    let prefix = observed_prefix(b"8.8.4.37", false, 24);
+    let mut e = Observation::empty(Instant::now());
+    e.finish(Instant::now(), r.interval, prefix);
+    r.observations
+        .lock()
+        .unwrap()
+        .entries
+        .insert(Path::new(&t), e);
+    let wire = build_dns_query_packet(313, "auto.example", 1).unwrap();
+    let request = DnsPacketView::parse(&wire).unwrap();
+    for scheme in ["tcp", "udp", "tls", "https", "quic", "h3", "tcp+udp"] {
+        cfg.dns.upstream[0] = format!("main:{scheme}://{addr}");
+        let upstreams = parse_dns_upstreams(&cfg, r.interval).unwrap();
+        let action =
+            parse_request_default_action(&cfg.dns.routing.request.fallback, &upstreams.by_tag)
+                .unwrap();
+        let ResidentDnsRequestAction::Upstream(u) = &action else {
+            panic!()
+        };
+        let base = DnsCacheKey::new("auto.example", 1, 1);
+        let mut key = response_cache::scoped_key(base, &request, &action, addr);
+        let session = policy
+            .prepare(&plan, &action, Instant::now(), &mut key, None, 0)
+            .unwrap();
+        assert_eq!(tags::decode(key.base.ecs_tag), prefix, "{scheme}");
+        for local in ["127.0.0.1:53", "192.168.1.1:53", "[::1]:53"] {
+            let local = Target {
+                target: local.parse().unwrap(),
+                selection: t.selection.clone(),
+            };
+            assert_eq!(session.prefix(u, &local), None);
+        }
+        ACTIVE
+            .scope(
+                session,
+                attempt::FROZEN.scope(Default::default(), async {
+                    let first = outgoing(u, &t, &wire).unwrap();
+                    let bytes = first.payload();
+                    assert!(
+                        bytes
+                            .windows(11)
+                            .any(|b| b == [0, 8, 0, 7, 0, 1, 24, 0, 8, 8, 4])
+                    );
+                    assert_eq!(
+                        bytes.len() == 128,
+                        matches!(scheme, "tls" | "https" | "quic" | "h3")
+                    );
+                    if scheme == "tcp+udp" {
+                        let mut entries = r.observations.lock().unwrap();
+                        let e = entries.entries.get_mut(&Path::new(&t)).unwrap();
+                        e.finish(Instant::now(), r.interval, None);
+                        e.publish();
+                        drop(entries);
+                        assert_eq!(outgoing(u, &t, &wire).unwrap().payload(), bytes);
+                        let changed = Target {
+                            target: addr,
+                            selection: Direct {
+                                mark: plan.mark + 1,
+                            },
+                        };
+                        assert_eq!(outgoing(u, &changed, &wire).unwrap().payload(), wire);
+                        assert!(!cacheable() && !publishable());
+                    }
+                }),
+            )
+            .await;
+    }
+    assert_eq!(r.observations.lock().unwrap().entries.len(), 1);
 }

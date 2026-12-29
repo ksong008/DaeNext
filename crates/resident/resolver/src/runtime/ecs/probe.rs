@@ -45,13 +45,13 @@ async fn abandoned(mut activity: watch::Receiver<IdleDeadline>) {
 const LIMIT: Duration = Duration::from_secs(3);
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Clone)]
-struct Path {
+pub(super) struct Path {
     chain: Option<Vec<String>>,
     mark: u32,
     v6: bool,
 }
 impl Path {
-    fn new(t: &Target) -> Self {
+    pub(super) fn new(t: &Target) -> Self {
         let (chain, mark) = match &t.selection {
             Direct { mark } => (None, *mark),
             Proxy { binding } => {
@@ -68,6 +68,27 @@ impl Path {
             chain,
             mark,
             v6: t.target.is_ipv6(),
+        }
+    }
+}
+
+// Auto follows an actual public DNS path. The echo is HTTPS even when the
+// DNS request is carried over UDP. A UDP-only proxy cannot supply this probe.
+pub(super) fn eligible(t: &Target, f: &ResidentDnsForwarderCache, proto: L4Proto) -> bool {
+    if !public_ip(t.target.ip()) {
+        return false;
+    }
+    match &t.selection {
+        Direct { .. } => true,
+        Proxy { binding } => {
+            f.proxy_tcp_transport.is_some()
+                && binding.execution().protocol.runtime_dispatch()
+                    != proxy_model::ResidentTcpRuntimeDispatch::PolicyClosed
+                && (proto != L4Proto::Udp
+                    || (!binding.execution().udp.policy_closed()
+                        && proxy_model::resident_udp_chain_admission(binding.plan())
+                            .unsupported_reason()
+                            .is_none()))
         }
     }
 }

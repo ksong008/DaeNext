@@ -6,6 +6,7 @@ use config::ecs::{Mode, Prefix, Settings};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+mod attempt;
 mod cooldown;
 mod diagnostics;
 mod policies;
@@ -175,13 +176,12 @@ impl Policy {
     }
 }
 
-fn tcp_only(s: ResidentDnsUpstreamScheme) -> bool {
-    matches!(
-        s,
-        ResidentDnsUpstreamScheme::Tls
-            | ResidentDnsUpstreamScheme::Https
-            | ResidentDnsUpstreamScheme::Tcp
-    )
+fn primary_proto(s: ResidentDnsUpstreamScheme) -> L4Proto {
+    use ResidentDnsUpstreamScheme::*;
+    match s {
+        Tls | Https | Tcp => L4Proto::Tcp,
+        Udp | TcpUdp | Quic | Http3 => L4Proto::Udp,
+    }
 }
 
 impl Session {
@@ -211,7 +211,7 @@ impl Session {
                     *v6
                 }
             }
-            Mode::Auto if !tcp_only(u.scheme) => None,
+            Mode::Auto if !probe::eligible(t, &self.forwarders, primary_proto(u.scheme)) => None,
             _ => {
                 let target = self.egress(&slot.mode, t)?;
                 self.policy.probes.lookup(
@@ -257,7 +257,7 @@ impl Session {
         u: &ResidentDnsUpstream,
     ) -> Option<Option<Prefix>> {
         let mode = &self.policy.policies.get(self.rule, u).mode;
-        if matches!(mode, Mode::Off) || matches!(mode, Mode::Auto) && !tcp_only(u.scheme) {
+        if matches!(mode, Mode::Off) {
             return Some(None);
         }
         if let Some(target) = u.target.literal_addr
@@ -296,7 +296,7 @@ impl Session {
                 },
             ));
         }
-        let proto = L4Proto::Tcp;
+        let proto = primary_proto(u.scheme);
         let (targets, failures) =
             transport::route::select_dns_upstream_targets(plan, u, &addrs, proto).ok()?;
         let mut prefixes = targets.iter().map(|t| self.prefix(u, t));
@@ -355,7 +355,7 @@ pub(super) fn publishable() -> bool {
 struct Injection {
     prefix: Prefix,
     scope: Option<u8>,
-    trial: Option<cooldown::Trial>,
+    trial: Option<Arc<cooldown::Trial>>,
 }
 
 tokio::task_local! {
@@ -377,7 +377,11 @@ pub(super) async fn exchange(
     }
     let (reply, injected) = INJECTION
         .scope(std::cell::Cell::new(None), async {
-            let result = send().await;
+            let result = if matches!(u.scheme, ResidentDnsUpstreamScheme::TcpUdp) {
+                attempt::FROZEN.scope(Default::default(), send()).await
+            } else {
+                send().await
+            };
             (result, INJECTION.with(|state| state.take()))
         })
         .await;
@@ -466,7 +470,7 @@ pub(super) async fn exchange(
                     prefix,
                     &key,
                     refusal == "REFUSED",
-                    trial.as_ref(),
+                    trial.as_deref(),
                     std::time::Instant::now(),
                 ) {
                     s.policy.events.emit(|| {
@@ -489,8 +493,9 @@ fn question_key(wire: &[u8]) -> Option<DnsCacheKey> {
 
 pub(super) struct Outgoing<'a> {
     original: &'a [u8],
-    trial: Option<cooldown::Trial>,
-    injected: Option<(IpPrefix, Vec<u8>)>,
+    trial: Option<Arc<cooldown::Trial>>,
+    injected: Option<IpPrefix>,
+    encoded: Option<Vec<u8>>,
 }
 pub(super) fn outgoing<'a>(
     u: &ResidentDnsUpstream,
@@ -504,75 +509,49 @@ pub(super) fn outgoing<'a>(
                 s.report(u, Some(t), None, wire, "fallback");
                 return None;
             }
-            let mut current = s.prefix(u, t);
-            if let Some(expected) = s.expected(u.index)
-                && *expected != current
-            {
-                // A background probe may complete between cache lookup and
-                // dispatch. The in-flight plain lookup stays plain.
-                if expected.is_none() {
-                    current = None;
-                } else {
-                    s.changed.store(true, Ordering::Release);
-                }
-            }
-            // An expired gate may have many contenders already admitted under
-            // the original prefix. The winner probes. Others send plain and
-            // share with their own flight, never cache under that prefix.
-            if let Some(p) = current
-                && s.policy.cooldown.active(u.index)
-            {
-                let Some(key) = question_key(wire) else {
-                    s.downgraded.store(true, Ordering::Release);
-                    return None;
-                };
-                match s
-                    .policy
-                    .cooldown
-                    .check(u.index, p, &key, std::time::Instant::now(), true)
-                {
-                    cooldown::Decision::Plain => {
-                        s.downgraded.store(true, Ordering::Release);
-                        current = None;
-                    }
-                    cooldown::Decision::Trial(permit) => trial = Some(permit),
-                    cooldown::Decision::Normal => {}
-                }
-            }
+            let decision = attempt::decide(s, u, t, wire);
+            trial = decision.trial;
+            let current = decision.prefix;
             s.report(u, Some(t), current, wire, "miss");
             current
         })
         .ok()
         .flatten();
-    let injected = if let Some(Prefix(ip, bits)) = value {
-        let prefix = IpPrefix::new(ip, bits)
+    let injected = value
+        .map(|Prefix(ip, bits)| IpPrefix::new(ip, bits))
+        .transpose()
+        .map_err(|e| ResidentDnsTransportError::protocol(e.to_string()))?;
+    let mut encoded = if let Some(p) = injected.as_ref() {
+        let view = DnsPacketView::parse(wire)
             .map_err(|e| ResidentDnsTransportError::protocol(e.to_string()))?;
-        let request = DnsPacketView::parse(wire)
-            .map_err(|e| ResidentDnsTransportError::protocol(e.to_string()))?;
-        let bytes = crate::edns::ecs_query(&request, &prefix)
-            .map_err(ResidentDnsTransportError::protocol)?;
-        Some((prefix, bytes))
+        Some(crate::edns::ecs_query(&view, p).map_err(ResidentDnsTransportError::protocol)?)
     } else {
         None
     };
+    use ResidentDnsUpstreamScheme::{Http3, Https, Quic, Tls};
+    if matches!(u.scheme, Tls | Https | Quic | Http3)
+        && let Some(padded) = crate::edns::pad_query(encoded.as_deref().unwrap_or(wire))
+            .map_err(ResidentDnsTransportError::protocol)?
+    {
+        encoded = Some(padded);
+    }
     Ok(Outgoing {
         original: wire,
         trial,
         injected,
+        encoded,
     })
 }
 impl Outgoing<'_> {
     pub(super) fn payload(&self) -> &[u8] {
-        self.injected
-            .as_ref()
-            .map_or(self.original, |(_, bytes)| bytes)
+        self.encoded.as_deref().unwrap_or(self.original)
     }
     pub(super) fn finish(
         self,
         result: Result<Vec<u8>, ResidentDnsTransportError>,
     ) -> Result<Vec<u8>, ResidentDnsTransportError> {
         let mut response = result?;
-        if let Some((prefix, _)) = self.injected {
+        if let Some(prefix) = self.injected {
             let request = DnsPacketView::parse(self.original)
                 .map_err(|e| ResidentDnsTransportError::protocol(e.to_string()))?;
             let scope = crate::edns::finish_ecs(&request, &mut response, &prefix)
@@ -585,6 +564,10 @@ impl Outgoing<'_> {
                 }))
             });
         } else {
+            if self.encoded.is_some() && self.original[10..12] == [0, 0] {
+                crate::edns::remove_padding_offer(&mut response)
+                    .map_err(ResidentDnsTransportError::protocol)?;
+            }
             let _ = INJECTION.try_with(|state| state.set(None));
         }
         Ok(response)
