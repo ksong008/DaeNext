@@ -11,7 +11,7 @@ use storage::{
 use crate::{
     PersistedSubscriptionContent, PreparedSubscriptionNodes, PreparedSubscriptionPersist,
     PreparedSubscriptionRefresh, RejectedSubscriptionNode, SubscriptionSourceIdentity,
-    replace_prepared_subscription_nodes, subscription_write_guard,
+    subscription_write_guard,
 };
 
 pub struct SubscriptionRefreshPersist {
@@ -116,6 +116,7 @@ pub fn refresh_subscription_from_remote_with_callbacks<C: SubscriptionRefreshCal
                         "refreshOutcome": applied.refresh_outcome,
                         "sourceKind": applied.source_kind,
                         "sourceNodeCount": applied.source_node_count,
+                        "excludedNodeCount": applied.excluded_node_count,
                         "admittedNodeCount": applied.admitted_node_count,
                         "invalidNodeCount": applied.invalid_node_count,
                         "notAdmittedNodeCount": applied.not_admitted_node_count,
@@ -185,6 +186,7 @@ pub struct SubscriptionRefreshApplyResult {
     pub source_kind: &'static str,
     pub source_node_count: usize,
     pub admitted_node_count: usize,
+    pub excluded_node_count: usize,
     pub invalid_node_count: usize,
     pub not_admitted_node_count: usize,
     pub preserved_existing_nodes: bool,
@@ -201,7 +203,6 @@ pub fn apply_prepared_subscription_refresh_report(
     prepared: &PreparedSubscriptionRefresh,
     persist: Option<PersistedSubscriptionContent<'_>>,
 ) -> io::Result<SubscriptionCommitResult<SubscriptionRefreshApplyResult>> {
-    let admitted_node_count = prepared.nodes.admitted.len();
     let invalid_node_count = prepared
         .invalid_source_count
         .saturating_add(prepared.nodes.invalid.len());
@@ -216,6 +217,25 @@ pub fn apply_prepared_subscription_refresh_report(
     if !subscription_source_is_current(&tx, source)? {
         return Ok(SubscriptionCommitResult::Stale);
     }
+    // Use the latest rule in the same transaction as node reconciliation.
+    // An empty/invalid feed preserves old rows. Deliberately excluding every
+    // valid candidate must instead reconcile against an empty set.
+    let raw: Option<String> = tx
+        .query_row(
+            "SELECT exclude_keywords FROM subscriptions WHERE id=?1",
+            [source.id],
+            |row| row.get(0),
+        )
+        .map_err(sqlite_io_error)?;
+    let exclusions = crate::exclusions::Exclusions::new(raw.as_deref().unwrap_or_default());
+    let candidates: Vec<_> = prepared
+        .nodes
+        .admitted
+        .iter()
+        .filter(|node| !exclusions.matches(&node.parsed.display_name))
+        .collect();
+    let admitted_node_count = candidates.len();
+    let excluded_node_count = prepared.nodes.admitted.len() - admitted_node_count;
     let mut persisted = persist
         .map(|persist| PreparedSubscriptionPersist::prepare(source.id, persist))
         .transpose()?;
@@ -233,7 +253,7 @@ pub fn apply_prepared_subscription_refresh_report(
             )
         } else {
             let sync_result =
-                replace_prepared_subscription_nodes(&tx, source.id, &prepared.nodes.admitted)?;
+                crate::refresh_node_sync::sync_candidates(&tx, source.id, candidates.into_iter())?;
             fixed_updates = sync_result.fixed_updates;
             node_import_result.splice(0..0, sync_result.items);
             let outcome = if invalid_node_count != 0 || not_admitted_node_count != 0 {
@@ -247,7 +267,7 @@ pub fn apply_prepared_subscription_refresh_report(
         };
 
     let info = format!(
-        "subscription refresh {refresh_outcome}: source={}, sourceNodes={}, admitted={}, invalid={}, notAdmitted={}",
+        "subscription refresh {refresh_outcome}: source={}, sourceNodes={}, admitted={}, invalid={}, notAdmitted={}, excluded={excluded_node_count}",
         prepared.content_kind.as_str(),
         prepared.source_node_count,
         admitted_node_count,
@@ -293,6 +313,7 @@ pub fn apply_prepared_subscription_refresh_report(
             source_kind: prepared.content_kind.as_str(),
             source_node_count: prepared.source_node_count,
             admitted_node_count,
+            excluded_node_count,
             invalid_node_count,
             not_admitted_node_count,
             preserved_existing_nodes,

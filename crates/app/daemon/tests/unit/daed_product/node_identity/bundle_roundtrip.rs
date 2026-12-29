@@ -91,6 +91,7 @@ fn bundle_roundtrip_preserves_node_id_runtime_tag_and_group_binding() {
     let mut named = bundle.clone();
     let sub = &mut named["subscriptions"][0];
     sub["fetchDns"] = json!("https://feed-dns.invalid/custom");
+    sub["excludeKeywords"] = json!("test，剩余");
     sub["nodeDns"] = json!("tls://node-dns.invalid");
     for dns in named["dnss"].as_array_mut().unwrap() {
         dns["dns"] = json!("dns {}");
@@ -108,6 +109,7 @@ fn bundle_roundtrip_preserves_node_id_runtime_tag_and_group_binding() {
     );
     let restored = get_subscription_value(target.state(), 11).unwrap().unwrap();
     assert_eq!(restored["fetchDns"], "https://feed-dns.invalid/custom");
+    assert_eq!(restored["excludeKeywords"], "test，剩余");
     assert_eq!(restored["nodeDns"], "tls://node-dns.invalid");
 }
 

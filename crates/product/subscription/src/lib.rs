@@ -3,6 +3,8 @@ use std::sync::{Mutex, OnceLock};
 mod content;
 mod dedicated_dns;
 pub use dedicated_dns::validate_subscription_dns;
+mod exclusions;
+pub use exclusions::parse_exclude_keywords;
 pub mod fetch_error;
 mod fixed_pin;
 pub use fixed_pin::*;

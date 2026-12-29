@@ -43,6 +43,7 @@ pub struct NewSubscriptionRecord<'a> {
     pub tag: Option<&'a str>,
     pub use_proxy: bool,
     pub dns: crate::SubscriptionDnsUpdate,
+    pub exclude_keywords: Option<&'a str>,
     pub updated_at: &'a str,
 }
 
@@ -55,6 +56,7 @@ pub struct SubscriptionRecordUpdate<'a> {
     pub cron_enable: Option<bool>,
     pub use_proxy: Option<bool>,
     pub dns: crate::SubscriptionDnsUpdate,
+    pub exclude_keywords: Option<&'a str>,
     pub updated_at: &'a str,
 }
 
@@ -95,7 +97,7 @@ pub fn create_subscription_record(
         return Err(SubscriptionMutationError::TagConflict);
     }
     let result = conn.execute(
-        "INSERT INTO subscriptions(updated_at, link, cron_exp, cron_enable, status, info, tag, use_proxy, fetch_dns, node_dns) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        "INSERT INTO subscriptions(updated_at, link, cron_exp, cron_enable, status, info, tag, use_proxy, fetch_dns, node_dns, exclude_keywords) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             record.updated_at,
             record.link,
@@ -106,7 +108,8 @@ pub fn create_subscription_record(
             record.tag,
             record.use_proxy as i64,
             record.dns.fetch.flatten().map(|v| v.to_string()),
-            record.dns.node.flatten().map(|v| v.to_string())
+            record.dns.node.flatten().map(|v| v.to_string()),
+            record.exclude_keywords.filter(|s| !s.is_empty())
         ],
     );
     match result {
@@ -160,6 +163,7 @@ pub fn update_subscription_record(
              use_proxy = COALESCE(?6, use_proxy),
              fetch_dns = CASE WHEN ?9 THEN ?10 ELSE fetch_dns END,
              node_dns = CASE WHEN ?11 THEN ?12 ELSE node_dns END,
+             exclude_keywords = CASE WHEN ?13 IS NULL THEN exclude_keywords ELSE NULLIF(?13, '') END,
              updated_at = ?7
          WHERE id = ?8",
         params![
@@ -174,7 +178,8 @@ pub fn update_subscription_record(
             update.dns.fetch.is_some(),
             update.dns.fetch.flatten().map(|v| v.to_string()),
             update.dns.node.is_some(),
-            node_dns
+            node_dns,
+            update.exclude_keywords
         ],
     ) {
         Ok(updated) => updated,

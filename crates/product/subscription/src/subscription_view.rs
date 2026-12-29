@@ -13,7 +13,7 @@ pub fn list_subscriptions_value(state: &Path, expand_nodes: bool) -> io::Result<
     let conn = open_state_connection(state)?;
     let mut stmt = conn
         .prepare(
-            "SELECT id, updated_at, link, cron_exp, cron_enable, status, info, tag, use_proxy, fetch_dns, node_dns
+            "SELECT id, updated_at, link, cron_exp, cron_enable, status, info, tag, use_proxy, fetch_dns, node_dns, exclude_keywords
              FROM subscriptions ORDER BY id",
         )
         .map_err(sqlite_io_error)?;
@@ -42,7 +42,7 @@ pub fn list_subscriptions_value(state: &Path, expand_nodes: bool) -> io::Result<
 pub fn get_subscription_value(state: &Path, id: i64) -> io::Result<Option<Value>> {
     let conn = open_state_connection(state)?;
     conn.query_row(
-        "SELECT id, updated_at, link, cron_exp, cron_enable, status, info, tag, use_proxy, fetch_dns, node_dns
+        "SELECT id, updated_at, link, cron_exp, cron_enable, status, info, tag, use_proxy, fetch_dns, node_dns, exclude_keywords
          FROM subscriptions WHERE id = ?1",
         params![id],
         subscription_row_value,
@@ -65,6 +65,7 @@ pub fn subscription_row_value(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value
         "tag": row.get::<_, Option<String>>(7)?,
         "useProxy": row.get::<_, i64>(8)? != 0,
         "fetchDns": row.get::<_,Option<String>>(9)?,
+        "excludeKeywords": row.get::<_,Option<String>>(11)?,
         "nodeDns": row.get::<_,Option<String>>(10)?,
     }))
 }
