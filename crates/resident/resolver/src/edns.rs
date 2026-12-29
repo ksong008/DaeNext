@@ -278,12 +278,20 @@ pub(crate) struct StrippedSubnet {
 
 /// Validate EDNS option 8 before forwarding. Only remove it from a single
 /// final OPT, so no offsets in subsequent records or signatures can change.
+#[cfg(test)]
 pub(crate) fn client_subnet(
     request: &DnsPacketView<'_>,
     strip: bool,
 ) -> Result<Option<StrippedSubnet>, String> {
+    inspect_client_subnet(request, strip).map(|r| r.0)
+}
+
+pub(crate) fn inspect_client_subnet(
+    request: &DnsPacketView<'_>,
+    strip: bool,
+) -> Result<(Option<StrippedSubnet>, bool), String> {
     let Some(opt) = inspect(request)? else {
-        return Ok(None);
+        return Ok((None, false));
     };
     let packet = request.packet();
     let start = opt.offset + 11;
@@ -320,9 +328,12 @@ pub(crate) fn client_subnet(
         }
         pos = next;
     }
-    let Some(range) = range.filter(|_| strip) else {
-        return Ok(None);
+    let Some(range) = range else {
+        return Ok((None, false));
     };
+    if !strip {
+        return Ok((None, true));
+    }
     if end != packet.len()
         || request.answer_offset() != opt.offset
         || packet[6..12] != [0, 0, 0, 0, 0, 1]
@@ -333,16 +344,19 @@ pub(crate) fn client_subnet(
     if bits == 0 {
         // A recursive server may derive ECS from the transport peer when
         // option 8 is absent. Preserve FAMILY and the explicit zero length.
-        return Ok(None);
+        return Ok((None, true));
     }
     let v6 = packet[range.start + 5] == 2;
     let mut out = packet.to_vec();
     out.drain(range);
     let len = (out.len() - start) as u16;
     out[start - 2..start].copy_from_slice(&len.to_be_bytes());
-    Ok(Some(StrippedSubnet {
-        wire: out,
-        v6,
-        bits,
-    }))
+    Ok((
+        Some(StrippedSubnet {
+            wire: out,
+            v6,
+            bits,
+        }),
+        false,
+    ))
 }

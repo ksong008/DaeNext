@@ -113,7 +113,8 @@ pub(super) async fn record_accepted_dns_response_async(
             dns::hot_path::uncached_alias_path(response, &cache_key.base.qname)
                 .map_err(|e| Kind::Protocol.error(e.to_string()))?;
     }
-    if cache_key.base.view_id != 0 {
+    accepted.key.ecs_tag = cache_key.base.ecs_tag;
+    if cache_key.base.view_id != 0 || cache_key.base.ecs_tag != 0 {
         accepted.key.view_id = cache_key.base.view_id;
         accepted.entry.route_owner_key = accepted.key.to_string();
     }
@@ -237,6 +238,7 @@ pub fn dns_cache_key_for_request(request: &DnsPacketView<'_>) -> Result<DnsCache
     // The packet reader already returned a canonical name; retain its allocation.
     Ok(DnsCacheKey {
         view_id: 0,
+        ecs_tag: 0,
         qname,
         qtype: question.qtype(),
         qclass: question.qclass(),

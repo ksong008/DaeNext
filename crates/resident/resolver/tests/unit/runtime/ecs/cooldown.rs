@@ -3,6 +3,7 @@ use super::*;
 fn key(n: usize) -> DnsCacheKey {
     DnsCacheKey {
         view_id: 0,
+        ecs_tag: 0,
         qname: format!("n{n}.example."),
         qtype: 1,
         qclass: 1,

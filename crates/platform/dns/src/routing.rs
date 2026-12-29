@@ -158,6 +158,7 @@ impl RequestMatcher {
             self.domain_matcher.match_domain_bitmap(qname)
         };
         self.match_request_with_bitmap(qtype, &domain_bitmap)
+            .map(|m| m.0)
     }
 
     pub fn match_request_into(
@@ -166,6 +167,18 @@ impl RequestMatcher {
         qtype: u16,
         domain_bitmap: &mut Vec<u32>,
     ) -> Result<DnsRequestOutboundIndex, DnsError> {
+        self.match_request_rule_into(qname, qtype, domain_bitmap)
+            .map(|m| m.0)
+    }
+
+    /// Return the logical rule ordinal, independent of OR/AND expansion and
+    /// of the eight-bit outbound namespace. Fallback occupies the last ordinal.
+    pub fn match_request_rule_into(
+        &self,
+        qname: &str,
+        qtype: u16,
+        domain_bitmap: &mut Vec<u32>,
+    ) -> Result<(DnsRequestOutboundIndex, usize), DnsError> {
         domain_bitmap.resize(self.domain_matcher.bitmap_words(), 0);
         if qname.is_empty() {
             domain_bitmap.fill(0);
@@ -181,7 +194,8 @@ impl RequestMatcher {
         &self,
         qtype: u16,
         domain_bitmap: &[u32],
-    ) -> Result<DnsRequestOutboundIndex, DnsError> {
+    ) -> Result<(DnsRequestOutboundIndex, usize), DnsError> {
+        let mut rule = 0;
         let mut good_subrule = false;
         let mut bad_rule = false;
         for (index, match_set) in self.matches.iter().enumerate() {
@@ -201,8 +215,9 @@ impl RequestMatcher {
                 != DnsRequestOutboundIndex::LOGICAL_MASK.value()
             {
                 if !bad_rule {
-                    return Ok(upstream);
+                    return Ok((upstream, rule));
                 }
+                rule += 1;
                 bad_rule = false;
             }
         }

@@ -134,6 +134,9 @@ pub fn build_request_matcher(
     let rules = geodata
         .expand_request_qname_rules(&config.dns.routing.request.rules)
         .map_err(|err| format!("expand dns.routing.request geodata: {err}"))?;
+    if rules.len() != config.dns.routing.request.rules.len() {
+        return Err("DNS expansion changed the request policy ordinal".into());
+    }
     let mut domain_sets = Vec::new();
     let mut matches = Vec::new();
     for (index, rule) in rules.iter().enumerate() {
@@ -524,15 +527,22 @@ pub(super) fn request_action<'a>(
     plan: &'a ResidentDnsPlan,
     key: &DnsCacheKey,
 ) -> Result<&'a ResidentDnsRequestAction, String> {
+    request_decision(plan, key).map(|m| m.0)
+}
+
+pub(super) fn request_decision<'a>(
+    plan: &'a ResidentDnsPlan,
+    key: &DnsCacheKey,
+) -> Result<(&'a ResidentDnsRequestAction, usize), String> {
     let Some(matcher) = &plan.request_matcher else {
-        return Ok(&plan.request_default_action);
+        return Ok((&plan.request_default_action, 0));
     };
     let outbound = DNS_ROUTING_BITMAP_SCRATCH.with(|scratch| {
         matcher
-            .match_request_into(&key.qname, key.qtype, &mut scratch.borrow_mut())
+            .match_request_rule_into(&key.qname, key.qtype, &mut scratch.borrow_mut())
             .map_err(|err| format!("match dns.routing.request: {err}"))
     })?;
-    request_action_from_index(plan, outbound)
+    Ok((request_action_from_index(plan, outbound.0)?, outbound.1))
 }
 
 #[cfg(feature = "test-support")]

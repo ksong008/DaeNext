@@ -13,6 +13,8 @@ test-scalar-udp-send = ["datapath/test-scalar-udp-send"]
 dns-runtime-tests = ["lifecycle/test-support", "proxy-model/test-support"]
 
 [dependencies]
+arc-swap.workspace = true
+smallvec = "1.15"
 config.workspace = true
 datapath.workspace = true
 dns.workspace = true

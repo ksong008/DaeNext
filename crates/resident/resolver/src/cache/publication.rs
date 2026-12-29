@@ -45,6 +45,7 @@ impl History {
                     qtype,
                     qclass: key.qclass,
                     view_id: key.view_id,
+                    ecs_tag: key.ecs_tag,
                 })
         };
         entry

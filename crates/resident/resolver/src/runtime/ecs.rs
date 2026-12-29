@@ -8,8 +8,12 @@ use std::time::Duration;
 
 mod cooldown;
 mod diagnostics;
+mod policies;
 mod probe;
+mod snapshot;
+mod tags;
 use diagnostics::Events;
+pub(super) use policies::unwrap_routes;
 
 const PARTITION: u32 = 1 << 31;
 pub(super) fn managed(id: u32) -> bool {
@@ -23,9 +27,8 @@ pub(super) struct Policy {
     pub(super) settings: Settings,
     probes: probe::Registry,
     cooldown: cooldown::Registry,
-    // IDs are local to a DNS generation and never recycled. Using the existing
-    // base namespace also isolates negative answers, aliases and route owners.
-    partitions: Mutex<BTreeMap<PartitionKey, u32>>,
+    policies: policies::Policies,
+    partitions: Mutex<tags::Handles>,
     redirects: bool,
     events: Events,
 }
@@ -39,9 +42,13 @@ struct Pinned {
 
 pub(super) struct Session {
     policy: Arc<Policy>,
+    rule: usize,
+    router: Option<Arc<ResidentDnsUpstreamRouter>>,
+    mark: u32,
+    started: Instant,
     forwarders: Arc<ResidentDnsForwarderCache>,
     pins: BTreeMap<u8, Pinned>,
-    expected: BTreeMap<u8, Option<Prefix>>,
+    expected: smallvec::SmallVec<[(u8, Option<Prefix>); 1]>,
     changed: AtomicBool,
     retried: AtomicBool,
     downgraded: AtomicBool,
@@ -60,6 +67,7 @@ impl Policy {
         if !settings.enabled {
             return Ok(None);
         }
+        let policies = policies::Policies::compile(config, &settings)?;
         let probes = probe::Registry::new(config, &settings)?;
         let response = &config.dns.routing.response;
         let terminal = |name: &str| matches!(name, "accept" | "reject");
@@ -72,6 +80,7 @@ impl Policy {
             .any(|f| !terminal(&f.name));
         Ok(Some(Arc::new(Self {
             settings,
+            policies,
             probes,
             cooldown: cooldown::Registry::default(),
             partitions: Mutex::default(),
@@ -84,27 +93,24 @@ impl Policy {
         self.probes.shutdown();
     }
 
-    fn partition(&self, values: &BTreeMap<u8, Option<Prefix>>) -> Option<u32> {
-        let mut map = self.partitions.lock().ok()?;
-        let key = values.iter().map(|(k, v)| (*k, *v)).collect::<Vec<_>>();
-        if let Some(id) = map.get(&key) {
-            return Some(*id);
+    fn partition(&self, values: &[(u8, Option<Prefix>)]) -> Option<u64> {
+        let first = values.first()?.1;
+        if values.iter().all(|v| v.1 == first)
+            && let Some(tag) = tags::encode(first)
+        {
+            return Some(tag);
         }
-        if map.len() >= 4096 {
-            return None;
-        }
-        let id = PARTITION + 1 + map.len() as u32;
-        map.insert(key, id);
-        Some(id)
+        self.partitions.lock().ok()?.intern(values.to_vec())
     }
 
     pub(super) fn prepare(
         self: &Arc<Self>,
         plan: &ResidentDnsPlan,
         action: &ResidentDnsRequestAction,
-        request: &DnsPacketView<'_>,
+        started: Instant,
         key: &mut ResidentDnsResponseCacheKey,
         stripped: Option<&crate::edns::StrippedSubnet>,
+        rule: usize,
     ) -> Option<Session> {
         let members = match action {
             ResidentDnsRequestAction::Upstream(u) => std::slice::from_ref(u),
@@ -112,19 +118,26 @@ impl Policy {
             _ => return None,
         };
         if !self.redirects
-            && members
-                .iter()
-                .all(|u| matches!(self.settings.for_tag(&u.tag), Mode::Off))
+            && members.iter().all(|u| {
+                matches!(self.policies.get(rule, u).mode, Mode::Off)
+                    && !self.policies.override_at(rule)
+            })
         {
             return None;
         }
         // Nonempty client options (including client ECS) stay opaque and unshared.
-        dns::DnsRequestReuse::from_request(request)?;
+        if !key.reusable() {
+            return None;
+        }
         let mut session = Session {
             policy: Arc::clone(self),
+            rule,
+            router: plan.upstream_router.clone(),
+            mark: plan.mark,
+            started,
             forwarders: Arc::clone(&plan.forwarders),
             pins: BTreeMap::new(),
-            expected: BTreeMap::new(),
+            expected: Default::default(),
             changed: AtomicBool::new(false),
             retried: AtomicBool::new(false),
             downgraded: AtomicBool::new(false),
@@ -141,23 +154,17 @@ impl Policy {
                     let value = value.filter(|p| {
                         !self.cooldown.active(u.index)
                             || !matches!(
-                                self.cooldown.check(
-                                    u.index,
-                                    *p,
-                                    &key.base,
-                                    std::time::Instant::now(),
-                                    false
-                                ),
+                                self.cooldown.check(u.index, *p, &key.base, started, false),
                                 cooldown::Decision::Plain
                             )
                     });
-                    session.expected.insert(u.index, value);
+                    session.expected.push((u.index, value));
                 }
                 None => stable = false,
             }
         }
         if let Some(id) = stable.then(|| self.partition(&session.expected)).flatten() {
-            key.base.view_id = id;
+            key.base.ecs_tag = id;
         } else {
             // Unknown/mixed candidate prefixes: do not guess a shared result.
             key.base.view_id = PARTITION;
@@ -178,6 +185,10 @@ fn tcp_only(s: ResidentDnsUpstreamScheme) -> bool {
 }
 
 impl Session {
+    fn expected(&self, index: u8) -> Option<&Option<Prefix>> {
+        self.expected.iter().find(|m| m.0 == index).map(|m| &m.1)
+    }
+
     fn limit(&self, prefix: Option<Prefix>) -> Option<Prefix> {
         let Some((v6, bits)) = self.client_limit else {
             return prefix;
@@ -190,7 +201,8 @@ impl Session {
     }
 
     fn prefix(&self, u: &ResidentDnsUpstream, t: &Target) -> Option<Prefix> {
-        self.limit(match self.policy.settings.for_tag(&u.tag) {
+        let slot = self.policy.policies.get(self.rule, u);
+        self.limit(match &slot.mode {
             Mode::Off => None,
             Mode::Manual { v4, v6 } => {
                 if t.target.is_ipv4() {
@@ -199,25 +211,65 @@ impl Session {
                     *v6
                 }
             }
-            Mode::Auto if tcp_only(u.scheme) => self.policy.probes.lookup(
-                t,
-                &self.forwarders,
-                u,
-                self.sequence,
-                &self.policy.events,
-            ),
-            Mode::Auto => None,
+            Mode::Auto if !tcp_only(u.scheme) => None,
+            _ => {
+                let target = self.egress(&slot.mode, t)?;
+                self.policy.probes.lookup(
+                    &target,
+                    &self.forwarders,
+                    u,
+                    self.sequence,
+                    &self.policy.events,
+                    slot,
+                    self.started,
+                )
+            }
         })
     }
 
+    fn egress(&self, mode: &Mode, t: &Target) -> Option<Target> {
+        let target = t.target;
+        let selection = match mode {
+            Mode::Direct => ResidentDnsUpstreamSelection::Direct { mark: self.mark },
+            Mode::ProxyGroup(_) | Mode::Node(_) => {
+                let net = if target.is_ipv6() {
+                    NetworkType::TCP6
+                } else {
+                    NetworkType::TCP4
+                };
+                let binding = self
+                    .router
+                    .as_ref()?
+                    .proxy_selector
+                    .ecs_binding(mode, net)?;
+                ResidentDnsUpstreamSelection::Proxy {
+                    binding: binding.with_route_socket_mark(self.mark),
+                }
+            }
+            Mode::Auto => return Some(t.clone()),
+            _ => return None,
+        };
+        Some(Target { target, selection })
+    }
     fn prepare_member(
         &mut self,
         plan: &ResidentDnsPlan,
         u: &ResidentDnsUpstream,
     ) -> Option<Option<Prefix>> {
-        let mode = self.policy.settings.for_tag(&u.tag);
+        let mode = &self.policy.policies.get(self.rule, u).mode;
         if matches!(mode, Mode::Off) || matches!(mode, Mode::Auto) && !tcp_only(u.scheme) {
             return Some(None);
+        }
+        if let Some(target) = u.target.literal_addr
+            && (!matches!(mode, Mode::Auto) || self.router.is_none())
+        {
+            return Some(self.prefix(
+                u,
+                &Target {
+                    target,
+                    selection: ResidentDnsUpstreamSelection::Direct { mark: self.mark },
+                },
+            ));
         }
         let addrs: Arc<[SocketAddr]> = match u.target.literal_addr {
             Some(a) => Arc::from([a]),
@@ -230,6 +282,19 @@ impl Session {
                 .iter()
                 .all(|a| a.is_ipv4() == first)
                 .then(|| self.limit(if first { *v4 } else { *v6 }));
+        }
+        if !matches!(mode, Mode::Auto) {
+            let target = *addrs.first()?;
+            if !addrs.iter().all(|addr| addr.is_ipv4() == target.is_ipv4()) {
+                return None;
+            }
+            return Some(self.prefix(
+                u,
+                &Target {
+                    target,
+                    selection: ResidentDnsUpstreamSelection::Direct { mark: self.mark },
+                },
+            ));
         }
         let proto = L4Proto::Tcp;
         let (targets, failures) =
@@ -440,7 +505,7 @@ pub(super) fn outgoing<'a>(
                 return None;
             }
             let mut current = s.prefix(u, t);
-            if let Some(expected) = s.expected.get(&u.index)
+            if let Some(expected) = s.expected(u.index)
                 && *expected != current
             {
                 // A background probe may complete between cache lookup and

@@ -81,7 +81,65 @@ impl ResidentDnsProxyGroupSelector {
     }
 }
 
+impl ResidentDnsProxyGroupSelector {
+    fn ecs_node(&self, name: &str) -> Option<ResidentProxyBinding> {
+        let tag;
+        let name = if !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit()) {
+            tag = format!("__daed_node_{name}");
+            &tag
+        } else {
+            name
+        };
+        let mut matched = self.proxy_groups.values().filter_map(|g| {
+            let index = *g.candidate_index_by_node_tag.get(name)?;
+            Some(&g.candidates.get(index)?.binding)
+        });
+        let first = matched.next()?;
+        matched
+            .all(|b| {
+                b.plan().graph_link_hash == first.plan().graph_link_hash
+                    && b.effective_socket_mark() == first.effective_socket_mark()
+            })
+            .then(|| first.clone())
+    }
+}
+
 impl resolver::ResidentDnsProxySelector for ResidentDnsProxyGroupSelector {
+    fn validate_ecs(&self, target: &config::ecs::Mode) -> Result<(), String> {
+        use config::ecs::Mode;
+        match target {
+            Mode::Node(name) if self.ecs_node(name).is_none() => Err(format!(
+                "DNS ECS node {name} is missing or ambiguous in admitted candidates"
+            )),
+            Mode::ProxyGroup(name)
+                if !self.proxy_groups.values().any(|g| g.group_name == *name) =>
+            {
+                Err(format!("DNS ECS proxy group {name} is unavailable"))
+            }
+            _ => Ok(()),
+        }
+    }
+    fn ecs_binding(
+        &self,
+        target: &config::ecs::Mode,
+        net: NetworkType,
+    ) -> Option<ResidentProxyBinding> {
+        use config::ecs::Mode;
+        match target {
+            Mode::Node(name) => self.ecs_node(name),
+            Mode::ProxyGroup(name) => {
+                let g = self.proxy_groups.values().find(|g| g.group_name == *name)?;
+                if matches!(g.group_policy, ResidentGroupPolicyPlan::Random)
+                    && g.candidates.len() > 1
+                {
+                    return None;
+                }
+                g.select_proxy_for_tcp_runtime_detail(net, true).ok()
+            }
+            _ => None,
+        }
+    }
+
     fn select(
         &self,
         outbound: u8,

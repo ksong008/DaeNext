@@ -14,6 +14,8 @@ pub(super) fn lookup_scoped_response_snapshot(
     }
     if stored.entry.lookup_deadline(ignore_fixed_ttl) > now_unix {
         state.stats.hit_total += 1;
+        state.access = state.access.wrapping_add(1);
+        stored.access = state.access;
         stored.metadata.referenced = true;
         stored.metadata.heat = stored.metadata.heat.saturating_add(1);
         let refresh = !stored.refresh_attempted
@@ -153,6 +155,7 @@ pub(super) fn cache_entry_bytes(key: &ResidentDnsResponseCacheKey, entry: &DnsCa
     size_of::<ResidentDnsResponseCacheKey>()
         + size_of::<Arc<ResidentDnsResponseCacheKey>>()
         + size_of::<ResidentDnsStoredCacheEntry>()
+        + size_of::<buckets::Bucket>()
         + size_of::<ResidentDnsCacheDeadline>()
         + size_of::<DnsCacheEntry>()
         + key.base.qname.capacity()
@@ -185,9 +188,11 @@ pub(super) fn insert_cache_entry(
             .insert((entry.cache_expires_at(), Arc::clone(&deadline.key)));
     }
     state.retained_bytes += bytes;
+    state.access = state.access.wrapping_add(1);
     state.entries.insert(
         key,
         ResidentDnsStoredCacheEntry {
+            access: state.access,
             entry,
             deadline,
             bytes,

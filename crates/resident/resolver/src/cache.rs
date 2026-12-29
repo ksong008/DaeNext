@@ -22,6 +22,7 @@ use self::deadline_index::{ResidentDnsCacheDeadline, ResidentDnsCacheDeadlineInd
 mod maintenance;
 use self::maintenance::lock_cache_shard;
 
+mod buckets;
 mod entries;
 mod wire;
 use wire::WireLayout;
@@ -118,7 +119,8 @@ enum StoreMode {
 
 #[derive(Debug, Default)]
 struct ResidentDnsRuntimeCacheState {
-    entries: BTreeMap<Arc<ResidentDnsResponseCacheKey>, ResidentDnsStoredCacheEntry>,
+    entries: buckets::Buckets,
+    access: u64,
     deadlines: ResidentDnsCacheDeadlineIndex,
     stats: DnsCacheStats,
     next_sweep_unix: i64,
@@ -130,6 +132,7 @@ struct ResidentDnsRuntimeCacheState {
 
 #[derive(Debug)]
 struct ResidentDnsStoredCacheEntry {
+    access: u64,
     entry: Arc<DnsCacheEntry>,
     deadline: ResidentDnsCacheDeadline,
     bytes: usize,
@@ -217,6 +220,10 @@ impl ResidentDnsResponseCacheKey {
     pub fn with_request(mut self, request: &DnsPacketView<'_>) -> Self {
         self.reuse = dns::DnsRequestReuse::from_request(request);
         self
+    }
+
+    pub(crate) fn reusable(&self) -> bool {
+        self.reuse.is_some()
     }
 
     pub(crate) fn bypass_reuse(&mut self) {
@@ -497,7 +504,10 @@ impl ResidentDnsRuntimeCache {
     }
 
     fn shard_index(&self, key: &DnsCacheKey) -> usize {
-        (self.shard_hasher.hash_one(key) as usize) % self.shards.len()
+        (self
+            .shard_hasher
+            .hash_one((key.view_id, &key.qname, key.qtype, key.qclass)) as usize)
+            % self.shards.len()
     }
 
     fn shard(&self, key: &DnsCacheKey) -> &Mutex<ResidentDnsRuntimeCacheState> {
@@ -692,9 +702,10 @@ impl ResidentDnsRuntimeCache {
         // older views must not revive it after a later capacity eviction.
         let mut replace = false;
         let mut conflicts = Vec::new();
-        for (candidate, stored) in state.entries.range::<ResidentDnsResponseCacheKey, _>(
-            ResidentDnsResponseCacheKey::first_for_base(&key.base)..,
-        ) {
+        for (candidate, stored) in state
+            .entries
+            .scoped(ResidentDnsResponseCacheKey::first_for_base(&key.base))
+        {
             if candidate.base != key.base {
                 break;
             }
@@ -790,7 +801,7 @@ impl ResidentDnsRuntimeCache {
         let first_scoped_key = ResidentDnsResponseCacheKey::first_for_base(key);
         Ok(state
             .entries
-            .range::<ResidentDnsResponseCacheKey, _>(first_scoped_key..)
+            .scoped(first_scoped_key)
             .take_while(|(candidate, _)| &candidate.base == key)
             .any(|(candidate, stored)| {
                 candidate.emergency_epoch().is_none()
@@ -963,6 +974,22 @@ impl ResidentDnsRuntimeCache {
         if replace && !restore {
             remove_cache_entry_shared(&mut state, &key);
         }
+        if let Some(victim) = state.entries.victim(&key, now_unix) {
+            if restore && entry.cache_expires_at() <= now_unix {
+                return false;
+            }
+            let expired = state
+                .entries
+                .get(&victim)
+                .is_some_and(|v| v.deadline.expires_at <= now_unix);
+            remove_cache_entry_shared(&mut state, &victim);
+            state.stats.remove_callback_total += 1;
+            if expired {
+                state.stats.expired_removal_total += 1;
+            } else {
+                state.capacity_evictions += 1;
+            }
+        }
         evict_entries(&mut state, now_unix, limit, byte_limit - bytes);
         insert_cache_entry(&mut state, key, entry, bytes, stale_until, metadata);
         let earlier = previous_deadline
@@ -991,7 +1018,7 @@ impl ResidentDnsRuntimeCache {
         let first_scoped_key = ResidentDnsResponseCacheKey::first_for_base(key);
         let scoped_keys = state
             .entries
-            .range::<ResidentDnsResponseCacheKey, _>(first_scoped_key..)
+            .scoped(first_scoped_key)
             .map(|(candidate, _)| candidate)
             .take_while(|candidate| &candidate.base == key)
             .cloned()

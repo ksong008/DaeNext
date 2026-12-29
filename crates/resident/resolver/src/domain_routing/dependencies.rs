@@ -14,6 +14,7 @@ pub(super) fn named(key: &DnsCacheKey, name: &str, kind: u16) -> DnsCacheKey {
         qname: name.to_owned(),
         qtype: kind,
         view_id: key.view_id,
+        ecs_tag: key.ecs_tag,
         qclass: key.qclass,
     }
 }

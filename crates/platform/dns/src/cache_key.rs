@@ -5,6 +5,8 @@ use std::hash::{Hash, Hasher};
 pub struct DnsCacheKey {
     /// Zero is the default resolver view. Named policy views never cross reloads.
     pub view_id: u32,
+    /// Effective EDNS subnet or process-unique composite. Zero is plain DNS.
+    pub ecs_tag: u64,
     pub qname: String,
     pub qtype: u16,
     pub qclass: u16,
@@ -21,6 +23,7 @@ impl DnsCacheKey {
     pub fn new(qname: impl AsRef<str>, qtype: u16, qclass: u16) -> Self {
         Self {
             view_id: 0,
+            ecs_tag: 0,
             qname: canonical_name_lowercase(qname.as_ref()),
             qtype,
             qclass,
@@ -29,6 +32,7 @@ impl DnsCacheKey {
 
     pub fn matches_view(&self, view: DnsCacheKeyView<'_>) -> bool {
         self.view_id == 0
+            && self.ecs_tag == 0
             && self.qtype == view.qtype
             && self.qclass == view.qclass
             && canonical_name_eq_ignore_ascii_case(&self.qname, view.qname)
@@ -38,6 +42,9 @@ impl DnsCacheKey {
 impl Hash for DnsCacheKey {
     fn hash<H: Hasher>(&self, state: &mut H) {
         hash_dns_cache_key_parts(&self.qname, self.qtype, self.qclass, state);
+        if self.ecs_tag != 0 {
+            self.ecs_tag.hash(state);
+        }
         if self.view_id != 0 {
             self.view_id.hash(state);
         }
@@ -55,6 +62,9 @@ impl fmt::Display for DnsCacheKey {
         write!(f, "{}|{}|{}", self.qname, self.qtype, self.qclass)?;
         if self.view_id != 0 {
             write!(f, "|view={}", self.view_id)?;
+        }
+        if self.ecs_tag != 0 {
+            write!(f, "|ecs={:016x}", self.ecs_tag)?;
         }
         Ok(())
     }

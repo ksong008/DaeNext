@@ -24,7 +24,7 @@ fn compact_snapshot_preserves_fingerprint_bytes_and_config() {
     )
     .unwrap();
     let routing = "routing {\ndport(53) -> second\nfallback: first\n}";
-    let data = runtime_resources(&conn, routing).unwrap();
+    let data = runtime_resources(&conn, routing, "").unwrap();
     let full = load_active_runtime_resources(&conn, routing).unwrap();
     assert_eq!(data.group_ids, vec![1, 3]);
     assert_eq!(data.group_version_sum, 9);
@@ -100,4 +100,24 @@ fn ordered_tags_preserve_legacy_fallback_and_first_occurrence_across_threshold()
         }
         assert_eq!(runtime_group_node_tags(&group), expected);
     }
+}
+
+#[test]
+fn ecs_only_references_extend_the_selected_snapshot() {
+    let conn = Connection::open_in_memory().unwrap();
+    storage::apply_state_schema(&conn).unwrap();
+    conn.execute_batch("INSERT INTO groups(id,name,policy,version) VALUES (1,'dns_only','fixed',7),(2,'ignored','fixed',9);
+        INSERT INTO nodes(id,link,name,address,protocol) VALUES (1,'socks5://a:111','A','a','socks5');
+        INSERT INTO group_nodes(group_id,node_id) VALUES (1,1);").unwrap();
+    let dns = "upstream {\n main: 'tcp://8.8.8.8'\n}\necs {\n enabled: 'true'\n proxy_probe: 'https://1.1.1.1'\n}\nrouting {\n request {\n # proxy_group:ignored\n fallback: route(main, ecs:'proxy_group:dns_only')\n }\n}";
+    let data = runtime_resources(&conn, "fallback: direct", dns).unwrap();
+    assert_eq!(data.group_ids, [1]);
+    assert_eq!(data.group_version_sum, 7);
+    assert_eq!(data.nodes[0].runtime_tag, "__daed_node_1");
+    assert!(
+        runtime_resources(&conn, "fallback: direct", &dns.replace("'true'", "'false'"))
+            .unwrap()
+            .groups
+            .is_empty()
+    );
 }

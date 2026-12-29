@@ -19,7 +19,7 @@ type LiteralTable = [OnceLock<Box<LiteralRoutes>>; 256];
 pub struct ResidentDnsUpstreamRouter {
     routing_matcher: RoutingMatcher,
     literals: Option<Arc<LiteralTable>>,
-    proxy_selector: Arc<dyn ResidentDnsProxySelector>,
+    pub(super) proxy_selector: Arc<dyn ResidentDnsProxySelector>,
     pub so_mark_from_dae: u32,
     health_resuscitation: Option<Arc<dyn ResidentHealthResuscitation>>,
 }

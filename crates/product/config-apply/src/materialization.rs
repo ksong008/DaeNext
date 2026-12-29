@@ -161,7 +161,7 @@ impl RuntimeInputs {
         let dns = required_selected_section_raw(conn, SectionKind::Dns)?;
         let routing = required_selected_section_raw(conn, SectionKind::Routing)?;
         let dependency_started = Instant::now();
-        let resources = runtime_resources(conn, &routing.2)?;
+        let resources = runtime_resources(conn, &routing.2, &dns.2)?;
         let dependency_resolution_ns = elapsed_nanos(dependency_started);
         let group_ids = resources
             .group_ids

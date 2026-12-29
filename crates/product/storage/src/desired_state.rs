@@ -62,13 +62,14 @@ pub fn runtime_desired_state_revision_from_connection(
     let routing_text = product_render_routing_section(
         (!routing.2.trim().is_empty()).then_some(routing.2.as_str()),
     );
-    let referenced_groups =
-        product_referenced_group_names_from_routing(&routing_text).ok_or_else(|| {
+    let mut referenced_groups = product_referenced_group_names_from_routing(&routing_text)
+        .ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
                 "selected routing could not be parsed while resolving runtime groups",
             )
         })?;
+    referenced_groups.extend(service_base::product_dns_egress_groups(&dns.2)?);
     let (group_ids, group_version_sum) = group_revision(connection, &referenced_groups)?;
     Ok(RuntimeDesiredStateRevision::new(
         config.0,

@@ -150,6 +150,7 @@ pub(super) async fn handle_resident_dns_request_without_preference_trace(
 ) -> Result<ResidentDnsQueryResult, String> {
     let base = DnsCacheKey {
         view_id: 0,
+        ecs_tag: 0,
         qname: trace.qname.clone(),
         qtype: trace.qtype,
         qclass: trace.qclass,
@@ -180,10 +181,10 @@ async fn resolve(
     if let Some(rule) = rule {
         base.view_id = rule.id;
     }
-    let action = match rule.map(|r| &r.action) {
-        Some(views::Action::Resolve(action)) => action,
-        Some(_) => &ResidentDnsRequestAction::Reject,
-        None => routing::request_action(plan, &base)?,
+    let (action, rule_index) = match rule.map(|r| &r.action) {
+        Some(views::Action::Resolve(action)) => (action, 0),
+        Some(_) => (&ResidentDnsRequestAction::Reject, 0),
+        None => routing::request_decision(plan, &base)?,
     };
     if let Some(t) = trace.as_deref_mut() {
         t.set_request_action(action);
@@ -260,7 +261,13 @@ async fn resolve(
         .as_ref()
         .filter(|_| terminating && base.view_id == 0 && base.qclass == 1);
     let stripped = match policy {
-        Some(p) => crate::edns::client_subnet(request, p.settings.strip)?,
+        Some(p) => {
+            let (stripped, kept) = crate::edns::inspect_client_subnet(request, p.settings.strip)?;
+            if kept {
+                p.report_client(action, request.packet());
+            }
+            stripped
+        }
         None => None,
     };
     let request = match &stripped {
@@ -277,8 +284,16 @@ async fn resolve(
     };
     let mut key = response_cache::scoped_key(base, request, action, original_dst);
     let primary_question = terminating && stripped.is_none() && key.base.view_id == 0;
-    let session =
-        policy.and_then(|p| p.prepare(plan, action, request, &mut key, stripped.as_ref()));
+    let session = policy.and_then(|p| {
+        p.prepare(
+            plan,
+            action,
+            started,
+            &mut key,
+            stripped.as_ref(),
+            rule_index,
+        )
+    });
     if stripped.is_some() {
         key.bypass_reuse();
     }
@@ -297,6 +312,8 @@ async fn resolve(
         }
         if recursive
             && key.base.view_id == 0
+            && session.is_none()
+            && key.base.ecs_tag == 0
             && hit.refresh
             && let Some(queue) = &plan.prefetch
             && plan.cache.claim_prefetch(&key, &hit.entry)
@@ -347,6 +364,7 @@ async fn resolve(
             let key = ResidentDnsResponseCacheKey::new(
                 DnsCacheKey {
                     view_id: 0,
+                    ecs_tag: 0,
                     ..key.base
                 },
                 ResidentDnsResponseCacheScope::Emergency(epoch),

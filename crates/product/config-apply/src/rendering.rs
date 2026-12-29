@@ -27,7 +27,12 @@ pub fn render_runtime_config(
 ) -> io::Result<String> {
     let routing_text = render_routing_section(routing.filter(|raw| !raw.trim().is_empty()));
     let mut out = config_header(generated_at, config, dns, &routing_text);
-    let referenced_groups = referenced_group_names_from_routing(&routing_text);
+    let mut referenced_groups = referenced_group_names_from_routing(&routing_text);
+    if let Some(names) = &mut referenced_groups {
+        names.extend(service_base::product_dns_egress_groups(
+            dns.unwrap_or_default(),
+        )?);
+    }
     out.push_str(&render_node_section(nodes));
     out.push_str("\n\n# local product groups\n");
     out.push_str(&render_group_section(groups, referenced_groups.as_ref())?);

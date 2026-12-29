@@ -617,6 +617,9 @@ pub fn build_resident_dns_plan_with_refresh_interval(
     refresh_interval: std::time::Duration,
 ) -> Result<ResidentDnsPlan, String> {
     let so_mark_from_dae = effective_so_mark_from_dae(config.global.so_mark_from_dae);
+    let ecs = ecs::Policy::compile(config)?;
+    let unwrapped = ecs::unwrap_routes(config)?;
+    let config = unwrapped.as_ref().unwrap_or(config);
     let named = named::Resolvers::new(config)?;
     let expanded = named.expand_config(config)?;
     let config = expanded.as_ref().unwrap_or(config);
@@ -635,7 +638,7 @@ pub fn build_resident_dns_plan_with_refresh_interval(
     let emergency = emergency::Emergency::compile(config, &upstreams, so_mark_from_dae)?;
     Ok(ResidentDnsPlan {
         emergency,
-        ecs: ecs::Policy::compile(config)?,
+        ecs,
         views: Arc::new(views::Views::compile(config, &named, &upstreams)?),
         prefetch: config
             .dns

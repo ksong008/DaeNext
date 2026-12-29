@@ -69,7 +69,9 @@ async fn on_demand_paths_coalesce_before_io_and_separate_families() {
                 &f,
                 registry.direct.as_ref().unwrap(),
                 registry.next_sequence(),
-                &Events::default()
+                &Events::default(),
+                &policies::Slot::test_auto(),
+                Instant::now()
             ),
             None
         )
@@ -132,7 +134,7 @@ async fn tcp_uses_observed_prefix_for_selected_mark_without_external_probes() {
     .unwrap();
     assert!(response.unwrap().ends_with(&[192, 0, 2, 7]));
     assert_eq!(plan.cache.entry_count().unwrap(), 1);
-    assert_eq!(plan.cache.snapshot_for_reload().unwrap().entry_count(), 0);
+    assert_eq!(plan.cache.snapshot_for_reload().unwrap().entry_count(), 1);
 }
 
 #[tokio::test]
@@ -305,12 +307,103 @@ async fn observed_prefix_respects_client_limit_on_wire_and_in_partition() {
         assert_eq!(answer[3] & 15, 0);
         assert_eq!(DnsPacketView::parse(&answer).unwrap().answer_count(), 1);
         assert!(answer.windows(4).any(|v| v == [192, 0, 2, 7]));
-        let parts = plan.ecs.as_ref().unwrap().partitions.lock().unwrap();
-        if bits == 0 {
-            assert!(parts.is_empty());
-        } else {
-            assert!(parts.contains_key(&vec![(0, observed_prefix(b"8.8.4.37", false, bits))]));
+        if bits > 0 {
+            let p = observed_prefix(b"8.8.4.37", false, bits);
+            assert_eq!(tags::decode(tags::encode(p).unwrap()), p);
         }
         assert_eq!(plan.cache.entry_count().unwrap(), 0);
     }
+}
+
+#[test]
+fn policy_subscriptions_share_observations_and_isolate_late_completion() {
+    let addr: SocketAddr = "127.0.0.1:53".parse().unwrap();
+    let cfg = crate::runtime::ecs::tests::configured(
+        addr,
+        "enabled: 'true'\ndefault: 'auto'\ndirect_probe: 'https://8.8.8.8/ip'",
+    );
+    let r = Registry::new(&cfg, &Settings::parse(&cfg.dns).unwrap()).unwrap();
+    let f = Arc::new(ResidentDnsForwarderCache::default());
+    let target = |mark| Target {
+        target: addr,
+        selection: Direct { mark },
+    };
+    let a = target(1);
+    let b = target(2);
+    let now = Instant::now();
+    let one = observed_prefix(b"8.8.4.4", false, 24);
+    let two = observed_prefix(b"1.1.1.1", false, 24);
+    let mut table = r.observations.lock().unwrap();
+    for (target, p) in [(&a, one), (&b, two)] {
+        let mut e = Observation::empty(now);
+        e.finish(now, r.interval, p);
+        table.entries.insert(Path::new(target), e);
+    }
+    drop(table);
+    let first = policies::Slot::test_auto();
+    let mut second = policies::Slot::test_auto();
+    second.id = 1;
+    let lookup = |target: &Target, slot: &policies::Slot| {
+        r.lookup(
+            target,
+            &f,
+            r.direct.as_ref().unwrap(),
+            r.next_sequence(),
+            &Events::default(),
+            slot,
+            Instant::now(),
+        )
+    };
+    assert_eq!(lookup(&a, &first), one);
+    assert_eq!(lookup(&a, &second), one);
+    assert_eq!(lookup(&b, &first), two);
+    {
+        let mut table = r.observations.lock().unwrap();
+        let old = table.entries.get_mut(&Path::new(&a)).unwrap();
+        assert_eq!(old.users.len(), 1);
+        old.publish();
+        assert_eq!(first.snapshots[0].read(&b, now), Some(two));
+        assert_eq!(second.snapshots[0].read(&a, now), Some(one));
+        assert_eq!(first.snapshots[0].read(&b, now + r.interval), None);
+        assert_eq!(first.snapshots[1].read(&a, now), None);
+    }
+    assert_eq!(lookup(&a, &first), one);
+    let mut table = r.observations.lock().unwrap();
+    assert_eq!(table.entries[&Path::new(&a)].users.len(), 2);
+    assert!(table.entries[&Path::new(&b)].idle_since.is_some());
+    table.reap(Instant::now() + RETAIN + Duration::from_secs(1));
+    assert!(!table.entries.contains_key(&Path::new(&b)));
+    assert_eq!(table.entries.len(), 1);
+}
+
+#[test]
+fn atomic_read_never_pairs_an_old_binding_with_a_new_tag() {
+    let snapshot = Snapshot::default();
+    let target = |mark| Target {
+        target: "127.0.0.1:53".parse().unwrap(),
+        selection: Direct { mark },
+    };
+    let targets = [target(10), target(11)];
+    let prefixes = [
+        observed_prefix(b"8.8.4.4", false, 24),
+        observed_prefix(b"1.1.1.1", false, 24),
+    ];
+    let now = Instant::now();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for i in 0..10000 {
+                snapshot.publish(&targets[i % 2].selection, prefixes[i % 2], now + LIMIT);
+            }
+        });
+        for _ in 0..4 {
+            scope.spawn(|| {
+                for i in 0..10000 {
+                    if let Some(p) = snapshot.read(&targets[i % 2], now) {
+                        assert_eq!(p, prefixes[i % 2]);
+                    }
+                }
+            });
+        }
+    });
+    assert_eq!(snapshot.read(&targets[1], now + LIMIT), None);
 }
