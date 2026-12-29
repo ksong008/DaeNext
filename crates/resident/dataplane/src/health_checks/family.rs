@@ -22,51 +22,72 @@ async fn run_resident_candidate_family_health_checks_scoped(
     owners: ResidentTransportOwnerRegistries,
     dns: Arc<dns::ResidentDnsPlan>,
 ) -> HealthCheckRoundStatus {
-    let tcp_observations = [NetworkType::TCP4, NetworkType::TCP6]
-        .map(|network| group.dispatch_health(candidate, network));
-    let tcp_results = match super::tcp_family_probe::probe_resident_candidate_tcp_families(
-        candidate,
-        Some(&stop),
-        owners.clone(),
-        QuicEndpointCallerClass::BackgroundHealth,
-    )
-    .await
-    {
-        Ok(results) => results,
-        Err(status) => return status,
+    let tcp = [NetworkType::TCP4, NetworkType::TCP6].map(|n| group.dispatch_health(candidate, n));
+    let resolved = tokio::select! {
+        _=wait_until_stopped_async(stop.clone())=>return HealthCheckRoundStatus::Cancelled,
+        result=candidate.tcp_check.resolver.resolve()=>result,
     };
-    for (obs, result) in tcp_observations.into_iter().zip(tcp_results) {
-        let _ = group.commit_health(
-            obs,
-            result.network_type,
-            result.health_state,
-            result.latency_ms,
-            unix_now_secs(),
-            &stop,
-        );
+    let run_tcp = |obs, net, family| {
+        let owners = owners.clone();
+        let stop = &stop;
+        async move {
+            let result = super::tcp_family_probe::probe_tcp_family(
+                candidate,
+                net,
+                family,
+                Some(stop),
+                owners,
+                QuicEndpointCallerClass::BackgroundHealth,
+            )
+            .await?;
+            let _ = group.commit_health(
+                obs,
+                net,
+                result.health_state,
+                result.latency_ms,
+                unix_now_secs(),
+                stop,
+            );
+            Ok::<(), HealthCheckRoundStatus>(())
+        }
+    };
+    let [v4, v6] = tcp;
+    if let Err(status) = tokio::try_join!(
+        Box::pin(run_tcp(v4, NetworkType::TCP4, resolved.ipv4)),
+        Box::pin(run_tcp(v6, NetworkType::TCP6, resolved.ipv6))
+    ) {
+        return status;
     }
-
-    let udp_observations = [NetworkType::DNS_UDP4, NetworkType::DNS_UDP6]
-        .map(|network| group.dispatch_health(candidate, network));
-    let udp_results = match super::udp_family_probe::probe_resident_candidate_udp_families(
-        candidate,
-        Some(&stop),
-        dns,
-    )
-    .await
-    {
-        Ok(results) => results,
-        Err(status) => return status,
+    let udp =
+        [NetworkType::DNS_UDP4, NetworkType::DNS_UDP6].map(|n| group.dispatch_health(candidate, n));
+    let resolved = tokio::select! {
+        _=wait_until_stopped_async(stop.clone())=>return HealthCheckRoundStatus::Cancelled,
+        result=candidate.udp_check.resolver.resolve()=>result,
     };
-    for (obs, result) in udp_observations.into_iter().zip(udp_results) {
-        let _ = group.commit_health(
-            obs,
-            result.network_type,
-            result.health_state,
-            result.latency_ms,
-            unix_now_secs(),
-            &stop,
-        );
+    let run_udp = |obs, net, family| {
+        let dns = dns.clone();
+        let stop = &stop;
+        async move {
+            let result =
+                super::udp_family_probe::probe_udp_family(candidate, net, family, Some(stop), dns)
+                    .await?;
+            let _ = group.commit_health(
+                obs,
+                net,
+                result.health_state,
+                result.latency_ms,
+                unix_now_secs(),
+                stop,
+            );
+            Ok::<(), HealthCheckRoundStatus>(())
+        }
+    };
+    let [v4, v6] = udp;
+    if let Err(status) = tokio::try_join!(
+        Box::pin(run_udp(v4, NetworkType::DNS_UDP4, resolved.ipv4)),
+        Box::pin(run_udp(v6, NetworkType::DNS_UDP6, resolved.ipv6))
+    ) {
+        return status;
     }
     HealthCheckRoundStatus::Completed
 }

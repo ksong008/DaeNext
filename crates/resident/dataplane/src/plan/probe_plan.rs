@@ -100,6 +100,7 @@ pub(crate) struct ResidentTcpCheckPlan {
     pub(crate) host: String,
     pub(crate) path: String,
     pub(crate) method: String,
+    pub(crate) expected_status: Vec<u16>,
     pub(crate) resolver: ResidentHealthTargetResolver,
 }
 
@@ -112,6 +113,7 @@ impl ResidentTcpCheckPlan {
                 "host": self.host,
                 "path": self.path,
                 "method": self.method,
+                "expectedStatus": self.expected_status,
                 "probeTimeoutNanos": probe_timeout.as_nanos().to_string(),
             })
             .to_string(),

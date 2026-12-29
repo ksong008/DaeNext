@@ -13,6 +13,7 @@ pub(super) async fn probe_native_tcp_tunnel(
     host: &str,
     path: &str,
     method: &str,
+    expected: &[u16],
     deadline: runtime_control::AbsoluteDeadline,
 ) -> Result<(), NativeTcpProbeFailure> {
     match scheme {
@@ -42,12 +43,12 @@ pub(super) async fn probe_native_tcp_tunnel(
                     format!("flush native TCP probe HTTP request: {err}"),
                 )
             })?;
-            read_resident_tcp_probe_response_async(tunnel, path, deadline)
+            read_resident_tcp_probe_response_async(tunnel, path, expected, deadline)
                 .await
                 .map_err(map_http_probe_error)
         }
         "https" => read_resident_tcp_probe_https_response_over_stream_async(
-            tunnel, host, path, method, deadline,
+            tunnel, host, path, method, expected, deadline,
         )
         .await
         .map_err(map_http_probe_error),

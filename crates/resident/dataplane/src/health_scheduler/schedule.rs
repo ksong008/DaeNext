@@ -100,11 +100,13 @@ pub(super) async fn run_resident_health_group_schedule(
         }),
     );
     group.begin_health_bootstrap();
+    let started = tokio::time::Instant::now();
     let bootstrap_status = run_resident_health_round(
         Arc::clone(&group),
         Arc::clone(&stop),
         Arc::clone(&metrics),
         bootstrap_concurrency,
+        Duration::ZERO,
         Arc::clone(&candidate_admission),
         Arc::clone(&dns),
         ResidentTransportOwnerRegistries::new(
@@ -120,16 +122,22 @@ pub(super) async fn run_resident_health_group_schedule(
         return;
     }
 
-    let first_periodic_delay = interval.saturating_add(initial_jitter);
+    let spacing = periodic_spacing(interval, group.admitted_candidate_count());
+    let first_periodic_delay = interval
+        .saturating_sub(started.elapsed())
+        .max(spacing)
+        .saturating_add(initial_jitter);
     if wait_for_resident_health_delay_or_stop(&mut stop_rx, first_periodic_delay).await {
         return;
     }
     loop {
+        let round_start = tokio::time::Instant::now();
         let status = run_resident_health_round(
             Arc::clone(&group),
             Arc::clone(&stop),
             Arc::clone(&metrics),
             concurrency,
+            spacing,
             Arc::clone(&candidate_admission),
             Arc::clone(&dns),
             ResidentTransportOwnerRegistries::new(
@@ -143,7 +151,11 @@ pub(super) async fn run_resident_health_group_schedule(
         if status.is_cancelled() {
             return;
         }
-        if wait_for_resident_health_delay_or_stop(&mut stop_rx, interval).await {
+        // Finish a cycle before starting another. A slow cycle never builds a backlog.
+        let delay = interval
+            .saturating_sub(round_start.elapsed())
+            .max(spacing.min(Duration::from_millis(50)));
+        if wait_for_resident_health_delay_or_stop(&mut stop_rx, delay).await {
             return;
         }
     }
@@ -207,6 +219,7 @@ pub(super) async fn run_resident_health_resuscitation_dispatcher(
                         stop,
                         metrics,
                         concurrency,
+                        Duration::ZERO,
                         candidate_admission,
                         dns,
                         owners,
@@ -228,11 +241,17 @@ pub(super) async fn run_resident_health_stop_monitor(
     let _ = stop_tx.send(true);
 }
 
+pub(super) fn periodic_spacing(interval: Duration, count: usize) -> Duration {
+    interval / u32::try_from(count.max(1)).unwrap_or(u32::MAX)
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn run_resident_health_round(
     group: Arc<plan::ResidentProxyGroupPlan>,
     stop: SharedResidentStopSignal,
     metrics: Arc<ResidentDataplaneMetrics>,
     concurrency: usize,
+    spacing: Duration,
     candidate_admission: Arc<tokio::sync::Semaphore>,
     dns: Arc<dns::ResidentDnsPlan>,
     owners: ResidentTransportOwnerRegistries,
@@ -245,6 +264,7 @@ async fn run_resident_health_round(
         group,
         stop,
         concurrency.max(1),
+        spacing,
         candidate_admission,
         dns,
         owners,

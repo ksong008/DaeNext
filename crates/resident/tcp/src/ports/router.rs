@@ -172,9 +172,10 @@ impl ResidentTcpRouter {
             initial,
             domain_is_real,
         )
+        .await
     }
 
-    pub fn select_from_routing_result_with_domain_real(
+    pub async fn select_from_routing_result_with_domain_real(
         &self,
         peer: SocketAddr,
         original_dst: SocketAddr,
@@ -235,11 +236,23 @@ impl ResidentTcpRouter {
             OUTBOUND_BLOCK => Ok(TcpSelection::Block(TcpBlockSelection { route })),
             _ => {
                 let network_type = resident_tcp_network_type(original_dst.ip());
-                let proxy = match self.proxies.select_proxy(
-                    final_outbound,
-                    network_type,
-                    final_choose.dial_ip,
-                ) {
+                let select = || {
+                    self.proxies
+                        .select_proxy(final_outbound, network_type, final_choose.dial_ip)
+                };
+                let mut selection = select();
+                if selection.as_ref().is_err_and(|err| err.no_alive) {
+                    if let Some(wait) = self.proxies.wait_for_initial_proxy(
+                        final_outbound,
+                        network_type,
+                        final_choose.dial_ip,
+                    ) {
+                        wait.await;
+                    }
+                    // Recheck even after a closed gate, in case the result raced our miss.
+                    selection = select();
+                }
+                let proxy = match selection {
                     Ok(proxy) => proxy,
                     Err(err) => {
                         if err.no_alive

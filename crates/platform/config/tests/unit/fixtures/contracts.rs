@@ -32,7 +32,7 @@ fn schema_fixture_records_defaults_and_patch_errors() {
     );
     assert_eq!(
         fixture["cases"][2]["config"]["global"]["tcp_check_http_method"],
-        "CONNECT"
+        "HEAD"
     );
 
     let invalid_fallback = fixture["cases"]

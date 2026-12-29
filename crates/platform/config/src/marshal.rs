@@ -68,6 +68,9 @@ impl Marshaller {
         self.leaf("log_level", &global.log_level, 1);
         self.string_slice_leaf("tcp_check_url", &global.tcp_check_url, 1);
         self.leaf("tcp_check_http_method", &global.tcp_check_http_method, 1);
+        if !global.tcp_check_http_status.is_empty() {
+            self.leaf("tcp_check_http_status", &global.tcp_check_http_status, 1);
+        }
         self.string_slice_leaf("udp_check_dns", &global.udp_check_dns, 1);
         self.leaf("check_interval", global.check_interval, 1);
         self.leaf("check_tolerance", global.check_tolerance, 1);

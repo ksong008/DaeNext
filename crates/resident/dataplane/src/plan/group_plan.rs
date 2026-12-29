@@ -122,6 +122,19 @@ impl ResidentTcpProxyGroupSelector {
 }
 
 impl ::tcp::ResidentTcpProxySelector for ResidentTcpProxyGroupSelector {
+    fn wait_for_initial_proxy(
+        &self,
+        outbound: u8,
+        net: NetworkType,
+        strict: bool,
+    ) -> Option<std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>>> {
+        let group = self.proxy_groups.get(&outbound)?;
+        if !group.needs_background_checks() {
+            return None;
+        }
+        Some(Box::pin(group.health_bootstrap.initial_wait(net, strict)?))
+    }
+
     fn proxy_count(&self) -> usize {
         self.proxy_groups.len()
     }

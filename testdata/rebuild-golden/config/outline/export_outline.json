@@ -57,9 +57,15 @@
           },
           {
             "defaultValue": "HEAD",
-            "desc": "The HTTP request method to `tcp_check_url`. Use 'HEAD' by default because some server implementations bypass accounting for this kind of traffic.",
+            "desc": "Use HEAD (default) or GET for TCP health checks.",
             "mapping": "tcp_check_http_method",
             "name": "TcpCheckHttpMethod",
+            "type": "string"
+          },
+          {
+            "desc": "Comma-separated expected HTTP status codes. Defaults to 2xx. A generate_N path requires exactly N.",
+            "mapping": "tcp_check_http_status",
+            "name": "TcpCheckHttpStatus",
             "type": "string"
           },
           {

@@ -197,6 +197,8 @@ impl ResidentProxyGroupPlan {
         )
         .map_err(|err| format!("resident dataplane group {} {err}", self.group_name))?;
         slot.store(obs.seq, Ordering::Relaxed);
+        self.health_bootstrap
+            .observe_tcp(index, network_type, health_state);
         self.health_bootstrap.observe(index, health_state);
         Ok(())
     }

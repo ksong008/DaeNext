@@ -109,7 +109,7 @@ async fn probe_with_budget(
     }
 }
 
-async fn probe_tcp_family(
+pub(super) async fn probe_tcp_family(
     candidate: &plan::ResidentProxyProbePlan,
     network_type: NetworkType,
     family: plan::ResidentHealthTargetFamily,

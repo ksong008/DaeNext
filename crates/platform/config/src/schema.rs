@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 use std::str::FromStr;
 
-use config_util::{ConfigDuration, FuzzyDecode, fuzzy_decode, is_valid_http_method};
+use config_util::{ConfigDuration, FuzzyDecode, fuzzy_decode};
 
 use crate::ast::{Function, Item, Param, RoutingRule, Section};
 use crate::dynamic::DynamicFunctionValue;

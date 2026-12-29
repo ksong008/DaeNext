@@ -25,8 +25,16 @@ pub(super) fn patch_fallback_resolver(config: &Config) -> Result<(), ConfigError
 }
 
 pub(super) fn patch_tcp_check_http_method(config: &mut Config) {
-    if !is_valid_http_method(&config.global.tcp_check_http_method) {
-        config.global.tcp_check_http_method = "CONNECT".to_owned();
+    fn normalize(method: &mut String) {
+        if !matches!(method.as_str(), "HEAD" | "GET") {
+            *method = "HEAD".to_owned();
+        }
+    }
+    normalize(&mut config.global.tcp_check_http_method);
+    for group in &mut config.group {
+        if !group.tcp_check_http_method.is_empty() {
+            normalize(&mut group.tcp_check_http_method);
+        }
     }
 }
 

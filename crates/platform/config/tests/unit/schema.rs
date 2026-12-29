@@ -508,3 +508,27 @@ fn subscription_dns_protocols_round_trip_and_require_bootstrap_only_for_names() 
         assert!(bad.parse::<DedicatedDns>().is_err(), "{bad}");
     }
 }
+
+#[test]
+fn migrates_probe_verbs_without_changing_get_or_empty_group_inheritance() {
+    for method in [
+        "OPTIONS", "TRACE", "CONNECT", "POST", "PATCH", "DELETE", "PUT", "INVALID", "HEAD", "GET",
+    ] {
+        let input = format!(
+            "global {{ tcp_check_http_method: {method}\n tcp_check_http_status: '200,302'\n}}\ngroup {{ g {{ policy: min\n tcp_check_http_method: {method}\n }} }}\nrouting {{ fallback: direct }}"
+        );
+        let cfg = build_config(&parse_config(&input).unwrap()).unwrap();
+        let expected = if method == "GET" { "GET" } else { "HEAD" };
+        assert_eq!(cfg.global.tcp_check_http_method, expected);
+        assert_eq!(cfg.group[0].tcp_check_http_method, expected);
+        assert_eq!(cfg.global.tcp_check_http_status, "200,302");
+        let output = crate::marshal::marshal_config(&cfg, 2).unwrap();
+        assert!(output.contains("tcp_check_http_status"));
+    }
+    for codes in ["200,", "abc", "199", "600", "0200"] {
+        let input = format!(
+            "global {{ tcp_check_http_status: '{codes}' }}\nrouting {{ fallback: direct }}"
+        );
+        assert!(build_config(&parse_config(&input).unwrap()).is_err());
+    }
+}

@@ -46,6 +46,21 @@ pub(crate) fn parse_global<'a, M: InputMode>(
                 push_csv(&mut global.tcp_check_url, &mut tcp_check_url_set, val.get())
             }
             "tcp_check_http_method" => global.tcp_check_http_method = val.take(),
+            "tcp_check_http_status" => {
+                let value = val.take();
+                let codes = value.trim();
+                if !codes.is_empty()
+                    && (codes.len() > 256
+                        || !codes.split(',').all(|code| {
+                            let code = code.trim();
+                            code.len() == 3
+                                && code.parse::<u16>().is_ok_and(|n| (200..=599).contains(&n))
+                        }))
+                {
+                    return Err("tcp_check_http_status must contain comma-separated status codes from 200 to 599".into());
+                }
+                global.tcp_check_http_status = codes.to_owned();
+            }
             "udp_check_dns" => {
                 push_csv(&mut global.udp_check_dns, &mut udp_check_dns_set, val.get())
             }

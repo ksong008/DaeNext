@@ -9,10 +9,14 @@ const HEALTH_BOOTSTRAP_CANCELLED: &str = "cancelled";
 #[derive(Clone, Debug)]
 pub(crate) struct ResidentGroupHealthBootstrap {
     state: Arc<Mutex<ResidentGroupHealthBootstrapState>>,
+    changed: tokio::sync::watch::Sender<()>,
 }
 
 #[derive(Debug)]
 struct ResidentGroupHealthBootstrapState {
+    tcp_seen: Vec<u8>,
+    tcp_remaining: [usize; 2],
+    tcp_ready: [bool; 2],
     observed_candidates: Vec<bool>,
     alive_candidates: Vec<bool>,
     started_at: Option<Instant>,
@@ -41,7 +45,11 @@ pub(crate) enum BootstrapSnapshot {
 impl ResidentGroupHealthBootstrap {
     pub(super) fn new(candidate_count: usize) -> Self {
         Self {
+            changed: tokio::sync::watch::channel(()).0,
             state: Arc::new(Mutex::new(ResidentGroupHealthBootstrapState {
+                tcp_seen: vec![0; candidate_count],
+                tcp_remaining: [candidate_count; 2],
+                tcp_ready: [false; 2],
                 observed_candidates: vec![false; candidate_count],
                 alive_candidates: vec![false; candidate_count],
                 started_at: None,
@@ -56,12 +64,91 @@ impl ResidentGroupHealthBootstrap {
         let Ok(mut state) = self.state.lock() else {
             return;
         };
+        state.tcp_remaining = [state.tcp_seen.len(); 2];
+        state.tcp_seen.fill(0);
+        state.tcp_ready = [false; 2];
         state.observed_candidates.fill(false);
         state.alive_candidates.fill(false);
         state.started_at = Some(Instant::now());
         state.first_alive_elapsed = None;
         state.completed = false;
         state.cancelled = false;
+    }
+
+    pub(super) fn observe_tcp(&self, index: usize, net: NetworkType, health: HealthState) {
+        let family = match net {
+            NetworkType::TCP4 => 0,
+            NetworkType::TCP6 => 1,
+            _ => return,
+        };
+        let Ok(mut state) = self.state.lock() else {
+            return;
+        };
+        if state.cancelled || state.completed || state.tcp_ready[family] {
+            return;
+        }
+        let Some(mask) = state.tcp_seen.get_mut(index) else {
+            return;
+        };
+        if *mask & (1 << family) == 0 {
+            *mask |= 1 << family;
+            state.tcp_remaining[family] -= 1;
+        }
+        state.tcp_ready[family] = health == HealthState::Alive;
+        if state.tcp_ready[family] || state.tcp_remaining[family] == 0 {
+            drop(state);
+            self.changed.send_replace(());
+        }
+    }
+
+    pub(crate) fn tcp_initializing(&self, net: NetworkType, strict: bool) -> bool {
+        let Ok(s) = self.state.lock() else {
+            return false;
+        };
+        if s.cancelled || s.completed {
+            return false;
+        }
+        if !strict {
+            return !s.tcp_ready.contains(&true) && s.tcp_remaining != [0, 0];
+        }
+        let i = usize::from(net == NetworkType::TCP6);
+        !s.tcp_ready[i] && s.tcp_remaining[i] > 0
+    }
+
+    pub(crate) fn initial_wait(
+        &self,
+        net: NetworkType,
+        strict: bool,
+    ) -> Option<impl std::future::Future<Output = ()> + Send + '_> {
+        static WAITERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(64);
+        self.initial_wait_with_limit(net, strict, &WAITERS, Duration::from_millis(1500))
+    }
+
+    fn initial_wait_with_limit<'a>(
+        &'a self,
+        net: NetworkType,
+        strict: bool,
+        waiters: &'a tokio::sync::Semaphore,
+        limit: Duration,
+    ) -> Option<impl std::future::Future<Output = ()> + Send + 'a> {
+        // Subscribe before checking, so a result between the miss and subscription
+        // either closes the gate or wakes this receiver. No selector lock across await.
+        let mut rx = self.changed.subscribe();
+        if !self.tcp_initializing(net, strict) {
+            return None;
+        }
+        let permit = waiters.try_acquire().ok()?;
+        Some(async move {
+            let _permit = permit;
+            let _ = tokio::time::timeout(limit, async {
+                while self.tcp_initializing(net, strict) {
+                    if rx.changed().await.is_err() {
+                        break;
+                    }
+                }
+            })
+            .await;
+        })
     }
 
     pub(super) fn observe(&self, candidate_index: usize, health_state: HealthState) {
@@ -88,6 +175,8 @@ impl ResidentGroupHealthBootstrap {
         };
         state.completed = !cancelled;
         state.cancelled = cancelled;
+        drop(state);
+        self.changed.send_replace(());
     }
 
     #[cfg(test)]

@@ -1,5 +1,5 @@
 use super::*;
-use dialer::{AliveDialerSet, DialerGroup};
+use dialer::DialerGroup;
 
 const RUNTIME_GROUP_SELECTION_SOURCE_FIXED: &str = "fixed";
 const RUNTIME_GROUP_SELECTION_SOURCE_MIN: &str = "min-runtime-selector";
@@ -46,6 +46,7 @@ struct SelectorView<'a> {
     selected_node_tag: Option<&'a str>,
     selected_redacted_link_source: Option<&'a str>,
     selection_source: &'static str,
+    tcp_initializing: bool,
 }
 
 struct Dimensions(Vec<plan::ResidentProxyLatencySnapshot>);
@@ -105,6 +106,10 @@ fn selector_view(group: &plan::ResidentProxyGroupPlan) -> SelectorView<'_> {
         selected_checked_at_unix: None,
         alive_candidate_count: None,
         selection_source: RUNTIME_GROUP_SELECTION_SOURCE_UNAVAILABLE,
+        tcp_initializing: group.needs_background_checks()
+            && group
+                .health_bootstrap
+                .tcp_initializing(NetworkType::TCP4, false),
     };
     match group.group_policy {
         plan::ResidentGroupPolicyPlan::Fixed { index } => {
@@ -145,7 +150,7 @@ fn selector_view(group: &plan::ResidentProxyGroupPlan) -> SelectorView<'_> {
                 .selector
                 .read()
                 .ok()
-                .and_then(|s| first_alive_count(&s, &networks));
+                .and_then(|s| tcp_alive_count(&s, &networks));
             snapshot.selection_source = RUNTIME_GROUP_SELECTION_SOURCE_RANDOM;
         }
         plan::ResidentGroupPolicyPlan::MinLastLatency
@@ -166,7 +171,7 @@ fn selector_view(group: &plan::ResidentProxyGroupPlan) -> SelectorView<'_> {
                 snapshot.alive_candidate_count = selected.alive_candidate_count;
                 snapshot.selection_source = RUNTIME_GROUP_SELECTION_SOURCE_MIN;
             } else {
-                snapshot.alive_candidate_count = first_alive_count(&selector, &networks);
+                snapshot.alive_candidate_count = tcp_alive_count(&selector, &networks);
             }
         }
     }
@@ -226,7 +231,7 @@ fn first_min_selected_candidate<'a>(
         let Some(alive_set) = selector.alive_set(*network_type) else {
             continue;
         };
-        let alive_candidate_count = Some(alive_set.alive_count());
+        let alive_candidate_count = tcp_alive_count(selector, network_types);
         let Some((index, latency_ms)) = alive_set.get_min_latency() else {
             continue;
         };
@@ -247,12 +252,20 @@ fn first_min_selected_candidate<'a>(
     None
 }
 
-fn first_alive_count(selector: &DialerGroup, network_types: &[NetworkType]) -> Option<usize> {
-    network_types.iter().find_map(|network_type| {
-        selector
-            .alive_set(*network_type)
-            .map(AliveDialerSet::alive_count)
-    })
+fn tcp_alive_count(selector: &DialerGroup, networks: &[NetworkType]) -> Option<usize> {
+    let mut seen = vec![false; selector.dialers.len()];
+    let mut count = 0;
+    for network in networks {
+        if let Some(set) = selector.alive_set(*network) {
+            for index in set.alive_indexes() {
+                if !seen[index] {
+                    seen[index] = true;
+                    count += 1;
+                }
+            }
+        }
+    }
+    Some(count)
 }
 
 fn runtime_group_tcp_network_types(group: &plan::ResidentProxyGroupPlan) -> Vec<NetworkType> {

@@ -136,3 +136,34 @@ fn group_selection_generation_is_stable_for_group_map_order() {
     let digest: [u8; 32] = expected.finalize().into();
     assert_eq!(selector_digest(&reversed).unwrap(), digest);
 }
+
+#[test]
+fn tcp_alive_summary_counts_unique_nodes_across_both_families() {
+    for policy in ["min", "random", "min_avg10", "min_moving_avg"] {
+        let config = group_fixture::loopback_pair(policy);
+        let plan = build_resident_dataplane_plan(&config).unwrap();
+        let group = test_proxy_group(&plan);
+        let check = |node, net, ms| {
+            group
+                .record_health_state(node, net, dialer::HealthState::Alive, Some(ms), 1)
+                .unwrap()
+        };
+        check("node_a", NetworkType::TCP6, 0);
+        assert_eq!(
+            resident_group_selector_snapshot(group)["aliveCandidateCount"],
+            json!(1)
+        );
+        check("node_b", NetworkType::TCP6, 90);
+        if policy != "random" {
+            assert_eq!(
+                resident_group_selector_snapshot(group)["selectedLatencyMs"],
+                json!(0)
+            );
+        }
+        check("node_a", NetworkType::TCP4, 20);
+        assert_eq!(
+            resident_group_selector_snapshot(group)["aliveCandidateCount"],
+            json!(2)
+        );
+    }
+}

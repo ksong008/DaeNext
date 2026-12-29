@@ -104,6 +104,12 @@ pub(super) fn group_tcp_check_plan(
         host: host.to_owned(),
         path,
         method,
+        expected_status: config
+            .global
+            .tcp_check_http_status
+            .split(',')
+            .filter_map(|s| s.trim().parse().ok())
+            .collect(),
         resolver,
     })
 }

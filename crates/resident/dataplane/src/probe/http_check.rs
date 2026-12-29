@@ -36,7 +36,7 @@ impl ResidentTcpProbeHttpError {
 }
 
 pub(crate) fn resident_tcp_probe_http_request(method: &str, path: &str, host: &str) -> Vec<u8> {
-    let method = if method.is_empty() { "HEAD" } else { method };
+    let method = if method == "GET" { "GET" } else { "HEAD" };
     let path = if path.is_empty() { "/" } else { path };
     format!(
         "{method} {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: dae-rust-resident-check\r\nConnection: close\r\n\r\n"
@@ -49,6 +49,7 @@ pub(crate) async fn read_resident_tcp_probe_https_response_over_stream_async<S>(
     host: &str,
     path: &str,
     method: &str,
+    expected: &[u16],
     deadline: runtime_control::AbsoluteDeadline,
 ) -> Result<(), ResidentTcpProbeHttpError>
 where
@@ -71,7 +72,7 @@ where
             format!("resident TCP probe create HTTPS client: {err}"),
         )
     })?;
-    exchange_resident_tcp_probe_https(&mut tls, host, path, method, deadline).await
+    exchange_resident_tcp_probe_https(&mut tls, host, path, method, expected, deadline).await
 }
 
 async fn exchange_resident_tcp_probe_https<S>(
@@ -79,6 +80,7 @@ async fn exchange_resident_tcp_probe_https<S>(
     host: &str,
     path: &str,
     method: &str,
+    expected: &[u16],
     deadline: runtime_control::AbsoluteDeadline,
 ) -> Result<(), ResidentTcpProbeHttpError>
 where
@@ -119,12 +121,13 @@ where
             format!("flush resident HTTPS probe request: {err}"),
         )
     })?;
-    read_resident_tcp_probe_response_async(tls, path, deadline).await
+    read_resident_tcp_probe_response_async(tls, path, expected, deadline).await
 }
 
 pub(crate) async fn read_resident_tcp_probe_response_async<S>(
     stream: &mut S,
     path: &str,
+    expected: &[u16],
     deadline: runtime_control::AbsoluteDeadline,
 ) -> Result<(), ResidentTcpProbeHttpError>
 where
@@ -182,7 +185,7 @@ where
             format!("resident TCP probe non-HTTP response: {text:?}"),
         ));
     }
-    if resident_tcp_probe_status_ok(path, status) {
+    if probe_status_matches(path, status, expected) {
         Ok(())
     } else {
         Err(ResidentTcpProbeHttpError::new(
@@ -202,14 +205,24 @@ fn resident_http_probe_remaining(
         .ok_or_else(|| ResidentTcpProbeHttpError::deadline(stage, "deadline elapsed"))
 }
 
+#[cfg(test)]
 pub(crate) fn resident_tcp_probe_status_ok(path: &str, status: u16) -> bool {
-    let page = path.rsplit('/').next().unwrap_or("");
-    if let Some(expected) = page.strip_prefix("generate_")
-        && let Ok(expected) = expected.parse::<u16>()
+    probe_status_matches(path, status, &[])
+}
+
+fn probe_status_matches(path: &str, status: u16, expected: &[u16]) -> bool {
+    let path = path.split_once('?').map_or(path, |(p, _)| p);
+    if let Some(page) = path.rsplit('/').next()
+        && let Some(code) = page.strip_prefix("generate_")
+        && let Ok(code) = code.parse::<u16>()
     {
-        return status == expected;
+        return code == status;
     }
-    (200..500).contains(&status)
+    if expected.is_empty() {
+        (200..300).contains(&status)
+    } else {
+        expected.contains(&status)
+    }
 }
 
 #[cfg(test)]

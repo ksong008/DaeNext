@@ -118,6 +118,8 @@ fn render_group_summary(
         "runtimeSelectedLatencyMs": runtime_selection_field(runtime_selection, "selectedLatencyMs"),
         "runtimeSelectionSource": runtime_selection_field(runtime_selection, "selectionSource"),
         "runtimeAliveCandidateCount": runtime_selection_field(runtime_selection, "aliveCandidateCount"),
+        "runtimeTcpInitializing": runtime_selection_field(runtime_selection, "tcpInitializing"),
+        "runtimeCandidateCount": runtime_selection_field(runtime_selection, "admittedCandidateCount"),
         "subscriptions": subscription_summaries,
     }))
 }

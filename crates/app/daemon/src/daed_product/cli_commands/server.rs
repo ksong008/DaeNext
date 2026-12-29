@@ -18,6 +18,8 @@ pub(crate) fn run_product_server_command(args: &[String], _version: &str) -> Dae
     {
         return DaedProductOutput::error(err);
     }
+    // Runtime parsing also normalizes legacy methods if the state is temporarily busy.
+    let _ = control_api::runtime::migrate_check_methods(&options.state);
     dataplane::facade::activate_daed_runtime_profile(
         ::config::schema::DEFAULT_RESIDENT_RUNTIME_PROFILE,
     );

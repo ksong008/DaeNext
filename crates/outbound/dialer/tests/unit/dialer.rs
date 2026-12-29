@@ -2,7 +2,13 @@ use super::*;
 
 #[test]
 fn moving_average_uses_the_first_sample_then_applies_ema() {
-    assert_eq!(update_moving_average(0, 80), 80);
+    let mut samples = Collection::default();
+    samples.append_success(80);
+    assert_eq!(samples.moving_average_ms, 80);
+    let mut zero = Collection::default();
+    zero.append_success(0);
+    zero.append_success(80);
+    assert_eq!(zero.moving_average_ms, 40);
     assert_eq!(update_moving_average(80, 40), 60);
     assert_eq!(update_moving_average(i64::MAX, i64::MAX), i64::MAX);
 }
