@@ -76,7 +76,8 @@ pub fn apply_state_schema(conn: &Connection) -> io::Result<()> {
             tag TEXT UNIQUE,
             use_proxy INTEGER NOT NULL DEFAULT 0,
             fetch_dns TEXT,
-            node_dns TEXT
+            node_dns TEXT,
+            exclude_keywords TEXT
         );
         CREATE TABLE IF NOT EXISTS nodes (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -183,7 +184,7 @@ pub fn apply_state_schema(conn: &Connection) -> io::Result<()> {
         params![RUNTIME_EXTERNAL_INPUT_VERSION_METADATA_KEY],
     )
     .map_err(sqlite_io_error)?;
-    ensure_subscription_dns_columns(conn)?;
+    ensure_subscription_option_columns(conn)?;
     ensure_latency_schema(conn)?;
     ensure_table_column(conn, "group_subscriptions", "name_filter_regex", "TEXT")?;
     ensure_table_column(conn, "group_subscriptions", "name_filter_json", "TEXT")?;
@@ -315,20 +316,20 @@ fn migrate_legacy_geodata_reload_pending(conn: &Connection) -> io::Result<()> {
     Ok(())
 }
 
-// v2 predates these additive, nullable fields. Keep the database readable
+// Older databases can lack some of these nullable fields. Keep the database readable
 // by the previous release without replaying unrelated v1 migrations.
-pub(super) fn subscription_dns_columns_ready(conn: &Connection) -> io::Result<bool> {
+pub(super) fn subscription_option_columns_ready(conn: &Connection) -> io::Result<bool> {
     conn.query_row(
-        "SELECT COUNT(*) = 2 FROM pragma_table_info('subscriptions')
-         WHERE name IN ('fetch_dns', 'node_dns')",
+        "SELECT COUNT(*) = 3 FROM pragma_table_info('subscriptions')
+         WHERE name IN ('fetch_dns', 'node_dns', 'exclude_keywords')",
         [],
         |row| row.get(0),
     )
     .map_err(sqlite_io_error)
 }
 
-pub(super) fn ensure_subscription_dns_columns(conn: &Connection) -> io::Result<()> {
-    for field in ["fetch_dns", "node_dns"] {
+pub(super) fn ensure_subscription_option_columns(conn: &Connection) -> io::Result<()> {
+    for field in ["fetch_dns", "node_dns", "exclude_keywords"] {
         ensure_table_column(conn, "subscriptions", field, "TEXT")?;
     }
     Ok(())

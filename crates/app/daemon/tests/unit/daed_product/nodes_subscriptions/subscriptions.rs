@@ -63,6 +63,7 @@ pub(crate) fn subscription_schema_migrates_proxy_and_live_group_binding_fields()
     };
     assert!(has_use_proxy);
     let legacy = get_subscription_value(&state, 7).unwrap().unwrap();
+    assert_eq!(legacy.get("excludeKeywords"), Some(&Value::Null));
     assert!(legacy["fetchDns"].is_null() && legacy["nodeDns"].is_null());
     let use_proxy: i64 = conn
         .query_row(
@@ -675,5 +676,71 @@ fn subscription_dns_named_resolvers_stay_separate_across_materialization_and_pro
     assert_eq!(probes(), plain);
     assert_eq!(change("dns {}"), 200);
     drop(conn);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn subscription_exclusions_apply_at_import_and_refresh() {
+    let dir = std::env::temp_dir().join(format!("daed-exclude-{}", fastrand::u64(..)));
+    let state = dir.join("daed.db");
+    ensure_state_schema(&state).unwrap();
+    let path = dir.join("feed.sub");
+    let feed = "socks://127.0.0.1:1091#HongKong\nsocks://127.0.0.1:1092#Tokyo\nsocks://127.0.0.1:1093#Taipei\n";
+    fs::write(&path, feed).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let request = |body: Value| HttpRequest {
+        method: "POST".to_owned(),
+        path: "/api/subscriptions".to_owned(),
+        query: HashMap::new(),
+        headers: HashMap::new(),
+        body: serde_json::to_vec(&body).unwrap(),
+    };
+    let runtime = ProductRuntimeManager::new();
+    let control = product_test_control_runtime();
+    let response = create_subscription(
+        &control,
+        &state,
+        &dir,
+        &runtime,
+        &request(json!({
+            "link":"file://feed.sub","excludeKeywords":" , KONG，tai, .* ,","cronEnable":false
+        })),
+    );
+    assert_eq!(response.status, 201);
+    let body: Value = serde_json::from_slice(&response.body).unwrap();
+    assert_eq!(body["excludedNodeCount"], 2);
+    assert_eq!(body["importedNodeCount"], 1);
+    assert_eq!(body["failedNodeCount"], 0);
+    let id = body["subscription"]["id"].as_i64().unwrap();
+    let count =
+        || count_nodes_for_subscription(&open_state_connection(&state).unwrap(), id).unwrap();
+    let update = |body| update_subscription(&state, &request(body), id).status;
+    let refresh = || {
+        let response = refresh_subscription(&control, &state, &dir, &runtime, id);
+        assert_eq!(response.status, 200);
+        serde_json::from_slice::<Value>(&response.body).unwrap()
+    };
+    assert_eq!(count(), 1);
+    assert_eq!(update(json!({"tag":"keep"})), 200);
+    assert_eq!(update(json!({"excludeKeywords":42})), 400);
+    assert_eq!(update(json!({"excludeKeywords":"a".repeat(513)})), 400);
+    assert_eq!(refresh()["excludedNodeCount"], 2);
+    assert_eq!(update(json!({"excludeKeywords":"o,TAI"})), 200);
+    fs::write(&path, "").unwrap();
+    assert_eq!(refresh()["preservedExistingNodes"], true);
+    assert_eq!(count(), 1);
+    fs::write(&path, feed).unwrap();
+    let all = refresh();
+    assert_eq!(all["excludedNodeCount"], 3);
+    assert_eq!(all["admittedNodeCount"], 0);
+    assert_eq!(all["runtimeInputChanged"], true);
+    assert_eq!(count(), 0);
+    assert_eq!(update(json!({"excludeKeywords":"  "})), 200);
+    assert_eq!(refresh()["admittedNodeCount"], 3);
+    assert_eq!(count(), 3);
     fs::remove_dir_all(dir).unwrap();
 }

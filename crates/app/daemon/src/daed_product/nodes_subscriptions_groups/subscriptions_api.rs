@@ -46,6 +46,10 @@ pub(crate) fn create_subscription(
         return HttpResponse::json(400, json!({"error": err}));
     }
     let tag = body.get("tag").and_then(Value::as_str);
+    let exclude_keywords = match control_api::subscription::parse_exclude_keywords(&body) {
+        Ok(value) => value,
+        Err(err) => return HttpResponse::json(400, json!({"error":err.to_string()})),
+    };
     let dns = match control_api::subscription::SubscriptionDnsUpdate::parse(&body) {
         Ok(value) => value,
         Err(err) => return HttpResponse::json(400, json!({"error":err.to_string()})),
@@ -70,6 +74,7 @@ pub(crate) fn create_subscription(
             tag,
             use_proxy,
             dns,
+            exclude_keywords,
             updated_at: &now_text(),
         },
     ) {
@@ -146,6 +151,10 @@ pub(crate) fn update_subscription(state: &Path, request: &HttpRequest, id: i64) 
         .get("cronEnable")
         .and_then(Value::as_bool)
         .map(|value| value as i64);
+    let exclude_keywords = match control_api::subscription::parse_exclude_keywords(&body) {
+        Ok(value) => value,
+        Err(err) => return HttpResponse::json(400, json!({"error":err.to_string()})),
+    };
     let dns = match control_api::subscription::SubscriptionDnsUpdate::parse(&body) {
         Ok(value) => value,
         Err(err) => return HttpResponse::json(400, json!({"error":err.to_string()})),
@@ -165,6 +174,7 @@ pub(crate) fn update_subscription(state: &Path, request: &HttpRequest, id: i64) 
             cron_enable: cron_enable.map(|value| value != 0),
             use_proxy: use_proxy.map(|value| value != 0),
             dns,
+            exclude_keywords,
             updated_at: &now_text(),
         },
     ) {
@@ -337,6 +347,7 @@ fn copy_subscription_refresh_fields(source: &Value, target: &mut Value) {
         "sourceKind",
         "sourceNodeCount",
         "admittedNodeCount",
+        "excludedNodeCount",
         "invalidNodeCount",
         "notAdmittedNodeCount",
         "preservedExistingNodes",

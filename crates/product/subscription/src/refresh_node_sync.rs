@@ -18,6 +18,14 @@ pub fn replace_prepared_subscription_nodes(
     subscription_id: i64,
     candidates: &[PreparedSubscriptionNode],
 ) -> io::Result<SubscriptionNodeSyncResult> {
+    sync_candidates(conn, subscription_id, candidates.iter())
+}
+
+pub(super) fn sync_candidates<'a>(
+    conn: &Connection,
+    subscription_id: i64,
+    candidates: impl Iterator<Item = &'a PreparedSubscriptionNode> + Clone,
+) -> io::Result<SubscriptionNodeSyncResult> {
     let existing_nodes = existing_subscription_nodes(conn, subscription_id)?;
     let mut existing_name_counts = HashMap::<String, usize>::new();
     let mut existing_by_name = HashMap::<String, ExistingSubscriptionNode>::new();
@@ -35,7 +43,7 @@ pub fn replace_prepared_subscription_nodes(
     }
     let mut incoming_name_counts = HashMap::<String, usize>::new();
     let mut incoming_key_counts = HashMap::<StableNodeKey, usize>::new();
-    for candidate in candidates {
+    for candidate in candidates.clone() {
         let parsed = &candidate.parsed;
         *incoming_name_counts
             .entry(parsed.display_name.clone())
@@ -73,7 +81,7 @@ pub fn replace_prepared_subscription_nodes(
         .values()
         .map(|node| node.id)
         .collect::<HashSet<_>>();
-    for candidate in candidates {
+    for candidate in candidates.clone() {
         let parsed = &candidate.parsed;
         if reusable_by_key.contains_key(&parsed.stable_key)
             || reusable_by_name
@@ -139,7 +147,7 @@ pub fn replace_prepared_subscription_nodes(
     let mut out = Vec::new();
     let mut fixed_updates = Vec::new();
     let mut reused_nodes = HashSet::<i64>::new();
-    for candidate in candidates {
+    for candidate in candidates.clone() {
         let link = &candidate.stored_link;
         let parsed = &candidate.parsed;
         if let Some(preserved) = reusable_by_key
