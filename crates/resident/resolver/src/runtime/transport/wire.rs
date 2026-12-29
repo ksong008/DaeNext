@@ -162,6 +162,23 @@ where
     read_http1_response_inner(stream, DNS_DOH_HTTP_READ_LIMIT, true).await
 }
 
+pub(crate) async fn echo_body<S: AsyncRead + Unpin>(stream: &mut S) -> Result<Vec<u8>, String> {
+    let raw = read_http1_response_inner(stream, 8192, true).await?;
+    let end = find_http_header_end(&raw).ok_or("echo response headers missing")?;
+    let headers = &raw[..end];
+    if headers.split(|b| *b == b' ').nth(1) != Some(&b"200"[..]) {
+        return Err("echo service refused request".into());
+    }
+    let body = &raw[end + 4..];
+    match http1_response_body_boundary(headers)? {
+        Http1ResponseBodyBoundary::Chunked => decode_http_chunked_body(body),
+        Http1ResponseBodyBoundary::ContentLength(n) if body.len() != n => {
+            Err("echo length mismatch".into())
+        }
+        _ => Ok(body.to_vec()),
+    }
+}
+
 async fn read_http1_response_inner<S>(
     stream: &mut S,
     limit: usize,

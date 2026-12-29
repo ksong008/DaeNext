@@ -90,6 +90,8 @@ async fn forward_dns_tls_to_routed_target_async(
     forwarders: &Arc<ResidentDnsForwarderCache>,
     context: ProxyDnsRequestContext,
 ) -> Result<Vec<u8>, ResidentDnsTransportError> {
+    let request = ecs::outgoing(upstream, &target, payload)?;
+    let payload = request.payload();
     let started_at = std::time::Instant::now();
     let remote = target.target;
     let route = dns_transport_route_name(&target.selection);
@@ -113,7 +115,7 @@ async fn forward_dns_tls_to_routed_target_async(
         started_at,
         error: result.as_ref().err().map(ToString::to_string),
     });
-    result
+    request.finish(result)
 }
 
 async fn return_dns_stream_to_pool<T>(pool: &AsyncMutex<Vec<T>>, permits: &Semaphore, stream: T) {
@@ -131,7 +133,7 @@ pub(super) async fn open_dns_tls_stream_async(
     open_dns_tls_with_alpn(upstream, stream, &[], context).await
 }
 
-async fn open_dns_tls_with_alpn(
+pub(crate) async fn open_dns_tls_with_alpn(
     upstream: &ResidentDnsUpstream,
     stream: TokioTcpStream,
     alpn: &[&str],
@@ -243,6 +245,8 @@ async fn forward_dns_https_to_routed_target_async(
     forwarders: &Arc<ResidentDnsForwarderCache>,
     context: ProxyDnsRequestContext,
 ) -> Result<Vec<u8>, ResidentDnsTransportError> {
+    let request = ecs::outgoing(upstream, &target, payload)?;
+    let payload = request.payload();
     let started_at = std::time::Instant::now();
     let remote = target.target;
     let route = dns_transport_route_name(&target.selection);
@@ -277,7 +281,7 @@ async fn forward_dns_https_to_routed_target_async(
         started_at,
         error: result.as_ref().err().map(ToString::to_string),
     });
-    result
+    request.finish(result)
 }
 
 async fn open_dns_https_h2_tls_stream_async(

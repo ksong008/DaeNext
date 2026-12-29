@@ -33,6 +33,7 @@ struct Answer {
     wire: Vec<u8>,
     rejected: bool,
     asis: bool,
+    scope_reusable: bool,
 }
 
 impl Answer {
@@ -130,7 +131,7 @@ impl<'a> Query<'a> {
                 })?)
             } else {
                 if refresh.is_none()
-                    && self.key.base.view_id == 0
+                    && (self.key.base.view_id == 0 || ecs::managed(self.key.base.view_id))
                     && !matches!(
                         action,
                         ResidentDnsRequestAction::AsIs | ResidentDnsRequestAction::Reject
@@ -230,12 +231,22 @@ impl<'a> Query<'a> {
         }
         // A truncated answer can be relayed, but it never supersedes either
         // a complete cache entry or its route owner.
-        if answer.wire[2] & 2 == 0 {
+        if answer.wire[2] & 2 == 0 && ecs::cacheable() {
             // This is the only publication site. A losing branch never owns a
             // cache transaction, including when a response rule reroutes it.
+            // A more specific scope cannot be stored under a broader key.
+            // Still process the validated addresses for domain routing.
+            let mut uncached;
+            let key = if answer.scope_reusable {
+                self.key
+            } else {
+                uncached = self.key.clone();
+                uncached.bypass_reuse();
+                &uncached
+            };
             if let Some(classified) = record_accepted_dns_response_async(
                 self.plan,
-                self.key,
+                key,
                 &answer.wire,
                 self.context,
                 refresh,
@@ -381,7 +392,7 @@ impl<'a> Query<'a> {
             } else {
                 None
             };
-            let (mut wire, index, match_id) = if let Some(current) = upstream {
+            let (mut wire, index, match_id, mut scope_reusable) = if let Some(current) = upstream {
                 if remaining == 0 {
                     return Err(Kind::Policy.error(format!("dns.routing.response exceeded reroute limit of {DNS_RESPONSE_REROUTE_LIMIT}")));
                 }
@@ -396,20 +407,20 @@ impl<'a> Query<'a> {
                     .transpose()
                     .map_err(|e| Kind::Protocol.error(e))?;
                 let exchange = Instant::now();
-                let wire = forward_dns_to_upstream_async(
+                let wire = ecs::exchange(
                     current,
                     patched.as_deref().unwrap_or(self.request.packet()),
                     self.plan,
-                    &self.plan.forwarders,
                     self.context,
                 )
                 .await;
                 Stage::Exchange.record(exchange);
-                let wire = wire?;
+                let (wire, scope_reusable) = wire?;
                 (
                     wire,
                     DnsRequestOutboundIndex(current.index),
                     current.scheme.requires_dns_response_id_match(),
+                    scope_reusable,
                 )
             } else {
                 if let Some(t) = trace.as_deref_mut() {
@@ -432,14 +443,15 @@ impl<'a> Query<'a> {
                 .await;
                 Stage::Exchange.record(exchange);
                 let wire = wire?;
-                (wire, DnsRequestOutboundIndex::ASIS, true)
+                (wire, DnsRequestOutboundIndex::ASIS, true, true)
             };
             let validating = Instant::now();
             validate_dns_response_for_request(self.request, &wire, match_id)
                 .map_err(|e| Kind::Protocol.error(e))?;
             if let Some(prefix) = self.plan.views.ecs(self.key.base.view_id) {
-                crate::edns::finish_ecs(self.request, &mut wire, prefix)
+                let scope = crate::edns::finish_ecs(self.request, &mut wire, prefix)
                     .map_err(|e| Kind::Protocol.error(e))?;
+                scope_reusable = scope.is_none_or(|bits| bits <= prefix.bits());
             } else if upstream.is_some() && wire[2] & 2 == 0 && self.request.packet()[11] != 0 {
                 crate::edns::render_opt(self.request, &mut wire)
                     .map_err(|e| Kind::Protocol.error(e))?;
@@ -470,6 +482,7 @@ impl<'a> Query<'a> {
                     rejected: !emergency::accepted(self.plan, &self.key.base, &wire, action)?,
                     wire,
                     asis: false,
+                    scope_reusable,
                 }));
             }
             if let ResidentDnsResponseAction::Group(group) = action {
@@ -492,6 +505,7 @@ impl<'a> Query<'a> {
                     wire,
                     rejected: matches!(action, ResidentDnsResponseAction::Reject),
                     asis: upstream.is_none(),
+                    scope_reusable,
                 }));
             }
         }

@@ -253,6 +253,20 @@ async fn resolve(
     let terminating = !matches!(action, ResidentDnsRequestAction::AsIs);
     let recursive = request.packet()[2] & 1 != 0;
     let downstream = request;
+    // Keep emergency eligibility tied to the original question. A stripped
+    // client subnet never becomes permission to use the emergency resolver.
+    let policy = plan
+        .ecs
+        .as_ref()
+        .filter(|_| terminating && base.view_id == 0 && base.qclass == 1);
+    let stripped = match policy {
+        Some(p) => crate::edns::client_subnet(request, p.settings.strip)?,
+        None => None,
+    };
+    let request = match stripped.as_deref() {
+        Some(wire) => &DnsPacketView::parse(wire).map_err(|e| e.to_string())?,
+        None => request,
+    };
     let normalized = terminating
         .then(|| crate::edns::upstream_query(request, complete(action)))
         .transpose()?
@@ -261,7 +275,12 @@ async fn resolve(
         Some(wire) => &DnsPacketView::parse(wire).map_err(|e| e.to_string())?,
         None => request,
     };
-    let key = response_cache::scoped_key(base, request, action, original_dst);
+    let mut key = response_cache::scoped_key(base, request, action, original_dst);
+    let primary_question = terminating && stripped.is_none() && key.base.view_id == 0;
+    let session = policy.and_then(|p| p.prepare(plan, action, request, &mut key));
+    if stripped.is_some() {
+        key.bypass_reuse();
+    }
     // Only local cache probes can read a recursive template with RD clear.
     // Rendering still uses the original flags and a miss never enters a flight.
     let key = if terminating && !recursive {
@@ -272,6 +291,9 @@ async fn resolve(
     let started = Instant::now();
     let udp = listener::udp() || matches!(asis_transport, Some(ResidentDnsAsisTransport::Udp));
     if let Some((wire, hit)) = lookup_inner(plan, &key, downstream, context, udp).await? {
+        if let Some(s) = &session {
+            s.report_cache(action, request.packet(), "hit");
+        }
         if recursive
             && key.base.view_id == 0
             && hit.refresh
@@ -304,7 +326,8 @@ async fn resolve(
     Box::pin(async move {
         let emergency = plan.emergency.as_deref().and_then(|standby| {
             let epoch = standby.epoch()?;
-            (terminating && emergency::eligible(&key.base, request)).then_some((standby, epoch))
+            (primary_question && emergency::eligible(&key.base, request))
+                .then_some((standby, epoch))
         });
         let (key, action) = if let Some((standby, epoch)) = emergency {
             if plan.cache.stale_enabled() {
@@ -321,7 +344,10 @@ async fn resolve(
                 }
             }
             let key = ResidentDnsResponseCacheKey::new(
-                key.base,
+                DnsCacheKey {
+                    view_id: 0,
+                    ..key.base
+                },
                 ResidentDnsResponseCacheScope::Emergency(epoch),
             )
             .with_request(request);
@@ -339,6 +365,11 @@ async fn resolve(
                 response,
                 recovered,
             } => {
+                if emergency.is_none()
+                    && let Some(s) = &session
+                {
+                    s.report_cache(action, request.packet(), "shared");
+                }
                 if emergency.is_some_and(|(standby, epoch)| standby.epoch() != Some(epoch)) {
                     return Err("DNS emergency response superseded by recovery".into());
                 }
@@ -386,16 +417,29 @@ async fn resolve(
         };
         let operation = crate::outcome::FOREGROUND.begin();
         let resolving = Instant::now();
-        let result = query.resolve(action, trace, None).await;
+        let resolve = query.resolve(action, trace, None);
+        let (result, share) = match session {
+            Some(session) if emergency.is_none() => {
+                Box::pin(
+                    ecs::ACTIVE.scope(session, async move { (resolve.await, ecs::publishable()) }),
+                )
+                .await
+            }
+            _ => (resolve.await, true),
+        };
         Stage::Resolution.record(resolving);
         operation.finish(&result, |v| v.kind);
         let result = result.map(|r| (r.wire, r.reason)).map_err(|e| e.message);
-        let _ = flight.publish(
-            result
-                .as_ref()
-                .map(|(wire, _)| wire.as_slice())
-                .map_err(String::as_str),
-        );
+        // A changed prefix cannot be shared with followers of the old flight.
+        // Dropping the permit lets them re-elect a leader.
+        if share {
+            let _ = flight.publish(
+                result
+                    .as_ref()
+                    .map(|(wire, _)| wire.as_slice())
+                    .map_err(String::as_str),
+            );
+        }
         result
     })
     .await

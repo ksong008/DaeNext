@@ -218,6 +218,22 @@ fn dns_transaction_id() -> u16 {
     }
 }
 
+/// Resolve only the selected transport family. Independent ECS probes must
+/// not join an A lookup to an unrelated, potentially unavailable AAAA path.
+pub async fn resolve_bootstrap_family(
+    host: &str,
+    server: SocketAddr,
+    mark: u32,
+    v6: bool,
+) -> Result<Vec<IpAddr>, String> {
+    let qtype = if v6 { DNS_QTYPE_AAAA } else { DNS_QTYPE_A };
+    Ok(
+        resolve_host_qtype_with_fallback_dns(host, server, mark, qtype)
+            .await?
+            .ips,
+    )
+}
+
 async fn resolve_host_qtype_with_fallback_dns(
     host: &str,
     fallback_resolver: SocketAddr,

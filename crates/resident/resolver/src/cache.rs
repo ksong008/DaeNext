@@ -219,6 +219,10 @@ impl ResidentDnsResponseCacheKey {
         self
     }
 
+    pub(crate) fn bypass_reuse(&mut self) {
+        self.reuse = None;
+    }
+
     pub(crate) fn emergency_epoch(&self) -> Option<u64> {
         match self.scope {
             ResidentDnsResponseCacheScope::Emergency(epoch) => Some(epoch),

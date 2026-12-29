@@ -18,6 +18,7 @@ pub enum ResidentEventKind {
     DnsBindOverloaded,
     DnsBindDispatchUnavailable,
 
+    DnsEcs,
     DnsBindQueryFinished,
     DnsPathChosen,
     TcpRouteChosen,
@@ -57,6 +58,7 @@ impl ResidentEventKind {
             Self::DnsBindOverloaded => "dns_bind_overloaded",
             Self::DnsBindDispatchUnavailable => "dns_bind_dispatch_unavailable",
 
+            Self::DnsEcs => "dns_ecs",
             Self::DnsBindQueryFinished => "dns_bind_query_finished",
             Self::DnsPathChosen => "dns_path_chosen",
             Self::TcpRouteChosen => "tcp_route_chosen",
@@ -111,7 +113,8 @@ impl ResidentEventKind {
                 ResidentEventLifecycleClass::Startup
             }
             Self::UdpSessionManagerStopped => ResidentEventLifecycleClass::Debug,
-            Self::DnsBindQueryFinished
+            Self::DnsEcs
+            | Self::DnsBindQueryFinished
             | Self::DnsPathChosen
             | Self::UdpRouteChosen
             | Self::UdpSessionStopped => ResidentEventLifecycleClass::Debug,

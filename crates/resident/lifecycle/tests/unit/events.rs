@@ -283,7 +283,15 @@ fn tcp_completion_prefilter_respects_route_context_and_legacy_sinks() {
 fn registry_unique_and_filtered_contexts_never_build() {
     let _guard = event_test_guard();
     let unique: std::collections::HashSet<_> = EVENT_CODES.iter().collect();
-    assert_eq!(unique.len(), 47 + 3 + 2);
+    assert_eq!(unique.len(), 53);
+    assert_eq!(unique.len(), EVENT_CODES.len());
+    let ecs = ResidentEventMetadata::new(ResidentEventKind::DnsEcs)
+        .spec()
+        .unwrap();
+    assert_eq!(
+        (ecs.category, ecs.level, ecs.hidden),
+        ("dns", "debug", false)
+    );
     assert_eq!(size_of::<EventContext>(), 1);
     let mut hidden = 0;
     let mut flows = 0;
@@ -303,6 +311,7 @@ fn registry_unique_and_filtered_contexts_never_build() {
         })),
     );
     for (kind, ctx) in [
+        (ResidentEventKind::DnsEcs, EventContext::Unknown),
         (
             ResidentEventKind::TcpConnectionFailed,
             EventContext::ClientCancel,

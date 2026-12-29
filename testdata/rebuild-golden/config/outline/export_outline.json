@@ -484,6 +484,13 @@
             "type": "config.KeyableString"
           },
           {
+            "desc": "Optional DNS subnet policies with independent direct and proxy probes.",
+            "isArray": true,
+            "mapping": "ecs",
+            "name": "Ecs",
+            "type": "config.KeyableString"
+          },
+          {
             "desc": "Ordered DNS rules for ingress, client, suffix, type, action and optional ECS prefix.",
             "isArray": true,
             "mapping": "views",

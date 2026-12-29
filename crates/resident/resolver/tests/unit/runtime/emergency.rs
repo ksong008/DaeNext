@@ -311,3 +311,30 @@ async fn emergency_recovery_serializes_commits_and_rejects_old_responses() {
     assert!(emergency.begin_response_commit(epoch).await.is_none());
     assert!(emergency.begin_response_commit(epoch + 1).await.is_some());
 }
+
+#[tokio::test]
+async fn ecs_primary_can_use_emergency_but_stripped_client_subnet_cannot() {
+    let (a, sa, ta) = server(1).await;
+    let (backup, s, t) = server(3).await;
+    let cfg=config::parse_config_sections(
+        Some(&format!("global {{ fallback_resolver: 'tcp+udp://{backup}' }}")),
+        Some(&format!("dns {{\n upstream {{ a: 'udp://{a}' }}\n ecs {{ enabled: 'true' client: 'strip' default: 'manual 8.8.8.0/24' }}\n routing {{ request {{ fallback: a }} }}\n}}")),
+        None).unwrap();
+    let plan = build_resident_dns_plan_with_refresh_interval(&cfg, &NoGeo, INTERVAL).unwrap();
+    let emergency = plan.emergency.as_ref().unwrap();
+    emergency.state.store(PROBING + 1, Release);
+    assert_eq!(ask(&plan, "normal.example").await.last(), Some(&3));
+    assert_eq!(s.queries.load(Relaxed), 1);
+    let q = build_dns_query_packet(77, "client.example", 1).unwrap();
+    let q = crate::edns::ecs_query(
+        &DnsPacketView::parse(&q).unwrap(),
+        &IpPrefix::new("1.1.1.0".parse().unwrap(), 24).unwrap(),
+    )
+    .unwrap();
+    let reply = handle_resident_dns_udp_async(&plan, a, &q).await.unwrap();
+    assert!(reply.windows(4).any(|w| w == [192, 0, 2, 1]));
+    assert_eq!(sa.queries.load(Relaxed), 1);
+    assert_eq!(s.queries.load(Relaxed), 1);
+    ta.abort();
+    t.abort();
+}

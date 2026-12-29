@@ -167,6 +167,11 @@ impl ResidentDnsResolvedTargetCache {
         }
     }
 
+    pub(crate) fn fresh_addresses(&self) -> Option<Arc<[SocketAddr]>> {
+        let item = self.cached_entry()?;
+        (!item.invalidated && time::Instant::now() < item.refresh_at).then_some(item.addrs)
+    }
+
     fn cached_entry(&self) -> Option<ResidentDnsResolvedTargetEntry> {
         self.state
             .read()

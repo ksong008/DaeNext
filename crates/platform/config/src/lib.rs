@@ -1,6 +1,7 @@
 pub mod ast;
 pub mod config_api;
 pub mod dynamic;
+pub mod ecs;
 pub mod error;
 #[cfg(test)]
 #[path = "../tests/unit/fixtures.rs"]
