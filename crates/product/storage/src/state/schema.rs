@@ -1,5 +1,34 @@
 use super::*;
 
+// Also installed for existing v6 databases, without rewriting diagnostic history.
+pub(super) fn ensure_latency_schema(conn: &Connection) -> io::Result<()> {
+    conn.execute_batch(r#"
+        CREATE TABLE IF NOT EXISTS node_latency_dimensions(
+        node_id INTEGER NOT NULL, target TEXT NOT NULL CHECK(length(target)>0),
+        family TEXT NOT NULL CHECK(family IN ('ipv4','ipv6')),
+        probe_type TEXT NOT NULL CHECK(probe_type IN ('tcp','http','udp')),
+        latency_ms INTEGER, alive INTEGER NOT NULL, tested_at TEXT NOT NULL,
+        last_success_ms INTEGER, last_success_at TEXT,
+        PRIMARY KEY(node_id,target,family,probe_type));
+        CREATE TRIGGER IF NOT EXISTS remove_latency_dimensions AFTER DELETE ON node_latency_results
+        BEGIN DELETE FROM node_latency_dimensions WHERE node_id=OLD.node_id; END;
+        CREATE TRIGGER IF NOT EXISTS remove_node_diagnostics AFTER DELETE ON nodes
+        BEGIN DELETE FROM node_latency_results WHERE node_id=OLD.id;
+        DELETE FROM node_latency_dimensions WHERE node_id=OLD.id; END;
+        CREATE TABLE IF NOT EXISTS latency_jobs(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, caller INTEGER NOT NULL, request_key TEXT NOT NULL, digest TEXT NOT NULL,
+        request TEXT NOT NULL, snapshot TEXT NOT NULL DEFAULT '{}', ended INTEGER, UNIQUE(caller,request_key));
+        CREATE TABLE IF NOT EXISTS latency_job_members(job_id INTEGER NOT NULL REFERENCES latency_jobs(id) ON DELETE CASCADE,
+        node_id INTEGER NOT NULL, identity TEXT NOT NULL, success INTEGER, PRIMARY KEY(job_id,node_id));
+        CREATE INDEX IF NOT EXISTS latency_jobs_ended ON latency_jobs(ended);
+        "#).map_err(sqlite_io_error)?;
+    ensure_table_column(conn, "node_latency_dimensions", "status", "TEXT")?;
+    ensure_table_column(conn, "node_latency_dimensions", "error_kind", "TEXT")
+}
+pub(super) fn latency_schema_ready(conn: &Connection) -> io::Result<bool> {
+    conn.query_row("SELECT count(*)=3 AND (SELECT count(*) FROM pragma_table_info('node_latency_dimensions') WHERE name IN ('status','error_kind'))=2 FROM sqlite_master WHERE type='table' AND name IN ('node_latency_dimensions','latency_jobs','latency_job_members')",[],|row|row.get(0)).map_err(sqlite_io_error)
+}
+
 pub fn apply_state_schema(conn: &Connection) -> io::Result<()> {
     conn.execute_batch(
         r#"
@@ -155,6 +184,7 @@ pub fn apply_state_schema(conn: &Connection) -> io::Result<()> {
     )
     .map_err(sqlite_io_error)?;
     ensure_subscription_dns_columns(conn)?;
+    ensure_latency_schema(conn)?;
     ensure_table_column(conn, "group_subscriptions", "name_filter_regex", "TEXT")?;
     ensure_table_column(conn, "group_subscriptions", "name_filter_json", "TEXT")?;
     ensure_table_column(

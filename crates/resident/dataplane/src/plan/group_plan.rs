@@ -11,7 +11,16 @@ mod selection;
 const RESIDENT_GROUP_RESUSCITATION_MIN_INTERVAL: Duration = Duration::from_secs(1);
 const RESIDENT_GROUP_RESUSCITATION_MAX_INTERVAL: Duration = Duration::from_secs(30);
 const RESIDENT_GROUP_RESUSCITATION_INTERVAL_DIVISOR: u32 = 8;
-const RESIDENT_HEALTH_DATABASE_SEED_TTL_INTERVALS: u32 = 2;
+use std::sync::atomic::AtomicU64;
+#[derive(Clone, Debug)]
+pub(crate) struct HealthObservation {
+    generation: u64,
+    seq: u64,
+    node_tag: Arc<String>,
+    execution: Arc<String>,
+    target: String,
+    network: NetworkType,
+}
 #[derive(Clone, Debug)]
 pub(crate) struct ResidentProxyCandidatePlan {
     pub(crate) match_index: usize,
@@ -160,6 +169,9 @@ fn push_unique_network_type(network_types: &mut Vec<NetworkType>, network_type: 
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ResidentProxyLatencySnapshot {
+    pub(crate) generation: u64,
+    pub(crate) obs_seq: u64,
+    pub(crate) group: String,
     pub(crate) node_tag: String,
     pub(crate) graph_id: String,
     pub(crate) link_hash: String,
@@ -280,6 +292,9 @@ impl ResidentDialerLatencySnapshotState {
 
 #[derive(Clone, Debug)]
 pub(crate) struct ResidentProxyGroupPlan {
+    pub(crate) health_generation: u64,
+    // Read and written only under selector, shared by all clones of this group.
+    pub(super) observed: Arc<[AtomicU64]>,
     pub(crate) group_name: String,
     pub(crate) group_policy: ResidentGroupPolicyPlan,
     pub(crate) matched_candidate_count: usize,
@@ -480,13 +495,6 @@ fn resident_group_resuscitation_now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-fn resident_group_now_secs() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs().min(i64::MAX as u64) as i64)
-        .unwrap_or(0)
-}
-
 pub(crate) fn apply_health_seed_snapshots(
     groups: &BTreeMap<u8, ResidentProxyGroupPlan>,
     snapshots: &[Value],
@@ -501,28 +509,10 @@ pub(crate) fn apply_health_seed_snapshots(
     }
 }
 
-fn latency_seed_snapshot_link_hash(snapshot: &Value) -> Option<&str> {
-    snapshot
-        .get("linkHash")
-        .and_then(Value::as_str)
-        .or_else(|| {
-            snapshot
-                .pointer("/linkIdentity/linkHash")
-                .and_then(Value::as_str)
-        })
-}
-
 fn health_seed_snapshot_network_type(snapshot: &Value) -> Option<NetworkType> {
-    if let Some(dimension) = snapshot.get("networkDimension").and_then(Value::as_str) {
-        return NetworkType::from_dimension_name(dimension);
-    }
-    let Some(raw) = snapshot.get("networkType").and_then(Value::as_str) else {
-        return (snapshot.get("scope").and_then(Value::as_str) == Some("proxy-tcp-check"))
-            .then_some(NetworkType::TCP4);
-    };
-    [NetworkType::TCP4, NetworkType::TCP6]
-        .into_iter()
-        .find(|network_type| network_type.string_without_dns() == raw)
+    let network = NetworkType::from_dimension_name(snapshot.get("networkDimension")?.as_str()?)?;
+    let (family, protocol) = crate::health_checks::probe_dimensions(network);
+    (snapshot["family"] == family && snapshot["probeType"] == protocol).then_some(network)
 }
 
 #[cfg(test)]

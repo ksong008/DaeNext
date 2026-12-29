@@ -34,48 +34,15 @@ pub fn run_latency_job<F, L>(
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         execute(&cancellation, &nodes)
     }));
-    if matches!(result, Ok(Ok(_))) {
-        jobs.flush_pending_latency_results(job_id, state.as_ref());
-    }
-    match result {
-        Ok(Ok(outcome)) if outcome.cancelled || cancellation.is_requested() => {
-            jobs.mark_cancelled(
-                job_id,
-                outcome.completed,
-                outcome.succeeded,
-                outcome.failed(),
-            );
-        }
+    let error = match result {
         Ok(Ok(outcome)) => {
-            jobs.mark_finished(
-                job_id,
-                outcome.completed,
-                outcome.succeeded,
-                outcome.failed(),
-            );
-            on_success();
+            jobs.mark_progress(job_id, outcome.completed, outcome.succeeded);
+            None
         }
-        Ok(Err(error)) => jobs.mark_failed(job_id, error.to_string()),
-        Err(payload) => jobs.mark_failed(
-            job_id,
-            format!(
-                "manual latency probe panicked: {}",
-                panic_payload_message(payload.as_ref()),
-            ),
-        ),
+        Ok(Err(e)) => Some(e.to_string()),
+        Err(_) => Some("manual latency worker panicked".to_owned()),
+    };
+    if jobs.finish(job_id, state.as_ref(), error) {
+        on_success();
     }
 }
-
-fn panic_payload_message(payload: &(dyn std::any::Any + Send)) -> String {
-    if let Some(message) = payload.downcast_ref::<&'static str>() {
-        return (*message).to_owned();
-    }
-    if let Some(message) = payload.downcast_ref::<String>() {
-        return message.clone();
-    }
-    "unknown panic payload".to_owned()
-}
-
-#[cfg(test)]
-#[path = "../tests/unit/latency_executor.rs"]
-mod tests;

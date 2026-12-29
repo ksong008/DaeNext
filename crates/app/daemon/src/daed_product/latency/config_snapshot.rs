@@ -26,25 +26,20 @@ impl ManualProbeConfigSnapshot {
         })
     }
 
-    pub(super) fn parent_chunk_size(&self, unique_link_count: usize) -> usize {
-        latency_probe_helper_parent_chunk_size(self.concurrency, unique_link_count)
-    }
-
     pub(super) fn is_current(&self, state: &Path) -> io::Result<bool> {
         let conn = open_state_connection(state)?;
         Ok(runtime_desired_state_revision_from_connection(&conn)? == *self.desired_state_revision)
     }
 
-    pub(super) fn probe_streaming<F, C>(
+    pub(super) fn probe_streaming<F>(
         &self,
         execution_id: u64,
         links: &[String],
-        should_cancel: C,
+        should_cancel: &LatencyJobCancellation,
         on_snapshot: F,
     ) -> io::Result<bool>
     where
         F: FnMut(&Value),
-        C: FnMut() -> bool,
     {
         match run_latency_probe_helper_streaming(
             LatencyProbeHelperInput::selected_state(&self.content),

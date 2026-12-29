@@ -3,44 +3,45 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 pub fn runtime_health_seed_snapshots(values: impl IntoIterator<Item = Value>) -> Vec<Value> {
-    let mut snapshots = BTreeMap::<String, Value>::new();
+    let mut snapshots = BTreeMap::new();
     for value in values {
-        let Some(execution_identity) = value
-            .get("executionIdentity")
-            .and_then(Value::as_str)
-            .or_else(|| {
-                value.get("linkHash").and_then(Value::as_str).or_else(|| {
-                    value
-                        .pointer("/linkIdentity/linkHash")
-                        .and_then(Value::as_str)
-                })
-            })
+        if value["seedSource"] != "runtime" {
+            continue;
+        }
+        let [
+            Some(execution),
+            Some(group),
+            Some(target),
+            Some(dim),
+            Some(family),
+            Some(proto),
+        ] = [
+            "executionIdentity",
+            "group",
+            "targetIdentity",
+            "networkDimension",
+            "family",
+            "probeType",
+        ]
+        .map(|k| value[k].as_str().filter(|v| !v.is_empty()))
         else {
             continue;
         };
-        if execution_identity.is_empty() {
+        if !matches!(
+            (dim, family, proto),
+            ("tcp4" | "dns-tcp4", "ipv4", "tcp")
+                | ("tcp6" | "dns-tcp6", "ipv6", "tcp")
+                | ("dns-udp4", "ipv4", "udp")
+                | ("dns-udp6", "ipv6", "udp")
+        ) {
             continue;
         }
-        let dimension = value
-            .get("networkDimension")
-            .and_then(Value::as_str)
-            .or_else(|| value.get("networkType").and_then(Value::as_str))
-            .unwrap_or("tcp4");
-        let key = format!("{execution_identity}|{dimension}");
-        let replace = snapshots
+        let key = [execution, group, target, dim].map(str::to_owned);
+        let order = |v: &Value| (v["generation"].as_u64(), v["obsSeq"].as_u64());
+        if snapshots
             .get(&key)
-            .map(|current| {
-                value
-                    .get("checkedAtUnix")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0)
-                    >= current
-                        .get("checkedAtUnix")
-                        .and_then(Value::as_i64)
-                        .unwrap_or(0)
-            })
-            .unwrap_or(true);
-        if replace {
+            .is_none_or(|old| order(&value) > order(old))
+        {
             snapshots.insert(key, value);
         }
     }

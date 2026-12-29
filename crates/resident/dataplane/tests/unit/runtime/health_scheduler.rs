@@ -349,3 +349,16 @@ fn parse_test_config(input: &str) -> Config {
     let sections = ::config::parser::parse_config(input).unwrap();
     ::config::schema::build_config(&sections).unwrap()
 }
+
+#[test]
+fn health_scheduler_explicit_refresh_reports_full_and_closed() {
+    let (handle, mut receiver) = resident_health_resuscitation_channel_with_depth(
+        1,
+        Arc::new(ResidentDataplaneMetrics::default()),
+    );
+    handle.refresh(1).unwrap();
+    assert_eq!(handle.refresh(2), Err("health_queue_full"));
+    receiver.try_recv().unwrap();
+    drop(receiver);
+    assert_eq!(handle.refresh(1), Err("health_unavailable"));
+}

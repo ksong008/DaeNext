@@ -104,7 +104,7 @@ pub(crate) struct ResidentTcpCheckPlan {
 }
 
 impl ResidentTcpCheckPlan {
-    pub(super) fn identity(&self, probe_timeout: Duration) -> String {
+    pub(crate) fn identity(&self, probe_timeout: Duration) -> String {
         link_hash(
             &serde_json::json!({
                 "resolver": self.resolver.identity(),

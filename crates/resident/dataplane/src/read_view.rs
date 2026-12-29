@@ -94,6 +94,20 @@ impl std::fmt::Debug for ResidentDataplaneReadHandle {
 }
 
 impl ResidentDataplaneReadHandle {
+    pub fn refresh_group_health(&self, name: &str) -> Result<u64, &'static str> {
+        let generation = self.coordinator.load();
+        let (scheduler, groups) = generation
+            .services
+            .health_refresh
+            .as_ref()
+            .ok_or("health_unavailable")?;
+        let outbound = *groups.get(name).ok_or("group_not_scheduled")?;
+        generation
+            .drain_control
+            .with_admission(|| scheduler.refresh(outbound))
+            .ok_or("health_unavailable")??;
+        Ok(generation.id.get())
+    }
     pub(super) fn new(
         owner: ResidentRuntimeOwnerReadHandle,
         generation_drain: ResidentGenerationDrain,

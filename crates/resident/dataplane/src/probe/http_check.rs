@@ -15,12 +15,21 @@ pub(crate) enum ResidentTcpProbeHttpStage {
 pub(crate) struct ResidentTcpProbeHttpError {
     pub(crate) stage: ResidentTcpProbeHttpStage,
     pub(crate) detail: String,
+    pub(crate) timed_out: bool,
 }
 
 impl ResidentTcpProbeHttpError {
+    fn deadline(stage: ResidentTcpProbeHttpStage, detail: impl Into<String>) -> Self {
+        Self {
+            stage,
+            detail: detail.into(),
+            timed_out: true,
+        }
+    }
     fn new(stage: ResidentTcpProbeHttpStage, detail: impl Into<String>) -> Self {
         Self {
             stage,
+            timed_out: false,
             detail: detail.into(),
         }
     }
@@ -57,7 +66,7 @@ where
     )
     .await
     .map_err(|_| {
-        ResidentTcpProbeHttpError::new(
+        ResidentTcpProbeHttpError::deadline(
             ResidentTcpProbeHttpStage::Security,
             "resident TCP probe HTTPS handshake timeout",
         )
@@ -88,7 +97,7 @@ where
     )
     .await
     .map_err(|_| {
-        ResidentTcpProbeHttpError::new(
+        ResidentTcpProbeHttpError::deadline(
             ResidentTcpProbeHttpStage::Write,
             "write resident HTTPS probe request: timeout",
         )
@@ -105,7 +114,7 @@ where
     )
     .await
     .map_err(|_| {
-        ResidentTcpProbeHttpError::new(
+        ResidentTcpProbeHttpError::deadline(
             ResidentTcpProbeHttpStage::Write,
             "flush resident HTTPS probe request: timeout",
         )
@@ -136,7 +145,7 @@ where
         )
         .await
         .map_err(|_| {
-            ResidentTcpProbeHttpError::new(
+            ResidentTcpProbeHttpError::deadline(
                 ResidentTcpProbeHttpStage::Read,
                 "read resident TCP probe response: timeout",
             )
@@ -196,7 +205,7 @@ fn resident_http_probe_remaining(
     deadline
         .remaining_at(std::time::Instant::now())
         .filter(|remaining| !remaining.is_zero())
-        .ok_or_else(|| ResidentTcpProbeHttpError::new(stage, "deadline elapsed"))
+        .ok_or_else(|| ResidentTcpProbeHttpError::deadline(stage, "deadline elapsed"))
 }
 
 pub(crate) fn resident_tcp_probe_status_ok(path: &str, status: u16) -> bool {

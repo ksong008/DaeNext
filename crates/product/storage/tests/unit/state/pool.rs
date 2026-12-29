@@ -221,3 +221,43 @@ fn v5_only_last_important_subscription_change_survives() {
     drop(db);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn latency_v6_adds_dimension_tables_without_inventing_legacy_families() {
+    let (dir, path) = fixture();
+    {
+        let conn = open_state_connection(&path).unwrap();
+        conn.execute_batch("DROP TRIGGER remove_latency_dimensions;
+            DROP TRIGGER remove_node_diagnostics;
+            DROP TABLE node_latency_dimensions;
+            DROP TABLE latency_job_members;DROP TABLE latency_jobs;
+            INSERT INTO nodes(id,link,name,address,protocol) VALUES(17,'socks://127.0.0.1:1','fixture','127.0.0.1','socks');
+            INSERT INTO node_latency_results(node_id,latency_ms,alive,tested_at,updated_at) VALUES(17,71,1,'legacy','legacy')").unwrap();
+    }
+    ensure_state_schema(&path).unwrap();
+    let conn = open_state_connection(&path).unwrap();
+    assert_eq!(
+        conn.query_row(
+            "SELECT latency_ms FROM node_latency_results WHERE node_id=17",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        71
+    );
+    assert_eq!(
+        conn.query_row("SELECT COUNT(*) FROM node_latency_dimensions", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    for (family, proto) in [
+        (None, Some("tcp")),
+        (Some("ipv4"), None),
+        (Some("ipv5"), Some("tcp")),
+    ] {
+        assert!(conn.execute("INSERT INTO node_latency_dimensions(node_id,target,family,probe_type,alive,tested_at) VALUES(17,'fixture',?,?,1,'now')",params![family,proto]).is_err());
+    }
+    drop(conn);
+    fs::remove_dir_all(dir).unwrap();
+}

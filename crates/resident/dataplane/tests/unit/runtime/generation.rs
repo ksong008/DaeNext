@@ -104,8 +104,7 @@ impl Fixture {
             Arc::clone(config),
             1,
         ));
-        let manual_probe_handle =
-            owner.manual_probe_handle(runtime_groups.clone(), &probe_index, &resources);
+        let manual_probe_handle = owner.manual_probe_handle(&probe_index, &resources);
         let generation = Arc::new(ResidentDataplaneGeneration {
             plan: crate::generation::GenerationPlan {
                 source: Arc::clone(config),
@@ -117,6 +116,7 @@ impl Fixture {
                 ),
             },
             services: crate::generation::GenerationServices {
+                health_refresh: None,
                 tcp_router,
                 dns: Arc::new(crate::generation::BoundDns {
                     plan: dns,

@@ -13,7 +13,7 @@ use storage::{
 
 use crate::{NodeLatencyWrite, store_node_latency_result};
 
-pub const NODE_LATENCY_DB_WRITE_BATCH_SIZE: usize = 128;
+pub const NODE_LATENCY_DB_WRITE_BATCH_SIZE: usize = 32;
 
 #[derive(Debug, Default)]
 pub struct LatencyPersistenceQueue {
@@ -110,7 +110,7 @@ pub fn write_node_latency_results(
     let mut written = 0_usize;
     let mut alive = 0_usize;
     for chunk in results.chunks(NODE_LATENCY_DB_WRITE_BATCH_SIZE) {
-        let (chunk_written, chunk_alive) = write_node_latency_results_chunk(conn, chunk)?;
+        let (chunk_written, chunk_alive) = write_node_latency_results_chunk(conn, chunk, None)?;
         written = written.saturating_add(chunk_written);
         alive = alive.saturating_add(chunk_alive);
         if chunk_written != 0 {
@@ -120,11 +120,14 @@ pub fn write_node_latency_results(
     Ok((written, alive))
 }
 
-fn write_node_latency_results_chunk(
+pub(crate) fn write_node_latency_results_chunk(
     conn: &mut Connection,
     results: &[NodeLatencyWrite],
+    mut committed: Option<&mut Vec<serde_json::Value>>,
 ) -> io::Result<(usize, usize)> {
-    let tx = conn.transaction().map_err(latency_sqlite_io_error)?;
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(latency_sqlite_io_error)?;
     let active_probe_generation = active_runtime_probe_generation(&tx)?;
     let current_desired_state_revision = results
         .iter()
@@ -143,7 +146,11 @@ fn write_node_latency_results_chunk(
             result.node_id,
             &result.node_link,
         )? {
-            store_node_latency_result(&tx, result)?;
+            if let Some(out) = committed.as_deref_mut() {
+                out.push(crate::latency_storage::store_latency_delta(&tx, result)?);
+            } else {
+                store_node_latency_result(&tx, result)?;
+            }
             written = written.saturating_add(1);
             if result.alive {
                 alive = alive.saturating_add(1);

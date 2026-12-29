@@ -27,6 +27,7 @@ pub fn product_openapi_skeleton(version: &str) -> Value {
             "/api/groups/{id}/subscriptions": {"post":{"summary":"add subscription bindings"},"put":{"summary":"replace versioned subscription bindings"},"delete":{"summary":"remove subscription bindings"}},
             "/api/groups/{id}/fixed/ack": {"post":{"summary":"Acknowledge a pending fixed node warning by changeId", "responses":{"200":{"description":"Acknowledged"},"409":{"description":"Warning changed or cleared"}}}},
             "/api/groups/{id}/nodes": {"post": {"summary": "add group nodes"}, "put": {"summary": "atomically replace group nodes"}, "delete": {"summary": "delete group nodes"}},
+            "/api/groups/health/refresh":{"post":{"summary":"Queue a group health round"}},
             "/api/nodes/latencies": {"get": {"summary": "list latency results"}, "post": {"summary": "enqueue latency test"}},
             "/api/nodes/latencies/job": {"get": {"summary": "current latency test job"}, "delete": {"summary": "cancel latency test job"}},
             "/api/runtime/reload": {"post": {"summary": "materialize and apply runtime state"}},
@@ -34,6 +35,7 @@ pub fn product_openapi_skeleton(version: &str) -> Value {
             "/api/runtime/overview": {"get": {"summary": "runtime overview"}},
             "/api/logs": {"get": {"summary": "list logs"}, "delete": {"summary": "clear logs"}},
             "/api/logs/settings": {"get": {"summary": "read log settings"}, "patch": {"summary": "update log settings"}},
+            "/api/events/latency": {"get":{"summary":"manual latency SSE by job_id and after_seq"}},
             "/api/events/runtime": {"get": {"summary": "runtime SSE stream"}},
             "/api/events/logs": {"get": {"summary": "log SSE stream"}}
         }
@@ -175,6 +177,7 @@ pub fn webui_route_patterns() -> Vec<(&'static str, &'static str)> {
         ("POST", "/api/runtime/stop"),
         ("GET", "/api/runtime/log-level"),
         ("PATCH", "/api/runtime/log-level"),
+        ("GET", "/api/events/latency"),
         ("GET", "/api/events/runtime"),
         ("GET", "/api/events/logs"),
         ("GET", "/api/logs"),
@@ -209,6 +212,7 @@ pub fn webui_route_patterns() -> Vec<(&'static str, &'static str)> {
         ("PUT", "/api/nodes/{id}"),
         ("DELETE", "/api/nodes/{id}"),
         ("GET", "/api/nodes/latencies"),
+        ("POST", "/api/groups/health/refresh"),
         ("POST", "/api/nodes/latencies"),
         ("GET", "/api/nodes/latencies/job"),
         ("DELETE", "/api/nodes/latencies/job"),

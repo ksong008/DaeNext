@@ -22,6 +22,15 @@ impl std::fmt::Debug for ResidentProductionRuntimeReadHandle {
 }
 
 impl ResidentProductionRuntimeReadHandle {
+    pub(crate) fn refresh_group_health(&self, name: &str) -> Result<u64, &'static str> {
+        if !self.running.load(Ordering::Acquire) {
+            return Err("health_unavailable");
+        }
+        self.dataplane
+            .as_ref()
+            .ok_or("health_unavailable")?
+            .refresh_group_health(name)
+    }
     pub(super) fn new(
         runtime_generation: u64,
         start_report: Arc<Value>,

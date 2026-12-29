@@ -297,6 +297,8 @@ pub(crate) fn group_summary_avoids_full_node_and_matched_node_expansion() {
         params![selected_beta_id],
     )
     .unwrap();
+    conn.execute("INSERT INTO node_latency_dimensions(node_id,target,family,probe_type,latency_ms,alive,tested_at)
+        VALUES(?1,'fixture','ipv4','tcp',7,1,'now')",params![selected_beta_id]).unwrap();
     for (index, name) in [
         "manual-alpha",
         "manual-beta",

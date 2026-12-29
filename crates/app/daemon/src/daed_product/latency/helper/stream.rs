@@ -1,91 +1,79 @@
 use super::*;
-
-pub(super) fn drain_latency_probe_helper_lines<F>(
-    line_rx: &Receiver<Result<String, String>>,
-    reload_generation: u64,
-    seen_links: &mut LatencyProbeSeenLinks,
-    streamed_bytes: &mut usize,
-    on_snapshot: &mut F,
-) -> Result<(), String>
-where
-    F: FnMut(&Value),
-{
-    loop {
-        match line_rx.try_recv() {
-            Ok(line) => consume_latency_probe_helper_line(
-                line,
-                reload_generation,
-                seen_links,
-                streamed_bytes,
-                on_snapshot,
-            )?,
-            Err(mpsc::TryRecvError::Empty) => return Ok(()),
-            Err(mpsc::TryRecvError::Disconnected) => return Ok(()),
+pub(super) struct Frames {
+    remaining: std::collections::HashMap<String, String>,
+    job: String,
+    generation: u64,
+    bytes: usize,
+    byte_limit: usize,
+    seq: u64,
+    ended: bool,
+}
+impl Frames {
+    pub(super) fn new(links: &[String], id: u64, generation: u64) -> Self {
+        Self {
+            remaining: links
+                .iter()
+                .map(|link| {
+                    (
+                        runtime_link_hash(link),
+                        control_api::subscription::runtime_execution_identity(link),
+                    )
+                })
+                .collect(),
+            job: id.to_string(),
+            generation,
+            bytes: 0,
+            byte_limit: LATENCY_PROBE_HELPER_MAX_IO_BYTES
+                .max(links.len().saturating_mul(16 * 1024)),
+            seq: 0,
+            ended: false,
         }
     }
-}
-
-pub(super) fn drain_latency_probe_helper_until_closed<F>(
-    line_rx: &Receiver<Result<String, String>>,
-    reload_generation: u64,
-    seen_links: &mut LatencyProbeSeenLinks,
-    streamed_bytes: &mut usize,
-    on_snapshot: &mut F,
-) -> Result<(), String>
-where
-    F: FnMut(&Value),
-{
-    let started = Instant::now();
-    loop {
-        match line_rx.recv_timeout(Duration::from_millis(20)) {
-            Ok(line) => consume_latency_probe_helper_line(
-                line,
-                reload_generation,
-                seen_links,
-                streamed_bytes,
-                on_snapshot,
-            )?,
-            Err(RecvTimeoutError::Disconnected) => return Ok(()),
-            Err(RecvTimeoutError::Timeout)
-                if started.elapsed() >= LATENCY_PROBE_HELPER_READER_JOIN_GRACE =>
-            {
-                return Err("latency probe helper stdout reader did not finish".to_owned());
-            }
-            Err(RecvTimeoutError::Timeout) => {}
+    pub(super) fn consume(
+        &mut self,
+        line: &str,
+        receive: &mut impl FnMut(&Value),
+    ) -> Result<(), String> {
+        self.bytes = self.bytes.saturating_add(line.len());
+        if self.ended || !line.ends_with('\n') || self.bytes > self.byte_limit {
+            return Err("invalid helper framing".into());
         }
+        let frame: Value = serde_json::from_str(line).map_err(|_| "invalid helper json")?;
+        if frame["job_id"] != self.job {
+            return Err("wrong helper job".into());
+        }
+        if frame["type"] == "end" && frame["seq"] == self.seq && frame["reason"] == "completed" {
+            self.ended = true;
+            return Ok(());
+        }
+        let row = &frame["snapshot"];
+        if frame["type"] != "result"
+            || frame["seq"] != self.seq + 1
+            || row["reloadGeneration"] != self.generation
+        {
+            return Err("invalid helper sequence or generation".into());
+        }
+        let hash = row["linkHash"].as_str().ok_or("missing link hash")?;
+        if self
+            .remaining
+            .remove(hash)
+            .as_deref()
+            .is_none_or(|expected| row["executionIdentity"] != expected)
+        {
+            return Err("unknown or duplicate helper result".into());
+        }
+        self.seq += 1;
+        receive(row);
+        Ok(())
+    }
+    pub(super) fn finish(&self) -> Result<(), String> {
+        if !self.ended || !self.remaining.is_empty() {
+            return Err("incomplete helper stream".into());
+        }
+        Ok(())
     }
 }
 
-fn consume_latency_probe_helper_line<F>(
-    line: Result<String, String>,
-    reload_generation: u64,
-    seen_links: &mut LatencyProbeSeenLinks,
-    streamed_bytes: &mut usize,
-    on_snapshot: &mut F,
-) -> Result<(), String>
-where
-    F: FnMut(&Value),
-{
-    let line = line?;
-    *streamed_bytes = streamed_bytes
-        .checked_add(line.len())
-        .ok_or_else(|| "latency probe helper stream size overflow".to_owned())?;
-    if *streamed_bytes > LATENCY_PROBE_HELPER_MAX_IO_BYTES {
-        return Err(format!(
-            "latency probe helper stream exceeds {} bytes",
-            LATENCY_PROBE_HELPER_MAX_IO_BYTES
-        ));
-    }
-    let line = line.trim();
-    if line.is_empty() {
-        return Ok(());
-    }
-    let snapshot: Value = serde_json::from_str(line)
-        .map_err(|err| format!("parse latency probe helper stream line: {err}"))?;
-    if snapshot.get("reloadGeneration").and_then(Value::as_u64) != Some(reload_generation) {
-        return Err("latency probe helper stream reloadGeneration mismatch".to_owned());
-    }
-    seen_links.record_snapshot(&snapshot);
-    on_snapshot(&snapshot);
-    Ok(())
-}
+#[cfg(test)]
+#[path = "../../../../tests/unit/daed_product/latency/helper/stream.rs"]
+mod tests;

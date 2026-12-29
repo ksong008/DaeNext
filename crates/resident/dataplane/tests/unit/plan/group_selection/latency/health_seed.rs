@@ -1,91 +1,29 @@
 use super::*;
 
 #[test]
-fn resident_dataplane_latency_seed_selects_dynamic_group_candidate() {
-    let config = two_node_latency_config(
-        "",
-        r#"
-        filter: name(node_a, node_b)
-        policy: min
-        "#,
-    );
+fn resident_dataplane_latency_seed_rejects_diagnostics_and_missing_dimensions() {
+    let config = two_node_latency_config("", "filter: name(node_a, node_b)\npolicy: min");
     let plan = build_resident_dataplane_plan(&config).unwrap();
     let group = plan.default_proxy_group().unwrap();
+    let candidate = group.probe_candidates()[0].clone();
+    let mut row = serde_json::json!({"seedSource":"database","executionIdentity":candidate.execution_identity.as_str(),
+      "family":"ipv4","probeType":"tcp","networkDimension":"tcp4","targetIdentity":group.health_target_identity(NetworkType::TCP4),
+      "latencyMs":25,"checkedAtUnix":42,"alive":true,"group":group.group_name});
+    assert_eq!(group.apply_health_seed_snapshot(&row).unwrap(), 0);
+    row["seedSource"] = serde_json::json!("runtime");
+    for field in [
+        "networkDimension",
+        "family",
+        "probeType",
+        "targetIdentity",
+        "executionIdentity",
+    ] {
+        let mut invalid = row.clone();
+        invalid[field] = Value::Null;
+        assert_eq!(group.apply_health_seed_snapshot(&invalid).unwrap(), 0);
+    }
     assert!(group.select_proxy_for_tcp().is_err());
-
-    let node_b_hash = group
-        .probe_candidates()
-        .iter()
-        .find(|candidate| candidate.node_tag.as_str() == "node_b")
-        .unwrap()
-        .link_hash
-        .clone();
-    group
-        .apply_health_seed_snapshot(&serde_json::json!({
-            "linkHash": node_b_hash.as_str(),
-            "latencyMs": 25,
-            "alive": true,
-            "checkedAtUnix": 42,
-            "scope": "proxy-tcp-check",
-        }))
-        .unwrap();
-
-    assert_eq!(group.select_proxy_for_tcp().unwrap().node_tag, "node_b");
-    assert!(group.select_proxy_for_udp().is_err());
-}
-
-#[test]
-fn resident_dataplane_database_health_seed_is_bounded_by_check_interval() {
-    let config = two_node_latency_config(
-        "check_interval: 30s",
-        r#"
-        filter: name(node_a, node_b)
-        policy: min
-        "#,
-    );
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as i64;
-
-    let fresh_plan = build_resident_dataplane_plan(&config).unwrap();
-    let fresh_group = fresh_plan.default_proxy_group().unwrap();
-    let candidate = fresh_group
-        .probe_candidates()
-        .iter()
-        .find(|candidate| candidate.node_tag.as_str() == "node_b")
-        .unwrap()
-        .clone();
-    assert_eq!(
-        fresh_group
-            .apply_health_seed_snapshot(&serde_json::json!({
-                "executionIdentity": candidate.execution_identity.as_str(),
-                "networkDimension": NetworkType::TCP4.dimension_name(),
-                "latencyMs": 25,
-                "alive": true,
-                "checkedAtUnix": now,
-                "seedSource": "database",
-            }))
-            .unwrap(),
-        1
-    );
-
-    let expired_plan = build_resident_dataplane_plan(&config).unwrap();
-    let expired_group = expired_plan.default_proxy_group().unwrap();
-    assert_eq!(
-        expired_group
-            .apply_health_seed_snapshot(&serde_json::json!({
-                "executionIdentity": candidate.execution_identity.as_str(),
-                "networkDimension": NetworkType::TCP4.dimension_name(),
-                "latencyMs": 25,
-                "alive": true,
-                "checkedAtUnix": now - 61,
-                "seedSource": "database",
-            }))
-            .unwrap(),
-        0
-    );
-    assert!(expired_group.select_proxy_for_tcp().is_err());
+    assert_eq!(group.apply_health_seed_snapshot(&row).unwrap(), 1);
 }
 
 #[test]
@@ -119,58 +57,35 @@ fn resident_dataplane_latency_snapshots_follow_configured_tcp_ip_family() {
 }
 
 #[test]
-fn resident_dataplane_latency_seed_uses_snapshot_ip_family_when_present() {
-    let tcp_check = latency_tcp_ipv6_check_url();
-    let udp_check = latency_udp_ipv6_check_dns();
-    let config = two_node_latency_config(
-        "",
-        &format!(
-            r#"
-        filter: name(node_a, node_b)
-        policy: min
-        tcp_check_url: '{tcp_check}'
-        udp_check_dns: '{udp_check}'
-        "#
-        ),
-    );
+fn resident_dataplane_latency_seed_observation_order_and_publication() {
+    let config = two_node_latency_config("", "filter: name(node_a, node_b)\npolicy: min");
     let plan = build_resident_dataplane_plan(&config).unwrap();
     let group = plan.default_proxy_group().unwrap();
-    assert!(
-        group
-            .select_proxy_for_tcp_network(NetworkType::TCP6)
-            .is_err()
-    );
-
-    let node_b_hash = group
-        .probe_candidates()
-        .iter()
-        .find(|candidate| candidate.node_tag.as_str() == "node_b")
-        .unwrap()
-        .link_hash
-        .clone();
-    let applied = group
-        .apply_health_seed_snapshot(&serde_json::json!({
-            "linkHash": node_b_hash.as_str(),
-            "latencyMs": 25,
-            "alive": true,
-            "checkedAtUnix": 42,
-            "networkType": NetworkType::TCP6.string_without_dns(),
-        }))
-        .unwrap();
-
-    assert_eq!(applied, 1);
-    assert_eq!(
-        group
-            .select_proxy_for_tcp_network(NetworkType::TCP6)
-            .unwrap()
-            .node_tag,
-        "node_b"
-    );
-    assert!(
-        group
-            .select_proxy_for_udp_network(NetworkType::DNS_UDP6)
-            .is_err()
-    );
+    let candidate = &group.probe_candidates()[0];
+    let stop = crate::ResidentStopSignal::shared();
+    let dispatch = || group.dispatch_health(candidate, NetworkType::TCP4);
+    let commit = |obs| {
+        group.commit_health(
+            obs,
+            NetworkType::TCP4,
+            HealthState::Alive,
+            Some(20),
+            1,
+            &stop,
+        )
+    };
+    let first = dispatch();
+    let second = dispatch();
+    commit(second.clone()).unwrap();
+    assert!(commit(first).is_err());
+    assert!(commit(second).is_err());
+    assert!(commit(group.dispatch_health(candidate, NetworkType::TCP6)).is_err());
+    let mut other = group.clone();
+    other.health_generation += 1;
+    assert!(commit(other.dispatch_health(candidate, NetworkType::TCP4)).is_err());
+    let latest = dispatch();
+    stop.store(true, std::sync::atomic::Ordering::Release);
+    assert!(commit(latest).is_err());
 }
 
 #[test]
@@ -240,7 +155,7 @@ fn resident_dataplane_health_seed_restores_dead_and_unavailable_exact_dimensions
             .apply_health_seed_snapshot(&serde_json::json!({
                 "executionIdentity": candidate.execution_identity.as_str(),
                 "linkHash": candidate.link_hash.as_str(),
-                "networkDimension": network_type.dimension_name(),
+                "networkDimension": network_type.dimension_name(),"seedSource":"runtime","group":group.group_name,"probeType":"tcp","family":if network_type==NetworkType::TCP4{"ipv4"}else{"ipv6"},
                 "healthState": health_state.as_str(),
                 "alive": false,
                 "latencyMs": null,
@@ -331,7 +246,7 @@ fn resident_dataplane_health_seed_uses_execution_and_target_identity() {
     let snapshot = serde_json::json!({
         "executionIdentity": candidate.execution_identity.as_str(),
         "linkHash": link_hash("display-name-only-change"),
-        "networkDimension": NetworkType::TCP4.dimension_name(),
+        "networkDimension": NetworkType::TCP4.dimension_name(),"seedSource":"runtime","group":group.group_name,"probeType":"tcp","family":"ipv4",
         "healthState": HealthState::Alive.as_str(),
         "alive": true,
         "latencyMs": 31,

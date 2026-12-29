@@ -337,11 +337,46 @@ pub(super) fn daed_run_serves_product_resource_runtime_log_latency_and_bundle_su
         "{subscription_binding}"
     );
 
+    let refresh = http_request(
+        port,
+        "POST",
+        "/api/groups/health/refresh",
+        Some(&format!(r#"{{"group_id":{group_id}}}"#)),
+        Some(&token),
+    );
+    assert!(
+        refresh.contains("503") && refresh.contains("health_unavailable"),
+        "{refresh}"
+    );
+    for invalid in [
+        "",
+        "{",
+        "{}",
+        r#"{"scope":"all"}"#,
+        r#"{"scope":"selected","client_request_id":"x","ids":[]}"#,
+        r#"{"scope":"all","client_request_id":"x","ids":[1]}"#,
+        r#"{"scope":"selected","client_request_id":"x","ids":[0,-1]}"#,
+        r#"{"scope":"selected","client_request_id":"x","ids":[9999999]}"#,
+    ] {
+        let res = http_request(
+            port,
+            "POST",
+            "/api/nodes/latencies",
+            Some(invalid),
+            Some(&token),
+        );
+        assert!(res.contains("400 Bad Request"), "{res}");
+        if matches!(invalid, "" | "{}") {
+            assert!(res.contains("Explicit scope required"), "{res}");
+        }
+    }
     let latency = http_request(
         port,
         "POST",
         "/api/nodes/latencies",
-        Some(&format!(r#"{{"ids":[{node_id}]}}"#)),
+        Some(&format!(
+            r#"{{"scope":"selected","client_request_id":"api-local","ids":[{node_id}]}}"#
+        )),
         Some(&token),
     );
     let latency = json_body(&latency);
@@ -349,7 +384,7 @@ pub(super) fn daed_run_serves_product_resource_runtime_log_latency_and_bundle_su
     let job_id = latency["job"]["id"].as_u64().unwrap();
     assert!(matches!(
         latency["job"]["status"].as_str(),
-        Some("queued" | "running" | "finished")
+        Some("queued" | "running" | "completed")
     ));
     probe_handle.join().unwrap();
     let latency = wait_for_latency_result(port, &token, node_id);
@@ -358,7 +393,7 @@ pub(super) fn daed_run_serves_product_resource_runtime_log_latency_and_bundle_su
     assert!(latency["items"][0]["latencyMs"].is_number(), "{latency}");
     assert!(latency["items"][0]["message"].is_null(), "{latency}");
     assert_eq!(latency["job"]["id"].as_u64().unwrap(), job_id);
-    assert_eq!(latency["job"]["status"].as_str(), Some("finished"));
+    assert_eq!(latency["job"]["status"].as_str(), Some("completed"));
     let latency_job = json_body(&http_request(
         port,
         "GET",
@@ -367,12 +402,56 @@ pub(super) fn daed_run_serves_product_resource_runtime_log_latency_and_bundle_su
         Some(&token),
     ));
     assert_eq!(latency_job["job"]["id"].as_u64().unwrap(), job_id);
-    assert_eq!(latency_job["job"]["status"].as_str(), Some("finished"));
+    assert_eq!(latency_job["job"]["status"].as_str(), Some("completed"));
+    assert_eq!(latency["ttl_sec"], 1800);
+    assert!(latency["server_now"].as_u64().unwrap() > 0);
+    let path = format!("/api/events/latency?job_id={job_id}&after_seq=1");
+    assert!(http_request(port, "GET", &path, None, None).contains("401"));
+    let stream = http_request(port, "GET", &path, None, Some(&token));
+    assert!(
+        stream.contains("latency.progress")
+            && stream.contains("completed")
+            && stream.contains("familyResults"),
+        "{stream}"
+    );
+    assert!(!stream.contains("node_link"));
+    let replay = json_body(&http_request(
+        port,
+        "POST",
+        "/api/nodes/latencies",
+        Some(&format!(
+            r#"{{"scope":"selected","client_request_id":"api-local","ids":[{node_id},{node_id}]}}"#
+        )),
+        Some(&token),
+    ));
+    assert_eq!(replay["admission"], "existing");
+    assert_eq!(replay["job"]["job_id"], job_id.to_string());
+    for query in [
+        format!("job_id={job_id}"),
+        "client_request_id=api-local".into(),
+    ] {
+        let recovered = json_body(&http_request(
+            port,
+            "GET",
+            &format!("/api/nodes/latencies/job?{query}"),
+            None,
+            Some(&token),
+        ));
+        assert_eq!(recovered["job"]["job_id"], job_id.to_string());
+    }
+    let conflict = http_request(
+        port,
+        "POST",
+        "/api/nodes/latencies",
+        Some(r#"{"scope":"all","client_request_id":"api-local"}"#),
+        Some(&token),
+    );
+    assert!(conflict.contains("409 Conflict") && conflict.contains("request_id_conflict"));
     let stale_cancel = http_request(
         port,
         "DELETE",
         "/api/nodes/latencies/job",
-        Some(&format!(r#"{{"id":{}}}"#, job_id.saturating_add(1))),
+        Some(&format!(r#"{{"job_id":"{}"}}"#, job_id.saturating_add(1))),
         Some(&token),
     );
     assert!(stale_cancel.contains("409 Conflict"), "{stale_cancel}");
@@ -380,11 +459,11 @@ pub(super) fn daed_run_serves_product_resource_runtime_log_latency_and_bundle_su
         port,
         "DELETE",
         "/api/nodes/latencies/job",
-        Some(&format!(r#"{{"id":{job_id}}}"#)),
+        Some(&format!(r#"{{"job_id":"{job_id}"}}"#)),
         Some(&token),
     ));
     assert_eq!(terminal_cancel["job"]["id"].as_u64(), Some(job_id));
-    assert_eq!(terminal_cancel["job"]["status"].as_str(), Some("finished"));
+    assert_eq!(terminal_cancel["job"]["status"].as_str(), Some("completed"));
 
     let settings = http_request(
         port,
@@ -589,7 +668,7 @@ fn wait_for_latency_result(port: u16, token: &str, node_id: i64) -> Value {
             item["id"].as_i64() == Some(node_id)
                 && item["alive"].as_bool() == Some(true)
                 && item["latencyMs"].is_number()
-        }) && value["job"]["status"].as_str() == Some("finished")
+        }) && value["job"]["status"].as_str() == Some("completed")
         {
             return value;
         }

@@ -103,6 +103,9 @@ pub(super) fn handle_api_request(
         ProductApiRoute::RuntimeStop => api_runtime_stop(app),
         ProductApiRoute::GetRuntimeLogLevel => api_get_runtime_log_level(app),
         ProductApiRoute::SetRuntimeLogLevel => api_set_runtime_log_level(app, request),
+        ProductApiRoute::LatencyEvents => {
+            HttpResponse::json(503, json!({"error":"stream unavailable"}))
+        }
         ProductApiRoute::RuntimeEvents => api_runtime_events(app, request),
         ProductApiRoute::LogEvents => api_log_events(app, request),
         ProductApiRoute::Logs => api_logs(app, request),
@@ -110,8 +113,9 @@ pub(super) fn handle_api_request(
         ProductApiRoute::GetLogSettings => api_get_log_settings(app),
         ProductApiRoute::SetLogSettings => api_set_log_settings(app, request),
         ProductApiRoute::GetNodeLatencies => api_get_node_latencies(app),
-        ProductApiRoute::TestNodeLatencies => api_test_node_latencies(app, request),
-        ProductApiRoute::GetNodeLatencyJob => api_get_node_latency_job(app),
+        ProductApiRoute::RefreshGroupHealth => api_refresh_group_health(app, request),
+        ProductApiRoute::TestNodeLatencies => api_test_node_latencies(app, request, user.id()),
+        ProductApiRoute::GetNodeLatencyJob => api_get_node_latency_job(app, request, user.id()),
         ProductApiRoute::CancelNodeLatencyJob => api_cancel_node_latency_job(app, request),
         ProductApiRoute::Sections => api_section_resource(app, request, api_path),
         ProductApiRoute::Nodes => api_nodes(app, request, api_path),

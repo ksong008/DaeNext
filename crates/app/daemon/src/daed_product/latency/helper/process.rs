@@ -2,8 +2,6 @@ use super::*;
 
 pub(super) struct LatencyProbeHelperProcess {
     child: std::process::Child,
-    stdout_reader: Option<thread::JoinHandle<()>>,
-    stderr_reader: Option<thread::JoinHandle<String>>,
     reaped: bool,
 }
 
@@ -11,8 +9,7 @@ impl LatencyProbeHelperProcess {
     pub(super) fn new(child: std::process::Child) -> Self {
         Self {
             child,
-            stdout_reader: None,
-            stderr_reader: None,
+
             reaped: false,
         }
     }
@@ -21,34 +18,41 @@ impl LatencyProbeHelperProcess {
         &mut self.child
     }
 
-    pub(super) fn set_readers(
-        &mut self,
-        stdout_reader: thread::JoinHandle<()>,
-        stderr_reader: thread::JoinHandle<String>,
-    ) {
-        self.stdout_reader = Some(stdout_reader);
-        self.stderr_reader = Some(stderr_reader);
-    }
-
-    pub(super) fn terminate_and_wait(&mut self) -> Option<std::process::ExitStatus> {
-        let _ = self.child.kill();
-        let status = self.child.wait().ok();
-        self.reaped = status.is_some();
-        status
-    }
-
-    pub(super) fn mark_reaped(&mut self) {
-        self.reaped = true;
-    }
-
-    pub(super) fn join_readers(&mut self) -> String {
-        if let Some(reader) = self.stdout_reader.take() {
-            let _ = reader.join();
+    pub(super) fn supervise(
+        mut self,
+        cancel: &LatencyJobCancellation,
+        timeout: Duration,
+    ) -> Result<std::process::ExitStatus, String> {
+        let start = Instant::now();
+        let mut term = None;
+        loop {
+            if let Some(status) = self.child.try_wait().map_err(|_| "helper wait failed")? {
+                self.reaped = true;
+                return Ok(status);
+            }
+            if cancel.should_stop() && term.is_none() {
+                // SAFETY: this object owns the unreaped child throughout.
+                unsafe {
+                    libc::kill(self.child.id() as libc::pid_t, libc::SIGTERM);
+                }
+                term = Some(Instant::now());
+            }
+            let forced = term.is_some_and(|t| t.elapsed() >= Duration::from_secs(1));
+            if forced || (term.is_none() && start.elapsed() >= timeout) {
+                if self.child.kill().is_ok() && forced {
+                    cancel.mark_forced();
+                }
+                self.child.wait().map_err(|_| "helper reap failed")?;
+                self.reaped = true;
+                return Err(if forced {
+                    "helper killed"
+                } else {
+                    "helper timed out"
+                }
+                .to_owned());
+            }
+            thread::sleep(Duration::from_millis(10));
         }
-        self.stderr_reader
-            .take()
-            .and_then(|reader| reader.join().ok())
-            .unwrap_or_default()
     }
 }
 
@@ -59,7 +63,6 @@ impl Drop for LatencyProbeHelperProcess {
             let _ = self.child.wait();
             self.reaped = true;
         }
-        let _ = self.join_readers();
     }
 }
 

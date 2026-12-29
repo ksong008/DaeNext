@@ -67,7 +67,11 @@ pub(super) fn build_resident_dataplane_generation(
     let tcp_dial_mode = plan.tcp_dial_mode;
     let sniffing_timeout = plan.sniffing_timeout;
     let dns_plan = plan.dns;
+    let generation_id = next_resident_dataplane_generation_id();
     let mut proxy_groups = plan.proxies;
+    for group in proxy_groups.values_mut() {
+        group.health_generation = generation_id.get();
+    }
     proxy_groups
         .values_mut()
         .try_for_each(|group| group.apply_runtime_generation(reload_generation))?;
@@ -144,9 +148,16 @@ pub(super) fn build_resident_dataplane_generation(
     health_scheduler_report["runtime"]["executor"] = json!("process-owned-shared-multi-thread");
     let (health_resuscitation, health_resuscitation_rx) =
         resident_health_resuscitation_channel(Arc::clone(&metrics));
+    let health_refresh = Some((
+        health_resuscitation.clone(),
+        proxy_groups
+            .iter()
+            .filter(|(_, g)| g.needs_background_checks())
+            .map(|(&id, g)| (g.group_name.clone(), id))
+            .collect(),
+    ));
     let health_resuscitation: Arc<dyn ResidentHealthResuscitation> = Arc::new(health_resuscitation);
 
-    let generation_id = next_resident_dataplane_generation_id();
     let generation_token = GenerationToken::new(owner.physical.id, generation_id);
     let dns_domain_routing = domain_routing_map_id.map(|map_id| {
         Arc::new(dns::ResidentDnsDomainRouting::new_for_generation(
@@ -248,11 +259,7 @@ pub(super) fn build_resident_dataplane_generation(
     let generation_stop = ResidentStopSignal::shared();
     let generation_drain_control =
         ResidentGenerationDrainControl::new(generation_id, Arc::clone(&generation_stop));
-    let manual_probe_handle = owner.manual_probe_handle(
-        runtime_groups.clone(),
-        &manual_probe_index,
-        &resource_config,
-    );
+    let manual_probe_handle = owner.manual_probe_handle(&manual_probe_index, &resource_config);
     let udp_services = udp::UdpGenerationServices::new(
         proxy_groups.clone(),
         default_outbound,
@@ -290,6 +297,7 @@ pub(super) fn build_resident_dataplane_generation(
         },
         physical: owner.physical.clone(),
         services: crate::generation::GenerationServices {
+            health_refresh,
             tcp_router,
             dns: Arc::new(crate::generation::BoundDns {
                 plan: dns.clone(),

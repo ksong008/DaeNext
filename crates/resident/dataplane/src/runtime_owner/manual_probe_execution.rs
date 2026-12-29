@@ -52,6 +52,12 @@ impl ManualProbeExecution {
         })
     }
 
+    pub(super) fn take_plans(
+        &mut self,
+    ) -> BTreeMap<String, Result<plan::ResidentProxyProbePlan, String>> {
+        std::mem::take(&mut self.plans)
+    }
+
     pub(super) fn plans(&self) -> &BTreeMap<String, Result<plan::ResidentProxyProbePlan, String>> {
         &self.plans
     }

@@ -251,3 +251,42 @@ pub(super) async fn stream_log_events_async(
 #[cfg(test)]
 #[path = "../../../tests/unit/daed_product/sse_runtime/streams.rs"]
 mod tests;
+
+pub(super) async fn stream_latency_events(
+    stream: &mut tokio::net::TcpStream,
+    app: &AppState,
+    request: &HttpRequest,
+    mut stop: tokio::sync::watch::Receiver<bool>,
+    job_id: u64,
+    mut after: u64,
+) -> io::Result<()> {
+    write_sse_headers(stream, request).await?;
+    let mut heartbeat = Instant::now();
+    loop {
+        let Some((frames, terminal)) = app.latency_jobs.latency_events(job_id, after) else {
+            write_sse_event(
+                stream,
+                "latency.reset",
+                &serde_json::json!({"job_id":job_id.to_string()}),
+            )
+            .await?;
+            return Ok(());
+        };
+        for frame in frames {
+            write_sse_event(stream, "latency.progress", &frame).await?;
+            after += 1;
+        }
+        if terminal {
+            return Ok(());
+        }
+        if heartbeat.elapsed() >= LOG_STREAM_HEARTBEAT_INTERVAL {
+            write_sse_heartbeat(stream).await?;
+            heartbeat = Instant::now();
+        }
+        tokio::select! {
+            _=stop.changed()=>return Ok(()),
+            peer=wait_sse_peer_closed(stream)=>return peer,
+            _=tokio::time::sleep(std::time::Duration::from_millis(30))=>{}
+        }
+    }
+}

@@ -17,3 +17,22 @@ async fn timeout_bounds_the_complete_native_probe_future() {
         "native outbound probe [response-read]: deadline elapsed"
     );
 }
+
+#[test]
+fn latency_failure_kind_is_independent_of_text() {
+    for (stage, expected) in [
+        (NativeTcpProbeStage::Security, "tls_error"),
+        (NativeTcpProbeStage::Connect, "connect_error"),
+        (NativeTcpProbeStage::ResponseRead, "http_error"),
+        (NativeTcpProbeStage::Admission, "unknown"),
+    ] {
+        assert_eq!(
+            NativeTcpProbeFailure::new(stage, "timeout").error_kind(),
+            expected
+        );
+        assert_eq!(
+            NativeTcpProbeFailure::deadline(stage).error_kind(),
+            "timeout"
+        );
+    }
+}

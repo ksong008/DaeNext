@@ -1,12 +1,10 @@
 use super::super::*;
 use super::*;
 
-mod failure;
 mod process;
 mod protocol;
 mod stream;
 
-pub(crate) use failure::latency_probe_failure_snapshots_for_unseen_links;
 use process::{
     LatencyProbeHelperProcess, spawn_bounded_stderr_reader, spawn_bounded_stdout_reader,
 };
@@ -15,16 +13,13 @@ pub(crate) use protocol::{
     LatencyProbeConfigSource, latency_probe_helper_response_from_request,
     latency_probe_helper_response_lines_from_request,
 };
-use stream::{drain_latency_probe_helper_lines, drain_latency_probe_helper_until_closed};
 
 pub(crate) const LATENCY_PROBE_HELPER_MAX_IO_BYTES: usize = 16 * 1024 * 1024;
 const LATENCY_PROBE_HELPER_MAX_LINE_BYTES: usize = 1024 * 1024;
 const LATENCY_PROBE_HELPER_MAX_STDERR_BYTES: usize = 64 * 1024;
 const LATENCY_PROBE_HELPER_MAX_CHANNEL_CAPACITY: usize = 1024;
-const LATENCY_PROBE_HELPER_CONCURRENCY_BATCHES_PER_PROCESS: usize = 4;
 const LATENCY_PROBE_HELPER_TIMEOUT: Duration = Duration::from_secs(20);
 const LATENCY_PROBE_HELPER_TIMEOUT_GRACE: Duration = Duration::from_secs(20);
-const LATENCY_PROBE_HELPER_READER_JOIN_GRACE: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LatencyProbeHelperInput<'a> {
@@ -50,7 +45,6 @@ impl<'a> LatencyProbeHelperInput<'a> {
 
 #[derive(Debug)]
 pub(crate) struct LatencyProbeHelperStreamError {
-    pub(crate) seen_links: LatencyProbeSeenLinks,
     pub(crate) message: String,
 }
 
@@ -60,27 +54,27 @@ pub(crate) enum LatencyProbeHelperStreamOutcome {
     Cancelled,
 }
 
-pub(crate) fn run_latency_probe_helper_streaming<F, C>(
+pub(crate) fn run_latency_probe_helper_streaming<F>(
     config: LatencyProbeHelperInput<'_>,
     reload_generation: u64,
     concurrency: usize,
     tcp_probe_timeout: Duration,
     links: &[String],
-    mut should_cancel: C,
+    cancel: &LatencyJobCancellation,
     mut on_snapshot: F,
 ) -> Result<LatencyProbeHelperStreamOutcome, LatencyProbeHelperStreamError>
 where
     F: FnMut(&Value),
-    C: FnMut() -> bool,
 {
-    if should_cancel() {
+    if cancel.is_requested() {
         return Ok(LatencyProbeHelperStreamOutcome::Cancelled);
     }
     let current_exe = std::env::current_exe().map_err(|err| LatencyProbeHelperStreamError {
-        seen_links: LatencyProbeSeenLinks::default(),
         message: format!("resolve latency probe helper executable: {err}"),
     })?;
+    let job_id = cancel.job_id();
     let request_json = encode_latency_probe_helper_request(
+        job_id,
         config.content,
         config.source,
         reload_generation,
@@ -88,12 +82,10 @@ where
         links,
     )
     .map_err(|err| LatencyProbeHelperStreamError {
-        seen_links: LatencyProbeSeenLinks::default(),
         message: format!("encode latency probe helper request: {err}"),
     })?;
     if request_json.len() > LATENCY_PROBE_HELPER_MAX_IO_BYTES {
         return Err(LatencyProbeHelperStreamError {
-            seen_links: LatencyProbeSeenLinks::default(),
             message: format!(
                 "latency probe helper request exceeds {} bytes",
                 LATENCY_PROBE_HELPER_MAX_IO_BYTES
@@ -101,6 +93,9 @@ where
         });
     }
 
+    if cancel.is_requested() {
+        return Ok(LatencyProbeHelperStreamOutcome::Cancelled);
+    }
     let child = Command::new(current_exe)
         .args(["latency-probe-helper", "--stdin-json-lines"])
         .stdin(Stdio::piped())
@@ -108,143 +103,82 @@ where
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|err| LatencyProbeHelperStreamError {
-            seen_links: LatencyProbeSeenLinks::default(),
             message: format!("spawn latency probe helper: {err}"),
         })?;
     let mut process = LatencyProbeHelperProcess::new(child);
-    {
-        let Some(mut stdin) = process.child_mut().stdin.take() else {
-            return Err(LatencyProbeHelperStreamError {
-                seen_links: LatencyProbeSeenLinks::default(),
-                message: "open latency probe helper stdin: unavailable".to_owned(),
-            });
-        };
-        if let Err(err) = stdin.write_all(&request_json) {
-            return Err(LatencyProbeHelperStreamError {
-                seen_links: LatencyProbeSeenLinks::default(),
-                message: format!("write latency probe helper request: {err}"),
-            });
-        }
-    }
-    drop(request_json);
-
-    let Some(stdout) = process.child_mut().stdout.take() else {
-        return Err(LatencyProbeHelperStreamError {
-            seen_links: LatencyProbeSeenLinks::default(),
-            message: "open latency probe helper stdout: unavailable".to_owned(),
-        });
-    };
-    let Some(stderr) = process.child_mut().stderr.take() else {
-        return Err(LatencyProbeHelperStreamError {
-            seen_links: LatencyProbeSeenLinks::default(),
-            message: "open latency probe helper stderr: unavailable".to_owned(),
-        });
-    };
-
-    let channel_capacity = concurrency
-        .max(1)
-        .saturating_mul(2)
-        .min(LATENCY_PROBE_HELPER_MAX_CHANNEL_CAPACITY);
-    let (line_tx, line_rx) = mpsc::sync_channel::<Result<String, String>>(channel_capacity);
-    process.set_readers(
-        spawn_bounded_stdout_reader(stdout, line_tx, LATENCY_PROBE_HELPER_MAX_LINE_BYTES),
-        spawn_bounded_stderr_reader(stderr, LATENCY_PROBE_HELPER_MAX_STDERR_BYTES),
-    );
-
-    let mut seen_links = LatencyProbeSeenLinks::default();
-    let mut streamed_bytes = 0usize;
-    let timeout = latency_probe_helper_timeout(concurrency, links.len(), tcp_probe_timeout);
-    let started = Instant::now();
-    let mut cancelled = false;
-    let status = loop {
-        drain_latency_probe_helper_lines(
-            &line_rx,
-            reload_generation,
-            &mut seen_links,
-            &mut streamed_bytes,
-            &mut on_snapshot,
-        )
-        .map_err(|message| LatencyProbeHelperStreamError {
-            seen_links: seen_links.clone(),
-            message,
-        })?;
-        if should_cancel() {
-            cancelled = true;
-            break process.terminate_and_wait();
-        }
-        match process
+    let mut stdin =
+        process
             .child_mut()
-            .try_wait()
-            .map_err(|err| LatencyProbeHelperStreamError {
-                seen_links: seen_links.clone(),
-                message: format!("wait latency probe helper: {err}"),
-            })? {
-            Some(exit_status) => {
-                process.mark_reaped();
-                break Some(exit_status);
-            }
-            None if started.elapsed() >= timeout => {
-                break process.terminate_and_wait();
-            }
-            None => thread::sleep(Duration::from_millis(20)),
+            .stdin
+            .take()
+            .ok_or_else(|| LatencyProbeHelperStreamError {
+                message: "helper stdin unavailable".into(),
+            })?;
+    let stdout =
+        process
+            .child_mut()
+            .stdout
+            .take()
+            .ok_or_else(|| LatencyProbeHelperStreamError {
+                message: "helper stdout unavailable".into(),
+            })?;
+    let stderr =
+        process
+            .child_mut()
+            .stderr
+            .take()
+            .ok_or_else(|| LatencyProbeHelperStreamError {
+                message: "helper stderr unavailable".into(),
+            })?;
+    let timeout = latency_probe_helper_timeout(concurrency, links.len(), tcp_probe_timeout);
+    let (tx, rx) = mpsc::sync_channel(
+        concurrency
+            .saturating_mul(2)
+            .clamp(1, LATENCY_PROBE_HELPER_MAX_CHANNEL_CAPACITY),
+    );
+    let error = |message: String| LatencyProbeHelperStreamError { message };
+    // The supervisor is the only owner of wait and signal delivery. A blocked
+    // stdin write, full result channel or busy SQLite cannot delay escalation.
+    let result = thread::scope(|scope| -> Result<(), String> {
+        let monitor = scope.spawn(move || process.supervise(cancel, timeout));
+        let mut frames = stream::Frames::new(links, job_id, reload_generation);
+        let reader = spawn_bounded_stdout_reader(stdout, tx, LATENCY_PROBE_HELPER_MAX_LINE_BYTES);
+        let errors = spawn_bounded_stderr_reader(stderr, LATENCY_PROBE_HELPER_MAX_STDERR_BYTES);
+        let write = stdin.write_all(&request_json);
+        drop(request_json);
+        drop(stdin);
+        let mut failure = write
+            .err()
+            .map(|_| "helper request write failed".to_owned());
+        if failure.is_some() {
+            cancel.abort_execution();
         }
-    };
-
-    drain_latency_probe_helper_until_closed(
-        &line_rx,
-        reload_generation,
-        &mut seen_links,
-        &mut streamed_bytes,
-        &mut on_snapshot,
-    )
-    .map_err(|message| LatencyProbeHelperStreamError {
-        seen_links: seen_links.clone(),
-        message,
-    })?;
-    let stderr = process.join_readers();
-
-    if cancelled {
+        for line in rx {
+            if failure.is_none() {
+                failure = line
+                    .and_then(|line| frames.consume(&line, &mut on_snapshot))
+                    .err();
+                if failure.is_some() {
+                    cancel.abort_execution();
+                }
+            }
+        }
+        let status = monitor.join().map_err(|_| "helper supervision failed")?;
+        reader.join().map_err(|_| "helper stdout reader failed")?;
+        errors.join().map_err(|_| "helper stderr reader failed")?;
+        if let Some(err) = failure {
+            return Err(err);
+        }
+        if !status?.success() {
+            return Err("helper exited abnormally".into());
+        }
+        frames.finish()
+    });
+    if cancel.is_requested() {
         return Ok(LatencyProbeHelperStreamOutcome::Cancelled);
     }
-
-    let Some(status) = status else {
-        return Err(LatencyProbeHelperStreamError {
-            seen_links,
-            message: "latency probe helper exited without status".to_owned(),
-        });
-    };
-    if started.elapsed() >= timeout && !status.success() {
-        return Err(LatencyProbeHelperStreamError {
-            seen_links,
-            message: format!(
-                "latency probe helper timed out after {:?}: {}",
-                timeout,
-                stderr.trim()
-            ),
-        });
-    }
-    if !status.success() {
-        return Err(LatencyProbeHelperStreamError {
-            seen_links,
-            message: format!(
-                "latency probe helper exited with status {}: {}",
-                status,
-                stderr.trim()
-            ),
-        });
-    }
+    result.map_err(error)?;
     Ok(LatencyProbeHelperStreamOutcome::Completed)
-}
-
-pub(crate) fn latency_probe_helper_parent_chunk_size(
-    concurrency: usize,
-    unique_link_count: usize,
-) -> usize {
-    let unique_link_count = unique_link_count.max(1);
-    concurrency
-        .max(1)
-        .saturating_mul(LATENCY_PROBE_HELPER_CONCURRENCY_BATCHES_PER_PROCESS)
-        .min(unique_link_count)
 }
 
 pub(crate) fn latency_probe_helper_timeout(
