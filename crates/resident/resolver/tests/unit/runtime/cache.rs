@@ -662,6 +662,7 @@ async fn truncated_udp_uses_stale_when_tcp_connect_or_read_fails() {
         let context = ProxyDnsRequestContext::from_timeout(Duration::from_secs(2));
         let outcome = time::timeout(Duration::from_secs(3), async {
             response_routing::Query {
+                view_ecs: None,
                 plan: &plan,
                 request: &request,
                 original_dst: target,

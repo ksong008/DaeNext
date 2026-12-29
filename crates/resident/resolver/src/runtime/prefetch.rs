@@ -151,6 +151,7 @@ impl Job {
         let query = response_routing::Query {
             plan,
             request: &request,
+            view_ecs: None,
             original_dst: self.original_dst,
             asis_transport: self.asis_transport,
             key: &self.key,

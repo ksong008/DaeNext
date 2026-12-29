@@ -484,7 +484,10 @@ async fn public_auto_uses_one_observation_across_protocols_and_freezes_tc_retry(
                                 mark: plan.mark + 1,
                             },
                         };
-                        assert_eq!(outgoing(u, &changed, &wire).unwrap().payload(), wire);
+                        let fallback = outgoing(u, &changed, &wire).unwrap();
+                        assert_eq!(fallback.payload(), wire);
+                        assert!(publishable());
+                        fallback.finish(Ok(wire.clone())).unwrap();
                         assert!(!cacheable() && !publishable());
                     }
                 }),
@@ -492,4 +495,70 @@ async fn public_auto_uses_one_observation_across_protocols_and_freezes_tc_retry(
             .await;
     }
     assert_eq!(r.observations.lock().unwrap().entries.len(), 1);
+}
+
+#[tokio::test]
+async fn dual_stack_auto_partitions_by_route_preference_without_probing() {
+    let addr: SocketAddr = "8.8.8.8:53".parse().unwrap();
+    let other: SocketAddr = "[2606:4700:4700::1111]:53".parse().unwrap();
+    let mut cfg = crate::runtime::ecs::tests::configured(
+        addr,
+        "enabled: 'true'\ndefault: 'auto'\ndirect_probe: 'https://8.8.8.8/ip'",
+    );
+    cfg.dns.bootstrap = Some(addr);
+    cfg.dns.ecs.retain(|v| !v.starts_with("direct_probe"));
+    cfg.dns
+        .ecs
+        .push("direct_probe:https://echo.example/ip".into());
+    let mut plan = ResidentDnsPlan::asis(0);
+    let policy = Policy::compile(&cfg).unwrap().unwrap();
+    let r = &policy.probes;
+    let p4 = observed_prefix(b"8.8.4.37", false, 24);
+    let p6 = observed_prefix(b"2606:4700:1234:5600::1", true, 56);
+    for (target, prefix) in [(addr, p4), (other, p6)] {
+        let t = Target {
+            target,
+            selection: Direct { mark: plan.mark },
+        };
+        let mut obs = Observation::empty(Instant::now());
+        obs.finish(Instant::now(), r.interval, prefix);
+        r.observations
+            .lock()
+            .unwrap()
+            .entries
+            .insert(Path::new(&t), obs);
+    }
+    let us = parse_dns_upstreams(&cfg, r.interval).unwrap();
+    let mut action =
+        parse_request_default_action(&cfg.dns.routing.request.fallback, &us.by_tag).unwrap();
+    let ResidentDnsRequestAction::Upstream(u) = &mut action else {
+        unreachable!()
+    };
+    u.target.host = "dual.example".into();
+    u.target.literal_addr = None;
+    u.target
+        .resolved_addrs
+        .complete_background_refresh(Ok(ResolvedHostAddrs {
+            addrs: vec![addr, other],
+            valid_for: r.interval,
+        }));
+    let wire = build_dns_query_packet(1, "auto.example", 1).unwrap();
+    let req = DnsPacketView::parse(&wire).unwrap();
+    for (family, prefix) in [(DNS_QTYPE_A, p4), (DNS_QTYPE_AAAA, p6), (DNS_QTYPE_A, p4)] {
+        plan.ipversion_prefer = Some(family);
+        let mut key =
+            response_cache::scoped_key(DnsCacheKey::new("auto.example", 1, 1), &req, &action, addr);
+        let session = policy
+            .prepare(&plan, &action, Instant::now(), &mut key, None, 0)
+            .unwrap();
+        assert!(key.reusable());
+        assert_eq!(tags::decode(key.base.ecs_tag), prefix);
+        let ResidentDnsRequestAction::Upstream(u) = &action else {
+            unreachable!()
+        };
+        assert_eq!(
+            session.pins[&u.index].targets[0].target.is_ipv6(),
+            family == DNS_QTYPE_AAAA
+        );
+    }
 }

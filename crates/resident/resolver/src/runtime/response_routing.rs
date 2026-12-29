@@ -24,6 +24,7 @@ pub(super) struct Query<'a> {
     pub plan: &'a ResidentDnsPlan,
     pub request: &'a DnsPacketView<'a>,
     pub key: &'a ResidentDnsResponseCacheKey,
+    pub view_ecs: Option<&'a IpPrefix>,
     pub original_dst: SocketAddr,
     pub asis_transport: Option<ResidentDnsAsisTransport>,
     pub context: ProxyDnsRequestContext,
@@ -392,6 +393,10 @@ impl<'a> Query<'a> {
             } else {
                 None
             };
+            // Every response rule transition consumes at least one hop,
+            // including upstream -> group and group -> group transitions.
+            let redirected = remaining < DNS_RESPONSE_REROUTE_LIMIT;
+            let view_prefix = self.view_ecs.filter(|_| !redirected);
             let (mut wire, index, match_id, mut scope_reusable) = if let Some(current) = upstream {
                 if remaining == 0 {
                     return Err(Kind::Policy.error(format!("dns.routing.response exceeded reroute limit of {DNS_RESPONSE_REROUTE_LIMIT}")));
@@ -401,7 +406,7 @@ impl<'a> Query<'a> {
                     t.push_upstream_attempt(current);
                 }
                 self.plan.cache.record_upstream_exchange();
-                let ecs = self.plan.views.ecs(self.key.base.view_id);
+                let ecs = view_prefix;
                 let patched = ecs
                     .map(|prefix| crate::edns::ecs_query(self.request, prefix))
                     .transpose()
@@ -412,10 +417,14 @@ impl<'a> Query<'a> {
                     patched.as_deref().unwrap_or(self.request.packet()),
                     self.plan,
                     self.context,
-                )
-                .await;
+                );
+                let result = if redirected {
+                    ecs::REDIRECT.scope((), wire).await
+                } else {
+                    wire.await
+                };
                 Stage::Exchange.record(exchange);
-                let (wire, scope_reusable) = wire?;
+                let (wire, scope_reusable) = result?;
                 (
                     wire,
                     DnsRequestOutboundIndex(current.index),
@@ -448,7 +457,7 @@ impl<'a> Query<'a> {
             let validating = Instant::now();
             validate_dns_response_for_request(self.request, &wire, match_id)
                 .map_err(|e| Kind::Protocol.error(e))?;
-            if let Some(prefix) = self.plan.views.ecs(self.key.base.view_id) {
+            if let Some(prefix) = view_prefix {
                 let scope = crate::edns::finish_ecs(self.request, &mut wire, prefix)
                     .map_err(|e| Kind::Protocol.error(e))?;
                 scope_reusable = scope.is_none_or(|bits| bits <= prefix.bits());

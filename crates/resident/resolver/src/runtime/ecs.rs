@@ -275,37 +275,18 @@ impl Session {
             Some(a) => Arc::from([a]),
             None => u.target.resolved_addrs.fresh_addresses()?,
         };
-        // No bootstrap or network waits on the cache lookup path.
-        if let Mode::Manual { v4, v6 } = mode {
-            let first = addrs.first()?.is_ipv4();
-            return addrs
-                .iter()
-                .all(|a| a.is_ipv4() == first)
-                .then(|| self.limit(if first { *v4 } else { *v6 }));
-        }
-        if !matches!(mode, Mode::Auto) {
-            let target = *addrs.first()?;
-            if !addrs.iter().all(|addr| addr.is_ipv4() == target.is_ipv4()) {
-                return None;
-            }
-            return Some(self.prefix(
-                u,
-                &Target {
-                    target,
-                    selection: ResidentDnsUpstreamSelection::Direct { mark: self.mark },
-                },
-            ));
-        }
+        // Use the same preference, route and health order as dispatch. Keep
+        // fallback candidates, but never publish a changed answer under the
+        // preferred path's cache key (see attempt::decide).
         let proto = primary_proto(u.scheme);
         let (targets, failures) =
             transport::route::select_dns_upstream_targets(plan, u, &addrs, proto).ok()?;
-        let mut prefixes = targets.iter().map(|t| self.prefix(u, t));
-        let value = prefixes.next()?;
-        // Check every candidate even after a mismatch: lookup also schedules
-        // refreshes for the other paths and address families.
-        let mut consistent = true;
-        for candidate in prefixes {
-            consistent &= candidate == value;
+        let value = self.prefix(u, targets.first()?);
+        // Prime the other family without requiring its prefix to match.
+        if !matches!(mode, Mode::Manual { .. }) {
+            for candidate in targets.iter().skip(1) {
+                self.prefix(u, candidate);
+            }
         }
         self.pins.insert(
             u.index,
@@ -316,7 +297,7 @@ impl Session {
                 proto,
             },
         );
-        consistent.then_some(value)
+        Some(value)
     }
 }
 
@@ -359,6 +340,9 @@ struct Injection {
 }
 
 tokio::task_local! {
+    // Scoped to one response-stage attempt, including group branches.
+    // Never mutate the shared session's request rule while races are running.
+    pub(super) static REDIRECT: ();
     static WITHOUT_SUBNET: ();
     static INJECTION: std::cell::Cell<Option<Injection>>;
 }
@@ -493,6 +477,7 @@ fn question_key(wire: &[u8]) -> Option<DnsCacheKey> {
 
 pub(super) struct Outgoing<'a> {
     original: &'a [u8],
+    changed: bool,
     trial: Option<Arc<cooldown::Trial>>,
     injected: Option<IpPrefix>,
     encoded: Option<Vec<u8>>,
@@ -503,6 +488,7 @@ pub(super) fn outgoing<'a>(
     wire: &'a [u8],
 ) -> Result<Outgoing<'a>, ResidentDnsTransportError> {
     let mut trial = None;
+    let mut changed = false;
     let value = ACTIVE
         .try_with(|s| {
             if WITHOUT_SUBNET.try_with(|_| ()).is_ok() {
@@ -510,6 +496,7 @@ pub(super) fn outgoing<'a>(
                 return None;
             }
             let decision = attempt::decide(s, u, t, wire);
+            changed = decision.changed;
             trial = decision.trial;
             let current = decision.prefix;
             s.report(u, Some(t), current, wire, "miss");
@@ -537,6 +524,7 @@ pub(super) fn outgoing<'a>(
     }
     Ok(Outgoing {
         original: wire,
+        changed,
         trial,
         injected,
         encoded,
@@ -569,6 +557,11 @@ impl Outgoing<'_> {
                     .map_err(ResidentDnsTransportError::protocol)?;
             }
             let _ = INJECTION.try_with(|state| state.set(None));
+        }
+        // Other addresses race this one. Starting a different prefix
+        // cannot invalidate the winner. Only a completed reply can.
+        if self.changed {
+            let _ = ACTIVE.try_with(|s| s.changed.store(true, Ordering::Release));
         }
         Ok(response)
     }
