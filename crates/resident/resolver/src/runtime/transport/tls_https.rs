@@ -17,8 +17,7 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 mod proxy;
-
-use self::proxy::forward_dns_https_to_proxy_async;
+pub(crate) use proxy::ProxyActivity;
 
 mod https;
 
@@ -257,20 +256,24 @@ async fn forward_dns_https_to_routed_target_async(
                 .map_err(ResidentDnsTransportError::message)?;
             forwarder.exchange(payload, context).await
         }
-        ResidentDnsUpstreamSelection::Proxy { binding } => forward_dns_https_to_proxy_async(
-            upstream,
-            remote,
-            payload,
-            binding.clone(),
-            forwarders.proxy_tcp_transport.clone().ok_or_else(|| {
+        ResidentDnsUpstreamSelection::Proxy { binding } => {
+            let forwarder = forwarders
+                .https_forwarder(
+                    upstream,
+                    remote,
+                    binding.effective_socket_mark(),
+                    &target.selection,
+                )
+                .map_err(ResidentDnsTransportError::message)?;
+            let transport = forwarders.proxy_tcp_transport.as_deref().ok_or_else(|| {
                 ResidentDnsTransportError::message(
                     "resident DNS proxy TCP transport is unavailable",
                 )
-            })?,
-            context,
-        )
-        .await
-        .map_err(|error| ResidentDnsTransportError::proxy(error.with_context(remote))),
+            })?;
+            Box::pin(forwarder.exchange_proxy(payload, binding, transport, context))
+                .await
+                .map_err(|error| ResidentDnsTransportError::proxy(error.with_context(remote)))
+        }
     };
     record_dns_transport_trace(|| ResidentDnsTransportTraceInput {
         upstream: upstream.tag.clone(),
@@ -304,6 +307,7 @@ async fn open_dns_https_h2_tls_stream_async(
 struct DnsH2ExchangeError {
     detail: String,
     connection: bool,
+    response_started: bool,
 }
 
 impl DnsH2ExchangeError {
@@ -311,6 +315,7 @@ impl DnsH2ExchangeError {
         Self {
             detail: format!("{context}: {error}"),
             connection: error.is_io() || error.is_go_away(),
+            response_started: false,
         }
     }
 
@@ -324,6 +329,7 @@ impl From<String> for DnsH2ExchangeError {
         Self {
             detail,
             connection: false,
+            response_started: false,
         }
     }
 }
@@ -394,8 +400,9 @@ async fn forward_dns_https_over_h2_async(
         let mut body = response.into_body();
         let mut out = Vec::new();
         while let Some(chunk) = body.data().await {
-            let chunk = chunk.map_err(|err| {
-                DnsH2ExchangeError::transport("receive DoH HTTP/2 response body", err)
+            let chunk = chunk.map_err(|err| DnsH2ExchangeError {
+                response_started: true,
+                ..DnsH2ExchangeError::transport("receive DoH HTTP/2 response body", err)
             })?;
             if out.len().saturating_add(chunk.len()) > DNS_DOH_RESPONSE_READ_LIMIT {
                 return Err(format!(

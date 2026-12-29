@@ -371,13 +371,32 @@ impl ResidentDnsForwarderCache {
         mark: u32,
         selection: &ResidentDnsUpstreamSelection,
     ) -> Result<Arc<ResidentDnsHttpsForwarder>, String> {
-        let key = routed_dns_forwarder_key(
+        let mut key = routed_dns_forwarder_key(
             upstream,
             target,
             mark,
             selection,
             ResidentDnsForwarderTransport::Https,
         );
+        if let ResidentDnsUpstreamSelection::Proxy { binding } = selection {
+            let mut chain = Vec::new();
+            let mut plan = Some(binding.plan());
+            while let Some(link) = plan {
+                chain.push(link.graph_link_hash.clone());
+                plan = link.chain_parent.as_deref();
+            }
+            key.mark = binding.effective_socket_mark();
+            key.selection = ResidentDnsForwarderSelectionKey::ProxyHttps {
+                chain,
+                server_name: upstream.target.host.clone(),
+                trust: Box::new(
+                    tls::system_ca_snapshot()
+                        .map_err(|e| format!("load DNS system CA bundle: {e}"))?
+                        .identity()
+                        .clone(),
+                ),
+            };
+        }
         self.get_or_insert_forwarder_lazy(
             key,
             "HTTPS",

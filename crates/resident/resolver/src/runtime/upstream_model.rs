@@ -403,6 +403,11 @@ pub enum ResidentDnsForwarderTransport {
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum ResidentDnsForwarderSelectionKey {
+    ProxyHttps {
+        chain: Vec<String>,
+        server_name: String,
+        trust: Box<tls::SystemCaIdentity>,
+    },
     #[cfg(any(test, feature = "test-support"))]
     Unrouted,
     Direct,
@@ -556,6 +561,7 @@ pub struct ResidentDnsHttpsForwarder {
 #[derive(Default)]
 pub struct ResidentDnsH2State {
     pub current: Option<Arc<ResidentDnsH2Forwarder>>,
+    pub(crate) proxy_dial_failure: Option<(time::Instant, ProxyDnsRequestError)>,
     // Own every physical driver until it has actually been joined, including
     // retired connections whose accepted streams are still running.
     pub drivers: tokio::task::JoinSet<Result<(), h2::Error>>,
@@ -564,6 +570,8 @@ pub struct ResidentDnsH2State {
 
 pub struct ResidentDnsH2Forwarder {
     pub sender: h2::client::SendRequest<Bytes>,
+    pub(crate) activity:
+        Option<tokio::sync::watch::Sender<crate::runtime::transport::tls_https::ProxyActivity>>,
     pub(crate) consecutive_timeouts: std::sync::atomic::AtomicUsize,
     pub driver_abort: tokio::task::AbortHandle,
 }
@@ -648,7 +656,11 @@ impl Drop for ResidentDnsH3Forwarder {
 
 impl Drop for ResidentDnsH2Forwarder {
     fn drop(&mut self) {
-        self.driver_abort.abort();
+        // A proxy driver finishes the tunnel when the last stream lease
+        // drops its activity sender. The pool tracks it through cleanup.
+        if self.activity.is_none() {
+            self.driver_abort.abort();
+        }
     }
 }
 
