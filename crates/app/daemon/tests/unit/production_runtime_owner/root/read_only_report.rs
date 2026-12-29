@@ -1,4 +1,5 @@
 use super::*;
+use crate::tests::command_root::CommandRoot;
 
 #[path = "read_only_report/runtime_defaults.rs"]
 mod runtime_defaults;
@@ -15,10 +16,7 @@ use self::ebpf_backend::*;
 
 #[test]
 pub(super) fn production_runtime_owner_report_is_read_only_by_default() {
-    let root = std::env::temp_dir().join(format!(
-        "dae-daemon-production-runtime-default-{}",
-        std::process::id()
-    ));
+    let root = CommandRoot::new("dae-daemon-production-runtime-default");
     let report =
         production_runtime_owner_report(&root, &ProductionRuntimeOwnerOptions::default()).unwrap();
 

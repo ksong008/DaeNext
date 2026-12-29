@@ -1,11 +1,11 @@
+#[path = "support/command_root.rs"]
+mod command_root;
+use command_root::CommandRoot;
 use serde_json::Value;
 
 #[test]
 fn reload_owner_handoff_smoke_is_environment_aware() {
-    let root = std::env::temp_dir().join(format!(
-        "dae-reload-owner-handoff-daemon-test-{}",
-        std::process::id()
-    ));
+    let root = CommandRoot::new("dae-reload-owner-handoff-daemon-test");
     let report = ::daemon::reload_owner_handoff_smoke_report(&root).unwrap();
     assert!(
         report["reload_owner_handoff_harness_available"]
@@ -88,15 +88,11 @@ fn reload_owner_handoff_smoke_is_environment_aware() {
             .unwrap()
     );
     assert!(!report["production_admission_allowed"].as_bool().unwrap());
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
 fn daemon_runner_reload_owner_handoff_command_outputs_json() {
-    let root = std::env::temp_dir().join(format!(
-        "dae-reload-owner-handoff-runner-test-{}",
-        std::process::id()
-    ));
+    let root = CommandRoot::new("dae-reload-owner-handoff-runner-test");
     let output = ::daemon::run_with_args_and_version(
         [
             "reload-owner-handoff-smoke".to_owned(),
@@ -115,5 +111,4 @@ fn daemon_runner_reload_owner_handoff_command_outputs_json() {
     );
     assert!(json["restore_blocker_recorded"].as_bool().unwrap());
     assert!(!json["true_rust_native_daemon_admitted"].as_bool().unwrap());
-    let _ = std::fs::remove_dir_all(root);
 }

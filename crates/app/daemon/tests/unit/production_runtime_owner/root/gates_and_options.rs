@@ -1,4 +1,5 @@
 use super::*;
+use crate::tests::command_root::CommandRoot;
 use ::support::AttachBackend;
 
 #[test]
@@ -129,10 +130,7 @@ pub(super) fn production_runtime_owner_native_ebpf_requested_requires_compiled_l
     assert!(decision.command_backend_required);
     assert!(decision.command_backend_available);
     assert!(!decision.automatic_enable_allowed);
-    let root = std::env::temp_dir().join(format!(
-        "dae-daemon-production-runtime-native-ebpf-{}",
-        std::process::id()
-    ));
+    let root = CommandRoot::new("dae-daemon-production-runtime-native-ebpf");
     let report = production_runtime_owner_report(&root, &options).unwrap();
     assert!(
         report["ebpf_backend_capabilities"]["native_backend_admission"]["admitted"]

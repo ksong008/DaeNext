@@ -3,7 +3,18 @@ use super::*;
 mod fresh_api;
 
 pub(super) fn temp_dir(name: &str) -> std::path::PathBuf {
-    let path = std::env::temp_dir().join(format!("daed-product-{name}-{}", fastrand::u64(..)));
+    // Reserve space for the control socket within sockaddr_un.sun_path.
+    let leaf = format!("daed-product-{name}-{}", fastrand::u64(..));
+    let mut path = std::env::temp_dir().join(&leaf);
+    if path
+        .join("control.sock")
+        .as_os_str()
+        .as_encoded_bytes()
+        .len()
+        >= 108
+    {
+        path = std::path::Path::new("/tmp").join(leaf);
+    }
     fs::create_dir_all(&path).unwrap();
     path
 }

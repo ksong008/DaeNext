@@ -1,10 +1,8 @@
 use super::*;
+use crate::tests::command_root::CommandRoot;
 #[test]
 pub(super) fn lifecycle_smoke_uses_isolated_paths() {
-    let root = std::env::temp_dir().join(format!(
-        "dae-lifecycle-smoke-daemon-test-{}",
-        std::process::id()
-    ));
+    let root = CommandRoot::new("dae-lifecycle-smoke-daemon-test");
     let report = lifecycle_smoke_report(&root).unwrap();
     assert!(
         report["rust_daemon_lifecycle_smoke_passed"]
@@ -19,15 +17,11 @@ pub(super) fn lifecycle_smoke_uses_isolated_paths() {
     assert!(!report["production_paths_mutated"].as_bool().unwrap());
     assert!(!report["benchmark_executable_now"].as_bool().unwrap());
     assert!(!report["production_admission_allowed"].as_bool().unwrap());
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
 pub(super) fn daemon_runner_lifecycle_smoke_command_outputs_json() {
-    let root = std::env::temp_dir().join(format!(
-        "dae-lifecycle-smoke-runner-test-{}",
-        std::process::id()
-    ));
+    let root = CommandRoot::new("dae-lifecycle-smoke-runner-test");
     let output = run_with_args_and_version(
         [
             "lifecycle-smoke".to_owned(),
@@ -45,15 +39,11 @@ pub(super) fn daemon_runner_lifecycle_smoke_command_outputs_json() {
             .unwrap()
     );
     assert!(!json["production_paths_mutated"].as_bool().unwrap());
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
 pub(super) fn control_plane_owner_preflight_uses_isolated_paths() {
-    let root = std::env::temp_dir().join(format!(
-        "dae-control-plane-owner-daemon-test-{}",
-        std::process::id()
-    ));
+    let root = CommandRoot::new("dae-control-plane-owner-daemon-test");
     let report = control_plane_owner_preflight_report(&root).unwrap();
     assert!(
         report["rust_control_plane_owner_preflight_recorded"]
@@ -89,15 +79,11 @@ pub(super) fn control_plane_owner_preflight_uses_isolated_paths() {
     assert!(!report["ebpf_attached"].as_bool().unwrap());
     assert!(!report["production_admission_allowed"].as_bool().unwrap());
     assert_eq!(report["reload_core"]["flip"].as_u64().unwrap(), 1);
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
 pub(super) fn daemon_runner_control_plane_owner_command_outputs_json() {
-    let root = std::env::temp_dir().join(format!(
-        "dae-control-plane-owner-runner-test-{}",
-        std::process::id()
-    ));
+    let root = CommandRoot::new("dae-control-plane-owner-runner-test");
     let output = run_with_args_and_version(
         [
             "control-plane-owner-preflight".to_owned(),
@@ -120,15 +106,11 @@ pub(super) fn daemon_runner_control_plane_owner_command_outputs_json() {
             .unwrap()
     );
     assert!(!json["production_listener_bound"].as_bool().unwrap());
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
 pub(super) fn signal_control_plane_smoke_uses_isolated_paths() {
-    let root = std::env::temp_dir().join(format!(
-        "dae-signal-control-plane-daemon-test-{}",
-        std::process::id()
-    ));
+    let root = CommandRoot::new("dae-signal-control-plane-daemon-test");
     let report = signal_control_plane_smoke_report(&root).unwrap();
     assert!(
         report["rust_signal_control_plane_smoke_passed"]
@@ -155,15 +137,11 @@ pub(super) fn signal_control_plane_smoke_uses_isolated_paths() {
     assert!(!report["production_listener_bound"].as_bool().unwrap());
     assert!(!report["ebpf_attached"].as_bool().unwrap());
     assert!(!report["production_admission_allowed"].as_bool().unwrap());
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
 pub(super) fn daemon_runner_signal_control_plane_command_outputs_json() {
-    let root = std::env::temp_dir().join(format!(
-        "dae-signal-control-plane-runner-test-{}",
-        std::process::id()
-    ));
+    let root = CommandRoot::new("dae-signal-control-plane-runner-test");
     let output = run_with_args_and_version(
         [
             "signal-control-plane-smoke".to_owned(),
@@ -190,15 +168,11 @@ pub(super) fn daemon_runner_signal_control_plane_command_outputs_json() {
             .as_bool()
             .unwrap()
     );
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
 pub(super) fn run_entrypoint_preflight_composes_prior_smokes() {
-    let root = std::env::temp_dir().join(format!(
-        "dae-run-entrypoint-daemon-test-{}",
-        std::process::id()
-    ));
+    let root = CommandRoot::new("dae-run-entrypoint-daemon-test");
     let report = run_entrypoint_preflight_report(&root).unwrap();
     assert!(
         report["run_entrypoint_wrapper_available"]
@@ -220,15 +194,11 @@ pub(super) fn run_entrypoint_preflight_composes_prior_smokes() {
     assert!(report["production_run_command_owned"].as_bool().unwrap());
     assert!(report["rust_run_entrypoint_exists"].as_bool().unwrap());
     assert!(!report["production_admission_allowed"].as_bool().unwrap());
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
 pub(super) fn daemon_runner_run_entrypoint_command_outputs_json() {
-    let root = std::env::temp_dir().join(format!(
-        "dae-run-entrypoint-runner-test-{}",
-        std::process::id()
-    ));
+    let root = CommandRoot::new("dae-run-entrypoint-runner-test");
     let output = run_with_args_and_version(
         [
             "run-entrypoint-preflight".to_owned(),
@@ -252,16 +222,12 @@ pub(super) fn daemon_runner_run_entrypoint_command_outputs_json() {
             .unwrap()
     );
     assert!(json["production_run_command_owned"].as_bool().unwrap());
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
 pub(super) fn product_run_identity_admits_runtime_identity_only() {
-    let root = std::env::temp_dir().join(format!(
-        "dae-product-run-identity-daemon-test-{}",
-        std::process::id()
-    ));
-    let opts = ProductRunIdentityAdmissionOptions::under_root(&root);
+    let root = CommandRoot::new("dae-product-run-identity-daemon-test");
+    let opts = ProductRunIdentityAdmissionOptions::under_root(&*root);
     let report = product_run_identity_admission_report(&opts).unwrap();
     assert!(report["rust_run_identity_admitted"].as_bool().unwrap());
     assert!(report["rust_run_entrypoint_exists"].as_bool().unwrap());
@@ -279,15 +245,11 @@ pub(super) fn product_run_identity_admits_runtime_identity_only() {
     );
     assert!(!report["benchmark_executable_now"].as_bool().unwrap());
     assert!(!report["production_admission_allowed"].as_bool().unwrap());
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
 pub(super) fn daemon_runner_product_run_identity_command_outputs_json() {
-    let root = std::env::temp_dir().join(format!(
-        "dae-product-run-identity-runner-test-{}",
-        std::process::id()
-    ));
+    let root = CommandRoot::new("dae-product-run-identity-runner-test");
     let output = run_with_args_and_version(
         [
             "product-run-identity-admission".to_owned(),
@@ -310,15 +272,11 @@ pub(super) fn daemon_runner_product_run_identity_command_outputs_json() {
             .unwrap()
     );
     assert!(!json["production_listener_bound"].as_bool().unwrap());
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
 pub(super) fn control_plane_entrypoint_admits_runtime_contract_only() {
-    let root = std::env::temp_dir().join(format!(
-        "dae-control-plane-entrypoint-daemon-test-{}",
-        std::process::id()
-    ));
+    let root = CommandRoot::new("dae-control-plane-entrypoint-daemon-test");
     let report = control_plane_entrypoint_admission_report(&root).unwrap();
     assert!(
         report["control_plane_entrypoint_admitted"]
@@ -341,15 +299,11 @@ pub(super) fn control_plane_entrypoint_admits_runtime_contract_only() {
     assert!(!report["ebpf_attached"].as_bool().unwrap());
     assert!(!report["benchmark_executable_now"].as_bool().unwrap());
     assert!(!report["production_admission_allowed"].as_bool().unwrap());
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
 pub(super) fn daemon_runner_control_plane_entrypoint_command_outputs_json() {
-    let root = std::env::temp_dir().join(format!(
-        "dae-control-plane-entrypoint-runner-test-{}",
-        std::process::id()
-    ));
+    let root = CommandRoot::new("dae-control-plane-entrypoint-runner-test");
     let output = run_with_args_and_version(
         [
             "control-plane-entrypoint-admission".to_owned(),
@@ -372,5 +326,4 @@ pub(super) fn daemon_runner_control_plane_entrypoint_command_outputs_json() {
             .unwrap()
     );
     assert!(!json["true_rust_native_daemon_admitted"].as_bool().unwrap());
-    let _ = std::fs::remove_dir_all(root);
 }

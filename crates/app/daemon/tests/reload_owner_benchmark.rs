@@ -1,11 +1,11 @@
+#[path = "support/command_root.rs"]
+mod command_root;
+use command_root::CommandRoot;
 use serde_json::Value;
 
 #[test]
 fn reload_owner_benchmark_records_bounded_metrics() {
-    let root = std::env::temp_dir().join(format!(
-        "dae-reload-owner-benchmark-daemon-test-{}",
-        std::process::id()
-    ));
+    let root = CommandRoot::new("dae-reload-owner-benchmark-daemon-test");
     let report = ::daemon::reload_owner_benchmark_report(&root, 2).unwrap();
     assert!(
         report["bounded_production_equivalent_benchmark_harness_executed"]
@@ -44,15 +44,11 @@ fn reload_owner_benchmark_records_bounded_metrics() {
             .unwrap()
     );
     assert!(!report["production_admission_allowed"].as_bool().unwrap());
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
 fn daemon_runner_reload_owner_benchmark_command_outputs_json() {
-    let root = std::env::temp_dir().join(format!(
-        "dae-reload-owner-benchmark-runner-test-{}",
-        std::process::id()
-    ));
+    let root = CommandRoot::new("dae-reload-owner-benchmark-runner-test");
     let output = ::daemon::run_with_args_and_version(
         [
             "reload-owner-benchmark".to_owned(),
@@ -73,5 +69,4 @@ fn daemon_runner_reload_owner_benchmark_command_outputs_json() {
             .unwrap()
     );
     assert!(!json["true_rust_native_daemon_admitted"].as_bool().unwrap());
-    let _ = std::fs::remove_dir_all(root);
 }

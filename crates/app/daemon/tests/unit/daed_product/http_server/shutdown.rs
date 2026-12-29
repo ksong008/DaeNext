@@ -11,11 +11,21 @@ struct TestProductServer {
 }
 
 fn start_test_product_server(scope: &str) -> TestProductServer {
-    let root = std::env::temp_dir().join(format!(
+    let leaf = format!(
         "daed-http-{scope}-{}-{}",
         std::process::id(),
         fastrand::u64(..)
-    ));
+    );
+    let mut root = std::env::temp_dir().join(&leaf);
+    if root
+        .join("control.sock")
+        .as_os_str()
+        .as_encoded_bytes()
+        .len()
+        >= 108
+    {
+        root = PathBuf::from("/tmp").join(leaf);
+    }
     fs::create_dir_all(&root).unwrap();
     let state = root.join("daed.db");
     ensure_state_schema(&state).unwrap();
