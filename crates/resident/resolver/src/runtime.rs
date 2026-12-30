@@ -658,8 +658,9 @@ pub fn build_resident_dns_plan_with_refresh_interval(
         response_actions: upstreams.response_actions,
         response_default_action,
         domain_routing: None,
-        cache: Arc::new(ResidentDnsRuntimeCache::with_stale_retention(
+        cache: Arc::new(ResidentDnsRuntimeCache::configured(
             config.dns.stale_retention,
+            config.dns.cache_size,
         )),
         forwarders: Arc::new(ResidentDnsForwarderCache::default()),
         upstream_router: None,

@@ -178,6 +178,7 @@ fn dns_outline() -> Value {
             leaf("Ecs","ecs","config.KeyableString",None,Some("Optional DNS subnet policies with independent direct and proxy probes."),true,false),
             leaf("Views","views","config.KeyableString",None,Some("Ordered DNS rules for ingress, client, suffix, type, action and optional ECS prefix."),true,false),
             leaf("Resolver","resolver","config.KeyableString",None,Some("Define DNS aliases or groups with parallel, staggered or ordered. Request and response rules can select a group by name."),true,false),
+            leaf("CacheSize", "cache_size", "uint32", Some("0"), Some("DNS response cache entry limit (256 to 262144). Zero follows the runtime profile. The byte budget is 1 KiB per entry."), false, false),
             leaf("CacheTtl", "cache_ttl", "uint32", Some("0"), Some("Seconds to cache positive DNS answers. Zero follows upstream TTL. A matching fixed_domain_ttl takes precedence."), false, false),
             leaf("Prefetch", "prefetch", "bool", Some("false"), Some("Refresh frequently used positive DNS answers shortly before expiry."), false, false),
             leaf("StaleRetention", "stale_retention", "uint32", Some("0"), Some("Seconds an expired positive DNS answer may be reused after an upstream failure. Zero disables stale reuse."), false, false),

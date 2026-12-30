@@ -532,3 +532,25 @@ fn migrates_probe_verbs_without_changing_get_or_empty_group_inheritance() {
         assert!(build_config(&parse_config(&input).unwrap()).is_err());
     }
 }
+
+#[test]
+fn dns_cache_size_is_bounded_optional_and_round_trips() {
+    for size in [0, 256, 16385, 262144] {
+        let source = format!("global {{}}\nrouting {{}}\ndns {{ cache_size: {size} }}");
+        let config = build_config(&parse_config(&source).unwrap()).unwrap();
+        assert_eq!(config.dns.cache_size, size);
+        let text = crate::marshal::marshal_config(&config, 2).unwrap();
+        assert_eq!(text.contains("cache_size:"), size != 0);
+        assert_eq!(
+            build_config(&parse_config(&text).unwrap()).unwrap().dns,
+            config.dns
+        );
+    }
+    for raw in ["1", "255", "262145", "512s", "512.0", "0 cache_size: 256"] {
+        let source = format!("global {{}}\nrouting {{}}\ndns {{ cache_size: {raw} }}");
+        assert!(
+            !parse_config(&source).is_ok_and(|s| build_config(&s).is_ok()),
+            "{raw}"
+        );
+    }
+}

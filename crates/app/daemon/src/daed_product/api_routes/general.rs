@@ -35,6 +35,9 @@ pub(super) fn api_general_cache_stats(app: &AppState) -> HttpResponse {
         200,
         json!({
             "dnsCacheEntries": dns_cache,
+            "dnsCacheLimit": metrics["dnsCache"]["entryLimit"].as_u64(),
+            "dnsCacheHits": metrics["dnsCache"]["firstHits"].as_u64(),
+            "dnsCacheMisses": metrics["dnsCache"]["firstMisses"].as_u64(),
             "nodeLatencyCacheEntries": latency,
             "routingCacheEntries": routing_cache,
         }),

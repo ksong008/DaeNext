@@ -742,16 +742,22 @@ a zero DNS ID and checks the response ID before restoring the client's ID.
 
 ## DNS Cache
 
-Add the cache settings to the existing `dns` block. Both accept whole seconds
-from `0` to `4294967295` and default to `0`.
+Add these settings to the existing `dns` block. The two duration fields accept
+whole seconds from `0` to `4294967295` and default to `0`.
 
 ```text
 dns {
+    cache_size: 32768
     cache_ttl: 3600
     stale_retention: 30
 }
 ```
 
+- `cache_size` limits the response cache to 256–262144 entries. Omit it or set
+  it to `0` to follow the runtime profile (8192 for low memory, 16384 for
+  balanced, 65536 for high performance). Each shard also has a byte budget
+  of 1 KiB per slot, so large answers or uneven load can cause earlier
+  evictions. This setting leaves the domain routing cache unchanged.
 - `cache_ttl` overrides the cache lifetime for cacheable positive answers.
   Use `0` to follow the upstream TTL. Matching `fixed_domain_ttl` settings take
   precedence.

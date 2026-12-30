@@ -207,6 +207,7 @@ impl Default for Routing {
 pub struct Dns {
     pub bootstrap: Option<SocketAddr>,
     pub ipversion_prefer: i32,
+    pub cache_size: u32,
     pub cache_ttl: u32,
     pub max_ttl: u32,
     pub resolver: Vec<KeyableString>,

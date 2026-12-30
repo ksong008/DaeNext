@@ -197,3 +197,49 @@ fn second_chance_preserves_a_referenced_answer_and_its_shared_key_on_reload() {
             .key
     ));
 }
+
+#[test]
+fn custom_capacity_limits_restore_and_keeps_profile_defaults_separate() {
+    let source = ResidentDnsRuntimeCache::configured(30, 0);
+    assert_eq!(
+        source.cache_entry_limit,
+        ResidentDnsResourceProfile::selected().dns_cache_entry_limit()
+    );
+    let now = unix_now();
+    for n in 0..1024 {
+        let key = ResidentDnsResponseCacheKey::new(
+            DnsCacheKey::new(format!("entry{n}.example"), 1, 1),
+            ResidentDnsResponseCacheScope::Reject,
+        );
+        source
+            .insert_response(now, key, DnsCacheEntry::new(now + 120, now + 120))
+            .unwrap();
+    }
+    let cache = ResidentDnsRuntimeCache::configured(30, 257);
+    let snapshot = source.snapshot_for_reload().unwrap();
+    let restored = cache.restore_reload_snapshot(&snapshot).unwrap();
+    // Restore counts successful insertions, including those evicted later
+    // in the same pass. Live occupancy must respect both shard budgets.
+    assert_eq!(restored, 1024);
+    assert!(cache.entry_len() > 0 && cache.entry_len() <= 257);
+    assert_eq!(cache.cache_metrics()["entries"], cache.entry_len());
+    for (i, shard) in cache.shards.iter().enumerate() {
+        let state = shard.lock().unwrap();
+        assert!(state.entries.len() <= cache.shard_limit(i));
+        assert!(state.retained_bytes <= cache.shard_limit(i) * DNS_RUNTIME_CACHE_BYTES_PER_SLOT);
+    }
+    assert_eq!(cache.stale_retention, 30);
+    assert_eq!(
+        (0..cache.shards.len())
+            .map(|i| cache.shard_limit(i))
+            .sum::<usize>(),
+        257
+    );
+    cache.record_initial_lookup(false);
+    cache.record_initial_lookup(true);
+    let metrics = cache.cache_metrics();
+    assert_eq!(metrics["entryLimit"], 257);
+    assert_eq!(metrics["firstHits"], 1);
+    assert_eq!(metrics["firstMisses"], 1);
+    assert_eq!(source.cache_metrics()["firstHits"], 0);
+}

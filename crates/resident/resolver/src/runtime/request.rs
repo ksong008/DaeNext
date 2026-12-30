@@ -318,7 +318,12 @@ async fn resolve(
     };
     let started = Instant::now();
     let udp = listener::udp() || matches!(asis_transport, Some(ResidentDnsAsisTransport::Udp));
-    if let Some((wire, hit)) = lookup_inner(plan, &key, downstream, context, udp).await? {
+    // Count the first reusable lookup once, before any flight recheck or stale rescue.
+    let initial = lookup_inner(plan, &key, downstream, context, udp).await?;
+    if key.reusable() {
+        plan.cache.record_initial_lookup(initial.is_some());
+    }
+    if let Some((wire, hit)) = initial {
         if let Some(s) = &session {
             s.report_cache(action, request.packet(), "hit");
         }
