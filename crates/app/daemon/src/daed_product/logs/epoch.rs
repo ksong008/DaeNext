@@ -41,17 +41,7 @@ impl Epoch {
             .generation
             .checked_add(1)
             .ok_or_else(|| io::Error::other("generation exhausted"))?;
-        let mut db = open_state_connection(state)?;
-        let tx = db.transaction().map_err(io::Error::other)?;
-        tx.execute(
-            "INSERT OR REPLACE INTO daed_product_metadata(key,value) VALUES('log_generation',?1)",
-            [next.to_string()],
-        )
-        .map_err(io::Error::other)?;
-        if clear {
-            tx.execute("DELETE FROM daed_product_metadata WHERE key IN ('log_clear_pending','last_exit_summary')",[]).map_err(io::Error::other)?;
-        }
-        tx.commit().map_err(io::Error::other)?;
+        commit_log_generation(state, next, clear)?;
         if clear {
             self.summary = Value::Null;
         }
