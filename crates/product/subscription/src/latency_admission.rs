@@ -148,7 +148,7 @@ pub fn latency_group_name(conn: &Connection, id: i64) -> io::Result<String> {
 }
 
 pub enum LatencyAdmission {
-    Start(LatencyJobRecord, Vec<LatencyProbeNode>),
+    Start(Box<LatencyJobRecord>, Vec<LatencyProbeNode>),
     Replay(Value),
     Conflict(&'static str, Value),
 }
@@ -330,6 +330,6 @@ impl LatencyJobManager {
         }
         tx.commit().map_err(db)?;
         self.install(job.clone())?;
-        Ok(LatencyAdmission::Start(job, nodes))
+        Ok(LatencyAdmission::Start(Box::new(job), nodes))
     }
 }

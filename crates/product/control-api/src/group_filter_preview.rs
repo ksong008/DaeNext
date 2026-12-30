@@ -357,13 +357,12 @@ fn preview(state: &Path, body: &Value) -> io::Result<Value> {
         .get("groupId")
         .map(|v| Group::read(&tx, id(v)?))
         .transpose()?;
-    if let Some(g) = &group {
-        if body
+    if let Some(g) = &group
+        && body
             .get("expectedVersion")
             .is_some_and(|v| v.as_i64() != Some(g.version))
-        {
-            return Err(conflict());
-        }
+    {
+        return Err(conflict());
     }
     let mut pool = if replace && body["filterVersion"] == 3 {
         Pool::parse(body)?
