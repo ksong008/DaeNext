@@ -61,6 +61,22 @@ pub fn update_log_limits(state: &Path, entries: Option<i64>, bytes: Option<i64>)
     tx.commit().map_err(sqlite_io_error)
 }
 
+/// Commit the new generation and any completed clear together, so a failed
+/// clear remains recoverable on the next startup.
+pub fn commit_log_generation(state: &Path, generation: u64, clear: bool) -> io::Result<()> {
+    let mut conn = open_state_connection(state)?;
+    let tx = conn.transaction().map_err(sqlite_io_error)?;
+    crate::set_metadata_with_connection(&tx, "log_generation", &generation.to_string())?;
+    if clear {
+        tx.execute(
+            "DELETE FROM daed_product_metadata WHERE key IN ('log_clear_pending', 'last_exit_summary')",
+            [],
+        )
+        .map_err(sqlite_io_error)?;
+    }
+    tx.commit().map_err(sqlite_io_error)
+}
+
 #[cfg(test)]
 #[path = "../tests/unit/log_settings.rs"]
 mod tests;
