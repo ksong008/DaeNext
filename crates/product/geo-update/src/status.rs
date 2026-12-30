@@ -123,6 +123,13 @@ fn geodata_resource_status_value_with_version(
 }
 
 fn read_geodata_release_version(dir: &Path, kind: GeodataKind) -> Option<String> {
+    // Package upgrades can replace the bundled data without replacing an
+    // older, unowned version file. Only writable overlays own release tags.
+    if dir == Path::new("/usr/share/daed")
+        && geodata::paths::geodata_override_dir().as_deref() != Some(dir)
+    {
+        return None;
+    }
     let value = fs::read_to_string(dir.join(kind.version_file_name())).ok()?;
     let value = value.trim();
     is_valid_geodata_release_version(value).then(|| value.to_owned())

@@ -18,7 +18,7 @@ impl ProductGeodataPaths {
         Self {
             search: geodata_asset_dirs("daed", Vec::<PathBuf>::new()),
             preferred: geodata_override_dir(),
-            fallback: PathBuf::from("/usr/share/daed"),
+            fallback: PathBuf::from("/etc/daed"),
         }
     }
 
@@ -29,9 +29,17 @@ impl ProductGeodataPaths {
     }
 
     pub fn update_directory(&self, kind: GeodataKind) -> PathBuf {
-        self.preferred
-            .clone()
-            .unwrap_or_else(|| self.read_directory(kind))
+        if let Some(dir) = &self.preferred {
+            return dir.clone();
+        }
+        let current = self.read_directory(kind);
+        // Upgrades replace bundled files. /etc/daed is already searched first
+        // by the runtime, is per-file, and survives OpenWrt upgrades.
+        if current == Path::new("/usr/share/daed") {
+            self.fallback.clone()
+        } else {
+            current
+        }
     }
 
     pub fn recover(&self, state: &Path, kind: GeodataKind) -> io::Result<()> {

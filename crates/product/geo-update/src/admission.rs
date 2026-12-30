@@ -18,6 +18,7 @@ struct ProductGeodataUpdateState {
 pub struct ProductGeodataUpdateCoordinator {
     state: Mutex<ProductGeodataUpdateState>,
     next_generation: AtomicU64,
+    pub(crate) progress: crate::progress::Progress,
 }
 
 #[derive(Debug)]

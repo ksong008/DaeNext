@@ -86,12 +86,13 @@ pub async fn fetch_http_url_via_default_proxy_with_dns_async<C>(
     tls: bool,
     fetch_dns: Option<DedicatedDns>,
     request: &[u8],
-    response_limit: usize,
+    response_limit: impl Into<super::tcp::HttpResponseLimit>,
     cancellation: C,
 ) -> Result<Vec<u8>, String>
 where
     C: std::future::Future<Output = ()> + Send,
 {
+    let response_limit = response_limit.into();
     let host = url
         .host_str()
         .ok_or_else(|| "subscription proxy fetch missing host".to_owned())?;
@@ -148,7 +149,7 @@ where
 
     // Keep the original host for TLS and HTTP. Stop on any HTTP response,
     // including redirects. Never replay a non-idempotent request.
-    let timeout = Duration::from_secs(20);
+    let timeout = response_limit.timeout.unwrap_or(Duration::from_secs(20));
     let fetch = async |binding, target: &str| {
         fetch_resident_proxy_http_response_async(
             binding,

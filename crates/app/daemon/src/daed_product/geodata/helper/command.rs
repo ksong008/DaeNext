@@ -25,6 +25,7 @@ pub(in crate::daed_product) fn run_geodata_prepare_helper_command(
             return DaedProductOutput::error(format!("decode geodata helper request: {error}"));
         }
     };
+    control_api::geodata::enable_geodata_progress();
     match run_geodata_prepare_helper(&request) {
         Ok(prepared) => {
             let response = encode_geodata_helper_success(request.kind, &prepared);
@@ -37,7 +38,12 @@ pub(in crate::daed_product) fn run_geodata_prepare_helper_command(
             }
         }
         Err(error) => {
-            let response = encode_geodata_helper_failure(request.kind, &error.to_string());
+            let mut response = encode_geodata_helper_failure(request.kind, &error.to_string());
+            response["reason"] = serde_json::json!(match error.kind() {
+                io::ErrorKind::InvalidData => "invalid",
+                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => "timeout",
+                _ => "transfer",
+            });
             if let Err(write_error) = write_geodata_helper_response(&request.response, &response) {
                 return DaedProductOutput::error(format!(
                     "{} geodata helper failed: {error}; write failure response: {write_error}",

@@ -10,7 +10,7 @@ pub fn summarize_geodata_file(
     kind: GeodataKind,
     path: &Path,
 ) -> io::Result<geodata::GeoDataSummary> {
-    with_geodata_summary(kind, path, |summary, _, _| summary)
+    inspect_geodata(kind, path, true, |summary, _, _| summary)
 }
 
 // Keep the mapping alive through the last consumer, including the status digest.
@@ -19,9 +19,23 @@ pub(super) fn with_geodata_summary<T>(
     path: &Path,
     finish: impl FnOnce(geodata::GeoDataSummary, &[u8], &fs::Metadata) -> T,
 ) -> io::Result<T> {
+    inspect_geodata(kind, path, false, finish)
+}
+
+fn inspect_geodata<T>(
+    kind: GeodataKind,
+    path: &Path,
+    validate: bool,
+    finish: impl FnOnce(geodata::GeoDataSummary, &[u8], &fs::Metadata) -> T,
+) -> io::Result<T> {
     let (file, metadata) = open_geodata_file(path)?;
     let inspect = |bytes: &[u8]| {
-        let summary = kind.summarize(bytes).map_err(|err| {
+        let summary = match (validate, kind) {
+            (false, _) => kind.summarize(bytes),
+            (true, GeodataKind::Geoip) => geodata::model::validate_geoip_bytes(bytes),
+            (true, GeodataKind::Geosite) => geodata::model::validate_geosite_bytes(bytes),
+        }
+        .map_err(|err| {
             io::Error::new(io::ErrorKind::InvalidData, format!("parse geodata: {err}"))
         })?;
         Ok(finish(summary, bytes, &metadata))

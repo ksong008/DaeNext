@@ -122,11 +122,18 @@ pub fn decode_geodata_helper_response(
         ));
     }
     match required_string(&value, "status")? {
-        "fail" => Err(io::Error::other(format!(
-            "{} helper failed: {}",
-            expected_kind.response_key(),
-            required_string(&value, "error")?
-        ))),
+        "fail" => Err(io::Error::new(
+            match value["reason"].as_str() {
+                Some("invalid") => io::ErrorKind::InvalidData,
+                Some("timeout") => io::ErrorKind::TimedOut,
+                _ => io::ErrorKind::Other,
+            },
+            format!(
+                "{} helper failed: {}",
+                expected_kind.response_key(),
+                required_string(&value, "error")?
+            ),
+        )),
         "pass" => decode_success(&value),
         status => Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -150,12 +157,18 @@ pub fn prepare_geodata_with_helper(
         response: response.clone(),
         kind,
     })?;
+    // Upgrades can unlink the daemon while it is still serving requests.
+    // Execute the running image, not its deleted path or a different version.
+    #[cfg(target_os = "linux")]
+    let executable = Path::new("/proc/self/exe");
+    #[cfg(not(target_os = "linux"))]
     let executable = std::env::current_exe()
         .map_err(|error| io::Error::other(format!("resolve geodata helper executable: {error}")))?;
+    let (mut progress, stdout) = crate::progress::ProgressReader::pair()?;
     let mut child = Command::new(executable)
         .args(["geodata-prepare-helper", "--stdin-json"])
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(stdout)
         .stderr(Stdio::null())
         .env(
             GEODATA_PREPARE_HELPER_SO_MARK_ENV,
@@ -178,6 +191,7 @@ pub fn prepare_geodata_with_helper(
         .checked_add(GEODATA_HELPER_TIMEOUT)
         .unwrap_or_else(Instant::now);
     let status = loop {
+        progress.poll(coordinator, kind);
         if let Some(status) = child
             .child_mut()
             .try_wait()
@@ -196,6 +210,7 @@ pub fn prepare_geodata_with_helper(
         thread::sleep(GEODATA_HELPER_WAIT_INTERVAL);
     };
 
+    progress.poll(coordinator, kind);
     let response_bytes = read_bounded_response(&response)?;
     let decoded = decode_geodata_helper_response(&response_bytes, kind);
     if !status.success() {

@@ -58,6 +58,7 @@ pub use ::lifecycle::{
     resident_datapath_postflight_interval_seconds_default, selected_resident_runtime_profile_name,
     with_prepared_runtime_profile,
 };
+pub use ::tcp::HttpResponseLimit;
 
 pub fn activate_daed_runtime_profile(name: &str) {
     ::lifecycle::activate_daed_runtime_profile(name);

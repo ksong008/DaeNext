@@ -18,6 +18,8 @@ mod file;
 mod helper;
 mod http_wire;
 mod paths;
+mod progress;
+pub use progress::{enable_geodata_progress, report_geodata_progress};
 mod source;
 mod status;
 mod status_cache;
@@ -41,6 +43,8 @@ pub use update_runtime::*;
 pub struct GeodataRelease {
     pub version: Option<String>,
     pub download_url: url::Url,
+    pub sha256: Option<String>,
+    pub size: Option<u64>,
 }
 
 pub struct GeodataFileDownload {

@@ -90,6 +90,11 @@ pub(super) fn handle_api_request(
         ProductApiRoute::GeneralState => api_general_state(app, request),
         ProductApiRoute::GeneralCacheStats => api_general_cache_stats(app),
         ProductApiRoute::GeneralInterfaces => api_general_interfaces(request),
+        ProductApiRoute::GeodataStatus
+            if request.query.get("progress").is_some_and(|v| v == &["1"]) =>
+        {
+            HttpResponse::json(200, app.geodata_updates.progress())
+        }
         ProductApiRoute::GeodataStatus => api_geodata_status(app),
         ProductApiRoute::GeodataSettings => api_geodata_source_settings(app),
         ProductApiRoute::SetGeositeSource => {

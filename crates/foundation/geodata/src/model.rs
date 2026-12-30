@@ -118,6 +118,44 @@ pub fn load_geosite_entry_bytes(entry: &[u8]) -> Result<LoadResult<GeoSite>, Geo
     })
 }
 
+/// Validate every nested record before publishing a downloaded asset.
+/// Both lists use the same container tags, so counting those tags is insufficient.
+pub fn validate_geoip_bytes(data: &[u8]) -> Result<GeoDataSummary, GeoDataError> {
+    summarize_list(data, |entry| validate_entry(entry, true))
+}
+
+pub fn validate_geosite_bytes(data: &[u8]) -> Result<GeoDataSummary, GeoDataError> {
+    summarize_list(data, |entry| validate_entry(entry, false))
+}
+
+fn validate_entry(mut entry: &[u8], ip: bool) -> Result<usize, GeoDataError> {
+    let mut code = "";
+    let mut count = 0;
+    while !entry.is_empty() {
+        let tag = read_varint(&mut entry)?;
+        match (tag >> 3, tag & 7) {
+            (1, 2) => {
+                code = std::str::from_utf8(read_length_delimited(&mut entry)?)
+                    .map_err(|_| GeoDataError::InvalidUtf8)?
+            }
+            (2, 2) => {
+                let item = read_length_delimited(&mut entry)?;
+                if ip {
+                    decode_cidr(item)?;
+                } else if parse_domain(item)?.value.trim().is_empty() {
+                    return Err(GeoDataError::InvalidGeodataFile);
+                }
+                count += 1;
+            }
+            (_, wire) => skip_field(wire, &mut entry)?,
+        }
+    }
+    if code.trim().is_empty() {
+        return Err(GeoDataError::InvalidGeodataFile);
+    }
+    Ok(count)
+}
+
 fn summarize_list(
     data: &[u8],
     count_entry_items: fn(&[u8]) -> Result<usize, GeoDataError>,
@@ -233,6 +271,11 @@ fn parse_geosite_entry(entry: &[u8]) -> Result<GeoSite, GeoDataError> {
 }
 
 fn parse_cidr(data: &[u8]) -> Result<String, GeoDataError> {
+    let (addr, prefix) = decode_cidr(data)?;
+    Ok(format!("{addr}/{prefix}"))
+}
+
+fn decode_cidr(data: &[u8]) -> Result<(IpAddr, u32), GeoDataError> {
     let mut input = data;
     let mut ip: &[u8] = &[];
     let mut prefix = 0_u32;
@@ -261,7 +304,7 @@ fn parse_cidr(data: &[u8]) -> Result<String, GeoDataError> {
     if prefix > max_prefix {
         return Err(GeoDataError::InvalidCidrPrefix(u64::from(prefix)));
     }
-    Ok(format!("{addr}/{prefix}"))
+    Ok((addr, prefix))
 }
 
 fn parse_domain(data: &[u8]) -> Result<Domain, GeoDataError> {

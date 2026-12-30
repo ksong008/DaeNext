@@ -13,15 +13,19 @@ pub(super) fn fetch_http_url_via_default_proxy_on_control(
     tls: bool,
     fetch_dns: Option<::config::schema::DedicatedDns>,
     request: &[u8],
-    response_limit: usize,
+    response_limit: impl Into<crate::production_runtime_owner::HttpResponseLimit>,
 ) -> Result<Vec<u8>, String> {
     let config = config.clone();
     let url = url.clone();
     let request = request.to_vec();
+    let response_limit = response_limit.into();
+    let timeout = response_limit
+        .timeout
+        .unwrap_or(PRODUCT_PROXY_FETCH_TIMEOUT);
     control_runtime
         .execute(
             ProductControlTaskKind::ProxyHttp,
-            PRODUCT_PROXY_FETCH_TIMEOUT.saturating_add(PRODUCT_CONTROL_RESULT_GRACE),
+            timeout.saturating_add(PRODUCT_CONTROL_RESULT_GRACE),
             move |cancellation| async move {
                 crate::production_runtime_owner::fetch_http_url_via_default_proxy_with_dns_async(
                     &config,
