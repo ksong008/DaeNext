@@ -17,7 +17,7 @@ pub(crate) fn enqueue_node_latency_job(
     use control_api::subscription::LatencyAdmission;
     ensure_state_schema(state)?;
     let (job, nodes) = match jobs.admit(state, caller, request)? {
-        LatencyAdmission::Start(job, nodes) => (job, nodes),
+        LatencyAdmission::Start(job, nodes) => (*job, nodes),
         LatencyAdmission::Replay(job) => {
             return Ok(json!({"items":[],"admission":"existing","job":job}));
         }
