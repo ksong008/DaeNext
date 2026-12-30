@@ -15,7 +15,7 @@ pub(super) async fn probe_native_tcp_tunnel(
     method: &str,
     expected: &[u16],
     deadline: runtime_control::AbsoluteDeadline,
-) -> Result<(), NativeTcpProbeFailure> {
+) -> Result<u16, NativeTcpProbeFailure> {
     match scheme {
         "http" => {
             let request = resident_tcp_probe_http_request(method, path, host);
@@ -71,7 +71,7 @@ fn probe_remaining(
 
 fn map_http_probe_error(error: super::super::ResidentTcpProbeHttpError) -> NativeTcpProbeFailure {
     let stage = match error.stage {
-        ResidentTcpProbeHttpStage::Security => NativeTcpProbeStage::Security,
+        ResidentTcpProbeHttpStage::Security => NativeTcpProbeStage::TargetSecurity,
         ResidentTcpProbeHttpStage::Write => NativeTcpProbeStage::RequestWrite,
         ResidentTcpProbeHttpStage::Read => NativeTcpProbeStage::ResponseRead,
     };

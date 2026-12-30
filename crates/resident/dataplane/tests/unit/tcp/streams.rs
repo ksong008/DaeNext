@@ -69,7 +69,7 @@ fn resident_tcp_probe_status_matches_compatible_http_check_rules() {
     assert!(!resident_tcp_probe_status_ok("/generate_204", 200));
     assert!(resident_tcp_probe_status_ok("/", 204));
     for status in [302, 403, 404, 405, 407, 429] {
-        assert!(!resident_tcp_probe_status_ok("/", status));
+        assert!(resident_tcp_probe_status_ok("/", status));
     }
     assert!(!resident_tcp_probe_status_ok("/generate_204?t=42", 200));
     assert!(resident_tcp_probe_status_ok("/generate_204?t=42", 204));

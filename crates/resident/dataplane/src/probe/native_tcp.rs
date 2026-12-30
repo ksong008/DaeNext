@@ -45,7 +45,7 @@ pub(crate) async fn probe_native_proxy_tcp_async(
     juicity_owner_registry: Option<JuicityOwnerRegistryHandle>,
     anytls_owner_registry: Option<AnyTlsOwnerRegistryHandle>,
     caller: QuicEndpointCallerClass,
-) -> Result<Duration, NativeTcpProbeFailure> {
+) -> Result<(Duration, u16), NativeTcpProbeFailure> {
     let attempt_started = Instant::now();
     let owner_deadline =
         runtime_control::AbsoluteDeadline::from_now(std::time::Instant::now(), timeout);
@@ -112,10 +112,7 @@ pub(crate) async fn probe_native_proxy_tcp_async(
         owner_deadline,
     )
     .await;
-    let response_elapsed = probe_result
-        .as_ref()
-        .ok()
-        .map(|_| attempt_started.elapsed());
+    let response_elapsed = attempt_started.elapsed();
     let cleanup_result = tokio::time::timeout(
         RESIDENT_RUNTIME_TASK_JOIN_GRACE,
         cleanup_native_tcp_tunnel(&mut *tunnel),
@@ -132,8 +129,8 @@ pub(crate) async fn probe_native_proxy_tcp_async(
     });
     match (probe_result, cleanup_result) {
         (Err(error), _) => Err(error),
-        (Ok(()), Err(error)) => Err(error),
-        (Ok(()), Ok(())) => Ok(response_elapsed.unwrap_or_default()),
+        (Ok(_), Err(error)) => Err(error),
+        (Ok(status), Ok(())) => Ok((response_elapsed, status)),
     }
 }
 

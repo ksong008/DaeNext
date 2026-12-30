@@ -67,11 +67,18 @@ async fn boringssl_application_read_wakes_after_duplex_peer_write() {
 #[test]
 fn expected_codes_are_explicit_and_queries_do_not_change_path_rules() {
     use super::probe_status_matches;
-    assert!(!probe_status_matches("/", 302, &[]));
+    for status in [200, 204, 299, 300, 302, 400, 403, 429, 499] {
+        assert!(probe_status_matches("/", status, &[]));
+    }
+    for status in [100, 199, 500, 502, 599] {
+        assert!(!probe_status_matches("/", status, &[]));
+    }
+    assert!(!probe_status_matches("/", 400, &[204]));
+    assert!(probe_status_matches("/", 503, &[503]));
     assert!(probe_status_matches("/", 302, &[200, 302]));
     assert!(!probe_status_matches("/", 204, &[200, 302]));
     assert!(!probe_status_matches("/a/generate_204?t=123", 302, &[302]));
     assert!(probe_status_matches("/generate_204?next=/", 204, &[]));
     assert!(probe_status_matches("/generate_302", 302, &[]));
-    assert!(!probe_status_matches("/?next=/generate_302", 302, &[]));
+    assert!(!probe_status_matches("/?next=/generate_503", 503, &[]));
 }

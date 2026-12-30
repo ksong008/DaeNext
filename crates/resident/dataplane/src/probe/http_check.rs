@@ -51,7 +51,7 @@ pub(crate) async fn read_resident_tcp_probe_https_response_over_stream_async<S>(
     method: &str,
     expected: &[u16],
     deadline: runtime_control::AbsoluteDeadline,
-) -> Result<(), ResidentTcpProbeHttpError>
+) -> Result<u16, ResidentTcpProbeHttpError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -88,7 +88,7 @@ async fn exchange_resident_tcp_probe_https<S>(
     method: &str,
     expected: &[u16],
     deadline: runtime_control::AbsoluteDeadline,
-) -> Result<(), ResidentTcpProbeHttpError>
+) -> Result<u16, ResidentTcpProbeHttpError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -135,7 +135,7 @@ pub(crate) async fn read_resident_tcp_probe_response_async<S>(
     path: &str,
     expected: &[u16],
     deadline: runtime_control::AbsoluteDeadline,
-) -> Result<(), ResidentTcpProbeHttpError>
+) -> Result<u16, ResidentTcpProbeHttpError>
 where
     S: AsyncRead + Unpin + ?Sized,
 {
@@ -182,17 +182,17 @@ where
         .ok_or_else(|| {
             ResidentTcpProbeHttpError::new(
                 ResidentTcpProbeHttpStage::Read,
-                format!("resident TCP probe bad HTTP response: {text:?}"),
+                "resident TCP probe bad HTTP response",
             )
         })?;
     if !version.starts_with("HTTP/") {
         return Err(ResidentTcpProbeHttpError::new(
             ResidentTcpProbeHttpStage::Read,
-            format!("resident TCP probe non-HTTP response: {text:?}"),
+            "resident TCP probe non-HTTP response",
         ));
     }
     if probe_status_matches(path, status, expected) {
-        Ok(())
+        Ok(status)
     } else {
         Err(ResidentTcpProbeHttpError::new(
             ResidentTcpProbeHttpStage::Read,
@@ -225,7 +225,7 @@ fn probe_status_matches(path: &str, status: u16, expected: &[u16]) -> bool {
         return code == status;
     }
     if expected.is_empty() {
-        (200..300).contains(&status)
+        (200..500).contains(&status)
     } else {
         expected.contains(&status)
     }
