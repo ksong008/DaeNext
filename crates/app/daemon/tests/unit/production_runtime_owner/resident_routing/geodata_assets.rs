@@ -485,3 +485,60 @@ routing {
 
     assert!(err.contains("not support inverse match yet"), "{err}");
 }
+
+#[test]
+fn resident_routing_preserves_literal_bang_attributes_and_domain_alternatives() {
+    let root = test_asset_root("geosite-bang");
+    write_asset(
+        &root,
+        "geosite.dat",
+        geosite_list(&[
+            geosite_entry(
+                "bank",
+                &[
+                    (2, "local.test", &["cn"][..]),
+                    (2, "overseas.test", &["!cn"][..]),
+                    (2, "plain.test", &[][..]),
+                ],
+            ),
+            geosite_entry("services-!cn", &[(2, "special.test", &[][..])]),
+        ]),
+    );
+    let sections = parse_config(
+        r#"
+global { lan_interface: daerust0 }
+group { proxy { policy: fixed(0) } }
+routing {
+    domain(geosite:bank@!cn, geosite:services-!cn) -> must_proxy
+    domain(suffix:a.test, suffix:b.test, keyword:video) -> block
+    domain(geosite:bank) && !domain(geosite:bank@cn) -> direct
+    fallback: must_block
+}
+"#,
+    )
+    .unwrap();
+    let config = build_config(&sections).unwrap();
+    let store = ResidentGeodataStore::new([root]);
+    let plan = build_routing_plan_with_geodata_resolver(&config, &store).unwrap();
+    assert!(plan.skipped_rules.is_empty());
+    assert_eq!(plan.geodata_report.lookups[0].attr.as_deref(), Some("!cn"));
+    assert_eq!(plan.geodata_report.lookups[0].output_count, 1);
+    assert!(
+        plan.matches
+            .iter()
+            .any(|m| m.must && m.outbound == OutboundIndex::USER_DEFINED_MIN.value())
+    );
+    let matcher = build_resident_userspace_routing_matcher_with_geodata(&config, &store).unwrap();
+    for (host, expected) in [
+        ("overseas.test", OutboundIndex::USER_DEFINED_MIN),
+        ("special.test", OutboundIndex::USER_DEFINED_MIN),
+        ("local.test", OutboundIndex::BLOCK),
+        ("plain.test", OutboundIndex::DIRECT),
+        ("www.a.test", OutboundIndex::BLOCK),
+        ("b.test", OutboundIndex::BLOCK),
+        ("myvideo.test", OutboundIndex::BLOCK),
+    ] {
+        let q = routing::Query::tcp("203.0.113.1".parse().unwrap(), 443, host);
+        assert_eq!(matcher.match_query(&q).unwrap(), expected, "{host}");
+    }
+}
