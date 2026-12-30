@@ -280,9 +280,13 @@ pub fn product_preferred_group_names_from_routing(routing_text: &str) -> Option<
     Some(groups)
 }
 
+#[cfg(test)]
+#[path = "../tests/unit/routing.rs"]
+mod routing_tests;
+
 fn product_routing_group_name(name: &str) -> Option<&str> {
     match name {
-        "direct" | "must_direct" | "block" | "must_rules" => None,
+        "direct" | "must_direct" | "block" | "must_block" | "must_rules" => None,
         name => name
             .strip_prefix("must_")
             .filter(|stripped| !stripped.is_empty())
