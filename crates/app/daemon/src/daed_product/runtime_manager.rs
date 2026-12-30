@@ -625,11 +625,11 @@ impl ProductRuntimeManager {
 
     // Drop the manager guard before walking health state or serializing.
     pub(super) fn refresh_group_health(&self, name: &str) -> Result<u64, &'static str> {
-        self.selector_reader()
+        self.resident_reader()
             .ok_or("health_unavailable")?
             .refresh_group_health(name)
     }
-    fn selector_reader(&self) -> Option<Arc<ResidentProductionRuntimeReadHandle>> {
+    fn resident_reader(&self) -> Option<Arc<ResidentProductionRuntimeReadHandle>> {
         let inner = self.inner().lock().ok()?;
         match inner.runtime.as_ref()? {
             ProductRuntimeInstance::Resident(runtime) => Some(runtime.read_handle()),
@@ -637,8 +637,14 @@ impl ProductRuntimeManager {
         }
     }
 
+    pub(super) fn dns_cache_overview(&self) -> Value {
+        self.resident_reader()
+            .and_then(|reader| reader.dns_cache_overview())
+            .unwrap_or(Value::Null)
+    }
+
     pub(super) fn group_selector_snapshot_map(&self) -> BTreeMap<String, Value> {
-        self.selector_reader()
+        self.resident_reader()
             .map(|handle| handle.group_selector_snapshot_map())
             .unwrap_or_default()
     }
@@ -646,7 +652,7 @@ impl ProductRuntimeManager {
     pub(super) fn group_selector_digest(&self) -> serde_json::Result<[u8; 32]> {
         use sha2::Digest;
         Ok(self
-            .selector_reader()
+            .resident_reader()
             .map(|handle| handle.group_selector_digest())
             .transpose()?
             .flatten()

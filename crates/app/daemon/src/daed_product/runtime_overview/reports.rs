@@ -15,7 +15,7 @@ pub(crate) fn runtime_overview_report(app: &AppState, request: &HttpRequest) -> 
         .unwrap_or(120)
         .clamp(1, 1_000);
     let sampled = runtime_sample_view_for_app(app, window_sec, max_points);
-    let mut report = sample_fields(&sampled);
+    let mut report = sample_fields(app, &sampled);
     report["samples"] = Value::Array(sampled.samples.into_samples());
     report["udpTaskQueues"] = Value::Null;
     report["udpTaskDropTotal"] = Value::Null;
@@ -44,7 +44,7 @@ pub(crate) fn runtime_overview_report(app: &AppState, request: &HttpRequest) -> 
 
 // Share the scalar fields across snapshot and delta responses. Only render
 // selected points after releasing the sampler lock.
-fn sample_fields(sampled: &ProductRuntimeSampleView) -> Value {
+fn sample_fields(app: &AppState, sampled: &ProductRuntimeSampleView) -> Value {
     let traffic = &sampled.traffic;
     let process = sampled.process;
     let allocator_stats = sampled.allocator;
@@ -68,6 +68,7 @@ fn sample_fields(sampled: &ProductRuntimeSampleView) -> Value {
         "counterEpoch": sampled.counter_epoch,
         "lastTrafficSampleAt": sampled.last_runtime_counter_at.map(iso8601_utc),
         "trafficAgeMs": traffic_age_ms,
+        "dnsCache": app.runtime.dns_cache_overview(),
         "cpuUsagePercent": process.cpu_usage_percent,
         "rssBytes": process.rss_bytes.to_string(),
         "rssAnonBytes": process.anonymous_rss_bytes.to_string(),
@@ -143,7 +144,7 @@ pub(in crate::daed_product) fn overview_is_telemetry(request: &HttpRequest) -> b
 pub(crate) fn runtime_overview_delta_report(app: &AppState) -> Value {
     let runtime_delta = app.runtime.runtime_overview_delta_state();
     let sampled = runtime_sample_view_for_app(app, 1, 1);
-    let mut report = sample_fields(&sampled);
+    let mut report = sample_fields(app, &sampled);
     report["samples"] = Value::Array(sampled.samples.into_samples());
     report["cgroupMemory"] = sampled
         .cgroup_memory

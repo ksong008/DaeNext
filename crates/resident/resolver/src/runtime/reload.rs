@@ -64,6 +64,10 @@ impl ResidentDnsReloadHandle {
         })
     }
 
+    pub fn cache_overview(&self) -> Value {
+        self.response_cache.cache_overview()
+    }
+
     pub fn cache_metrics(&self) -> Value {
         self.response_cache.cache_metrics()
     }

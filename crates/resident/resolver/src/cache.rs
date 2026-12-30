@@ -1066,6 +1066,26 @@ impl ResidentDnsRuntimeCache {
         Ok(count)
     }
 
+    // The overview feed only needs six counters. Avoid the detailed transport
+    // diagnostics and never traverse cache entries or trigger maintenance.
+    pub(crate) fn cache_overview(&self) -> serde_json::Value {
+        let mut entries = 0;
+        let mut evictions = 0;
+        for shard in &self.shards {
+            let state = lock_cache_shard(shard);
+            entries += state.entries.len();
+            evictions += state.capacity_evictions;
+        }
+        serde_json::json!({
+            "entries": entries,
+            "entryLimit": self.cache_entry_limit,
+            "firstHits": self.activity.first_hits.load(Ordering::Relaxed),
+            "firstMisses": self.activity.first_misses.load(Ordering::Relaxed),
+            "capacityEvictions": evictions,
+            "upstreamExchanges": self.upstream_exchanges.load(Ordering::Relaxed),
+        })
+    }
+
     pub fn cache_metrics(&self) -> serde_json::Value {
         let mut entries = 0;
         let mut bytes = 0;
