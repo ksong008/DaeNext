@@ -675,15 +675,10 @@ fn zero_rtt_rejection() {
     assert_eq!(pair.client_conn_mut(client_ch).stats().path.lost_packets, 0);
 }
 
+const INCOMING_LIMIT: u64 = 4000;
+
 fn test_zero_rtt_incoming_limit<F: FnOnce(&mut ServerConfig)>(configure_server: F) {
-    // caller sets the server limit to 4000 bytes
-    // the client writes 8000 bytes
     const CLIENT_WRITES: usize = 8000;
-    // this gets split across 8 packets
-    // the first packet is stored in the Incoming
-    // the next three are incoming-buffered, bringing the incoming buffer size to 3600 bytes
-    // the last four are dropped due to the buffering limit and must be retransmitted
-    const EXPECTED_DROPPED: u64 = 4;
 
     let _guard = subscribe();
     let mut server_config = server_config();
@@ -714,6 +709,22 @@ fn test_zero_rtt_incoming_limit<F: FnOnce(&mut ServerConfig)>(configure_server: 
     pair.client_send(client_ch, s)
         .write(&vec![0; CLIENT_WRITES])
         .unwrap();
+    pair.drive_client();
+
+    // ClientHello can span multiple Initial datagrams. Incoming owns the first
+    // datagram separately; the byte limit applies to the rest of the flight.
+    let mut buffered = 0;
+    let mut expected_dropped = 0;
+    for (_, _, datagram) in pair.server.inbound.iter().skip(1) {
+        let len = datagram.len() as u64;
+        if buffered + len <= INCOMING_LIMIT {
+            buffered += len;
+        } else {
+            expected_dropped += 1;
+        }
+    }
+    assert_eq!(buffered, 3600);
+    assert!(expected_dropped > 0);
     pair.drive();
     let incoming = pair.server.waiting_incoming.pop().unwrap();
     assert!(pair.server.waiting_incoming.is_empty());
@@ -764,21 +775,21 @@ fn test_zero_rtt_incoming_limit<F: FnOnce(&mut ServerConfig)>(configure_server: 
     let _ = chunks.finalize();
     assert_eq!(
         pair.client_conn_mut(client_ch).stats().path.lost_packets,
-        EXPECTED_DROPPED
+        expected_dropped
     );
 }
 
 #[test]
 fn zero_rtt_incoming_buffer_size() {
     test_zero_rtt_incoming_limit(|config| {
-        config.incoming_buffer_size(4000);
+        config.incoming_buffer_size(INCOMING_LIMIT);
     });
 }
 
 #[test]
 fn zero_rtt_incoming_buffer_size_total() {
     test_zero_rtt_incoming_limit(|config| {
-        config.incoming_buffer_size_total(4000);
+        config.incoming_buffer_size_total(INCOMING_LIMIT);
     });
 }
 
@@ -2181,10 +2192,9 @@ fn handshake_anti_deadlock_probe() {
     );
 }
 
-/// Ensures that the server can respond with 3 initial packets during the handshake
-/// before the anti-amplification limit kicks in when MTUs are similar.
+/// The server can use exactly three times the received bytes before validation.
 #[test]
-fn server_can_send_3_inital_packets() {
+fn server_initial_anti_amplification_limit() {
     let _guard = subscribe();
 
     let (cert, key) = big_cert_and_key();
@@ -2193,12 +2203,13 @@ fn server_can_send_3_inital_packets() {
     let mut pair = Pair::new(Default::default(), server);
 
     let client_ch = pair.begin_connect(client);
-    // Client sends initial
+    // Depending on the TLS provider, ClientHello may need several datagrams.
     pair.drive_client();
-    // Server sends first flight, gets blocked on anti-amplification
+    let received: usize = pair.server.inbound.iter().map(|(_, _, b)| b.len()).sum();
+    assert!(received >= 1200);
     pair.drive_server();
-    // Server should have queued 3 packets at this time
-    assert_eq!(pair.client.inbound.len(), 3);
+    let sent: usize = pair.client.inbound.iter().map(|(_, _, b)| b.len()).sum();
+    assert_eq!(sent, 3 * received);
 
     pair.drive();
     assert_matches!(
@@ -3112,10 +3123,26 @@ fn reject_manually() {
     ));
 }
 
+// Tests that count Retry callbacks need one Initial per attempt. Otherwise
+// another fragment of the original ClientHello can race the retried Initial.
+fn single_initial_pair() -> (Pair, ClientConfig) {
+    const MTU: u16 = 2048;
+    // A resumed client also respects the server's cached max_udp_payload_size.
+    let mut endpoint = EndpointConfig::default();
+    endpoint.max_udp_payload_size(MTU).unwrap();
+    let mut pair = Pair::new(Arc::new(endpoint), server_config());
+    pair.mtu = usize::from(MTU);
+    let mut config = client_config();
+    Arc::get_mut(&mut config.transport)
+        .unwrap()
+        .initial_mtu(MTU);
+    (pair, config)
+}
+
 #[test]
 fn validate_then_reject_manually() {
     let _guard = subscribe();
-    let mut pair = Pair::default();
+    let (mut pair, config) = single_initial_pair();
     pair.server.handle_incoming = Box::new({
         let mut i = 0;
         move |incoming| {
@@ -3132,7 +3159,9 @@ fn validate_then_reject_manually() {
     });
 
     // The server should now retry and reject incoming connections.
-    let client_ch = pair.begin_connect(client_config());
+    let client_ch = pair.begin_connect(config);
+    pair.drive_client();
+    assert_eq!(pair.server.inbound.len(), 1);
     pair.drive();
     pair.server.assert_no_accept();
     let client = pair.client.connections.get_mut(&client_ch).unwrap();

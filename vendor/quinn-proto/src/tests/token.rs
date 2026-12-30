@@ -134,8 +134,7 @@ fn retry_then_use_token() {
 #[test]
 fn use_token_then_retry() {
     let _guard = subscribe();
-    let mut pair = Pair::default();
-    let client_config = client_config();
+    let (mut pair, client_config) = single_initial_pair();
     let (client_ch, _server_ch) = pair.connect_with(client_config.clone());
     pair.client
         .connections
