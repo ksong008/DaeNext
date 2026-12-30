@@ -649,7 +649,7 @@ Verified TCP TLS nodes support [custom CAs and leaf pins](docs/tls-trust-metadat
   and explicitly select a node before applying a configuration that uses them.
 - Set `tcp_check_http_method` globally or per group. Set the global
   `tcp_check_http_status` to a list such as `'200,302'` to accept either code.
-  By default, 2xx responses pass. A `generate_N` path expects exactly N.
+  By default, HTTP status codes 200–499 pass the connectivity check. A `generate_N` path expects exactly N.
   The first route waits for health data only up to a bounded deadline.
 - Manual latency jobs support scoped runs and cancellation. Runtime log
   snapshots and live events share filters, including transparent DNS traces

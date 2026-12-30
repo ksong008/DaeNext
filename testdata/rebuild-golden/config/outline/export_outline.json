@@ -63,7 +63,7 @@
             "type": "string"
           },
           {
-            "desc": "Comma-separated expected HTTP status codes. Defaults to 2xx. A generate_N path requires exactly N.",
+            "desc": "Comma-separated expected HTTP status codes. Defaults to 200-499. A generate_N path requires exactly N.",
             "mapping": "tcp_check_http_status",
             "name": "TcpCheckHttpStatus",
             "type": "string"

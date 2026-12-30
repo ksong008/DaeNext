@@ -224,7 +224,7 @@ async fn probe_resident_candidate_tcp_latency_snapshot_scoped(
     let family_results = probe
         .family_results
         .iter()
-        .map(ResidentTcpFamilyProbeResult::to_json)
+        .map(|row| row.to_json(&candidate.tcp_check.host))
         .collect::<Vec<_>>();
     let preferred_health_state = preferred_tcp_family_probe_result(&probe.family_results)
         .map(|result| result.health_state.as_str());
@@ -483,8 +483,8 @@ async fn probe_resident_candidate_tcp_target_endpoint_async(
     target: &plan::ResidentTcpCheckTarget,
     owners: ResidentTransportOwnerRegistries,
     caller: QuicEndpointCallerClass,
-) -> Result<i64, crate::probe::NativeTcpProbeFailure> {
-    let elapsed = probe_native_proxy_tcp_async(
+) -> Result<(i64, u16), crate::probe::NativeTcpProbeFailure> {
+    let (elapsed, status) = probe_native_proxy_tcp_async(
         candidate.binding.clone(),
         &candidate.tcp_check.scheme,
         &target.target,
@@ -500,7 +500,7 @@ async fn probe_resident_candidate_tcp_target_endpoint_async(
         caller,
     )
     .await?;
-    Ok(elapsed_millis(elapsed))
+    Ok((elapsed_millis(elapsed), status))
 }
 
 pub(crate) fn elapsed_millis(elapsed: Duration) -> i64 {

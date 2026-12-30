@@ -25,10 +25,11 @@ pub(super) fn ensure_latency_schema(conn: &Connection) -> io::Result<()> {
         CREATE INDEX IF NOT EXISTS latency_jobs_ended ON latency_jobs(ended);
         "#).map_err(sqlite_io_error)?;
     ensure_table_column(conn, "node_latency_dimensions", "status", "TEXT")?;
-    ensure_table_column(conn, "node_latency_dimensions", "error_kind", "TEXT")
+    ensure_table_column(conn, "node_latency_dimensions", "error_kind", "TEXT")?;
+    ensure_table_column(conn, "node_latency_dimensions", "diagnostic", "TEXT")
 }
 pub(super) fn latency_schema_ready(conn: &Connection) -> io::Result<bool> {
-    conn.query_row("SELECT count(*)=3 AND (SELECT count(*) FROM pragma_table_info('node_latency_dimensions') WHERE name IN ('status','error_kind'))=2 FROM sqlite_master WHERE type='table' AND name IN ('node_latency_dimensions','latency_jobs','latency_job_members')",[],|row|row.get(0)).map_err(sqlite_io_error)
+    conn.query_row("SELECT count(*)=3 AND (SELECT count(*) FROM pragma_table_info('node_latency_dimensions') WHERE name IN ('status','error_kind','diagnostic'))=3 FROM sqlite_master WHERE type='table' AND name IN ('node_latency_dimensions','latency_jobs','latency_job_members')",[],|row|row.get(0)).map_err(sqlite_io_error)
 }
 
 pub fn apply_state_schema(conn: &Connection) -> io::Result<()> {

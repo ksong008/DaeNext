@@ -6,6 +6,7 @@ pub(super) enum NativeTcpProbeStage {
     OwnerAcquire,
     Connect,
     Security,
+    TargetSecurity,
     ProtocolOpen,
     RequestWrite,
     ResponseRead,
@@ -19,6 +20,7 @@ impl NativeTcpProbeStage {
             Self::OwnerAcquire => "owner-acquire",
             Self::Connect => "connect",
             Self::Security => "security",
+            Self::TargetSecurity => "target-security",
             Self::ProtocolOpen => "protocol-open",
             Self::RequestWrite => "request-write",
             Self::ResponseRead => "response-read",
@@ -49,12 +51,93 @@ impl NativeTcpProbeFailure {
             ..Self::new(stage, "deadline elapsed")
         }
     }
+    // Export bounded labels only. Upstream errors may contain arbitrary data.
+    pub(crate) fn diagnostic(&self) -> (&'static str, Option<u16>) {
+        use NativeTcpProbeStage::*;
+        let text = self.detail.to_ascii_lowercase();
+        let has = |words: &[&str]| words.iter().any(|word| text.contains(word));
+        let code = |prefix: &str| {
+            text.split_once(prefix)
+                .and_then(|(_, v)| v.split_whitespace().next())
+                .and_then(|v| v.parse::<u16>().ok())
+                .filter(|n| (100..600).contains(n))
+        };
+        let reason = match self.stage {
+            TargetSecurity => {
+                if self.timed_out {
+                    "target_tls_timeout"
+                } else {
+                    "target_tls"
+                }
+            }
+            ResponseRead if self.timed_out => "read_timeout",
+            ResponseRead if text.starts_with("resident tcp probe bad http status: ") => {
+                return ("status", code("bad http status: "));
+            }
+            ResponseRead if text.contains("empty response") => "empty",
+            ResponseRead => "read",
+            RequestWrite => "write",
+            Admission => "admission",
+            Cleanup => "cleanup",
+            _ if self.timed_out || has(&["timed out", "deadline elapsed", "timeout"]) => {
+                "connect_timeout"
+            }
+            _ if has(&[
+                "websocket handshake",
+                "websocket upgrade",
+                "websocket response",
+            ]) =>
+            {
+                return ("ws", code("unexpected status: "));
+            }
+            _ if has(&[
+                "dns lookup",
+                "failed to lookup",
+                "resolve ",
+                "name or service not known",
+                "no such host",
+                "name resolution",
+            ]) =>
+            {
+                "node_dns"
+            }
+            _ if has(&["connection refused", "os error 111"]) => "refused",
+            _ if has(&["network is unreachable", "no route to host"]) => "unreachable",
+            _ if has(&["certificate", "certinvalid"]) && text.contains("expired") => "expired_cert",
+            _ if has(&["certificate", "unknownissuer", "unknown issuer"]) => "cert",
+            _ if has(&[
+                "authentication failed",
+                "authentication rejected",
+                "unauthorized",
+                "auth failed",
+                "invalid password",
+            ]) =>
+            {
+                "auth"
+            }
+            _ if has(&[
+                "tls handshake",
+                "tls alert",
+                "handshakefailure",
+                "tls error",
+            ]) =>
+            {
+                "node_tls"
+            }
+            Security => "node_tls",
+            Connect => "connect",
+            ProtocolOpen => "protocol",
+            OwnerAcquire => "owner",
+        };
+        (reason, None)
+    }
+
     pub(crate) fn error_kind(&self) -> &'static str {
         if self.timed_out {
             return "timeout";
         }
         match self.stage {
-            NativeTcpProbeStage::Security => "tls_error",
+            NativeTcpProbeStage::Security | NativeTcpProbeStage::TargetSecurity => "tls_error",
             NativeTcpProbeStage::Connect => "connect_error",
             NativeTcpProbeStage::RequestWrite | NativeTcpProbeStage::ResponseRead => "http_error",
             _ => "unknown",
