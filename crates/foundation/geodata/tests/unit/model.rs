@@ -256,3 +256,27 @@ fn encode_varint(mut value: u64) -> Vec<u8> {
     }
     out
 }
+
+#[test]
+fn downloaded_geodata_rejects_swapped_lists_and_bad_prefixes() {
+    let fixture = golden::load_json("geodata/streaming/basic.json").unwrap();
+    let decode = |k: &str| decode_hex(fixture[k].as_str().unwrap()).unwrap();
+    let ip = decode("geoip_hex");
+    let site = decode("geosite_hex");
+    assert!(validate_geoip_bytes(&ip).is_ok());
+    assert!(validate_geosite_bytes(&site).is_ok());
+    assert!(validate_geoip_bytes(&site).is_err());
+    assert!(validate_geosite_bytes(&ip).is_err());
+    // "corrupt_geoip_prefix_hex" only adds an unknown top-level protobuf
+    // field. Use actual out-of-range network prefixes here.
+    let bad_v4 = decode_hex("0a0e0a02434e12080a04cb0071001021").unwrap();
+    let bad_v6 = decode_hex("0a1b0a02434e12150a1020010db8000000000000000000000000108101").unwrap();
+    assert!(matches!(
+        validate_geoip_bytes(&bad_v4),
+        Err(GeoDataError::InvalidCidrPrefix(33))
+    ));
+    assert!(matches!(
+        validate_geoip_bytes(&bad_v6),
+        Err(GeoDataError::InvalidCidrPrefix(129))
+    ));
+}

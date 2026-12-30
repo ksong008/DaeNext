@@ -345,6 +345,11 @@ pub(super) fn handle_stream(
             }
         };
         if let Some((kind, runtime)) = geodata {
+            if request.query.get("async").is_some_and(|v| v == &["1"]) {
+                let response = geodata::submit_background(runtime, kind);
+                write_http_response_for_request(&mut stream, &request, &response, false)?;
+                return Ok(ProductHttpConnectionResult::Closed);
+            }
             return detach_geodata_update_stream(stream, request, kind, runtime, metrics);
         }
         if route == ProductApiRoute::RuntimeReload {
@@ -460,7 +465,8 @@ fn detach_geodata_update_stream(
     match geodata::submit_update_job(runtime, kind, stream, request, metrics) {
         Ok(()) => Ok(ProductHttpConnectionResult::Detached),
         Err(rejection) => {
-            let (mut stream, request, response) = geodata::geodata_submission_rejection(*rejection);
+            let (mut stream, request, response) =
+                geodata::geodata_submission_rejection(*rejection)?;
             write_http_response_for_request(&mut stream, &request, &response, false)?;
             Ok(ProductHttpConnectionResult::Closed)
         }

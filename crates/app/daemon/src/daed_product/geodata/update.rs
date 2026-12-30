@@ -58,6 +58,10 @@ impl GeodataUpdateCallbacks for ProductGeodataUpdateContext {
         }
     }
 
+    fn active_directory(&self, kind: GeodataKind) -> Option<std::path::PathBuf> {
+        Some(self.paths.read_directory(kind))
+    }
+
     fn runtime_is_running(&self) -> bool {
         self.runtime.is_running()
     }
@@ -93,6 +97,8 @@ pub(super) fn prepare_geodata_download_inline(
         tmp_path,
         proxy_config.as_ref(),
     )?;
+    report_geodata_progress("validating", download.bytes, None);
+    release.verify(&download)?;
     let summary = summarize_geodata_file(kind, tmp_path)?;
     if summary.category_count == 0 || summary.item_count == 0 || download.bytes == 0 {
         return Err(io::Error::new(
@@ -121,24 +127,26 @@ fn direct_geodata_release(
     source_url: &url::Url,
     proxy_config: Option<&Config>,
 ) -> GeodataRelease {
-    let version = if source_url.as_str() == kind.default_source_url() {
-        default_direct_geodata_version(control_runtime, kind, proxy_config)
-    } else {
-        None
-    };
+    // The moving CDN alias must never inherit an unrelated release tag.
+    let metadata = (source_url.as_str() == kind.default_source_url())
+        .then(|| default_release(control_runtime, kind, proxy_config))
+        .flatten();
     GeodataRelease {
-        version,
+        version: metadata
+            .as_ref()
+            .filter(|r| r.sha256.is_some())
+            .and_then(|r| r.version.clone()),
+        size: metadata.as_ref().and_then(|r| r.size),
+        sha256: metadata.and_then(|r| r.sha256),
         download_url: source_url.clone(),
     }
 }
 
-fn default_direct_geodata_version(
+fn default_release(
     control_runtime: &ProductControlRuntime,
     kind: GeodataKind,
     proxy_config: Option<&Config>,
-) -> Option<String> {
+) -> Option<GeodataRelease> {
     let api_url = url::Url::parse(kind.legacy_release_api_url()).ok()?;
-    fetch_geodata_latest_release(control_runtime, kind, &api_url, proxy_config)
-        .ok()?
-        .version
+    fetch_geodata_latest_release(control_runtime, kind, &api_url, proxy_config).ok()
 }

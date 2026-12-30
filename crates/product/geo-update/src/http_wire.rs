@@ -24,20 +24,13 @@ pub fn parse_geodata_latest_release(kind: GeodataKind, body: &[u8]) -> io::Resul
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing geodata release tag"))?
         .to_owned();
     let asset_name = kind.file_name();
-    let download_url = release
+    let asset = release
         .get("assets")
-        .and_then(serde_json::Value::as_array)
+        .and_then(|assets| assets.as_array())
         .and_then(|assets| {
-            assets.iter().find_map(|asset| {
-                let name = asset.get("name").and_then(serde_json::Value::as_str)?;
-                if name == asset_name {
-                    asset
-                        .get("browser_download_url")
-                        .and_then(serde_json::Value::as_str)
-                } else {
-                    None
-                }
-            })
+            assets
+                .iter()
+                .find(|a| a["name"].as_str() == Some(asset_name))
         })
         .ok_or_else(|| {
             io::Error::new(
@@ -45,6 +38,35 @@ pub fn parse_geodata_latest_release(kind: GeodataKind, body: &[u8]) -> io::Resul
                 format!("missing geodata release asset: {asset_name}"),
             )
         })?;
+    let download_url = asset["browser_download_url"]
+        .as_str()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing geodata asset URL"))?;
+    let invalid = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid geodata release integrity metadata",
+        )
+    };
+    let sha256 = match &asset["digest"] {
+        serde_json::Value::Null => None,
+        digest => Some(
+            digest
+                .as_str()
+                .and_then(|s| s.strip_prefix("sha256:"))
+                .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                .ok_or_else(invalid)?
+                .to_ascii_lowercase(),
+        ),
+    };
+    let size = match &asset["size"] {
+        serde_json::Value::Null => None,
+        value => Some(
+            value
+                .as_u64()
+                .filter(|v| (1..=GEODATA_HTTP_BODY_LIMIT as u64).contains(v))
+                .ok_or_else(invalid)?,
+        ),
+    };
     let download_url = url::Url::parse(download_url).map_err(|error| {
         io::Error::new(
             io::ErrorKind::InvalidData,
@@ -52,9 +74,28 @@ pub fn parse_geodata_latest_release(kind: GeodataKind, body: &[u8]) -> io::Resul
         )
     })?;
     Ok(GeodataRelease {
+        sha256,
+        size,
         version: Some(version),
         download_url,
     })
+}
+
+impl GeodataRelease {
+    pub fn verify(&self, download: &GeodataFileDownload) -> io::Result<()> {
+        if self.size.is_some_and(|size| size != download.bytes)
+            || self
+                .sha256
+                .as_ref()
+                .is_some_and(|digest| digest != &download.sha256)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "geodata release size or SHA-256 mismatch",
+            ));
+        }
+        Ok(())
+    }
 }
 
 pub enum GeodataHttpResult {
@@ -183,23 +224,75 @@ fn read_geodata_http_headers<R: Read>(reader: &mut R) -> io::Result<(String, Vec
     ))
 }
 
+/// The proxy fetcher buffers a response before replaying it to disk. Track
+/// the payload while it arrives, excluding headers, chunk framing and trailers.
+pub type ProxyGeodataObserver = Box<dyn FnMut(&[u8]) + Send>;
+
+pub fn proxy_geodata_download() -> ProxyGeodataObserver {
+    let mut chunks = ChunkProgress::default();
+    Box::new(move |response| {
+        let prefix = &response[..response.len().min(GEODATA_HTTP_HEADER_LIMIT)];
+        let Some(end) = find_subsequence(prefix, b"\r\n\r\n") else {
+            return;
+        };
+        let Ok(headers) = std::str::from_utf8(&prefix[..end]) else {
+            return;
+        };
+        if headers.split_whitespace().nth(1) != Some("200") {
+            return;
+        }
+        let body = &response[end + 4..];
+        let chunked = header_value(headers, "transfer-encoding")
+            .is_some_and(|v| v.to_ascii_lowercase().contains("chunked"));
+        let (bytes, total) = if chunked {
+            (chunks.payload_bytes(body), None)
+        } else {
+            (body.len(), geodata_content_length(headers).ok().flatten())
+        };
+        crate::report_geodata_progress("downloading", bytes as u64, total);
+    })
+}
+
+#[derive(Default)]
+struct ChunkProgress {
+    offset: usize,
+    complete: usize,
+}
+
+impl ChunkProgress {
+    fn payload_bytes(&mut self, body: &[u8]) -> usize {
+        while let Some(tail) = body.get(self.offset..) {
+            let line = &tail[..tail.len().min(GEODATA_HTTP_HEADER_LIMIT)];
+            let Some(end) = find_subsequence(line, b"\r\n") else {
+                break;
+            };
+            let Some(size) = std::str::from_utf8(&line[..end])
+                .ok()
+                .and_then(|v| v.split(';').next())
+                .and_then(|v| usize::from_str_radix(v.trim(), 16).ok())
+            else {
+                break;
+            };
+            if size == 0 {
+                break;
+            }
+            let data = &tail[end + 2..];
+            if data.len().saturating_sub(2) < size {
+                return self.complete + data.len().min(size);
+            }
+            self.offset += end + size + 4;
+            self.complete += size;
+        }
+        self.complete
+    }
+}
+
 pub fn geodata_http_response_to_file_from_bytes(
     base_url: &url::Url,
     response: Vec<u8>,
     output_path: &Path,
 ) -> io::Result<GeodataHttpFileResult> {
-    match geodata_http_body(base_url, response)? {
-        GeodataHttpResult::Redirect(next) => Ok(GeodataHttpFileResult::Redirect(next)),
-        GeodataHttpResult::Body(body) => {
-            let mut file = fs::File::create(output_path)?;
-            file.write_all(&body)?;
-            file.sync_all()?;
-            Ok(GeodataHttpFileResult::Body(GeodataFileDownload {
-                bytes: body.len() as u64,
-                sha256: hex_encode(&Sha256::digest(&body)),
-            }))
-        }
-    }
+    read_geodata_http_response_to_file(base_url, &mut io::Cursor::new(response), output_path)
 }
 
 pub fn geodata_http_body(
@@ -305,10 +398,13 @@ fn geodata_http_body_to_file<R: Read>(
                 .split(',')
                 .any(|part| part.trim().eq_ignore_ascii_case("chunked"))
         }) {
+        crate::report_geodata_progress("downloading", 0, None);
         copy_chunked_body_to_file(reader, initial_body, &mut file, &mut hasher)?
     } else if let Some(content_length) = geodata_content_length(headers)? {
+        crate::report_geodata_progress("downloading", 0, Some(content_length));
         copy_fixed_body_to_file(reader, initial_body, content_length, &mut file, &mut hasher)?
     } else {
+        crate::report_geodata_progress("downloading", 0, None);
         copy_body_to_file_until_eof(reader, initial_body, &mut file, &mut hasher)?
     };
     file.sync_all()?;
@@ -444,9 +540,15 @@ fn copy_chunked_body_to_file<R: Read>(
         let mut buffer = [0_u8; 64 * 1024];
         while remaining > 0 {
             let read_limit = buffer.len().min(remaining);
-            reader.read_exact(&mut buffer[..read_limit])?;
-            write_geodata_body_part(file, hasher, &buffer[..read_limit], &mut written)?;
-            remaining -= read_limit;
+            let read = reader.read(&mut buffer[..read_limit])?;
+            if read == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "truncated geodata chunk",
+                ));
+            }
+            write_geodata_body_part(file, hasher, &buffer[..read], &mut written)?;
+            remaining -= read;
         }
         let mut crlf = [0_u8; 2];
         reader.read_exact(&mut crlf)?;
@@ -478,6 +580,9 @@ fn write_geodata_body_part(
     file.write_all(data)?;
     sha2::Digest::update(hasher, data);
     *written = next;
+    if next > 0 {
+        crate::report_geodata_progress("downloading", next, None);
+    }
     Ok(())
 }
 
@@ -566,3 +671,7 @@ fn hex_encode(bytes: &[u8]) -> String {
     }
     output
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/http_wire.rs"]
+mod tests;

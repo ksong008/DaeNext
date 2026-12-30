@@ -239,6 +239,14 @@ where
         kind: GeodataKind,
         job: J,
     ) -> Result<(), Box<ProductGeodataUpdateSubmissionError<J>>> {
+        self.submit_with_generation(kind, job).map(|_| ())
+    }
+
+    pub fn submit_with_generation(
+        &self,
+        kind: GeodataKind,
+        job: J,
+    ) -> Result<u64, Box<ProductGeodataUpdateSubmissionError<J>>> {
         if self.stopping.load(Ordering::Acquire) {
             self.metrics.rejected_unavailable();
             return Err(submission_error(
@@ -290,6 +298,7 @@ where
             }
         };
         let generation = self.metrics.submitted(kind);
+        self.updates.progress.begin(kind, generation);
         let job = ProductGeodataQueuedJob {
             job,
             kind,
@@ -298,13 +307,23 @@ where
         };
         self.metrics.enqueued();
         match sender.try_send(job) {
-            Ok(()) => Ok(()),
+            Ok(()) => Ok(generation),
             Err(std::sync::mpsc::TrySendError::Full(job)) => {
+                self.updates.progress.finish(
+                    kind,
+                    generation,
+                    &Err(io::Error::other("queue unavailable")),
+                );
                 self.metrics.dequeue_rollback(kind, generation);
                 self.metrics.rejected_capacity();
                 Err(job.into_submission_error(ProductGeodataUpdateSubmissionReason::Capacity))
             }
             Err(std::sync::mpsc::TrySendError::Disconnected(job)) => {
+                self.updates.progress.finish(
+                    kind,
+                    generation,
+                    &Err(io::Error::other("queue unavailable")),
+                );
                 self.metrics.dequeue_rollback(kind, generation);
                 self.metrics.rejected_unavailable();
                 Err(job.into_submission_error(ProductGeodataUpdateSubmissionReason::Unavailable))
@@ -573,6 +592,7 @@ fn run_product_geodata_update_job<C, J>(
             }
         }
     };
+    updates.progress.finish(kind, generation, &response);
     job.complete(response);
 }
 

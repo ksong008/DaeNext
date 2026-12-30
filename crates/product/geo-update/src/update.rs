@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::{
     GeodataKind, GeodataPreparedDownload, ProductGeodataUpdateCoordinator, advise_file_dontneed,
-    commit_geodata_generation,
+    commit::{CommitDirectory, NoopFaultCheckpoints, commit_to_directory},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -33,6 +33,10 @@ pub trait GeodataUpdateCallbacks {
         mode: GeodataPreparationMode,
     ) -> io::Result<GeodataPreparedDownload>;
 
+    fn active_directory(&self, _kind: GeodataKind) -> Option<std::path::PathBuf> {
+        None
+    }
+
     fn runtime_is_running(&self) -> bool;
 
     fn update_status_cache(&self, kind: GeodataKind, status: Value);
@@ -58,10 +62,14 @@ pub fn update_geodata_with_lease_using<C: GeodataUpdateCallbacks>(
             return Err(error);
         }
     };
-    let committed = commit_geodata_generation(
+    updates.writing(kind, prepared.download_bytes);
+    let committed = commit_to_directory(
         updates,
         state,
-        dir,
+        CommitDirectory {
+            target: dir,
+            active: callbacks.active_directory(kind),
+        },
         kind,
         crate::PreparedGeodataGeneration {
             data_stage: tmp_path,
@@ -70,6 +78,7 @@ pub fn update_geodata_with_lease_using<C: GeodataUpdateCallbacks>(
             sha256: prepared.sha256,
         },
         || callbacks.runtime_is_running(),
+        &mut NoopFaultCheckpoints,
     )?;
     let path = dir.join(kind.file_name());
     let _ = advise_file_dontneed(&path);
@@ -78,6 +87,7 @@ pub fn update_geodata_with_lease_using<C: GeodataUpdateCallbacks>(
     let mut response = serde_json::Map::new();
     response.insert(kind.response_key().to_owned(), status);
     response.insert("updated".to_owned(), json!(kind.response_key()));
+    response.insert("changed".to_owned(), json!(committed.changed));
     if committed.runtime_reload_required {
         response.insert("runtimeReloadRequired".to_owned(), json!(true));
     }

@@ -21,7 +21,7 @@ pub(in crate::daed_product) use update_admission::ProductGeodataUpdateCoordinato
 use update_context::ProductGeodataUpdateContext;
 pub(in crate::daed_product) use update_runtime::{
     ProductGeodataUpdateRuntime, geodata_submission_rejection,
-    start_for_app as start_geodata_update_runtime_for_app, submit_update_job,
+    start_for_app as start_geodata_update_runtime_for_app, submit_background, submit_update_job,
 };
 
 pub(in crate::daed_product) fn api_geodata_status(app: &AppState) -> HttpResponse {

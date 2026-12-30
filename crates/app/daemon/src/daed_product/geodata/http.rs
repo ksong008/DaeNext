@@ -159,6 +159,7 @@ fn fetch_geodata_url_once_via_default_proxy(
         url,
         config,
         request.as_bytes(),
+        false,
     )?;
     geodata_http_body(url, response)
 }
@@ -219,6 +220,7 @@ fn fetch_geodata_url_to_file_once_via_default_proxy(
         url,
         config,
         request.as_bytes(),
+        true,
     )?;
     geodata_http_response_to_file_from_bytes(url, response, output_path)
 }
@@ -228,6 +230,7 @@ fn fetch_geodata_http_response_via_default_proxy(
     url: &url::Url,
     config: &Config,
     request: &[u8],
+    download: bool,
 ) -> io::Result<Vec<u8>> {
     let tls = match url.scheme() {
         "https" => true,
@@ -249,7 +252,11 @@ fn fetch_geodata_http_response_via_default_proxy(
         tls,
         None,
         request,
-        geodata_http_response_limit()?,
+        crate::production_runtime_owner::HttpResponseLimit {
+            bytes: geodata_http_response_limit()?,
+            observe: download.then_some(control_api::geodata::proxy_geodata_download),
+            timeout: download.then_some(Duration::from_secs(295)),
+        },
     )
     .map_err(|err| io::Error::other(format!("geodata proxy fetch {host}: {err}")))
 }

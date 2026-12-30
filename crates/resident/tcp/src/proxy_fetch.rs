@@ -30,6 +30,25 @@ impl Drop for ResidentProxyTcpHandlerGuard {
     }
 }
 
+pub type ResponseObserver = Box<dyn FnMut(&[u8]) + Send>;
+
+#[derive(Clone, Copy)]
+pub struct HttpResponseLimit {
+    pub bytes: usize,
+    pub observe: Option<fn() -> ResponseObserver>,
+    pub timeout: Option<Duration>,
+}
+
+impl From<usize> for HttpResponseLimit {
+    fn from(bytes: usize) -> Self {
+        Self {
+            bytes,
+            observe: None,
+            timeout: None,
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn fetch_resident_proxy_http_response_async(
     binding: ResidentProxyBinding,
@@ -37,13 +56,14 @@ pub async fn fetch_resident_proxy_http_response_async(
     target: &str,
     host: &str,
     request: &[u8],
-    response_limit: usize,
+    response_limit: impl Into<HttpResponseLimit>,
     timeout: Duration,
     hysteria2_owner_registry: Option<Hysteria2OwnerRegistryHandle>,
     tuic_owner_registry: Option<TuicOwnerRegistryHandle>,
     juicity_owner_registry: Option<JuicityOwnerRegistryHandle>,
     anytls_owner_registry: Option<AnyTlsOwnerRegistryHandle>,
 ) -> Result<Vec<u8>, String> {
+    let response_limit = response_limit.into();
     let sniff_payload = if tls { Vec::new() } else { request.to_vec() };
     exchange_resident_proxy_tcp_stream_async(
         binding,
@@ -321,7 +341,7 @@ async fn bind_resident_proxy_fetch_loopback_listener(
 async fn fetch_resident_proxy_plain_http_response_async(
     mut stream: TokioTcpStream,
     request: &[u8],
-    response_limit: usize,
+    response_limit: HttpResponseLimit,
     timeout: Duration,
 ) -> Result<Vec<u8>, String> {
     time::timeout(timeout, stream.write_all(request))
@@ -342,7 +362,7 @@ async fn fetch_resident_proxy_https_response_async(
     stream: TokioTcpStream,
     host: &str,
     request: &[u8],
-    response_limit: usize,
+    response_limit: HttpResponseLimit,
     timeout: Duration,
 ) -> Result<Vec<u8>, String> {
     let context = build_boring_tls_context(BoringTlsVerification::SystemRoots)
@@ -367,9 +387,10 @@ async fn fetch_resident_proxy_https_response_async(
 
 async fn read_resident_proxy_fetch_response_async(
     stream: &mut (impl AsyncRead + Unpin),
-    response_limit: usize,
+    response_limit: HttpResponseLimit,
     timeout: Duration,
 ) -> Result<Vec<u8>, String> {
+    let mut observer = response_limit.observe.map(|init| init());
     let mut response = Vec::new();
     let mut buf = [0_u8; 8192];
     loop {
@@ -384,12 +405,16 @@ async fn read_resident_proxy_fetch_response_async(
             .len()
             .checked_add(read)
             .ok_or_else(|| "resident proxy fetch response size overflow".to_owned())?;
-        if next_len > response_limit {
+        if next_len > response_limit.bytes {
+            let response_limit = response_limit.bytes;
             return Err(format!(
                 "resident proxy fetch response exceeds {response_limit} bytes"
             ));
         }
         response.extend_from_slice(&buf[..read]);
+        if let Some(observe) = &mut observer {
+            observe(&response);
+        }
     }
     if response.is_empty() {
         return Err("resident proxy fetch got empty response".to_owned());

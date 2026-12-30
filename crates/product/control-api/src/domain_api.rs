@@ -38,15 +38,16 @@ pub mod geodata {
         ProductGeodataUpdateSubmissionError, ProductGeodataUpdateSubmissionReason,
         ProductGeodataUpdateWorker, ProductGeodataUpdateWorkerHooks, RuntimeInputVersions,
         commit_geodata_generation_with_checkpoints, decode_geodata_helper_request,
-        encode_geodata_helper_failure, encode_geodata_helper_success, geodata_http_body,
-        geodata_http_request, geodata_http_response_limit,
+        enable_geodata_progress, encode_geodata_helper_failure, encode_geodata_helper_success,
+        geodata_http_body, geodata_http_request, geodata_http_response_limit,
         geodata_http_response_to_file_from_bytes, geodata_resource_status, geodata_source,
         geodata_source_status, geodata_sources_status, lock_geodata_snapshot,
-        parse_geodata_latest_release, prepare_geodata_with_helper, read_geodata_http_response,
-        read_geodata_http_response_to_file, read_runtime_input_versions,
-        recover_geodata_transaction, reset_geodata_source_url, set_geodata_source_url,
-        set_geodata_source_use_proxy, sha256_file, summarize_geodata_file,
-        update_geodata_source_settings, update_geodata_with_lease_using, write_geodata_journal,
+        parse_geodata_latest_release, prepare_geodata_with_helper, proxy_geodata_download,
+        read_geodata_http_response, read_geodata_http_response_to_file,
+        read_runtime_input_versions, recover_geodata_transaction, report_geodata_progress,
+        reset_geodata_source_url, set_geodata_source_url, set_geodata_source_use_proxy,
+        sha256_file, summarize_geodata_file, update_geodata_source_settings,
+        update_geodata_with_lease_using, write_geodata_journal,
     };
 }
 /// Curated http contracts consumed by the daemon host adapter.

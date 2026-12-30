@@ -677,3 +677,89 @@ fn wait_for_latency_result(port: u16, token: &str, node_id: i64) -> Value {
     }
     panic!("timed out waiting for latency result: {last}");
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn geo_update_uses_running_image_after_package_replacement() {
+    struct Service(Child, std::path::PathBuf);
+    impl Drop for Service {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+            let _ = fs::remove_dir_all(&self.1);
+        }
+    }
+    let temp = temp_dir("geo");
+    let exe = temp.join("daed");
+    fs::copy(binary(), &exe).unwrap();
+    let port = free_port();
+    let child = Command::new(&exe)
+        .args(["run", "--api-only", "-c"])
+        .arg(&temp)
+        .arg("--state")
+        .arg(temp.join("daed.db"))
+        .arg("--listen")
+        .arg(loopback_listen_addr(port))
+        .arg("--control")
+        .arg(temp.join("control.sock"))
+        .env("DAE_LOCATION_ASSET", &temp)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut service = Service(child, temp.clone());
+    wait_for_http(port, "/api/health", &mut service.0);
+    fs::remove_file(&exe).unwrap();
+    fs::write(&exe, b"new package placeholder").unwrap();
+    let account =
+        serde_json::json!({"username":"geo-test","password":format!("test-{}",fastrand::u64(..))});
+    let auth = json_body(&http_request(
+        port,
+        "POST",
+        "/api/auth/users",
+        Some(&account.to_string()),
+        None,
+    ));
+    let token = Some(auth["token"].as_str().unwrap());
+    let data = "\x0a\x0b\x0a\x02CN\x12\x05\x12\x03abc";
+    let (server, handle) = spawn_text_server(data);
+    let settings = serde_json::json!({"url":loopback_http_fixture_url(server,"/geosite.dat",None),"useProxy":false});
+    let saved = http_request(
+        port,
+        "PATCH",
+        "/api/geodata/geosite/settings",
+        Some(&settings.to_string()),
+        token,
+    );
+    assert!(saved.contains("200 OK"), "{saved}");
+    let accepted = http_request(
+        port,
+        "POST",
+        "/api/geodata/geosite/update?async=1",
+        None,
+        token,
+    );
+    assert!(accepted.contains("202 "), "{accepted}");
+    let generation = json_body(&accepted)["generation"].as_u64().unwrap();
+    let until = Instant::now() + Duration::from_secs(8);
+    loop {
+        let status = json_body(&http_request(
+            port,
+            "GET",
+            "/api/geodata?progress=1",
+            None,
+            token,
+        ));
+        let job = &status["geosite"];
+        assert_eq!(job["generation"], generation);
+        if job["phase"] == "done" {
+            assert_eq!(job["changed"], true);
+            assert_eq!(job["bytes"], data.len());
+            break;
+        }
+        assert!(job["phase"] != "failed" && Instant::now() < until, "{job}");
+        thread::sleep(Duration::from_millis(25));
+    }
+    handle.join().unwrap();
+    assert_eq!(fs::read(temp.join("geosite.dat")).unwrap(), data.as_bytes());
+}

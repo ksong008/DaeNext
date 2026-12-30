@@ -32,6 +32,7 @@ pub enum GeodataTransactionCheckpoint {
 pub struct GeodataCommitResult {
     pub status: Value,
     pub runtime_reload_required: bool,
+    pub changed: bool,
 }
 
 #[derive(Debug)]
@@ -71,6 +72,35 @@ pub fn commit_geodata_generation_with_checkpoints(
     runtime_is_running: impl FnOnce() -> bool,
     checkpoints: &mut dyn FaultCheckpoints<GeodataTransactionCheckpoint>,
 ) -> io::Result<GeodataCommitResult> {
+    commit_to_directory(
+        coordinator,
+        state,
+        CommitDirectory {
+            target: dir,
+            active: None,
+        },
+        kind,
+        candidate,
+        runtime_is_running,
+        checkpoints,
+    )
+}
+
+pub(crate) struct CommitDirectory<'a> {
+    pub target: &'a Path,
+    pub active: Option<PathBuf>,
+}
+
+pub(crate) fn commit_to_directory(
+    coordinator: &ProductGeodataUpdateCoordinator,
+    state: &Path,
+    destination: CommitDirectory<'_>,
+    kind: GeodataKind,
+    candidate: PreparedGeodataGeneration,
+    runtime_is_running: impl FnOnce() -> bool,
+    checkpoints: &mut dyn FaultCheckpoints<GeodataTransactionCheckpoint>,
+) -> io::Result<GeodataCommitResult> {
+    let dir = destination.target;
     let PreparedGeodataGeneration {
         data_stage,
         version,
@@ -92,7 +122,7 @@ pub fn commit_geodata_generation_with_checkpoints(
         &data_stage,
         kind,
         summary,
-        sha256,
+        sha256.clone(),
         &version,
     ) {
         Ok(status) => status,
@@ -108,10 +138,44 @@ pub fn commit_geodata_generation_with_checkpoints(
             return Err(io::Error::other("geodata publication lock poisoned"));
         }
     };
+    let data_live = dir.join(kind.file_name());
+    let version_live = dir.join(kind.version_file_name());
+    // Compare content under the publication lock. A new tag alone does not change rules.
+    if crate::sha256_file(&data_live).is_ok_and(|live| live == sha256) {
+        let result = (|| {
+            let current = fs::read_to_string(&version_live).unwrap_or_default();
+            if current.trim() != version {
+                fs::rename(&version_stage, &version_live)?;
+                sync_directory(dir)?;
+            }
+            let status = crate::geodata_resource_status_from_staged_parts(
+                &data_live, kind, summary, sha256, &version,
+            )?;
+            Ok(GeodataCommitResult {
+                status,
+                runtime_reload_required: false,
+                changed: false,
+            })
+        })();
+        remove_paths_best_effort([data_stage, version_stage]);
+        return result;
+    }
+    // The first online copy may be identical to the bundled fallback. Persist
+    // it and its tag as a pair, with no input bump, even during journal replay.
+    let unchanged_fallback = !data_live.exists()
+        && destination
+            .active
+            .filter(|active| active != dir)
+            .is_some_and(|active| {
+                crate::sha256_file(&active.join(kind.file_name())).is_ok_and(|live| live == sha256)
+            });
     // Take the version under the same lock as the rename. GeoIP and GeoSite
     // can download concurrently, including when the runtime is stopped.
-    let input_versions_before = match crate::read_runtime_input_versions(state) {
-        Ok(versions) => Some(versions),
+    let input_versions_before = match (!unchanged_fallback)
+        .then(|| crate::read_runtime_input_versions(state))
+        .transpose()
+    {
+        Ok(versions) => versions,
         Err(error) => {
             remove_paths_best_effort([data_stage, version_stage]);
             return Err(error);
@@ -121,8 +185,6 @@ pub fn commit_geodata_generation_with_checkpoints(
         remove_paths_best_effort([data_stage, version_stage]);
         return Err(error);
     }
-    let data_live = dir.join(kind.file_name());
-    let version_live = dir.join(kind.version_file_name());
     let data_backup = match backup_live_file(coordinator, dir, kind, &data_live, "data-backup") {
         Ok(path) => path,
         Err(error) => {
@@ -199,7 +261,8 @@ pub fn commit_geodata_generation_with_checkpoints(
     }
     Ok(GeodataCommitResult {
         status,
-        runtime_reload_required: runtime_is_running(),
+        runtime_reload_required: !unchanged_fallback && runtime_is_running(),
+        changed: !unchanged_fallback,
     })
 }
 
@@ -294,10 +357,14 @@ fn rollback_after_failure(
     }
 }
 
-struct NoopFaultCheckpoints;
+pub(crate) struct NoopFaultCheckpoints;
 
 impl<Point: Copy> FaultCheckpoints<Point> for NoopFaultCheckpoints {
     fn checkpoint(&mut self, _point: Point) -> io::Result<()> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/commit.rs"]
+mod tests;
