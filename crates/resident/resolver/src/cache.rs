@@ -44,6 +44,8 @@ const FLIGHT_SHARDS: usize = 16;
 pub(crate) struct CacheActivity {
     pub(crate) wire_sizes: [AtomicU64; 6],
     pub(crate) wire_bytes: AtomicU64,
+    first_hits: AtomicU64,
+    first_misses: AtomicU64,
     pub(crate) misses: AtomicU64,
     pub(crate) recheck_hits: AtomicU64,
     pub(crate) route_repairs: AtomicU64,
@@ -372,6 +374,24 @@ pub struct ResidentDnsFlightPermit<'a> {
 }
 
 impl ResidentDnsRuntimeCache {
+    pub(crate) fn configured(seconds: u32, size: u32) -> Self {
+        let mut cache = Self::with_stale_retention(seconds);
+        if size != 0 {
+            cache.cache_entry_limit = size as usize;
+            cache.shards = Self::new_shards(cache.cache_entry_limit);
+        }
+        cache
+    }
+
+    pub(crate) fn record_initial_lookup(&self, hit: bool) {
+        let counter = if hit {
+            &self.activity.first_hits
+        } else {
+            &self.activity.first_misses
+        };
+        counter.fetch_add(1, Ordering::Relaxed);
+    }
+
     pub(crate) fn with_stale_retention(seconds: u32) -> Self {
         Self {
             stale_retention: i64::from(seconds),
@@ -1062,6 +1082,9 @@ impl ResidentDnsRuntimeCache {
             by_bytes += state.byte_evictions;
         }
         serde_json::json!({
+            "entryLimit": self.cache_entry_limit,
+            "firstHits": self.activity.first_hits.load(Ordering::Relaxed),
+            "firstMisses": self.activity.first_misses.load(Ordering::Relaxed),
             "misses": self.activity.misses.load(Ordering::Relaxed),
             "recheckHits": self.activity.recheck_hits.load(Ordering::Relaxed),
             "exchangeBudget":crate::runtime::exchanges::metrics(),

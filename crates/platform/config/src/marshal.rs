@@ -270,6 +270,9 @@ impl Marshaller {
             })?;
             Ok(())
         })?;
+        if dns.cache_size != 0 {
+            self.leaf("cache_size", dns.cache_size, 1);
+        }
         if dns.cache_ttl != 0 {
             self.leaf("cache_ttl", dns.cache_ttl, 1);
         }

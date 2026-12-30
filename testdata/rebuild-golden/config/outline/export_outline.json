@@ -506,6 +506,13 @@
           },
           {
             "defaultValue": "0",
+            "desc": "DNS response cache entry limit (256 to 262144). Zero follows the runtime profile. The byte budget is 1 KiB per entry.",
+            "mapping": "cache_size",
+            "name": "CacheSize",
+            "type": "uint32"
+          },
+          {
+            "defaultValue": "0",
             "desc": "Seconds to cache positive DNS answers. Zero follows upstream TTL. A matching fixed_domain_ttl takes precedence.",
             "mapping": "cache_ttl",
             "name": "CacheTtl",

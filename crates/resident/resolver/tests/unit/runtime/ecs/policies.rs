@@ -282,3 +282,47 @@ async fn client_strip_bounds_fixed_view_and_protects_asis() {
         assert_eq!(plan.cache.entry_count().unwrap(), 0);
     }
 }
+
+#[tokio::test]
+async fn dns_capacity_with_ecs_counts_only_initial_lookups() {
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let addr = socket.local_addr().unwrap();
+    let mut cfg = config_for(addr, "fallback: main");
+    let automatic = build(&cfg).unwrap().cache.cache_metrics()["entryLimit"].clone();
+    assert_eq!(
+        automatic,
+        ResidentDnsResourceProfile::selected().dns_cache_entry_limit()
+    );
+    for size in [32768, 16385, 256, 0] {
+        cfg.dns.cache_size = size;
+        let plan = build(&cfg).unwrap();
+        let q = build_dns_query_packet(5, "entry.example", 1).unwrap();
+        let sent = time::timeout(Duration::from_secs(3), exchange(&plan, &socket, &q, 4))
+            .await
+            .unwrap();
+        assert!(sent.ends_with(&[24, 0, 9, 9, 9]));
+        for _ in 0..3 {
+            time::timeout(
+                Duration::from_secs(1),
+                handle_resident_dns_udp_async(&plan, addr, &q),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        }
+        let m = plan.reload_handle().cache_metrics();
+        let limit = if size == 0 {
+            automatic.clone()
+        } else {
+            serde_json::json!(size)
+        };
+        assert_eq!(m["entryLimit"], limit);
+        assert_eq!(m["entries"], 1);
+        assert_eq!(m["firstMisses"], 1);
+        assert_eq!(m["firstHits"], 3);
+        assert_eq!(m["upstreamExchanges"], 1);
+        println!(
+            "configured={size} limit={limit} entries=1 first_hits=3 first_misses=1 upstream=1"
+        );
+    }
+}

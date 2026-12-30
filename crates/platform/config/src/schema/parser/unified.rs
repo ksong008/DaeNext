@@ -332,6 +332,7 @@ pub(crate) fn parse_dns<'a, M: InputMode>(section: M::Value<'a, Section>) -> Res
     } = M::section_parts(section);
     let mut dns = Dns::default();
     let mut seen_ecs = false;
+    let mut seen_cache_size = false;
     for item in items {
         let item = M::item_parts(item);
         match item {
@@ -349,6 +350,21 @@ pub(crate) fn parse_dns<'a, M: InputMode>(section: M::Value<'a, Section>) -> Res
                         dns.ipversion_prefer = decode_value(key.get(), val.get(), "int")?
                     }
                     "max_ttl" => dns.max_ttl = decode_value(key.get(), val.get(), "uint32")?,
+                    "cache_size" => {
+                        if seen_cache_size {
+                            return Err("duplicate dns.cache_size".into());
+                        }
+                        seen_cache_size = true;
+                        let raw = val.get();
+                        if !raw.bytes().all(|b| b.is_ascii_digit()) {
+                            return Err("dns.cache_size requires a decimal entry count".into());
+                        }
+                        dns.cache_size = raw
+                            .parse::<u32>()
+                            .ok()
+                            .filter(|size| matches!(size, 0 | 256..=262_144))
+                            .ok_or("dns.cache_size must be 0 (automatic) or 256..262144")?;
+                    }
                     "cache_ttl" => dns.cache_ttl = decode_value(key.get(), val.get(), "uint32")?,
                     "prefetch" => dns.prefetch = decode_value(key.get(), val.get(), "bool")?,
                     "stale_retention" => {
