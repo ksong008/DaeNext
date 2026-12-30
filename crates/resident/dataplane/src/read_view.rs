@@ -128,6 +128,16 @@ impl ResidentDataplaneReadHandle {
         selector_digest(&self.coordinator.load().services.groups)
     }
 
+    pub fn dns_cache_overview(&self) -> Value {
+        self.coordinator
+            .load()
+            .services
+            .dns
+            .plan
+            .reload_handle()
+            .cache_overview()
+    }
+
     pub fn metrics_snapshot(&self) -> Value {
         // Protocol owners can first appear in a later generation. The startup
         // handle alone cannot report registries added during a live swap.

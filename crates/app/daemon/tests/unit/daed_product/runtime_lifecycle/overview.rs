@@ -254,6 +254,9 @@ pub(crate) fn runtime_overview_reports_process_metrics_and_stream_retry_delta() 
     }
 
     let delta = runtime_overview_delta_report(&app);
+    // Unavailable data must clear any prior DNS values on the client.
+    assert_eq!(telemetry.get("dnsCache"), Some(&Value::Null));
+    assert_eq!(delta.get("dnsCache"), Some(&Value::Null));
     assert!(delta["uploadRate"].as_str().is_some());
     assert!(delta["rssBytes"].as_str().is_some());
     if allocator_stats_snapshot().is_some() {

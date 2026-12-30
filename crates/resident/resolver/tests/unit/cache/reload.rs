@@ -1,6 +1,37 @@
 use super::*;
 
 #[test]
+fn overview_matches_diagnostics_after_capacity_eviction() {
+    let cache = ResidentDnsRuntimeCache::with_cache_entry_limit(1);
+    let now = unix_now();
+    for name in ["a.example", "b.example"] {
+        let key = ResidentDnsResponseCacheKey::new(
+            DnsCacheKey::new(name, 1, 1),
+            ResidentDnsResponseCacheScope::Reject,
+        );
+        cache
+            .insert_response(now, key, DnsCacheEntry::new(now + 60, now + 60))
+            .unwrap();
+    }
+    cache.record_initial_lookup(true);
+    cache.record_initial_lookup(false);
+    cache.record_initial_lookup(false);
+    cache.record_upstream_exchange();
+    let overview = cache.cache_overview();
+    assert_eq!(
+        overview,
+        serde_json::json!({
+            "entries": 1, "entryLimit": 1, "capacityEvictions": 1,
+            "firstHits": 1, "firstMisses": 2, "upstreamExchanges": 1
+        })
+    );
+    let diagnostics = cache.cache_metrics();
+    for (field, value) in overview.as_object().unwrap() {
+        assert_eq!(value, &diagnostics[field], "{field}");
+    }
+}
+
+#[test]
 fn reload_does_not_replace_an_existing_live_response() {
     let source = ResidentDnsRuntimeCache::with_cache_entry_limit(4);
     let key = ResidentDnsResponseCacheKey::new(

@@ -50,6 +50,13 @@ impl ResidentProductionRuntimeReadHandle {
         }
     }
 
+    pub(crate) fn dns_cache_overview(&self) -> Option<Value> {
+        if !self.running.load(Ordering::Acquire) {
+            return None;
+        }
+        Some(self.dataplane.as_ref()?.dns_cache_overview())
+    }
+
     pub(crate) fn group_selector_snapshot_map(&self) -> std::collections::BTreeMap<String, Value> {
         self.dataplane
             .as_ref()
