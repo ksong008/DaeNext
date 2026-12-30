@@ -129,16 +129,14 @@ async fn handle_resident_dns_request_async(
     Ok(response)
 }
 
-pub(super) async fn handle_resident_dns_request_without_preference(
+pub(super) fn handle_resident_dns_request_without_preference(
     plan: &ResidentDnsPlan,
     original_dst: SocketAddr,
     request: &DnsPacketView<'_>,
     asis_transport: Option<ResidentDnsAsisTransport>,
-) -> Result<Vec<u8>, String> {
-    let base = response_cache::dns_cache_key_for_request(request)?;
-    resolve(plan, original_dst, request, asis_transport, base, None)
-        .await
-        .map(|(wire, _)| wire)
+) -> impl std::future::Future<Output = Result<Vec<u8>, String>> {
+    use futures_util::TryFutureExt;
+    resolve(plan, original_dst, request, asis_transport, None).map_ok(|(wire, _)| wire)
 }
 
 pub(super) async fn handle_resident_dns_request_without_preference_trace(
@@ -148,23 +146,116 @@ pub(super) async fn handle_resident_dns_request_without_preference_trace(
     asis_transport: Option<ResidentDnsAsisTransport>,
     mut trace: ResidentDnsTraceSummary,
 ) -> Result<ResidentDnsQueryResult, String> {
-    let base = DnsCacheKey {
-        view_id: 0,
-        ecs_tag: 0,
-        qname: trace.qname.clone(),
-        qtype: trace.qtype,
-        qclass: trace.qclass,
-    };
     let (wire, reason) = resolve(
         plan,
         original_dst,
         request,
         asis_transport,
-        base,
         Some(&mut trace),
     )
     .await?;
     Ok(trace.finish(wire, reason))
+}
+
+// Keep normalization scratch and intermediate keys out of the UDP
+// listener future. Only a rewritten packet needs an owned wire buffer.
+struct PreparedRequest {
+    key: ResidentDnsResponseCacheKey,
+    session: Option<ecs::Session>,
+    view_ecs: Option<IpPrefix>,
+    primary_question: bool,
+    wire: Option<Vec<u8>>,
+}
+
+fn prepare_request(
+    plan: &ResidentDnsPlan,
+    original_dst: SocketAddr,
+    request: &DnsPacketView<'_>,
+    base: DnsCacheKey,
+    decision: (&ResidentDnsRequestAction, usize),
+    has_view: bool,
+    started: Instant,
+) -> Result<PreparedRequest, String> {
+    let (action, rule_index) = decision;
+    let terminating = !matches!(action, ResidentDnsRequestAction::AsIs);
+    let recursive = request.packet()[2] & 1 != 0;
+    // Keep emergency eligibility tied to the original question. A stripped
+    // client subnet never becomes permission to use the emergency resolver.
+    let policy = plan
+        .ecs
+        .as_ref()
+        .filter(|_| terminating && base.view_id == 0 && base.qclass == 1);
+    // Privacy applies before choosing who may generate a replacement.
+    // As-is and non-IN traffic never generate one. A view supplies its
+    // own prefix, bounded by the same opt-out, family and length rules.
+    let (stripped, kept) = match plan.ecs.as_ref() {
+        Some(p) if policy.is_some() || p.settings.strip || has_view => {
+            let client = crate::edns::inspect_client_subnet(request, p.settings.strip)?;
+            if client.1 {
+                p.report_client(action, request.packet());
+            }
+            client
+        }
+        _ => (None, false),
+    };
+    let view_ecs = match (plan.views.ecs(base.view_id), stripped.as_ref()) {
+        _ if kept => None,
+        (Some(prefix), Some(limit)) if prefix.addr().is_ipv6() == limit.v6 => Some(
+            IpPrefix::new(prefix.addr(), prefix.bits().min(limit.bits))
+                .map_err(|e| e.to_string())?,
+        ),
+        (prefix, None) => prefix.cloned(),
+        _ => None,
+    };
+    let request = match &stripped {
+        Some(client) => &DnsPacketView::parse(&client.wire).map_err(|e| e.to_string())?,
+        None => request,
+    };
+    let normalized = terminating
+        .then(|| crate::edns::upstream_query(request, complete(action)))
+        .transpose()?
+        .flatten();
+    let request = match normalized.as_deref() {
+        Some(wire) => &DnsPacketView::parse(wire).map_err(|e| e.to_string())?,
+        None => request,
+    };
+    let mut key = response_cache::scoped_key(base, request, action, original_dst);
+    let primary_question = terminating && stripped.is_none() && key.base.view_id == 0;
+    let session = policy.and_then(|p| {
+        p.prepare(
+            plan,
+            action,
+            started,
+            &mut key,
+            stripped.as_ref(),
+            rule_index,
+        )
+    });
+    if stripped.is_some() {
+        key.bypass_reuse();
+    }
+    // Only local cache probes can read a recursive template with RD clear.
+    // Rendering still uses the original flags and a miss never enters a flight.
+    if terminating && !recursive {
+        key = key.recursive_answer();
+    }
+    Ok(PreparedRequest {
+        key,
+        session,
+        view_ecs,
+        primary_question,
+        wire: normalized.or_else(|| stripped.map(|client| client.wire)),
+    })
+}
+
+fn upstream_view<'a>(
+    request: &DnsPacketView<'a>,
+    wire: Option<&'a [u8]>,
+) -> Result<DnsPacketView<'a>, String> {
+    match wire {
+        Some(data) => DnsPacketView::parse(data).map_err(|err| err.to_string()),
+        None => Ok(*request),
+    }
 }
 
 async fn resolve(
@@ -172,11 +263,19 @@ async fn resolve(
     original_dst: SocketAddr,
     request: &DnsPacketView<'_>,
     asis_transport: Option<ResidentDnsAsisTransport>,
-    base: DnsCacheKey,
     mut trace: Option<&mut ResidentDnsTraceSummary>,
 ) -> Result<(Vec<u8>, &'static str), String> {
+    let mut base = match &trace {
+        Some(t) => DnsCacheKey {
+            view_id: 0,
+            ecs_tag: 0,
+            qname: t.qname.clone(),
+            qtype: t.qtype,
+            qclass: t.qclass,
+        },
+        None => response_cache::dns_cache_key_for_request(request)?,
+    };
     let started = Instant::now();
-    let mut base = base;
     let rule = plan.views.select(&base, asis_transport.is_none());
     if let Some(rule) = rule {
         base.view_id = rule.id;
@@ -253,79 +352,28 @@ async fn resolve(
     }
     let terminating = !matches!(action, ResidentDnsRequestAction::AsIs);
     let recursive = request.packet()[2] & 1 != 0;
-    let downstream = request;
-    // Keep emergency eligibility tied to the original question. A stripped
-    // client subnet never becomes permission to use the emergency resolver.
-    let policy = plan
-        .ecs
-        .as_ref()
-        .filter(|_| terminating && base.view_id == 0 && base.qclass == 1);
-    // Privacy applies before choosing who may generate a replacement.
-    // As-is and non-IN traffic never generate one. A view supplies its
-    // own prefix, bounded by the same opt-out, family and length rules.
-    let (stripped, kept) = match plan.ecs.as_ref() {
-        Some(p) if policy.is_some() || p.settings.strip || rule.is_some() => {
-            let client = crate::edns::inspect_client_subnet(request, p.settings.strip)?;
-            if client.1 {
-                p.report_client(action, request.packet());
-            }
-            client
-        }
-        _ => (None, false),
-    };
-    let view_ecs = match (plan.views.ecs(base.view_id), stripped.as_ref()) {
-        _ if kept => None,
-        (Some(prefix), Some(limit)) if prefix.addr().is_ipv6() == limit.v6 => Some(
-            IpPrefix::new(prefix.addr(), prefix.bits().min(limit.bits))
-                .map_err(|e| e.to_string())?,
-        ),
-        (prefix, None) => prefix.cloned(),
-        _ => None,
-    };
-    let request = match &stripped {
-        Some(client) => &DnsPacketView::parse(&client.wire).map_err(|e| e.to_string())?,
-        None => request,
-    };
-    let normalized = terminating
-        .then(|| crate::edns::upstream_query(request, complete(action)))
-        .transpose()?
-        .flatten();
-    let request = match normalized.as_deref() {
-        Some(wire) => &DnsPacketView::parse(wire).map_err(|e| e.to_string())?,
-        None => request,
-    };
-    let mut key = response_cache::scoped_key(base, request, action, original_dst);
-    let primary_question = terminating && stripped.is_none() && key.base.view_id == 0;
-    let session = policy.and_then(|p| {
-        p.prepare(
-            plan,
-            action,
-            started,
-            &mut key,
-            stripped.as_ref(),
-            rule_index,
-        )
-    });
-    if stripped.is_some() {
-        key.bypass_reuse();
-    }
-    // Only local cache probes can read a recursive template with RD clear.
-    // Rendering still uses the original flags and a miss never enters a flight.
-    let key = if terminating && !recursive {
-        key.recursive_answer()
-    } else {
-        key
-    };
+    let prepared = prepare_request(
+        plan,
+        original_dst,
+        request,
+        base,
+        (action, rule_index),
+        rule.is_some(),
+        started,
+    )?;
     let started = Instant::now();
     let udp = listener::udp() || matches!(asis_transport, Some(ResidentDnsAsisTransport::Udp));
     // Count the first reusable lookup once, before any flight recheck or stale rescue.
-    let initial = lookup_inner(plan, &key, downstream, context, udp).await?;
+    let initial = lookup_inner(plan, &prepared.key, request, context, udp).await?;
+    let key = &prepared.key;
+    let session = &prepared.session;
+    let upstream = prepared.wire.as_deref().unwrap_or_else(|| request.packet());
     if key.reusable() {
         plan.cache.record_initial_lookup(initial.is_some());
     }
     if let Some((wire, hit)) = initial {
-        if let Some(s) = &session {
-            s.report_cache(action, request.packet(), "hit");
+        if let Some(s) = session {
+            s.report_cache(action, upstream, "hit");
         }
         if recursive
             && key.base.view_id == 0
@@ -333,13 +381,13 @@ async fn resolve(
             && key.base.ecs_tag == 0
             && hit.refresh
             && let Some(queue) = &plan.prefetch
-            && plan.cache.claim_prefetch(&key, &hit.entry)
+            && plan.cache.claim_prefetch(key, &hit.entry)
         {
             queue.enqueue(
                 plan,
-                &key,
+                key,
                 &hit.entry,
-                request.packet(),
+                upstream,
                 original_dst,
                 asis_transport,
             );
@@ -352,13 +400,23 @@ async fn resolve(
         return Ok((wire, DNS_TRACE_REASON_CACHE_HIT));
     }
     if terminating && !recursive {
-        let mut reply = build_reject_response(request.packet(), request)?;
+        let view = upstream_view(request, prepared.wire.as_deref())?;
+        let mut reply = build_reject_response(view.packet(), &view)?;
         reply[3] = (reply[3] & 0xf0) | 5;
         return Ok((reply, "nonrecursive DNS cache miss"));
     }
     // Allocate once on a miss, including flight admission in the same
     // allocation as the exchange. A hit never constructs either future.
     Box::pin(async move {
+        let PreparedRequest {
+            key,
+            session,
+            view_ecs,
+            primary_question,
+            wire: upstream,
+        } = prepared;
+
+        let request = &upstream_view(request, upstream.as_deref())?;
         let emergency = plan.emergency.as_deref().and_then(|standby| {
             let epoch = standby.epoch()?;
             (primary_question && emergency::eligible(&key.base, request))
